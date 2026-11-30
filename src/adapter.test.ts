@@ -582,7 +582,7 @@ assert.equal(workAdapter.settingsNs, "llm-claude-code-work");
 }
 
 // state dir for non-default id nests under STATE_DIR/<providerId>; STATE_DIR itself is the
-// suite's tmp dir when DSH_OMC_STATE_DIR is set, the home path otherwise.
+// suite's tmp dir, or on a bare run the temp dir state.ts made and exported to DSH_OMC_STATE_DIR.
 assert.equal(
   stateDir("claude-code"),
   process.env.DSH_OMC_STATE_DIR || joinPath(homedir(), ".local", "state", "dsh-oh-my-claude"),
