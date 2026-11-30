@@ -347,29 +347,30 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
           claudeIdOf,
         );
 
-        /** The prompts of `folded`'s transcript: from the log of the dsh session owning `id` (a
-         *  dsh or transcript id) with the transcript's terminal-only turns, else the fold's own. */
+        /** The prompts of the dsh session `id` names (a dsh or transcript id), read from its
+         *  log with `folded`'s terminal-only turns; the fold's own when no log has any. A dsh id
+         *  `list()` did not return is still tried as itself, as before owners were looked up. */
         const promptsOf = async (
           id: string,
-          folded: FoldedTranscript,
+          folded: FoldedTranscript | undefined,
         ): Promise<Array<HistoryEntry>> => {
-          const owner = owners.get(id)?.id;
+          const owner = owners.get(id)?.id ?? (validDshId(id) ? id : undefined);
 
           const own =
             owner === undefined
               ? []
-              : await sessionPrompts(sessionPersistence, owner, folded.turns);
+              : await sessionPrompts(sessionPersistence, owner, folded?.turns);
 
-          return own.length > 0 ? own : turnsOf(folded);
+          return own.length > 0 || folded === undefined ? own : turnsOf(folded);
         };
 
+        // A session whose transcript is gone (moved aside by a repair, never written) still has
+        // its log; only a session with neither falls through to the workspace's newest below.
         if (scope === "session" && sid) {
           const own = await sessionTranscript(box, await projectDirAt(box, at), sid, claudeIdOf);
 
-          if (own !== undefined) {
-            prompts = await promptsOf(sid, own);
-            files = 1;
-          }
+          prompts = await promptsOf(sid, own);
+          files = own !== undefined || prompts.length > 0 ? 1 : 0;
         }
 
         // A remote session with no transcript yet answers nothing: the walk below is local.

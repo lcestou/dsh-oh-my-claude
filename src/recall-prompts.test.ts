@@ -114,6 +114,12 @@ assert.deepEqual(
     turn("t2", 21, "background job bash-1 finished"),
     turn("t3", 30, "typed in a terminal"),
     turn("t4", 31, "[Request interrupted by user]"),
+    // A command turn carries dsh's runtime-context reminder on its own line.
+    turn(
+      "t5",
+      41,
+      "later <system-reminder>\nThe following information describes your current session:\n\ncwd\n</system-reminder>",
+    ),
   ]),
   [
     { text: "later", time: 40 },

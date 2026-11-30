@@ -42,6 +42,7 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
       command,
       contextUsage,
       dshSessionsFor,
+      validDshId,
       events,
       holdSteers,
       idle,
@@ -924,9 +925,11 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
 
       // The owner, looked up by either id: a fresh session's recall passes the workspace's newest
       // transcript id, and the session behind that transcript has a log too.
+      // A dsh id `list()` did not return is still tried as itself.
       const owner = recall
-        ? dshSessionsFor(await sessionPersistence.list().catch(() => []), null, claudeIdOf).get(sid)
-            ?.id
+        ? (dshSessionsFor(await sessionPersistence.list().catch(() => []), null, claudeIdOf).get(
+            sid,
+          )?.id ?? (validDshId(sid) ? sid : undefined))
         : undefined;
 
       if (owner !== undefined) {

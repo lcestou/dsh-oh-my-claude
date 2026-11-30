@@ -213,6 +213,8 @@ import type {
   // A session with a dsh log as well as a transcript. The log holds a message sent mid-turn that
   // the transcript has no user row for; the transcript holds an image prompt with the plugin's note.
   const DSH_SID = "session-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+  // A session whose transcript is gone: a repair moved it aside, or the CLI never wrote one.
+  const NO_TRANSCRIPT_SID = "session-cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee";
 
   const typed = (seq: number, kind: string, text: string): SessionEvent => ({
     type: "user/message",
@@ -237,7 +239,7 @@ import type {
       { id: "sid3", cwd: sshWorkspace },
       { id: "sid4", cwd: repoSub },
     ],
-    logs: { [DSH_SID]: dshLog },
+    logs: { [DSH_SID]: dshLog, [NO_TRANSCRIPT_SID]: [typed(0, "user", "only in the log")] },
   });
 
   registerSessionRoutes(routes.ctx, {
@@ -246,7 +248,7 @@ import type {
     projectDir: (cwd: string) => [join(tmp, "claude", "projects", projectDirName(cwd))],
     projectsDir: [join(tmp, "claude", "projects")],
     startedIds: async () => [],
-    // As on a real box: a dsh id names its transcript by the uuid after `session-`.
+    // A dsh id maps to a transcript id of its own, as `claudeSessionId` hashes one on a real box.
     claudeIdOf: (id: string) => id.replace(/^session-/, ""),
     configDir: join(tmp, "claude"),
     boxesPath,
@@ -693,6 +695,15 @@ import type {
     rowsOf(r.prompts, { text: "string" }).map((p) => p.text),
     ["typed in a terminal", "sent while busy", "look at this"],
     "a transcript id finds the dsh session that owns it",
+  );
+  r = await respond(
+    "GET",
+    `/dsh-oh-my-claude/history?session=${NO_TRANSCRIPT_SID}&cwd=${encodeURIComponent(cwd)}&scope=session`,
+  );
+  assert.deepEqual(
+    rowsOf(r.prompts, { text: "string" }).map((p) => p.text),
+    ["only in the log"],
+    "a session with a log and no transcript reads its log, not another session's transcript",
   );
 
   // Workspace search finds a transcript by its text, with grep and without it. An empty PATH

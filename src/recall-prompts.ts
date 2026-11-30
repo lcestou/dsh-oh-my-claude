@@ -140,14 +140,18 @@ export async function sessionPrompts(
   // The same test `foldTranscriptDelta` uses to decide what a reopen appends.
   const typedOnlyInTerminal = turns.flatMap((t) => {
     const raw = assistantMessageText(t.content);
-
-    if (log.ids.has(t.id) || CLI_ECHO.test(raw) || storedHolds(log.texts, raw)) {
-      return [];
-    }
-
     const p = turnPrompt(t);
 
-    return p.text === "" ? [] : [p];
+    // The cleaned text too: a slash command's transcript turn keeps dsh's runtime-context
+    // `<system-reminder>` on the command's own line (`/dsh-upgrade <system-reminder>…`, seen
+    // 2026-11-30), which the raw comparison reads as a prompt the log lacks.
+    const held =
+      log.ids.has(t.id) ||
+      CLI_ECHO.test(raw) ||
+      storedHolds(log.texts, raw) ||
+      storedHolds(log.texts, p.text);
+
+    return held || p.text === "" ? [] : [p];
   });
 
   return [...log.prompts, ...typedOnlyInTerminal].toSorted((a, b) => b.time - a.time);
