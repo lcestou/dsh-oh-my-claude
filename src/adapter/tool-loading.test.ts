@@ -10,7 +10,7 @@ import { Config } from "./config.js";
 const schema = (name: string) => ({ name, description: "", parameters: { type: "object" } });
 
 const tools: DshToolsRegistry = {
-  schemas: () => [schema("bash"), { ...schema("ha_restart"), deferLoading: true }],
+  getAll: () => [schema("bash"), { ...schema("ha_restart"), deferLoading: true }],
   get: () => undefined,
 };
 

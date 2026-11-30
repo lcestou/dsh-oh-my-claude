@@ -56,7 +56,7 @@ const schema = (name: string, ...params: Array<string>) => ({
 });
 
 const tools: DshToolsRegistry = {
-  schemas: () => [schema("read"), schema("bash", "run_in_background"), schema("run_code")],
+  getAll: () => [schema("read"), schema("bash", "run_in_background"), schema("run_code")],
   get: (name) => ({
     ...schema(name),
     execute: async () => [{ type: "text", text: `ran ${name}` }],
@@ -97,7 +97,7 @@ assert.equal(rpcFirstText(called), "ran read");
 {
   const withWrite: RpcEnv = {
     ...env(hiddenFor(["ToolSearch"])),
-    tools: { ...tools, schemas: () => [schema("read"), schema("write")] },
+    tools: { ...tools, getAll: () => [schema("read"), schema("write")] },
   };
 
   const reply = await handleRpc({ jsonrpc: "2.0", id: 3, method: "tools/list" }, withWrite);

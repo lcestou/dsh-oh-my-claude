@@ -128,7 +128,25 @@ const bridgedSchemas = (
 ): Array<ToolSchema> => {
   const runCode = codeModeTool(agent);
 
-  return runCode ? [runCode] : tools.schemas(agent).filter((t) => !hidden.has(t.name));
+  return runCode
+    ? [runCode]
+    : tools
+        .getAll(agent)
+        .filter((t) => !hidden.has(t.name))
+        .map(schemaOf);
+};
+
+/** The model-facing fields of a dsh tool definition, as dsh's own `projectToolSchema` keeps them:
+ *  the definition also carries `execute` and its output renderer, which must not reach a digest
+ *  or a tools/list reply. `parameters` is shared, not copied; nothing here mutates it. */
+const schemaOf = ({ name, description, parameters, deferLoading }: ToolSchema): ToolSchema => {
+  const schema: ToolSchema = { name, description, parameters };
+
+  if (deferLoading) {
+    schema.deferLoading = deferLoading;
+  }
+
+  return schema;
 };
 
 /** Bridge-only tool: a new top-level dsh session (sidebar row), not a child of the caller. */
