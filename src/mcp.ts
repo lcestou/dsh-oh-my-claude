@@ -51,13 +51,15 @@ const PROTOCOL = "2025-06-18";
 const BODY_LIMIT = 1024 * 1024;
 
 /** dsh tools Claude Code already has natively; proxying them would only confuse the model.
- *  `str_replace_editor` is the file editor some presets offer in place of `edit`. */
+ *  `str_replace_editor` is the file editor some presets offer in place of `edit`; `apply_patch`
+ *  is registered beside `edit` by default since dsh 0.2.3-alpha.3. */
 export const HIDDEN = new Set([
   "read",
   "write",
   "edit",
   "multi_edit",
   "str_replace_editor",
+  "apply_patch",
   "glob",
   "grep",
   "ls",
@@ -74,6 +76,7 @@ const NATIVE_TWINS = {
   edit: ["Edit", "MultiEdit"],
   multi_edit: ["Edit", "MultiEdit"],
   str_replace_editor: ["Edit", "MultiEdit"],
+  apply_patch: ["Edit", "MultiEdit"],
   glob: ["Glob"],
   grep: ["Grep"],
   ls: ["LS", "Glob"],
@@ -103,7 +106,7 @@ export function hiddenFor(builtins: ReadonlyArray<string>): ReadonlySet<string> 
 
 /** dsh's file tools that change files. Bridged only when `builtinTools` leaves their Claude Code
  *  twin out, and then listed without the read-only hint, so Claude Code runs them one at a time. */
-const FILE_WRITERS = new Set(["write", "edit", "multi_edit", "str_replace_editor"]);
+const FILE_WRITERS = new Set(["write", "edit", "multi_edit", "str_replace_editor", "apply_patch"]);
 
 /** dsh's code-mode tool: under a PTC preset it is the only tool the model may call directly. */
 export const RUN_CODE = "run_code";

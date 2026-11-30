@@ -6,7 +6,8 @@ export declare const ALWAYS_LOAD = "anthropic/alwaysLoad";
 /** HTTP endpoint path for the MCP bridge handler. */
 export declare const MCP_PATH = "/dsh-oh-my-claude/mcp";
 /** dsh tools Claude Code already has natively; proxying them would only confuse the model.
- *  `str_replace_editor` is the file editor some presets offer in place of `edit`. */
+ *  `str_replace_editor` is the file editor some presets offer in place of `edit`; `apply_patch`
+ *  is registered beside `edit` by default since dsh 0.2.3-alpha.3. */
 export declare const HIDDEN: Set<string>;
 /**
  * The dsh tools the bridge leaves out for a CLI started with these built-ins (the `--tools` list):

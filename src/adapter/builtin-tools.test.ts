@@ -49,6 +49,10 @@ assert.ok(someNative.has("read") && someNative.has("grep") && !someNative.has("e
 
 assert.ok(hiddenFor(["Bash,Edit"]).has("multi_edit"), "a comma list counts as names too");
 
+assert.ok(hiddenFor(["Edit"]).has("apply_patch"), "Edit stands in for dsh's apply_patch");
+
+assert.ok(!hiddenFor(["Read"]).has("apply_patch"), "without Edit, dsh's apply_patch is bridged");
+
 const schema = (name: string, ...params: Array<string>) => ({
   name,
   description: "",
