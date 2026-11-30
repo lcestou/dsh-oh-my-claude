@@ -313,8 +313,9 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
     }
 
     // History: the typed prompts the composer's Ctrl+R searches, newest first, for one of three
-    // scopes. `session` reads this session's dsh log, else folds its transcript (a session that has none yet reads
-    // the workspace's newest, the way a fresh terminal has its project's history); `workspace`
+    // scopes. `session` reads this session's dsh log, else folds its transcript (a session that
+    // has neither yet reads the workspace's newest, the way a fresh terminal has its project's
+    // history); `workspace`
     // folds this workspace's newest transcripts, `box` every project dir's. The client filters;
     // the route only folds, so one read serves every keystroke until the next turn ends.
     if (req.method === "GET" && url.pathname === `${ROUTE_PREFIX}/history`) {
@@ -354,7 +355,7 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
         // The session's own prompts come from dsh's log, which holds messages sent mid-turn
         // that the transcript does not (see `recall-prompts.ts`); the transcript is the fallback
         // for an id with no dsh log.
-        if (scope === "session" && sid) {
+        if (scope === "session" && validDshId(sid)) {
           prompts = await sessionPrompts(sessionPersistence, sid);
           files = prompts.length > 0 ? 1 : 0;
         }

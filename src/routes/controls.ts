@@ -88,6 +88,7 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
       updaters,
       updatesOff,
       validCwd,
+      validDshId,
       validId,
       workspaceDiff,
     } = ctx;
@@ -914,7 +915,7 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
       // Recall reads dsh's log first: it holds messages sent mid-turn and image prompts as typed,
       // which the transcript does not (see `recall-prompts.ts`). The transcript is the fallback
       // for an id with no dsh log, such as the workspace's last transcript for a fresh session.
-      if (full) {
+      if (full && validDshId(sid)) {
         const typed = await sessionPrompts(sessionPersistence, sid);
 
         if (typed.length > 0) {
