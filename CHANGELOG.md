@@ -13,7 +13,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 ### Fixed
 
 - The cost pill's accessible name starts with the figures it shows, so voice control can find it by what is on screen; the breakdown follows, as before.
-- A test file run on its own (`bun src/x.test.ts`) no longer writes into the live state dir under `~/.local/state/dsh-oh-my-claude`. Without `DSH_OMC_STATE_DIR` it gets a temp dir, removed when the run exits; before, only `bun run test` set the variable, so a single-file run could add test sessions and resume lines to the running plugin's files.
+- A test file run on its own (`bun src/x.test.ts`) no longer writes into the live state dir under `~/.local/state/dsh-oh-my-claude`. Without `DSH_OMC_STATE_DIR` it gets a temp dir, removed when the run exits; before, only `bun run test` set the variable, so a single-file run could add test sessions and resume lines to the running plugin's files. Thanks to @soffits (#359)
 
 ## [1.7.1] - 2026-11-27
 
