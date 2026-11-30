@@ -31,7 +31,7 @@ assert.deepEqual(toolResultFor(messages, "c2"), { text: "plain", isError: false 
 
 // The env carries what handleRpc reads for a relayed call: the relay answers, the tool never runs.
 const env: RpcEnv = {
-  tools: { schemas: () => [], get: () => ({ execute: notFaked("read_image.execute") }) },
+  tools: { getAll: () => [], get: () => ({ execute: notFaked("read_image.execute") }) },
   agent: fakeAgent(),
   signal: new AbortController().signal,
   version: "t",

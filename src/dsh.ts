@@ -455,8 +455,12 @@ export interface DshTool {
   output?: { render?: (args: Record<string, JsonValue>, returned: JsonValue) => JsonValue };
 }
 
+/** Mirrors: @deepseek-ai/dsh-tools `ToolsService` (`ctx.tools`). 0.2.3-alpha.3 dropped `schemas()`:
+ *  `getAll` answers the full definitions of the root registry the agent's scope selects (a PTC
+ *  root lists only its program entry), narrowed here to their schema fields; the objects also
+ *  carry `execute` and the output renderer, so a reader projects them before passing them on. */
 export interface DshToolsRegistry {
-  schemas(agent: Agent): Array<ToolSchema>;
+  getAll(agent: Agent): ReadonlyArray<ToolSchema>;
   get(name: string, agent: Agent): DshTool | undefined;
 }
 

@@ -30,7 +30,7 @@ const fake = (name: string) => ({
 const registered = new Map(["bash", "subagent", "job_list"].map((n) => [n, fake(n)]));
 
 const tools: DshToolsRegistry = {
-  schemas: () => [...registered.values()],
+  getAll: () => [...registered.values()],
   get: (name) => registered.get(name),
 };
 

@@ -66,8 +66,15 @@ const echo = {
   },
 } satisfies ToolSchema & DshTool;
 
+// dsh 0.2.3-alpha.3's registry: `getAll` answers whole definitions and there is no `schemas()`;
+// the bridge reading the old method failed every tools/list, so Claude saw no dsh tool at all.
 const tools: DshToolsRegistry = {
-  schemas: () => [echo, { name: "bash", description: "", parameters: {} }],
+  getAll: () => [
+    echo,
+    { name: "bash", description: "", parameters: {} },
+    // Registered beside `edit` by default since dsh 0.2.3-alpha.3; Claude Code has its own Edit.
+    { name: "apply_patch", description: "", parameters: {} },
+  ],
   get: (name) => (name === echo.name ? echo : undefined),
 };
 
@@ -89,7 +96,7 @@ const list = await handleRpc({ jsonrpc: "2.0", id: 2, method: "tools/list" }, en
 assert.deepEqual(
   rpcToolNames(list),
   ["subagent_local", "bash"],
-  "bash is bridged; only file tools remain hidden",
+  "bash is bridged; file tools, apply_patch among them, stay hidden",
 );
 
 assert.ok(!HIDDEN.has("bash"), "bash is no longer hidden so dsh can register background jobs");

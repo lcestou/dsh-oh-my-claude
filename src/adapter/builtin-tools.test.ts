@@ -49,6 +49,10 @@ assert.ok(someNative.has("read") && someNative.has("grep") && !someNative.has("e
 
 assert.ok(hiddenFor(["Bash,Edit"]).has("multi_edit"), "a comma list counts as names too");
 
+assert.ok(hiddenFor(["Edit"]).has("apply_patch"), "Edit stands in for dsh's apply_patch");
+
+assert.ok(!hiddenFor(["Read"]).has("apply_patch"), "without Edit, dsh's apply_patch is bridged");
+
 const schema = (name: string, ...params: Array<string>) => ({
   name,
   description: "",
@@ -56,7 +60,7 @@ const schema = (name: string, ...params: Array<string>) => ({
 });
 
 const tools: DshToolsRegistry = {
-  schemas: () => [schema("read"), schema("bash", "run_in_background"), schema("run_code")],
+  getAll: () => [schema("read"), schema("bash", "run_in_background"), schema("run_code")],
   get: (name) => ({
     ...schema(name),
     execute: async () => [{ type: "text", text: `ran ${name}` }],
@@ -97,7 +101,7 @@ assert.equal(rpcFirstText(called), "ran read");
 {
   const withWrite: RpcEnv = {
     ...env(hiddenFor(["ToolSearch"])),
-    tools: { ...tools, schemas: () => [schema("read"), schema("write")] },
+    tools: { ...tools, getAll: () => [schema("read"), schema("write"), schema("apply_patch")] },
   };
 
   const reply = await handleRpc({ jsonrpc: "2.0", id: 3, method: "tools/list" }, withWrite);
@@ -106,7 +110,7 @@ assert.equal(rpcFirstText(called), "ran read");
     rpcTools(reply).map((t) => [fieldsOf(t, { name: "string" }).name, rpcReadOnly(t)]),
   );
 
-  assert.deepEqual(hint, { read: true, write: false });
+  assert.deepEqual(hint, { read: true, write: false, apply_patch: false });
 }
 
 const bash = [schema("bash", "run_in_background"), schema("job_output")];
