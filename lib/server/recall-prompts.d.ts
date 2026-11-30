@@ -30,6 +30,9 @@ export declare function promptsOfEvents(events: ReadonlyArray<unknown>): Array<T
  * and the caller falls back to the transcript.
  */
 export declare function sessionPrompts(store: LogReader, sessionId: string): Promise<Array<TypedPrompt>>;
+/** A transcript prompt with the plugin's image notes taken out, the fold's `[image]` placeholder
+ *  lines kept: the Rewind tab's rows, where an image-only prompt still needs a label. */
+export declare const withoutImageNote: (text: string) => string;
 /** A transcript prompt as the person typed it: the plugin's image notes and the fold's `[image]`
  *  placeholder lines taken out. Gets wrong: a person who typed `[image]` on a line by itself. */
 export declare const withoutImageNotes: (text: string) => string;

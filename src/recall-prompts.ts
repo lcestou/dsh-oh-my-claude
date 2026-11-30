@@ -97,10 +97,13 @@ export async function sessionPrompts(
  *  `adapter/prompt.ts`), both the inline and the oversize form, with the blank line before it. */
 const IMAGE_NOTE = /\n*\[Image (?:"(?:[^"\\]|\\.)*" )?\(sha256:[0-9a-f]{64}\): [^\n]*\]/g;
 
+/** A transcript prompt with the plugin's image notes taken out, the fold's `[image]` placeholder
+ *  lines kept: the Rewind tab's rows, where an image-only prompt still needs a label. */
+export const withoutImageNote = (text: string): string => text.replaceAll(IMAGE_NOTE, "").trim();
+
 /** A transcript prompt as the person typed it: the plugin's image notes and the fold's `[image]`
  *  placeholder lines taken out. Gets wrong: a person who typed `[image]` on a line by itself. */
 export const withoutImageNotes = (text: string): string =>
-  text
-    .replaceAll(IMAGE_NOTE, "")
+  withoutImageNote(text)
     .replaceAll(/^\[image\]$\n?/gm, "")
     .trim();
