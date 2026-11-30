@@ -232,6 +232,7 @@ import type {
     // fake registry has to know the one the assertions below use.
     persisted: [
       { id: "sid1", cwd: "/work/app" },
+      { id: DSH_SID, cwd: "/work/app" },
       { id: "sid2", cwd: localWorkspace },
       { id: "sid3", cwd: sshWorkspace },
       { id: "sid4", cwd: repoSub },
@@ -245,7 +246,8 @@ import type {
     projectDir: (cwd: string) => [join(tmp, "claude", "projects", projectDirName(cwd))],
     projectsDir: [join(tmp, "claude", "projects")],
     startedIds: async () => [],
-    claudeIdOf: (id: string) => id,
+    // As on a real box: a dsh id names its transcript by the uuid after `session-`.
+    claudeIdOf: (id: string) => id.replace(/^session-/, ""),
     configDir: join(tmp, "claude"),
     boxesPath,
     importedDir: join(tmp, "imported"),
@@ -595,7 +597,13 @@ import type {
   const sha = "a0e12ac038b85d09989d5303ca1dcfda743a17a89c5798719d8abed067aa3318";
   const note = `[Image "image.png" (sha256:${sha}): the copy shown above is saved at "/x.png" (image/png). Read that path with your file tools when it is needed again.]`;
   await writeFile(
-    join(tmp, "claude", "projects", projectDirName(cwd), `${DSH_SID}.jsonl`),
+    join(
+      tmp,
+      "claude",
+      "projects",
+      projectDirName(cwd),
+      "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.jsonl",
+    ),
     line({
       type: "user",
       uuid: "u-img",
@@ -648,6 +656,27 @@ import type {
     rowsOf(r.prompts, { text: "string" }).map((p) => p.text),
     ["sent while busy", "look at this"],
     "Ctrl+R's session scope reads dsh's log too",
+  );
+
+  // The workspace scope reads each transcript a dsh session owns from that session's log, and
+  // folds the rest (sid1 has no log). Recall by a bare transcript id, a fresh session's fallback,
+  // finds the owning session's log the same way.
+  r = await respond("GET", `/dsh-oh-my-claude/history?${at}&scope=workspace`);
+  assert.deepEqual(
+    rowsOf(r.prompts, { text: "string" })
+      .map((p) => p.text)
+      .toSorted(),
+    ["first prompt", "look at this", "second prompt", "sent while busy"],
+    "the workspace scope holds the mid-turn message and no image note",
+  );
+  r = await respond(
+    "GET",
+    `/dsh-oh-my-claude/rewind?session=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee&cwd=${encodeURIComponent(cwd)}&full=1&recall=1`,
+  );
+  assert.deepEqual(
+    rowsOf(r.prompts, { text: "string" }).map((p) => p.text),
+    ["sent while busy", "look at this"],
+    "a transcript id finds the dsh session that owns it",
   );
 
   // Workspace search finds a transcript by its text, with grep and without it. An empty PATH

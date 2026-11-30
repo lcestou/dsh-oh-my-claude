@@ -41,6 +41,7 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
       cliEnvFor,
       command,
       contextUsage,
+      dshSessionsFor,
       events,
       holdSteers,
       idle,
@@ -88,7 +89,6 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
       updaters,
       updatesOff,
       validCwd,
-      validDshId,
       validId,
       workspaceDiff,
     } = ctx;
@@ -920,8 +920,15 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
       // takes this path.
       const recall = full && url.searchParams.get("recall") === "1";
 
-      if (recall && validDshId(sid)) {
-        const typed = await sessionPrompts(sessionPersistence, sid);
+      // The owner, looked up by either id: a fresh session's recall passes the workspace's newest
+      // transcript id, and the session behind that transcript has a log too.
+      const owner = recall
+        ? dshSessionsFor(await sessionPersistence.list().catch(() => []), null, claudeIdOf).get(sid)
+            ?.id
+        : undefined;
+
+      if (owner !== undefined) {
+        const typed = await sessionPrompts(sessionPersistence, owner);
 
         if (typed.length > 0) {
           return json(res, 200, { prompts: typed.slice(0, 50).map(({ text }) => ({ text })) });
