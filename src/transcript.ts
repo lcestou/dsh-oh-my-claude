@@ -1279,7 +1279,14 @@ export function foreignTurns(text: string, own: string): ForeignTurns {
       stamps.add(e.entrypoint);
       const content = isRec(e.message) ? e.message.content : undefined;
 
-      if (e.type === "user" && isPromptContent(content) && !isSystemPrompt(e)) {
+      // A compaction summary sits inside the turn it interrupted: taken as a prompt, it cut the
+      // batch there, and the fold, which opens no turn on it, then had no turn for the steps after.
+      if (
+        e.type === "user" &&
+        isPromptContent(content) &&
+        !isSystemPrompt(e) &&
+        e.isCompactSummary !== true
+      ) {
         pending = { at: offset, line: lines.length };
         lastPromptAt = offset;
       } else if (e.type === "assistant" && endsTurn(isRec(e.message) ? e.message : undefined)) {
