@@ -51,7 +51,8 @@ const isEvent = (row: Row): row is Row & SessionEvent =>
   typeof row.data === "object" &&
   row.data !== null &&
   !Array.isArray(row.data) &&
-  (row.surfaceOp === undefined || row.surfaceOp === "append") &&
+  // dsh 0.2.3 also writes `{ op: "replace", … }` surface ops; its loader takes both forms.
+  (row.surfaceOp === undefined || row.surfaceOp === "append" || isJson(row.surfaceOp)) &&
   (row.sourceEventSeqs === undefined ||
     row.sourceEventSeqs.every((ref) => typeof ref === "number"));
 
