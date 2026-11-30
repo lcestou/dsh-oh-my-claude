@@ -3,7 +3,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { hostname } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { UNHANDLED } from "./context.js";
 import type { RouteHandler } from "./context.js";
 import type { Opened, RouteCtx, SearchHit } from "../sessions.js";
@@ -11,30 +11,16 @@ import { serverText } from "../locale.js";
 import { errorText } from "../process.js";
 import { readAt } from "../remote-fs.js";
 import { queryWords, searchTranscript } from "../search.js";
-import {
-  foldTranscript,
-  listTranscripts,
-  readTranscript,
-  toMarkdown,
-  typedPrompt,
-} from "../transcript.js";
+import { foldTranscript, listTranscripts, readTranscript, toMarkdown } from "../transcript.js";
 import { HISTORY_MAX_FILES, HISTORY_MAX_PROMPTS, foldHistory } from "../history.js";
 import type { HistoryEntry } from "../history.js";
-import { sessionPrompts, withoutImageNotes } from "../recall-prompts.js";
-import type { TranscriptListItem } from "../transcript.js";
+import { sessionPrompts, turnPrompt } from "../recall-prompts.js";
+import type { FoldedTranscript, TranscriptListItem } from "../transcript.js";
 import { moveAside, restoreBak } from "../session-repair.js";
 import { STATE_DIR, loadSessionRepairs, recordRepair, trace } from "../state.js";
 
-/** A folded transcript's user turns as history entries: each turn's text as the person typed it
- *  (dsh's runtime block and the plugin's echoes cut by `typedPrompt`, the plugin's image notes by
- *  `withoutImageNotes`), with its time. */
-const turnsOf = (folded: {
-  turns: Array<{ time: number; content: Array<{ text: string }> }>;
-}): Array<HistoryEntry> =>
-  folded.turns.map((turn) => ({
-    time: turn.time,
-    text: withoutImageNotes(typedPrompt(turn.content.map((part) => part.text).join("\n"))),
-  }));
+/** A folded transcript's user turns as history entries, each as `turnPrompt` reads it. */
+const turnsOf = (folded: FoldedTranscript): Array<HistoryEntry> => folded.turns.map(turnPrompt);
 
 /**
  * The `n` most recently written transcript files across `dirs`, by mtime. A name and a stat per
@@ -313,11 +299,11 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
     }
 
     // History: the typed prompts the composer's Ctrl+R searches, newest first, for one of three
-    // scopes. `session` reads this session's dsh log, else folds its transcript (a session that
-    // has neither yet reads the workspace's newest, the way a fresh terminal has its project's
-    // history); `workspace`
-    // folds this workspace's newest transcripts, `box` every project dir's. The client filters;
-    // the route only folds, so one read serves every keystroke until the next turn ends.
+    // scopes. `session` is this session's own prompts (a session that has none yet reads the
+    // workspace's newest, the way a fresh terminal has its project's history); `workspace` is this
+    // workspace's newest transcripts, `box` every project dir's. Each transcript a dsh session
+    // owns is read from that session's log, the rest are folded. The client filters; the route
+    // only reads, so one read serves every keystroke until the next turn ends.
     if (req.method === "GET" && url.pathname === `${ROUTE_PREFIX}/history`) {
       const sid = url.searchParams.get("session") ?? "";
       const cwd = url.searchParams.get("cwd") ?? "";
@@ -352,21 +338,39 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
         let prompts: Array<HistoryEntry> = [];
         let files = 0;
 
-        // The session's own prompts come from dsh's log, which holds messages sent mid-turn
-        // that the transcript does not (see `recall-prompts.ts`); the transcript is the fallback
-        // for an id with no dsh log.
-        if (scope === "session" && validDshId(sid)) {
-          prompts = await sessionPrompts(sessionPersistence, sid);
-          files = prompts.length > 0 ? 1 : 0;
-        }
+        // A transcript a dsh session owns is read from that session's log instead, at every
+        // scope: the log holds messages sent mid-turn that the transcript does not (see
+        // `recall-prompts.ts`). A transcript no dsh session owns (a terminal run) is folded.
+        const owners = dshSessionsFor(
+          await sessionPersistence.list().catch(() => []),
+          null,
+          claudeIdOf,
+        );
 
-        if (scope === "session" && sid && files === 0) {
+        /** The prompts of the dsh session `id` names (a dsh or transcript id), read from its
+         *  log with `folded`'s terminal-only turns; the fold's own when no log has any. A dsh id
+         *  `list()` did not return is still tried as itself, as before owners were looked up. */
+        const promptsOf = async (
+          id: string,
+          folded: FoldedTranscript | undefined,
+        ): Promise<Array<HistoryEntry>> => {
+          const owner = owners.get(id)?.id ?? (validDshId(id) ? id : undefined);
+
+          const own =
+            owner === undefined
+              ? []
+              : await sessionPrompts(sessionPersistence, owner, folded?.turns);
+
+          return own.length > 0 || folded === undefined ? own : turnsOf(folded);
+        };
+
+        // A session whose transcript is gone (moved aside by a repair, never written) still has
+        // its log; only a session with neither falls through to the workspace's newest below.
+        if (scope === "session" && sid) {
           const own = await sessionTranscript(box, await projectDirAt(box, at), sid, claudeIdOf);
 
-          if (own !== undefined) {
-            prompts = turnsOf(own);
-            files = 1;
-          }
+          prompts = await promptsOf(sid, own);
+          files = own !== undefined || prompts.length > 0 ? 1 : 0;
         }
 
         // A remote session with no transcript yet answers nothing: the walk below is local.
@@ -397,13 +401,15 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
             newest.map(async (f) => {
               const file = await readAt(box, f.path);
 
-              return file === null ? undefined : foldTranscript(file.text);
+              return file === null
+                ? undefined
+                : promptsOf(basename(f.path, ".jsonl"), foldTranscript(file.text));
             }),
           );
 
-          for (const folded of folds) {
-            if (folded !== undefined) {
-              prompts.push(...turnsOf(folded));
+          for (const entries of folds) {
+            if (entries !== undefined) {
+              prompts.push(...entries);
               files += 1;
             }
           }

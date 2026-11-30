@@ -25,9 +25,9 @@ import {
   isSettingsScope,
   SETTINGS_SCOPES,
   SSH_TRANSCRIPT_LISTER,
-  storedHolds,
   readHints,
 } from "./sessions.js";
+import { storedHolds } from "./recall-prompts.js";
 import { projectDirName } from "./adapter.js";
 import { managedDir } from "./instructions.js";
 import type {
@@ -213,6 +213,8 @@ import type {
   // A session with a dsh log as well as a transcript. The log holds a message sent mid-turn that
   // the transcript has no user row for; the transcript holds an image prompt with the plugin's note.
   const DSH_SID = "session-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+  // A session whose transcript is gone: a repair moved it aside, or the CLI never wrote one.
+  const NO_TRANSCRIPT_SID = "session-cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee";
 
   const typed = (seq: number, kind: string, text: string): SessionEvent => ({
     type: "user/message",
@@ -232,11 +234,12 @@ import type {
     // fake registry has to know the one the assertions below use.
     persisted: [
       { id: "sid1", cwd: "/work/app" },
+      { id: DSH_SID, cwd: "/work/app" },
       { id: "sid2", cwd: localWorkspace },
       { id: "sid3", cwd: sshWorkspace },
       { id: "sid4", cwd: repoSub },
     ],
-    logs: { [DSH_SID]: dshLog },
+    logs: { [DSH_SID]: dshLog, [NO_TRANSCRIPT_SID]: [typed(0, "user", "only in the log")] },
   });
 
   registerSessionRoutes(routes.ctx, {
@@ -245,7 +248,8 @@ import type {
     projectDir: (cwd: string) => [join(tmp, "claude", "projects", projectDirName(cwd))],
     projectsDir: [join(tmp, "claude", "projects")],
     startedIds: async () => [],
-    claudeIdOf: (id: string) => id,
+    // A dsh id maps to a transcript id of its own, as `claudeSessionId` hashes one on a real box.
+    claudeIdOf: (id: string) => id.replace(/^session-/, ""),
     configDir: join(tmp, "claude"),
     boxesPath,
     importedDir: join(tmp, "imported"),
@@ -595,7 +599,13 @@ import type {
   const sha = "a0e12ac038b85d09989d5303ca1dcfda743a17a89c5798719d8abed067aa3318";
   const note = `[Image "image.png" (sha256:${sha}): the copy shown above is saved at "/x.png" (image/png). Read that path with your file tools when it is needed again.]`;
   await writeFile(
-    join(tmp, "claude", "projects", projectDirName(cwd), `${DSH_SID}.jsonl`),
+    join(
+      tmp,
+      "claude",
+      "projects",
+      projectDirName(cwd),
+      "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.jsonl",
+    ),
     line({
       type: "user",
       uuid: "u-img",
@@ -613,25 +623,41 @@ import type {
         uuid: "a-img",
         timestamp: "2026-09-05T10:00:01Z",
         message: { id: "m3", role: "assistant", content: [{ type: "text", text: "reply" }] },
+      }) +
+      // Typed in a terminal on the same session: the transcript has it, the log does not.
+      line({
+        type: "user",
+        uuid: "u-term",
+        timestamp: "2026-09-05T10:02:00Z",
+        message: { role: "user", content: [{ type: "text", text: "typed in a terminal" }] },
+      }) +
+      line({
+        type: "assistant",
+        uuid: "a-term",
+        timestamp: "2026-09-05T10:02:01Z",
+        message: { id: "m4", role: "assistant", content: [{ type: "text", text: "reply" }] },
       }),
   );
   const at = `session=${DSH_SID}&cwd=${encodeURIComponent(cwd)}`;
   r = await respond("GET", `/dsh-oh-my-claude/rewind?${at}&full=1`);
   assert.deepEqual(
     rowsOf(r.prompts, { id: "string", text: "string" }).map((p) => [p.id, p.text]),
-    [["u-img", "look at this\n[image]"]],
+    [
+      ["u-term", "typed in a terminal"],
+      ["u-img", "look at this\n[image]"],
+    ],
     "the Rewind tab keeps its uuids, loses the image note, keeps the [image] marker",
   );
   r = await respond("GET", `/dsh-oh-my-claude/rewind?${at}`);
   assert.deepEqual(
     rowsOf(r.prompts, { text: "string" }).map((p) => p.text),
-    ["look at this\n[image]"],
+    ["typed in a terminal", "look at this\n[image]"],
     "a Rewind label carries no image note either",
   );
   r = await respond("GET", `/dsh-oh-my-claude/rewind?${at}&full=1&recall=1`);
   assert.deepEqual(
     rowsOf(r.prompts, { text: "string" }).map((p) => p.text),
-    ["sent while busy", "look at this"],
+    ["typed in a terminal", "sent while busy", "look at this"],
     "recall reads dsh's log: the mid-turn message is there, the notice is not",
   );
   r = await respond(
@@ -646,8 +672,38 @@ import type {
   r = await respond("GET", `/dsh-oh-my-claude/history?${at}&scope=session`);
   assert.deepEqual(
     rowsOf(r.prompts, { text: "string" }).map((p) => p.text),
-    ["sent while busy", "look at this"],
+    ["typed in a terminal", "sent while busy", "look at this"],
     "Ctrl+R's session scope reads dsh's log too",
+  );
+
+  // The workspace scope reads each transcript a dsh session owns from that session's log, and
+  // folds the rest (sid1 has no log). Recall by a bare transcript id, a fresh session's fallback,
+  // finds the owning session's log the same way.
+  r = await respond("GET", `/dsh-oh-my-claude/history?${at}&scope=workspace`);
+  assert.deepEqual(
+    rowsOf(r.prompts, { text: "string" })
+      .map((p) => p.text)
+      .toSorted(),
+    ["first prompt", "look at this", "second prompt", "sent while busy", "typed in a terminal"],
+    "the workspace scope holds the mid-turn message and no image note",
+  );
+  r = await respond(
+    "GET",
+    `/dsh-oh-my-claude/rewind?session=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee&cwd=${encodeURIComponent(cwd)}&full=1&recall=1`,
+  );
+  assert.deepEqual(
+    rowsOf(r.prompts, { text: "string" }).map((p) => p.text),
+    ["typed in a terminal", "sent while busy", "look at this"],
+    "a transcript id finds the dsh session that owns it",
+  );
+  r = await respond(
+    "GET",
+    `/dsh-oh-my-claude/history?session=${NO_TRANSCRIPT_SID}&cwd=${encodeURIComponent(cwd)}&scope=session`,
+  );
+  assert.deepEqual(
+    rowsOf(r.prompts, { text: "string" }).map((p) => p.text),
+    ["only in the log"],
+    "a session with a log and no transcript reads its log, not another session's transcript",
   );
 
   // Workspace search finds a transcript by its text, with grep and without it. An empty PATH
