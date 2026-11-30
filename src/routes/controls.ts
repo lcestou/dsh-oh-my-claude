@@ -912,13 +912,15 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
       // as typed) and a longer walk. Without it, the Rewind tab's rows: a 200-char label each.
       const full = url.searchParams.get("full") === "1";
 
-      // `recall=1` is the composer's Up arrow, which reads dsh's log first: it holds messages sent
-      // mid-turn and image prompts as typed, which the transcript does not (see
-      // `recall-prompts.ts`). The transcript is the fallback for an id with no dsh log, such as the
-      // workspace's last transcript for a fresh session. The Rewind tab also asks for `full=1` but
-      // needs each row's transcript uuid to rewind to, which dsh's log does not have, so it never
-      // takes this path.
+      // `recall=1` is the composer's Up arrow, which reads dsh's log: it holds messages sent
+      // mid-turn and image prompts as typed, which the transcript does not, and the transcript adds
+      // the turns typed in a terminal (see `recall-prompts.ts`). The transcript alone is the
+      // fallback for an id no dsh session owns. The Rewind tab also asks for `full=1` but needs
+      // each row's transcript uuid to rewind to, which dsh's log does not have, so it never takes
+      // this path.
       const recall = full && url.searchParams.get("recall") === "1";
+      const { box, cwd: at } = targetOf(url, cwd);
+      const folded = await sessionTranscript(box, await projectDirAt(box, at), sid, claudeIdOf);
 
       // The owner, looked up by either id: a fresh session's recall passes the workspace's newest
       // transcript id, and the session behind that transcript has a log too.
@@ -928,15 +930,12 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
         : undefined;
 
       if (owner !== undefined) {
-        const typed = await sessionPrompts(sessionPersistence, owner);
+        const typed = await sessionPrompts(sessionPersistence, owner, folded?.turns);
 
         if (typed.length > 0) {
           return json(res, 200, { prompts: typed.slice(0, 50).map(({ text }) => ({ text })) });
         }
       }
-
-      const { box, cwd: at } = targetOf(url, cwd);
-      const folded = await sessionTranscript(box, await projectDirAt(box, at), sid, claudeIdOf);
 
       if (folded === undefined) {
         return json(res, 200, { prompts: [] });

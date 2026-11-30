@@ -32,6 +32,7 @@ import {
   toSessionEvents,
 } from "./transcript.js";
 import type { FoldedTranscript, FoldedTurn } from "./transcript.js";
+import { spaced, storedHolds } from "./recall-prompts.js";
 import { shq, sshArgs } from "./process.js";
 import { dshFloor, latestRelease, profileFromPath, updateCommand, updateOffer } from "./update.js";
 import type { UpdateOffer } from "./update.js";
@@ -2084,43 +2085,6 @@ const userMessageOf = (e: { data: Record<string, JsonValue> }) => ({
 
 /** The text of a folded turn's prompt, rendered the way a stored user message renders. */
 const promptTextOf = (t: FoldedTurn): string => assistantMessageText(t.content);
-
-/** A prompt's text with each run of spaces and tabs as one space and no space at either end of a
- *  line, so the same words compare equal however the CLI and dsh each spaced them. */
-const spaced = (text: string): string =>
-  text
-    .replaceAll(/[ \t]+/g, " ")
-    .replaceAll(/ ?\n ?/g, "\n")
-    .trim();
-
-/** Whether a transcript prompt is one the stored log already holds: the stored text, alone or
- *  followed by a line break. The adapter sends a typed prompt to the CLI with more after it that
- *  dsh does not store: its context blocks after a blank line (the runtime snapshot, instructions,
- *  the skill catalog; measured 2026-09-23: 542 characters against 150 for the same prompt), and an
- *  attached file's handle on the very next line. Spacing is not compared: dsh stores what was typed,
- *  trailing space and all, and the CLI trims a slash command's args. Measured 2026-10-07 over 551
- *  stored logs with the exact comparison this replaces: 84 of 139 slash-command prompts and every
- *  prompt with an attachment read as missing, and would have been appended a second time. A short
- *  stored text can shadow a later prompt that begins with it and a line break; that reads as stored,
- *  the safe side. Narrowing it to a blank line or a file handle was tried and put back the same day:
- *  an attached image (`[image]`) and a subagent's finish notice also follow on the next line, and
- *  twelve stored prompts in those 551 logs read as missing again.
- *  @param texts stored user texts, each already through `spaced` */
-export const storedHolds = (texts: ReadonlySet<string>, prompt: string): boolean => {
-  const p = spaced(prompt);
-
-  if (texts.has(p)) {
-    return true;
-  }
-
-  for (const t of texts) {
-    if (t !== "" && p.startsWith(t + "\n")) {
-      return true;
-    }
-  }
-
-  return false;
-};
 
 /** Append to a stored log the completed transcript turns it does not hold yet. A turn is new
  *  when its prompt's uuid is not a stored user message id and its text is not a stored user

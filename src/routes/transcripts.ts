@@ -11,30 +11,16 @@ import { serverText } from "../locale.js";
 import { errorText } from "../process.js";
 import { readAt } from "../remote-fs.js";
 import { queryWords, searchTranscript } from "../search.js";
-import {
-  foldTranscript,
-  listTranscripts,
-  readTranscript,
-  toMarkdown,
-  typedPrompt,
-} from "../transcript.js";
+import { foldTranscript, listTranscripts, readTranscript, toMarkdown } from "../transcript.js";
 import { HISTORY_MAX_FILES, HISTORY_MAX_PROMPTS, foldHistory } from "../history.js";
 import type { HistoryEntry } from "../history.js";
-import { sessionPrompts, withoutImageNotes } from "../recall-prompts.js";
-import type { TranscriptListItem } from "../transcript.js";
+import { sessionPrompts, turnPrompt } from "../recall-prompts.js";
+import type { FoldedTranscript, TranscriptListItem } from "../transcript.js";
 import { moveAside, restoreBak } from "../session-repair.js";
 import { STATE_DIR, loadSessionRepairs, recordRepair, trace } from "../state.js";
 
-/** A folded transcript's user turns as history entries: each turn's text as the person typed it
- *  (dsh's runtime block and the plugin's echoes cut by `typedPrompt`, the plugin's image notes by
- *  `withoutImageNotes`), with its time. */
-const turnsOf = (folded: {
-  turns: Array<{ time: number; content: Array<{ text: string }> }>;
-}): Array<HistoryEntry> =>
-  folded.turns.map((turn) => ({
-    time: turn.time,
-    text: withoutImageNotes(typedPrompt(turn.content.map((part) => part.text).join("\n"))),
-  }));
+/** A folded transcript's user turns as history entries, each as `turnPrompt` reads it. */
+const turnsOf = (folded: FoldedTranscript): Array<HistoryEntry> => folded.turns.map(turnPrompt);
 
 /**
  * The `n` most recently written transcript files across `dirs`, by mtime. A name and a stat per
@@ -361,23 +347,27 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
           claudeIdOf,
         );
 
-        /** The prompts of the dsh session owning `id` (a dsh or transcript id), or none. */
-        const logged = async (id: string): Promise<Array<HistoryEntry>> => {
+        /** The prompts of `folded`'s transcript: from the log of the dsh session owning `id` (a
+         *  dsh or transcript id) with the transcript's terminal-only turns, else the fold's own. */
+        const promptsOf = async (
+          id: string,
+          folded: FoldedTranscript,
+        ): Promise<Array<HistoryEntry>> => {
           const owner = owners.get(id)?.id;
 
-          return owner === undefined ? [] : sessionPrompts(sessionPersistence, owner);
+          const own =
+            owner === undefined
+              ? []
+              : await sessionPrompts(sessionPersistence, owner, folded.turns);
+
+          return own.length > 0 ? own : turnsOf(folded);
         };
 
         if (scope === "session" && sid) {
-          prompts = await logged(sid);
-          files = prompts.length > 0 ? 1 : 0;
-        }
-
-        if (scope === "session" && sid && files === 0) {
           const own = await sessionTranscript(box, await projectDirAt(box, at), sid, claudeIdOf);
 
           if (own !== undefined) {
-            prompts = turnsOf(own);
+            prompts = await promptsOf(sid, own);
             files = 1;
           }
         }
@@ -408,15 +398,11 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
           // `readTranscript` does for them is skipped here.
           const folds = await Promise.all(
             newest.map(async (f) => {
-              const own = await logged(basename(f.path, ".jsonl"));
-
-              if (own.length > 0) {
-                return own;
-              }
-
               const file = await readAt(box, f.path);
 
-              return file === null ? undefined : turnsOf(foldTranscript(file.text));
+              return file === null
+                ? undefined
+                : promptsOf(basename(f.path, ".jsonl"), foldTranscript(file.text));
             }),
           );
 

@@ -80,6 +80,59 @@ assert.equal(access, "read");
 
 assert.equal(closed, true);
 
+// The transcript adds what only a terminal typed. A turn the log holds, as the person's prompt
+// (an image prompt, with the plugin's note after it) or under another source (a dsh notice the CLI
+// took as a prompt), and the CLI's interrupt echo all stay out. Newest first across both.
+const logged = [
+  { ...msg("user", text("look")), time: 10 },
+  { ...msg("tool-jobs", text("background job bash-1 finished")), time: 20 },
+  { ...msg("user", text("later")), time: 40 },
+];
+
+const turn = (id: string, time: number, t: string) => ({
+  id,
+  time,
+  content: [{ type: "text" as const, text: t }],
+  steps: [],
+});
+
+const both: LogReader = {
+  open: () =>
+    Promise.resolve({
+      read: () => Promise.resolve({ events: logged }),
+      close: () => Promise.resolve(),
+    }),
+};
+
+assert.deepEqual(
+  await sessionPrompts(both, "s", [
+    turn(
+      "t1",
+      11,
+      `look\n\n[Image "a.png" (sha256:${"0".repeat(64)}): the copy shown above is saved at "/x".]\n[image]`,
+    ),
+    turn("t2", 21, "background job bash-1 finished"),
+    turn("t3", 30, "typed in a terminal"),
+    turn("t4", 31, "[Request interrupted by user]"),
+  ]),
+  [
+    { text: "later", time: 40 },
+    { text: "typed in a terminal", time: 30 },
+    { text: "look", time: 10 },
+  ],
+);
+
+// A log with no prompt of the person's answers nothing, so the caller folds the transcript.
+const quiet: LogReader = {
+  open: () =>
+    Promise.resolve({
+      read: () => Promise.resolve({ events: [msg("skill-catalog", text("x"))] }),
+      close: () => Promise.resolve(),
+    }),
+};
+
+assert.deepEqual(await sessionPrompts(quiet, "s", [turn("t1", 1, "terminal")]), []);
+
 // The transcript fallback: the note the plugin wrote and the fold's `[image]` line both go.
 const sha = "a0e12ac038b85d09989d5303ca1dcfda743a17a89c5798719d8abed067aa3318";
 

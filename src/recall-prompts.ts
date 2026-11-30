@@ -8,10 +8,13 @@
 // box. dsh's log has neither problem: every message a person sent, mid-turn or not, is one
 // `user/message` whose source kind is `user`, holding the text as it was typed. dsh's own recall
 // (dsh-client-ui-conversation `loadedPrompts`) reads the same events, but only the page loaded in
-// the browser; this reads the whole log.
+// the browser; this reads the whole log. The transcript still adds the turns typed in a terminal on
+// the same session, which reach the log only when the session is reopened from Restore.
 import { isRec, numberValue, stringOf } from "./decode.js";
 import { asSessionId } from "./dsh.js";
 import type { SessionId } from "./dsh.js";
+import { CLI_ECHO, assistantMessageText, typedPrompt } from "./transcript.js";
+import type { FoldedTurn } from "./transcript.js";
 
 /** The part of dsh's `SessionPersistence` a read-only look at one log needs; the real service fits
  *  it, and a test fakes it without a cast. */
@@ -40,7 +43,20 @@ export interface TypedPrompt {
  * @param events the log's events, oldest first, as `SessionHandle.read` returns them.
  */
 export function promptsOfEvents(events: ReadonlyArray<unknown>): Array<TypedPrompt> {
-  const out: Array<TypedPrompt> = [];
+  return readLog(events).prompts;
+}
+
+/** What one log holds: the person's prompts (see `promptsOfEvents`), and the id and `spaced` text of
+ *  every user message under any source, which a transcript turn is matched against. */
+interface LogContents {
+  prompts: Array<TypedPrompt>;
+  ids: Set<string>;
+  texts: Set<string>;
+}
+
+/** Reads one log's events, oldest first, into `LogContents`, prompts newest first. */
+function readLog(events: ReadonlyArray<unknown>): LogContents {
+  const out: LogContents = { prompts: [], ids: new Set(), texts: new Set() };
 
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i];
@@ -50,7 +66,19 @@ export function promptsOfEvents(events: ReadonlyArray<unknown>): Array<TypedProm
       ? data.content
       : undefined;
 
-    if (!data || !isRec(data.source) || data.source.kind !== "user" || !content) {
+    if (!data || !content) {
+      continue;
+    }
+
+    const id = stringOf(data.id);
+
+    if (id) {
+      out.ids.add(id);
+    }
+
+    out.texts.add(spaced(assistantMessageText(content)));
+
+    if (!isRec(data.source) || data.source.kind !== "user") {
       continue;
     }
 
@@ -59,22 +87,33 @@ export function promptsOfEvents(events: ReadonlyArray<unknown>): Array<TypedProm
       .join("");
 
     if (text.trim() !== "") {
-      out.push({ text, time: (isRec(e) ? numberValue(e.time) : undefined) ?? 0 });
+      out.prompts.push({ text, time: (isRec(e) ? numberValue(e.time) : undefined) ?? 0 });
     }
   }
 
   return out;
 }
 
+/** A folded transcript turn as a prompt: its text as typed (dsh's runtime block and the plugin's
+ *  echoes cut by `typedPrompt`, the image notes and `[image]` lines by `withoutImageNotes`). */
+export const turnPrompt = (t: Pick<FoldedTurn, "time" | "content">): TypedPrompt => ({
+  time: t.time,
+  text: withoutImageNotes(typedPrompt(t.content.map((c) => c.text).join("\n"))),
+});
+
 /**
- * The prompts of one dsh session, newest first (see `promptsOfEvents`). Opens the log for `read`,
- * which never takes ownership, so it works while the session is running. An id that is not a dsh
- * session (a bare transcript id) or a log that cannot be read answers an empty list, never throws,
- * and the caller falls back to the transcript.
+ * The prompts of one dsh session, newest first: its log's (see `promptsOfEvents`), plus each of
+ * `turns` (its transcript's) the log does not hold under any source. Those are turns typed in a
+ * terminal on the session, which `foldTranscriptDelta` copies into the log only when the session is
+ * reopened from Restore; a dsh notice the CLI took as a prompt of its own is in the log under its
+ * own source, so it stays out. Opens the log for `read`, which never takes ownership, so it works
+ * while the session is running. A log that cannot be read, or holds no prompt, answers an empty
+ * list, never throws, and the caller folds the transcript instead.
  */
 export async function sessionPrompts(
   store: LogReader,
   sessionId: string,
+  turns: ReadonlyArray<FoldedTurn> = [],
 ): Promise<Array<TypedPrompt>> {
   let handle: Awaited<ReturnType<LogReader["open"]>>;
 
@@ -84,13 +123,34 @@ export async function sessionPrompts(
     return [];
   }
 
+  let log: LogContents;
+
   try {
-    return promptsOfEvents((await handle.read(0)).events);
+    log = readLog((await handle.read(0)).events);
   } catch {
     return [];
   } finally {
     await handle.close().catch(() => undefined);
   }
+
+  if (log.prompts.length === 0) {
+    return [];
+  }
+
+  // The same test `foldTranscriptDelta` uses to decide what a reopen appends.
+  const typedOnlyInTerminal = turns.flatMap((t) => {
+    const raw = assistantMessageText(t.content);
+
+    if (log.ids.has(t.id) || CLI_ECHO.test(raw) || storedHolds(log.texts, raw)) {
+      return [];
+    }
+
+    const p = turnPrompt(t);
+
+    return p.text === "" ? [] : [p];
+  });
+
+  return [...log.prompts, ...typedOnlyInTerminal].toSorted((a, b) => b.time - a.time);
 }
 
 /** The note the plugin appends to a prompt for each pasted image (`imageNotes` in
@@ -107,3 +167,40 @@ export const withoutImageNotes = (text: string): string =>
   withoutImageNote(text)
     .replaceAll(/^\[image\]$\n?/gm, "")
     .trim();
+
+/** A prompt's text with each run of spaces and tabs as one space and no space at either end of a
+ *  line, so the same words compare equal however the CLI and dsh each spaced them. */
+export const spaced = (text: string): string =>
+  text
+    .replaceAll(/[ \t]+/g, " ")
+    .replaceAll(/ ?\n ?/g, "\n")
+    .trim();
+
+/** Whether a transcript prompt is one the stored log already holds: the stored text, alone or
+ *  followed by a line break. The adapter sends a typed prompt to the CLI with more after it that
+ *  dsh does not store: its context blocks after a blank line (the runtime snapshot, instructions,
+ *  the skill catalog; measured 2026-09-23: 542 characters against 150 for the same prompt), and an
+ *  attached file's handle on the very next line. Spacing is not compared: dsh stores what was typed,
+ *  trailing space and all, and the CLI trims a slash command's args. Measured 2026-10-07 over 551
+ *  stored logs with the exact comparison this replaces: 84 of 139 slash-command prompts and every
+ *  prompt with an attachment read as missing, and would have been appended a second time. A short
+ *  stored text can shadow a later prompt that begins with it and a line break; that reads as stored,
+ *  the safe side. Narrowing it to a blank line or a file handle was tried and put back the same day:
+ *  an attached image (`[image]`) and a subagent's finish notice also follow on the next line, and
+ *  twelve stored prompts in those 551 logs read as missing again.
+ *  @param texts stored user texts, each already through `spaced` */
+export const storedHolds = (texts: ReadonlySet<string>, prompt: string): boolean => {
+  const p = spaced(prompt);
+
+  if (texts.has(p)) {
+    return true;
+  }
+
+  for (const t of texts) {
+    if (t !== "" && p.startsWith(t + "\n")) {
+      return true;
+    }
+  }
+
+  return false;
+};

@@ -25,9 +25,9 @@ import {
   isSettingsScope,
   SETTINGS_SCOPES,
   SSH_TRANSCRIPT_LISTER,
-  storedHolds,
   readHints,
 } from "./sessions.js";
+import { storedHolds } from "./recall-prompts.js";
 import { projectDirName } from "./adapter.js";
 import { managedDir } from "./instructions.js";
 import type {
@@ -621,25 +621,41 @@ import type {
         uuid: "a-img",
         timestamp: "2026-09-05T10:00:01Z",
         message: { id: "m3", role: "assistant", content: [{ type: "text", text: "reply" }] },
+      }) +
+      // Typed in a terminal on the same session: the transcript has it, the log does not.
+      line({
+        type: "user",
+        uuid: "u-term",
+        timestamp: "2026-09-05T10:02:00Z",
+        message: { role: "user", content: [{ type: "text", text: "typed in a terminal" }] },
+      }) +
+      line({
+        type: "assistant",
+        uuid: "a-term",
+        timestamp: "2026-09-05T10:02:01Z",
+        message: { id: "m4", role: "assistant", content: [{ type: "text", text: "reply" }] },
       }),
   );
   const at = `session=${DSH_SID}&cwd=${encodeURIComponent(cwd)}`;
   r = await respond("GET", `/dsh-oh-my-claude/rewind?${at}&full=1`);
   assert.deepEqual(
     rowsOf(r.prompts, { id: "string", text: "string" }).map((p) => [p.id, p.text]),
-    [["u-img", "look at this\n[image]"]],
+    [
+      ["u-term", "typed in a terminal"],
+      ["u-img", "look at this\n[image]"],
+    ],
     "the Rewind tab keeps its uuids, loses the image note, keeps the [image] marker",
   );
   r = await respond("GET", `/dsh-oh-my-claude/rewind?${at}`);
   assert.deepEqual(
     rowsOf(r.prompts, { text: "string" }).map((p) => p.text),
-    ["look at this\n[image]"],
+    ["typed in a terminal", "look at this\n[image]"],
     "a Rewind label carries no image note either",
   );
   r = await respond("GET", `/dsh-oh-my-claude/rewind?${at}&full=1&recall=1`);
   assert.deepEqual(
     rowsOf(r.prompts, { text: "string" }).map((p) => p.text),
-    ["sent while busy", "look at this"],
+    ["typed in a terminal", "sent while busy", "look at this"],
     "recall reads dsh's log: the mid-turn message is there, the notice is not",
   );
   r = await respond(
@@ -654,7 +670,7 @@ import type {
   r = await respond("GET", `/dsh-oh-my-claude/history?${at}&scope=session`);
   assert.deepEqual(
     rowsOf(r.prompts, { text: "string" }).map((p) => p.text),
-    ["sent while busy", "look at this"],
+    ["typed in a terminal", "sent while busy", "look at this"],
     "Ctrl+R's session scope reads dsh's log too",
   );
 
@@ -666,7 +682,7 @@ import type {
     rowsOf(r.prompts, { text: "string" })
       .map((p) => p.text)
       .toSorted(),
-    ["first prompt", "look at this", "second prompt", "sent while busy"],
+    ["first prompt", "look at this", "second prompt", "sent while busy", "typed in a terminal"],
     "the workspace scope holds the mid-turn message and no image note",
   );
   r = await respond(
@@ -675,7 +691,7 @@ import type {
   );
   assert.deepEqual(
     rowsOf(r.prompts, { text: "string" }).map((p) => p.text),
-    ["sent while busy", "look at this"],
+    ["typed in a terminal", "sent while busy", "look at this"],
     "a transcript id finds the dsh session that owns it",
   );
 
