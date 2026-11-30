@@ -101,7 +101,7 @@ assert.equal(rpcFirstText(called), "ran read");
 {
   const withWrite: RpcEnv = {
     ...env(hiddenFor(["ToolSearch"])),
-    tools: { ...tools, getAll: () => [schema("read"), schema("write")] },
+    tools: { ...tools, getAll: () => [schema("read"), schema("write"), schema("apply_patch")] },
   };
 
   const reply = await handleRpc({ jsonrpc: "2.0", id: 3, method: "tools/list" }, withWrite);
@@ -110,7 +110,7 @@ assert.equal(rpcFirstText(called), "ran read");
     rpcTools(reply).map((t) => [fieldsOf(t, { name: "string" }).name, rpcReadOnly(t)]),
   );
 
-  assert.deepEqual(hint, { read: true, write: false });
+  assert.deepEqual(hint, { read: true, write: false, apply_patch: false });
 }
 
 const bash = [schema("bash", "run_in_background"), schema("job_output")];
