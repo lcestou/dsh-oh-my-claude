@@ -210,6 +210,23 @@ import type {
     "utf8",
   );
 
+  // A session with a dsh log as well as a transcript. The log holds a message sent mid-turn that
+  // the transcript has no user row for; the transcript holds an image prompt with the plugin's note.
+  const DSH_SID = "session-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+
+  const typed = (seq: number, kind: string, text: string): SessionEvent => ({
+    type: "user/message",
+    seq,
+    time: seq,
+    data: { source: { kind }, content: [{ type: "text", text }] },
+  });
+
+  const dshLog = [
+    typed(0, "user", "look at this"),
+    typed(1, "user", "sent while busy"),
+    typed(2, "subagent-settled", "Background subagent x finished"),
+  ];
+
   const routes = fakeRouteHost({
     // The instructions routes only answer for a directory a dsh session is open in, so the
     // fake registry has to know the one the assertions below use.
@@ -219,6 +236,7 @@ import type {
       { id: "sid3", cwd: sshWorkspace },
       { id: "sid4", cwd: repoSub },
     ],
+    logs: { [DSH_SID]: dshLog },
   });
 
   registerSessionRoutes(routes.ctx, {
@@ -571,6 +589,66 @@ import type {
     JSON.stringify({ session: "sid1", uuid: "nope" }),
   );
   assert.equal(r.error, "session and uuid required");
+
+  // Rewind and recall on a session that has a dsh log. The Rewind tab (`full=1`) needs each row's
+  // transcript uuid, so it reads the transcript even then; recall (`recall=1`) reads the log.
+  const sha = "a0e12ac038b85d09989d5303ca1dcfda743a17a89c5798719d8abed067aa3318";
+  const note = `[Image "image.png" (sha256:${sha}): the copy shown above is saved at "/x.png" (image/png). Read that path with your file tools when it is needed again.]`;
+  await writeFile(
+    join(tmp, "claude", "projects", projectDirName(cwd), `${DSH_SID}.jsonl`),
+    line({
+      type: "user",
+      uuid: "u-img",
+      timestamp: "2026-09-05T10:00:00Z",
+      message: {
+        role: "user",
+        content: [
+          { type: "text", text: `look at this\n\n${note}` },
+          { type: "image", source: { type: "base64", media_type: "image/png", data: "" } },
+        ],
+      },
+    }) +
+      line({
+        type: "assistant",
+        uuid: "a-img",
+        timestamp: "2026-09-05T10:00:01Z",
+        message: { id: "m3", role: "assistant", content: [{ type: "text", text: "reply" }] },
+      }),
+  );
+  const at = `session=${DSH_SID}&cwd=${encodeURIComponent(cwd)}`;
+  r = await respond("GET", `/dsh-oh-my-claude/rewind?${at}&full=1`);
+  assert.deepEqual(
+    rowsOf(r.prompts, { id: "string", text: "string" }).map((p) => [p.id, p.text]),
+    [["u-img", "look at this\n[image]"]],
+    "the Rewind tab keeps its uuids, loses the image note, keeps the [image] marker",
+  );
+  r = await respond("GET", `/dsh-oh-my-claude/rewind?${at}`);
+  assert.deepEqual(
+    rowsOf(r.prompts, { text: "string" }).map((p) => p.text),
+    ["look at this\n[image]"],
+    "a Rewind label carries no image note either",
+  );
+  r = await respond("GET", `/dsh-oh-my-claude/rewind?${at}&full=1&recall=1`);
+  assert.deepEqual(
+    rowsOf(r.prompts, { text: "string" }).map((p) => p.text),
+    ["sent while busy", "look at this"],
+    "recall reads dsh's log: the mid-turn message is there, the notice is not",
+  );
+  r = await respond(
+    "GET",
+    `/dsh-oh-my-claude/rewind?session=sid1&cwd=${encodeURIComponent(cwd)}&full=1&recall=1`,
+  );
+  assert.deepEqual(
+    rowsOf(r.prompts, { text: "string" }).map((p) => p.text),
+    ["second prompt", "first prompt"],
+    "an id with no dsh log falls back to the transcript",
+  );
+  r = await respond("GET", `/dsh-oh-my-claude/history?${at}&scope=session`);
+  assert.deepEqual(
+    rowsOf(r.prompts, { text: "string" }).map((p) => p.text),
+    ["sent while busy", "look at this"],
+    "Ctrl+R's session scope reads dsh's log too",
+  );
 
   // Workspace search finds a transcript by its text, with grep and without it. An empty PATH
   // makes the grep spawn fail the way it does on a box that has none, and the server narrows the

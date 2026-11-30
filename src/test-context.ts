@@ -701,14 +701,17 @@ export interface FakeRouteHost {
  * server keeps the last route handler registered, whose persistence lists `persisted` (each as a
  * version-0 header with that id and cwd), and whose workspace registry is `workspaceRegistry` over
  * throwing stubs, or one where every id is a live workspace when none is given. `handler()` reads the latest registration, so a block that registers twice reaches
- * the second.
+ * the second. `logs` gives a session's stored events; `open` answers those ids and throws for the
+ * rest, as dsh does for a session it does not have.
  */
 export function fakeRouteHost({
   persisted = [],
   workspaceRegistry,
+  logs = {},
 }: {
   persisted?: Array<{ id: string; cwd: string }>;
   workspaceRegistry?: Partial<WorkspaceRegistry>;
+  logs?: Record<string, Array<SessionEvent>>;
 } = {}): FakeRouteHost {
   let handler: RouteHandler | undefined;
 
@@ -733,7 +736,23 @@ export function fakeRouteHost({
           isSeeded: false,
         })),
       create: notFaked("sessionPersistence.create"),
-      open: notFaked("sessionPersistence.open"),
+      open: async (id) => {
+        const events = logs[id];
+
+        if (events === undefined) {
+          throw Object.assign(new Error(`session "${id}" not found`), {
+            name: "SessionPersistenceNotFoundError",
+          });
+        }
+
+        return {
+          header: { version: 0, id, cwd: "", createdAt: 0, isSeeded: false },
+          read: async () => ({ events }),
+          append: notFaked("sessionHandle.append"),
+          flush: notFaked("sessionHandle.flush"),
+          close: async () => {},
+        };
+      },
     },
     // With no registry handed in, every id is a live workspace: what the routes saw before, on a
     // host without one, which kept every remote-workspace row.

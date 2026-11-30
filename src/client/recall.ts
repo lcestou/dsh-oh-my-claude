@@ -82,8 +82,8 @@ export const recallEntries = (prompts: ReadonlyArray<{ text: string }>): Array<s
     })
     .filter((text, i, all) => text !== all[i - 1]);
 
-/** The full prompts of one transcript, by the dsh session's id or a bare transcript id (the route
- *  resolves either). An unreadable or missing transcript answers an empty list, never throws. */
+/** The full prompts of one session, by the dsh session's id (read from dsh's log, else its
+ *  transcript) or a bare transcript id. Nothing readable answers an empty list, never throws. */
 const promptsOf = (
   ctx: ClientCtx,
   sessionId: string,
@@ -91,7 +91,7 @@ const promptsOf = (
   cwd: string,
 ): Promise<Array<string>> =>
   fetch(
-    `${ROUTE}/rewind?session=${encodeURIComponent(id)}&cwd=${encodeURIComponent(cwd)}&full=1${boxParam(ctx, sessionId)}`,
+    `${ROUTE}/rewind?session=${encodeURIComponent(id)}&cwd=${encodeURIComponent(cwd)}&full=1&recall=1${boxParam(ctx, sessionId)}`,
   )
     .then((r) => readJson<{ prompts?: Array<{ text: string }> }>(r))
     .then((b) => recallEntries(b.prompts ?? []))

@@ -20,18 +20,20 @@ import {
 } from "../transcript.js";
 import { HISTORY_MAX_FILES, HISTORY_MAX_PROMPTS, foldHistory } from "../history.js";
 import type { HistoryEntry } from "../history.js";
+import { sessionPrompts, withoutImageNotes } from "../recall-prompts.js";
 import type { TranscriptListItem } from "../transcript.js";
 import { moveAside, restoreBak } from "../session-repair.js";
 import { STATE_DIR, loadSessionRepairs, recordRepair, trace } from "../state.js";
 
 /** A folded transcript's user turns as history entries: each turn's text as the person typed it
- *  (dsh's runtime block and the plugin's echoes cut by `typedPrompt`), with its time. */
+ *  (dsh's runtime block and the plugin's echoes cut by `typedPrompt`, the plugin's image notes by
+ *  `withoutImageNotes`), with its time. */
 const turnsOf = (folded: {
   turns: Array<{ time: number; content: Array<{ text: string }> }>;
 }): Array<HistoryEntry> =>
   folded.turns.map((turn) => ({
     time: turn.time,
-    text: typedPrompt(turn.content.map((part) => part.text).join("\n")),
+    text: withoutImageNotes(typedPrompt(turn.content.map((part) => part.text).join("\n"))),
   }));
 
 /**
@@ -311,8 +313,9 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
     }
 
     // History: the typed prompts the composer's Ctrl+R searches, newest first, for one of three
-    // scopes. `session` folds this session's own transcript (a session that has none yet reads
-    // the workspace's newest, the way a fresh terminal has its project's history); `workspace`
+    // scopes. `session` reads this session's dsh log, else folds its transcript (a session that
+    // has neither yet reads the workspace's newest, the way a fresh terminal has its project's
+    // history); `workspace`
     // folds this workspace's newest transcripts, `box` every project dir's. The client filters;
     // the route only folds, so one read serves every keystroke until the next turn ends.
     if (req.method === "GET" && url.pathname === `${ROUTE_PREFIX}/history`) {
@@ -349,7 +352,15 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
         let prompts: Array<HistoryEntry> = [];
         let files = 0;
 
-        if (scope === "session" && sid) {
+        // The session's own prompts come from dsh's log, which holds messages sent mid-turn
+        // that the transcript does not (see `recall-prompts.ts`); the transcript is the fallback
+        // for an id with no dsh log.
+        if (scope === "session" && validDshId(sid)) {
+          prompts = await sessionPrompts(sessionPersistence, sid);
+          files = prompts.length > 0 ? 1 : 0;
+        }
+
+        if (scope === "session" && sid && files === 0) {
           const own = await sessionTranscript(box, await projectDirAt(box, at), sid, claudeIdOf);
 
           if (own !== undefined) {
