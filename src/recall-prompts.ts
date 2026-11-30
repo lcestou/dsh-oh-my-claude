@@ -1,4 +1,4 @@
-// The prompts the composer's Up arrow walks, read from dsh's own session log.
+// The prompts the composer's Up arrow walks and Ctrl+R searches, read from dsh's own session log.
 //
 // The Claude transcript is the wrong source for these. A message typed while Claude is busy reaches
 // the CLI as content blocks, and Claude Code then writes its text only into a `queued_command`
@@ -9,7 +9,7 @@
 // `user/message` whose source kind is `user`, holding the text as it was typed. dsh's own recall
 // (dsh-client-ui-conversation `loadedPrompts`) reads the same events, but only the page loaded in
 // the browser; this reads the whole log.
-import { isRec, stringOf } from "./decode.js";
+import { isRec, numberValue, stringOf } from "./decode.js";
 import { asSessionId } from "./dsh.js";
 import type { SessionId } from "./dsh.js";
 
@@ -25,15 +25,22 @@ export interface LogReader {
   }>;
 }
 
+/** One prompt as typed, with the time dsh logged it. */
+export interface TypedPrompt {
+  text: string;
+  time: number;
+}
+
 /**
  * The text a person typed in each of their prompts, newest first: the text blocks of every
  * `user/message` from the `user` source, joined as dsh joins them. Attachments, notices, skill
  * bodies and the other sources dsh logs as user messages are not prompts and are left out. A
- * prompt with no text (an image sent alone) gives no entry.
+ * prompt with no text (an image sent alone) gives no entry. `time` is the event's own, or 0 when
+ * the event has none.
  * @param events the log's events, oldest first, as `SessionHandle.read` returns them.
  */
-export function promptsOfEvents(events: ReadonlyArray<unknown>): Array<string> {
-  const out: Array<string> = [];
+export function promptsOfEvents(events: ReadonlyArray<unknown>): Array<TypedPrompt> {
+  const out: Array<TypedPrompt> = [];
 
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i];
@@ -52,7 +59,7 @@ export function promptsOfEvents(events: ReadonlyArray<unknown>): Array<string> {
       .join("");
 
     if (text.trim() !== "") {
-      out.push(text);
+      out.push({ text, time: (isRec(e) ? numberValue(e.time) : undefined) ?? 0 });
     }
   }
 
@@ -65,7 +72,10 @@ export function promptsOfEvents(events: ReadonlyArray<unknown>): Array<string> {
  * session (a bare transcript id) or a log that cannot be read answers an empty list, never throws,
  * and the caller falls back to the transcript.
  */
-export async function sessionPrompts(store: LogReader, sessionId: string): Promise<Array<string>> {
+export async function sessionPrompts(
+  store: LogReader,
+  sessionId: string,
+): Promise<Array<TypedPrompt>> {
   let handle: Awaited<ReturnType<LogReader["open"]>>;
 
   try {

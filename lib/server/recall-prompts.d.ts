@@ -9,21 +9,27 @@ export interface LogReader {
         close(): Promise<void>;
     }>;
 }
+/** One prompt as typed, with the time dsh logged it. */
+export interface TypedPrompt {
+    text: string;
+    time: number;
+}
 /**
  * The text a person typed in each of their prompts, newest first: the text blocks of every
  * `user/message` from the `user` source, joined as dsh joins them. Attachments, notices, skill
  * bodies and the other sources dsh logs as user messages are not prompts and are left out. A
- * prompt with no text (an image sent alone) gives no entry.
+ * prompt with no text (an image sent alone) gives no entry. `time` is the event's own, or 0 when
+ * the event has none.
  * @param events the log's events, oldest first, as `SessionHandle.read` returns them.
  */
-export declare function promptsOfEvents(events: ReadonlyArray<unknown>): Array<string>;
+export declare function promptsOfEvents(events: ReadonlyArray<unknown>): Array<TypedPrompt>;
 /**
  * The prompts of one dsh session, newest first (see `promptsOfEvents`). Opens the log for `read`,
  * which never takes ownership, so it works while the session is running. An id that is not a dsh
  * session (a bare transcript id) or a log that cannot be read answers an empty list, never throws,
  * and the caller falls back to the transcript.
  */
-export declare function sessionPrompts(store: LogReader, sessionId: string): Promise<Array<string>>;
+export declare function sessionPrompts(store: LogReader, sessionId: string): Promise<Array<TypedPrompt>>;
 /** A transcript prompt as the person typed it: the plugin's image notes and the fold's `[image]`
  *  placeholder lines taken out. Gets wrong: a person who typed `[image]` on a line by itself. */
 export declare const withoutImageNotes: (text: string) => string;

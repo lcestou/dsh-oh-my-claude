@@ -8,7 +8,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Fixed
 
-- Up in an empty composer brings back every message you sent in a Claude session. A message sent while Claude was working, with or without a pasted image, was skipped, and a prompt with a pasted image came back with the long note about where the image was saved attached to it. Recall now reads the prompts from dsh's own session log, which holds them as typed.
+- Up in an empty composer, and Ctrl+R in this session's history, bring back every message you sent in a Claude session. A message sent while Claude was working, with or without a pasted image, was skipped, and a prompt with a pasted image came back with the long note about where the image was saved attached to it. Both now read the session's prompts from dsh's own session log, which holds them as typed, and the note is gone from the workspace and machine-wide history too.
 
 ## [1.7.2] - 2026-11-30
 

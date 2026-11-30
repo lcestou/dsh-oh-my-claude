@@ -918,7 +918,7 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
         const typed = await sessionPrompts(sessionPersistence, sid);
 
         if (typed.length > 0) {
-          return json(res, 200, { prompts: typed.slice(0, 50).map((text) => ({ text })) });
+          return json(res, 200, { prompts: typed.slice(0, 50).map(({ text }) => ({ text })) });
         }
       }
 

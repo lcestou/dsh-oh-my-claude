@@ -28,7 +28,22 @@ const events = [
 ];
 
 // Newest first, the person's own prompts only, the image prompt's words as typed.
-assert.deepEqual(promptsOfEvents(events), ["/ship ", "is this safe?", "first"]);
+assert.deepEqual(
+  promptsOfEvents(events).map((p) => p.text),
+  ["/ship ", "is this safe?", "first"],
+);
+
+// Each carries the time dsh logged it; an event without one reads 0.
+assert.deepEqual(
+  promptsOfEvents([
+    { ...msg("user", text("timed")), time: 1_794_952_464_011 },
+    msg("user", text("bare")),
+  ]),
+  [
+    { text: "bare", time: 0 },
+    { text: "timed", time: 1_794_952_464_011 },
+  ],
+);
 
 // A log that cannot be opened (a bare transcript id) answers nothing, so the route falls back.
 const missing: LogReader = {
@@ -56,7 +71,10 @@ const store: LogReader = {
   },
 };
 
-assert.deepEqual(await sessionPrompts(store, "s"), ["/ship ", "is this safe?", "first"]);
+assert.deepEqual(
+  (await sessionPrompts(store, "s")).map((p) => p.text),
+  ["/ship ", "is this safe?", "first"],
+);
 
 assert.equal(access, "read");
 
