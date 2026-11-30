@@ -26,6 +26,7 @@ import type { CustomModel } from "../adapter/config.js";
 import { parseCustomModels } from "../adapter/custom-models.js";
 import { serverText } from "../locale.js";
 import { typedPrompt } from "../transcript.js";
+import { sessionPrompts, withoutImageNotes } from "../recall-prompts.js";
 import type { AsideEntry, RewindPrompt } from "../adapter/types.js";
 
 /** The controls group of the session routes, built once per registration. Returns `UNHANDLED` when no
@@ -906,6 +907,21 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
         return json(res, 400, { error: "session and an absolute cwd required" });
       }
 
+      // `full=1` is the composer's prompt recall: whole texts (a recalled prompt has to come back
+      // as typed) and a longer walk. Without it, the Rewind tab's rows: a 200-char label each.
+      const full = url.searchParams.get("full") === "1";
+
+      // Recall reads dsh's log first: it holds messages sent mid-turn and image prompts as typed,
+      // which the transcript does not (see `recall-prompts.ts`). The transcript is the fallback
+      // for an id with no dsh log, such as the workspace's last transcript for a fresh session.
+      if (full) {
+        const typed = await sessionPrompts(sessionPersistence, sid);
+
+        if (typed.length > 0) {
+          return json(res, 200, { prompts: typed.slice(0, 50).map((text) => ({ text })) });
+        }
+      }
+
       const { box, cwd: at } = targetOf(url, cwd);
       const folded = await sessionTranscript(box, await projectDirAt(box, at), sid, claudeIdOf);
 
@@ -913,19 +929,16 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
         return json(res, 200, { prompts: [] });
       }
 
-      // `full=1` is the composer's prompt recall: whole texts (a recalled prompt has to come back
-      // as typed) and a longer walk. Without it, the Rewind tab's rows: a 200-char label each.
-      const full = url.searchParams.get("full") === "1";
-
       const prompts: Array<RewindPrompt> = folded.turns
-        .map((t) => ({
-          id: t.id,
-          time: t.time,
-          text: typedPrompt(t.content.map((c) => c.text).join("\n")).slice(
-            0,
-            full ? undefined : 200,
-          ),
-        }))
+        .map((t) => {
+          const text = typedPrompt(t.content.map((c) => c.text).join("\n"));
+
+          return {
+            id: t.id,
+            time: t.time,
+            text: full ? withoutImageNotes(text) : text.slice(0, 200),
+          };
+        })
         .toReversed()
         .slice(0, full ? 50 : 20);
 
