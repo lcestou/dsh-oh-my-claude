@@ -1,6 +1,7 @@
 // Offline self-check: bun src/client/history-search.test.ts. The match rule and the scope cycle
 // without a DOM.
 import assert from "node:assert/strict";
+import { t } from "./i18n.js";
 import {
   SCOPES,
   SCOPE_BUTTON,
@@ -82,3 +83,6 @@ assert.equal(SCOPE_BUTTON.flex, "none");
 
   assert.equal(historyCountText(true, 4), "4 prompts match");
 }
+
+// The scope button's accessible name starts with the text it shows (WCAG 2.5.3).
+assert.ok(t("main.history.scopeLabel", { scope: "This session" }).startsWith("This session"));

@@ -462,7 +462,9 @@ export function HistorySearch({
         <button
           type="button"
           data-omc-history-scope={scope}
-          aria-label={t("main.history.scopeLabel")}
+          // The name starts with the visible scope (WCAG 2.5.3), so a voice command that says what
+          // the button shows reaches it.
+          aria-label={t("main.history.scopeLabel", { scope: t(SCOPE_KEY[scope]) })}
           title={t("main.history.scopeTip")}
           onClick={() => {
             setScope(nextScope(scope));
