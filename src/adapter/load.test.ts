@@ -39,7 +39,10 @@ assert.equal(sessionArg(["claude", "-p"]), undefined);
   ]);
 
   assert.deepEqual([...matchPids(table, new Set(["s1"]))], [["s1", 10]], "topmost match only");
-  assert.deepEqual(descendants(table, 10).toSorted((a, b) => a - b), [11, 12, 13]);
+  assert.deepEqual(
+    descendants(table, 10).toSorted((a, b) => a - b),
+    [11, 12, 13],
+  );
 }
 
 const ctx = fakePluginContext({ on() {} });
@@ -47,7 +50,15 @@ const ctx = fakePluginContext({ on() {} });
 {
   // A real child whose argv carries the flag: this box's own read finds it and its memory.
   const id = "load-test-0000";
-  const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)", "--", "--session-id", id]);
+
+  const child = spawn(process.execPath, [
+    "-e",
+    "setTimeout(() => {}, 30000)",
+    "--",
+    "--session-id",
+    id,
+  ]);
+
   await new Promise((r) => {
     setTimeout(r, 300);
   });
@@ -67,7 +78,9 @@ const ctx = fakePluginContext({ on() {} });
   const reply = await buildLoadReply([source, remote]);
 
   assert.equal(reply.ok, true);
-  assert.ok(reply.memory.total > 0 && reply.memory.free > 0 && reply.memory.free <= reply.memory.total);
+  assert.ok(
+    reply.memory.total > 0 && reply.memory.free > 0 && reply.memory.free <= reply.memory.total,
+  );
   const [row, far] = reply.rows;
   assert.equal(row?.state, "idle");
   assert.ok((row?.ageMs ?? 0) >= 5000 && (row?.idleMs ?? 0) >= 2000);

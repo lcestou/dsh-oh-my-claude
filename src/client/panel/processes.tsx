@@ -1,7 +1,18 @@
 // The Claude processes section of the Diagnostics tab: every live Claude this dsh runs, what each
 // holds in memory, and an End for the idle ones, so a box under a subagent swarm is not a black box.
 import { useEffect, useRef, useState } from "react";
-import { btn, errText, errorText, meta, nested, pill, readJson, ROUTE, sectionHead, T } from "../shared.js";
+import {
+  btn,
+  errText,
+  errorText,
+  meta,
+  nested,
+  pill,
+  readJson,
+  ROUTE,
+  sectionHead,
+  T,
+} from "../shared.js";
 import { t, useLocale } from "../i18n.js";
 import type { LoadReply, LoadRow, LoadState } from "../../adapter/load.js";
 
@@ -103,7 +114,10 @@ export function ClaudeProcesses() {
   }, []);
 
   /** Posts one end request; a refusal or failure lands on the section's note, then the list re-reads. */
-  const post = async (path: string, body: string): Promise<{ ok?: boolean; ended?: number; error?: string }> => {
+  const post = async (
+    path: string,
+    body: string,
+  ): Promise<{ ok?: boolean; ended?: number; error?: string }> => {
     try {
       return await readJson(
         await fetch(`${ROUTE}/claude-processes/${path}`, {
@@ -151,7 +165,9 @@ export function ClaudeProcesses() {
   const total = rows.reduce((sum, r) => sum + (r.mem ?? 0) + (r.childMem ?? 0), 0);
   // One RSS row makes the sum an upper bound, and the line says so.
   const anyRss = rows.some((r) => r.measure === "rss");
-  const count = rows.length === 1 ? t("panel.load.countOne") : t("panel.load.count", { n: rows.length });
+
+  const count =
+    rows.length === 1 ? t("panel.load.countOne") : t("panel.load.count", { n: rows.length });
 
   return (
     <section data-omc-claude-processes="" aria-labelledby="omc-claude-processes-head">
@@ -160,7 +176,12 @@ export function ClaudeProcesses() {
           {t("panel.load.head")}
         </h3>
         {idle > 1 && (
-          <button type="button" style={btn} data-omc-claude-processes-end-idle="" onClick={() => void endIdle()}>
+          <button
+            type="button"
+            style={btn}
+            data-omc-claude-processes-end-idle=""
+            onClick={() => void endIdle()}
+          >
             {t("panel.load.endAllIdle", { n: idle })}
           </button>
         )}
@@ -170,7 +191,13 @@ export function ClaudeProcesses() {
         data-omc-claude-processes-total=""
         data-omc-memory-measure={anyRss ? "rss" : "pss"}
         title={t(anyRss ? "panel.load.measureHint.rss" : "panel.load.measureHint.pss")}
-        style={{ display: "block", fontSize: 12, lineHeight: "1.5", padding: "2px 0", whiteSpace: "normal" }}
+        style={{
+          display: "block",
+          fontSize: 12,
+          lineHeight: "1.5",
+          padding: "2px 0",
+          whiteSpace: "normal",
+        }}
       >
         {reply === null && error === ""
           ? t("loading")
@@ -232,12 +259,21 @@ export function ClaudeProcesses() {
                       .join(" · ")}
                   </span>
                 </span>
-                <span style={pill(STATE_COLOR[row.state])}>{t(`panel.load.state.${row.state}`)}</span>
+                <span style={pill(STATE_COLOR[row.state])}>
+                  {t(`panel.load.state.${row.state}`)}
+                </span>
                 <button
                   type="button"
-                  style={{ ...btn, fontSize: 12, padding: "3px 10px", color: asking ? T.err : undefined }}
+                  style={{
+                    ...btn,
+                    fontSize: 12,
+                    padding: "3px 10px",
+                    color: asking ? T.err : undefined,
+                  }}
                   data-omc-claude-process-end={row.sessionId}
-                  aria-label={t(asking ? "panel.load.endConfirmLabel" : "panel.load.endLabel", { title })}
+                  aria-label={t(asking ? "panel.load.endConfirmLabel" : "panel.load.endLabel", {
+                    title,
+                  })}
                   onClick={() => void end(row)}
                   onBlur={() => asking && setConfirming(null)}
                 >

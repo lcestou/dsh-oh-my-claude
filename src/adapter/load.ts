@@ -61,7 +61,9 @@ export interface LoadReply {
 }
 
 /** The state a process is in; mid-turn wins over everything, then a park, then a background task. */
-export function loadState(s: Pick<LoadSource, "busy" | "claimed" | "parked" | "relays" | "working">): LoadState {
+export function loadState(
+  s: Pick<LoadSource, "busy" | "claimed" | "parked" | "relays" | "working">,
+): LoadState {
   if (s.busy || s.claimed) {
     return "busy";
   }
@@ -193,7 +195,11 @@ async function procKb(path: string, field: string): Promise<number | undefined> 
  * user's process under hidepid), cached per MEM_TTL_MS. A pid gone before either read is 0 bytes
  * with no say in the row's measure.
  */
-async function memOf(pid: number, table: Map<number, OsProc>, now: number): Promise<{ bytes: number; measure?: MemMeasure }> {
+async function memOf(
+  pid: number,
+  table: Map<number, OsProc>,
+  now: number,
+): Promise<{ bytes: number; measure?: MemMeasure }> {
   const p = table.get(pid);
 
   if (p?.rss !== undefined) {
@@ -297,7 +303,10 @@ export async function boxMemory(): Promise<{ free: number; total: number }> {
  * local match is the ssh client, not the Claude on the far box. A row is `pss` only when every
  * process in its tree was; one RSS figure makes the row's sum an upper bound, and says so.
  */
-export async function buildLoadReply(sources: Array<LoadSource>, now = Date.now()): Promise<LoadReply> {
+export async function buildLoadReply(
+  sources: Array<LoadSource>,
+  now = Date.now(),
+): Promise<LoadReply> {
   const local = new Set<string>();
 
   for (const s of sources) {

@@ -1681,8 +1681,13 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
       if (
         !force &&
-        loadState({ busy: p.busy, claimed: p.claimed, parked: p.parked !== undefined, relays: p.relays.size, working }) !==
-          "idle"
+        loadState({
+          busy: p.busy,
+          claimed: p.claimed,
+          parked: p.parked !== undefined,
+          relays: p.relays.size,
+          working,
+        }) !== "idle"
       ) {
         return "busy";
       }

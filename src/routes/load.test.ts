@@ -116,9 +116,16 @@ assert.equal((await call("POST", "/p/claude-processes/end", { session: "busy" })
 
 assert.deepEqual(ended, [], "the guard ended nothing");
 
-assert.equal((await call("POST", "/p/claude-processes/end", { session: "busy", force: "yes" })).status, 409, "only a real true forces");
+assert.equal(
+  (await call("POST", "/p/claude-processes/end", { session: "busy", force: "yes" })).status,
+  409,
+  "only a real true forces",
+);
 
-assert.equal((await call("POST", "/p/claude-processes/end", { session: "busy", force: true })).status, 200);
+assert.equal(
+  (await call("POST", "/p/claude-processes/end", { session: "busy", force: true })).status,
+  200,
+);
 
 assert.equal((await call("POST", "/p/claude-processes/end", { session: "missing" })).status, 404);
 
