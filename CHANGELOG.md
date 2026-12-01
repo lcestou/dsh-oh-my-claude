@@ -6,7 +6,14 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ## [Unreleased]
 
+### Added
+
+- The Tasks tab shows how many tokens each background task or subagent has used, and how many the session's background work has used in total, so a subagent swarm's cost is visible while it runs. The figures are the ones Claude Code reports with each task update; no extra requests are made.
+- When Claude Code ends while background work is still running (a crash, an eviction to make room for another session, a respawn after a model change), a card above the composer names the tasks that were stopped, until your next message. Before, they vanished from the Tasks tab without a word.
+
 ### Fixed
+
+- A subagent that finishes a turn and then waits on agents it started (Claude Code 2.1.333 and later) is no longer shown as completed. Its Tasks row stays live and reads "waiting on its agents", and the update no longer wakes an idle session.
 
 - Branching a Claude session at an earlier turn now rewinds Claude to exactly that turn. The copy of Claude's history was cut by counting prompts, and the count drifted: on this box 21 of 23 test branches kept turns from after the branch point, so the branched Claude remembered work its conversation did not show. The cut now follows the branch point's last tool call.
 
