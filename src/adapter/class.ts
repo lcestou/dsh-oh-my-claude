@@ -180,7 +180,7 @@ import {
   mirrorReplyBlocks,
   alreadyShown,
 } from "../transcript.js";
-import { copyToAt, homeAt, readFromAt, readTextAt, sizeAt } from "../remote-fs.js";
+import { copyToAt, homeAt, plainSizeAt, readFromAt, readTextAt, sizeAt } from "../remote-fs.js";
 import type { FsBox } from "../remote-fs.js";
 import { checkoutRoot } from "../repo.js";
 import { NEW_FILE_MAX_BYTES, opinions, requestText } from "./second-opinion.js";
@@ -423,7 +423,7 @@ import {
   WATCH_LOOKBACK_BYTES,
   isSpliceEvent,
 } from "./turn.js";
-import { typedSteerUuid } from "../typed-steers.js";
+import { relayedNotTyped, typedSteerUuid } from "../typed-steers.js";
 import type {
   IdleTarget,
   LiveTurn,
@@ -876,7 +876,17 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
         const uuid = typed ? typedSteerUuid() : randomUUID();
 
-        if (proc.write(buildInput(text, [], uuid, this.composedFor(sessionId, text)))) {
+        if (
+          proc.write(
+            buildInput(
+              text,
+              [],
+              uuid,
+              this.composedFor(sessionId, text),
+              relayedNotTyped(m.source),
+            ),
+          )
+        ) {
           proc.sent.add(key);
 
           if (sessionId) {
@@ -4299,8 +4309,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // 60 s, not the Changes tab's 10: the first turn after a spawn waits on MCP servers loading.
       diff: () => this.workspaceDiff(sessionId, 60_000),
       read: async (path) => {
-        const at = join(await (root ??= checkoutRoot(box, ws?.remoteCwd ?? cwd)), path);
-        const bytes = await sizeAt(box, at);
+        const top = await (root ??= checkoutRoot(box, ws?.remoteCwd ?? cwd));
+        const at = join(top, path);
+        // A link's target, or a file a linked directory takes out of the checkout, is not sent.
+        const bytes = await plainSizeAt(box, top, at);
+
+        if (bytes === "symlink" || bytes === "outside") {
+          return { withheld: bytes };
+        }
 
         if (bytes === null || bytes > NEW_FILE_MAX_BYTES) {
           return null;
@@ -4309,7 +4325,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         const text = await readTextAt(box, at);
 
         // A NUL byte means a binary file the CLI did not flag; it is named, not sent.
-        return text?.includes("\u0000") ? null : text;
+        return text === null || text.includes("\u0000") ? null : { text };
       },
       llm: this.ctx.llm,
     };
@@ -7385,7 +7401,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
   /** Write one mid-turn message to the CLI's stdin whole, marking it sent on a good write so no
    *  later delivery repeats it; `uuid` names the line for `cancel_async_message`. Answers whether
-   *  it was written: false for a message with neither text nor image, and for a dead process. */
+   *  it was written: false for a message with neither text nor image, and for a dead process.
+   *  Text the person did not type goes out `isSynthetic` (`relayedNotTyped`). */
   private async writeSteerMessage(
     m: LooseMessage,
     key: string,
@@ -7421,7 +7438,17 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // would lose it: the next prompt starts after this turn's reply (`selectTurns`).
     const body = [text, notes].filter(Boolean).join("\n\n") || "(see attached)";
 
-    if (!proc.write(buildInput(body, images, uuid, this.composedFor(options.sessionId, body)))) {
+    if (
+      !proc.write(
+        buildInput(
+          body,
+          images,
+          uuid,
+          this.composedFor(options.sessionId, body),
+          relayedNotTyped(m.source),
+        ),
+      )
+    ) {
       return false;
     }
 
@@ -8467,7 +8494,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // frames it writes in the user's place `isSynthetic` (meta text such as a skill body or a
       // hook's added context, the compaction summary, a Stop hook's block reason like the test
       // gate's), even when the text comes in an array; a message typed meanwhile waits for a turn
-      // of its own (probed on 2.1.332), so none of them parks.
+      // of its own (probed on 2.1.332), so none of them parks. The plugin's own relayed lines go out
+      // `isSynthetic` too; without `--replay-user-messages` the CLI echoes none of them, and it takes
+      // them at the tool result, which carries no mark (probed on 2.1.333).
       if (
         proc.steerPending &&
         event.type === "user" &&

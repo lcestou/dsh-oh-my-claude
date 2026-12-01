@@ -83,6 +83,11 @@ export interface LiveTask {
     at: number;
     /** When a terminal status landed; unset while the task runs. */
     endedAt?: number;
+    /** Tokens the task has used so far, from the CLI's `usage.total_tokens`; unset until a frame
+     *  carries one (a shell task never does). */
+    tokens?: number;
+    /** The subagent finished a turn and waits on agents of its own: still live, not done. */
+    waiting?: boolean;
 }
 /** How many ended tasks a session keeps on its list; the oldest ended one goes when a new one ends. */
 export declare const ENDED_TASKS_KEPT = 10;
@@ -102,20 +107,28 @@ export interface HookRun {
 export declare const HOOK_RUNS_KEPT = 100;
 /** The longest hook output a kept run carries. */
 export declare const HOOK_OUTPUT_LIMIT = 4000;
-/** What one task frame changes on a `LiveTask`; `task_started` sets everything, the rest a status. */
+/** What one task frame changes on a `LiveTask`; `task_started` sets everything, the rest a status.
+ *  A `task_progress` frame sends no status, only its token count. */
 export interface LiveTaskPatch {
     description?: string;
     backgrounded?: boolean;
     subagentType?: string;
-    status: string;
+    status?: string;
+    /** The CLI's `usage.total_tokens` for the task so far: a running count, not a delta. */
+    tokens?: number;
+    /** True on a `task_notification` with `waiting_on_agents`: the subagent ended a turn and waits
+     *  for agents it started, so the task is not over. Any later status clears it. */
+    waiting?: boolean;
 }
 /** Apply one task frame to a session's live list: a start inserts, a status updates, a terminal
  *  status keeps the row with `endedAt` set so its output can still be read, and the oldest ended
  *  rows go past `ENDED_TASKS_KEPT`. A status for a task the map never saw is dropped (its start was
  *  read by a process this adapter no longer has), and a start for a known id only moves its status.
  *  A terminal status on an already ended row changes nothing: the CLI sends `killed` then `stopped`
- *  for one Stop, and the first is the one that ended it. */
-export declare function applyTaskPatch(tasks: Map<string, LiveTask>, taskId: string, patch: LiveTaskPatch, now: number): void;
+ *  for one Stop, and the first is the one that ended it. A `waiting` patch marks the row and any
+ *  later status clears the mark. Returns how many tokens the row gained; 0 for a row the map does
+ *  not hold. */
+export declare function applyTaskPatch(tasks: Map<string, LiveTask>, taskId: string, patch: LiveTaskPatch, now: number): number;
 /** The CLI's guess at the next prompt after a turn, as the composer card offers it. */
 export interface SuggestionRow {
     text: string;

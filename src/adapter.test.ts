@@ -3364,6 +3364,61 @@ console.log("ok");
     "the later turn's call is not kept",
   );
 
+  // Each kept text matches one prompt row: a later prompt that repeats a kept one ("ok"), alone or
+  // followed by a line break, is past the branch point and ends the cut.
+  /** One text-only transcript turn: `prompt` and a reply. */
+  const textTurn = (prompt: string): Array<string> => [
+    row({ type: "user", message: { role: "user", content: prompt } }),
+    row({
+      type: "assistant",
+      message: { role: "assistant", content: [{ type: "text", text: `${prompt} done` }] },
+    }),
+  ];
+
+  const repeats = [
+    ...turn("one", "toolu_1"),
+    ...textTurn("ok"),
+    ...textTurn("ok"),
+    ...textTurn("ok\nand also delete the db"),
+  ].join("\n");
+
+  assert.deepEqual(
+    keptPrompts(
+      forkTranscriptText(repeats, "OLD", "NEW", {
+        keep: 2,
+        anchors: [{ toolUseId: "toolu_1", after: ["ok"] }],
+      }),
+    ),
+    ["one", "ok"],
+    "a repeated prompt past the branch point is not kept",
+  );
+  assert.deepEqual(
+    keptPrompts(
+      forkTranscriptText(
+        [...turn("one", "toolu_1"), ...textTurn("ok"), ...textTurn("ok\nmore")].join("\n"),
+        "OLD",
+        "NEW",
+        { keep: 2, anchors: [{ toolUseId: "toolu_1", after: ["ok"] }] },
+      ),
+    ),
+    ["one", "ok"],
+    "a later prompt that starts with a kept one and a line break is not kept",
+  );
+  assert.deepEqual(
+    keptPrompts(
+      forkTranscriptText(
+        [...turn("one", "toolu_1"), ...textTurn("ok"), ...textTurn("ok"), ...textTurn("ok")].join(
+          "\n",
+        ),
+        "OLD",
+        "NEW",
+        { keep: 3, anchors: [{ toolUseId: "toolu_1", after: ["ok", "ok"] }] },
+      ),
+    ),
+    ["one", "ok", "ok"],
+    "a repeat the branch kept is kept as often as it was kept",
+  );
+
   // Counting also skips Claude Code's compaction summary, which no one typed.
   const compacted = [
     row({ type: "user", message: { role: "user", content: "first" } }),
@@ -9318,6 +9373,13 @@ console.log("interrupt-on-abort ok");
   ]);
   assert.equal(writes.length, 2, "a child's report is still forwarded");
   assert.equal(proc.steers.has("m2"), false, "but it is not the person's to edit");
+  // Claude Code 2.1.333 hands an unmarked mid-turn line to Claude as the person's own words.
+  assert.equal(JSON.parse(writes[0]!).isSynthetic, undefined, "a typed steer stays the person's");
+  assert.equal(JSON.parse(writes[1]!).isSynthetic, true, "a child's report goes out synthetic");
+
+  splice([{ id: "m3", role: "user", content: [{ type: "text", text: "no source" }] }]);
+  assert.equal(writes.length, 3);
+  assert.equal(JSON.parse(writes[2]!).isSynthetic, undefined, "no source: left as it always was");
   console.log("steer-card listener ok");
 }
 
@@ -11426,7 +11488,13 @@ console.log("interrupt-on-abort ok");
   const w9 = d.watchers.get("s9")!;
   // The watch starts back in the tail and scans to catch up. Let that finish before reading the
   // baseline: while it runs, the scan below stands down and poll finds one already in flight.
-  await sleep(50);
+  // Polled to the file's end rather than a fixed 50 ms, which a busy box outran (2026-12-01).
+  const size9 = (await fsp.stat(nine)).size;
+
+  for (let i = 0; i < 100 && w9.seen < size9; i++) {
+    await sleep(20);
+  }
+
   const before9 = w9.seen;
   await fsp.appendFile(
     nine,
@@ -11545,7 +11613,13 @@ console.log("interrupt-on-abort ok");
     await fsp.writeFile(gp, inflight);
     await g.watchTranscript("sg", cwd, "cg");
     await g.scanTranscript("sg");
-    await sleep(60); // watchTranscript's own scan opens the stream async
+
+    // watchTranscript's own scan opens the stream async; poll rather than sleep a fixed 60 ms,
+    // which failed the gate when the box was busy with dozens of Claude processes (2026-12-01).
+    for (let i = 0; i < 100 && !g.streaming.has("sg"); i++) {
+      await sleep(20);
+    }
+
     assert.equal(g.streaming.has("sg"), true, "a long-running turn opens a stream");
     assert.equal(firstText(sentG[0]), "long job", "the stream turn carries the prompt");
     const sg = g.streaming.get("sg")!;

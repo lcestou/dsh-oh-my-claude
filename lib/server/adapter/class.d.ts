@@ -1403,7 +1403,8 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     continuationFor(options: SessionOptions, forceFresh?: boolean): Continuation;
     /** Write one mid-turn message to the CLI's stdin whole, marking it sent on a good write so no
      *  later delivery repeats it; `uuid` names the line for `cancel_async_message`. Answers whether
-     *  it was written: false for a message with neither text nor image, and for a dead process. */
+     *  it was written: false for a message with neither text nor image, and for a dead process.
+     *  Text the person did not type goes out `isSynthetic` (`relayedNotTyped`). */
     private writeSteerMessage;
     /** A copy of a mid-turn message with each file block replaced by the `[File …]` text dsh would
      *  send for it, so the message can go over stdin before dsh assembles a request. Undefined when

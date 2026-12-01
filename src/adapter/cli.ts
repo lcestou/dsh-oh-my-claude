@@ -623,6 +623,8 @@ export function buildInput(
   uuid?: string,
   /** Send it as written (`verbatimPrompts`); never for a line that is a command for the CLI. */
   composed = false,
+  /** Text the person did not type; the line goes out `isSynthetic` (see `userTurnLine`). */
+  synthetic = false,
 ): string {
   const content: Array<{
     type: string;
@@ -641,7 +643,7 @@ export function buildInput(
     });
   }
 
-  return userTurnLine(content, uuid, composed);
+  return userTurnLine(content, uuid, composed, synthetic);
 }
 
 // ---------------------------------------------------------------------------

@@ -24,6 +24,18 @@ assert.deepEqual(composed.message, {
 
 assert.equal(buildInput("/compact", []), buildInput("/compact", [], undefined, false));
 
+// Text the person did not type goes out `isSynthetic`, last on the line; unmarked, the line is
+// byte for byte what it was.
+assert.equal(plain.isSynthetic, undefined);
+
+assert.equal(buildInput("hi", [], "u1"), buildInput("hi", [], "u1", false, false));
+
+const relayed = buildInput("chunk done", [], "u2", false, true);
+
+assert.equal(JSON.parse(relayed).isSynthetic, true);
+
+assert.ok(relayed.endsWith(`"parent_tool_use_id":null,"isSynthetic":true}\n`));
+
 assert.equal(new Config({}).verbatimPrompts, false);
 
 // A bridged command (`/cost`, a CLI skill) still goes as a command under the switch: a line marked as

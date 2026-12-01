@@ -111,7 +111,9 @@ export declare function buildInput(prompt: string, images: Array<{
     data: string;
 }>, uuid?: string, 
 /** Send it as written (`verbatimPrompts`); never for a line that is a command for the CLI. */
-composed?: boolean): string;
+composed?: boolean, 
+/** Text the person did not type; the line goes out `isSynthetic` (see `userTurnLine`). */
+synthetic?: boolean): string;
 /** Names from the CLI's init frame that dsh's command grammar accepts (lowercase, `[a-z0-9_-]`), deduped. */
 export declare function commandNames(value: JsonValue | undefined): Array<string>;
 /**
