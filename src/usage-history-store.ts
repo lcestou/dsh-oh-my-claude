@@ -115,6 +115,7 @@ export function createUsageHistory(
       if (!(await load())) {
         return;
       }
+
       const rows = logins.get(login) ?? [];
       const next = recordWindows(rows, windows, fetchedAt);
 

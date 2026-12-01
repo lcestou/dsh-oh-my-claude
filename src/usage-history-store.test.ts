@@ -79,12 +79,17 @@ const flaky = createUsageHistory(
 );
 
 await flaky.record("a@x", [s1], t0);
+
 await sleep(0);
+
 assert.equal(flakyWrites.length, 0, "a failed read is not written over");
 
 await flaky.record("a@x", [s1], t0);
+
 await sleep(0);
+
 assert.equal(flakyWrites.length, 1);
+
 assert.deepEqual(Object.keys(flakyWrites[0]!.logins).toSorted(), ["a@x", "c@x"]);
 
 const freshWrites: Array<HistoryFile> = [];
@@ -99,7 +104,9 @@ const fresh = createUsageHistory(
 );
 
 await fresh.record("a@x", [s1], t0);
+
 await sleep(0);
+
 assert.deepEqual(Object.keys(freshWrites[0]!.logins), ["a@x"], "a missing file starts empty");
 
 console.log("usage-history-store ok");

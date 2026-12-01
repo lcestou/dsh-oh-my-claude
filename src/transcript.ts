@@ -1755,8 +1755,8 @@ export function forkTranscriptText(
       const entry = rows[i];
 
       if (isHumanRow(entry)) {
-        const text = humanRowText(entry);
-        const match = after.findIndex((t, j) => j >= next && storedHolds(new Set([t]), text));
+        const prompt = humanRowText(entry);
+        const match = after.findIndex((t, j) => j >= next && storedHolds(new Set([t]), prompt));
 
         if (match < 0) {
           end = i;
