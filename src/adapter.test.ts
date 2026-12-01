@@ -11488,7 +11488,13 @@ console.log("interrupt-on-abort ok");
   const w9 = d.watchers.get("s9")!;
   // The watch starts back in the tail and scans to catch up. Let that finish before reading the
   // baseline: while it runs, the scan below stands down and poll finds one already in flight.
-  await sleep(50);
+  // Polled to the file's end rather than a fixed 50 ms, which a busy box outran (2026-12-01).
+  const size9 = (await fsp.stat(nine)).size;
+
+  for (let i = 0; i < 100 && w9.seen < size9; i++) {
+    await sleep(20);
+  }
+
   const before9 = w9.seen;
   await fsp.appendFile(
     nine,
