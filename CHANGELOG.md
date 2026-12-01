@@ -9,6 +9,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 ### Changed
 
 - Each session's keeper, the small process that holds Claude across a dsh restart, now uses less memory: about 13 MB of its own instead of 14 MB when it starts, and 17 MB instead of 28 MB after relaying a long session's output. It starts Node in a memory-saving mode, at the cost of a little more CPU per line it passes on.
+- Ctrl+R's workspace and machine-wide history, and Up in an empty composer, open fast after the first time. Each transcript's prompts and each session log's are kept until the file changes, so an unchanged history no longer reads and re-folds up to 30 transcripts on every request (on a box with 88 MB of recent transcripts: 1.7 s, during which every live session's stream paused, down to a few milliseconds). The kept prompts are capped at a few tens of MB.
 
 ### Fixed
 

@@ -1,5 +1,5 @@
 import type { SessionId } from "./dsh.js";
-import type { FoldedTurn } from "./transcript.js";
+import type { PromptTurn } from "./prompt-fold-cache.js";
 /** The part of dsh's `SessionPersistence` a read-only look at one log needs; the real service fits
  *  it, and a test fakes it without a cast. */
 export interface LogReader {
@@ -9,6 +9,11 @@ export interface LogReader {
         }>;
         close(): Promise<void>;
     }>;
+    /** dsh's `SessionPersistence.stat`: its `revision` is equal only while the log is unchanged. A
+     *  reader without it (a test fake) has every log read again. */
+    stat?(id: SessionId): Promise<{
+        revision: string;
+    } | undefined>;
 }
 /** One prompt as typed, with the time dsh logged it. */
 export interface TypedPrompt {
@@ -34,10 +39,12 @@ export declare function promptsOfEvents(events: ReadonlyArray<unknown>): Array<T
  */
 export declare function storedCallIds(events: ReadonlyArray<unknown>): Set<string>;
 /** Whether any tool call of a folded transcript turn is one `storedCallIds` found in the log. */
-export declare const holdsAnyCall: (calls: ReadonlySet<string>, turn: Pick<FoldedTurn, "steps">) => boolean;
+export declare const holdsAnyCall: (calls: ReadonlySet<string>, turn: Pick<PromptTurn, "steps">) => boolean;
 /** A folded transcript turn as a prompt: its text as typed (dsh's runtime block and the plugin's
  *  echoes cut by `typedPrompt`, the image notes and `[image]` lines by `withoutImageNotes`). */
-export declare const turnPrompt: (t: Pick<FoldedTurn, "time" | "content">) => TypedPrompt;
+export declare const turnPrompt: (t: Pick<PromptTurn, "time" | "content">) => TypedPrompt;
+/** Drops every cached log read; for tests. */
+export declare const clearLogCache: () => void;
 /**
  * The prompts of one dsh session, newest first: its log's (see `promptsOfEvents`), plus each of
  * `turns` (its transcript's) the log does not hold under any source. Those are turns typed in a
@@ -47,7 +54,7 @@ export declare const turnPrompt: (t: Pick<FoldedTurn, "time" | "content">) => Ty
  * while the session is running. A log that cannot be read, or holds no prompt, answers an empty
  * list, never throws, and the caller folds the transcript instead.
  */
-export declare function sessionPrompts(store: LogReader, sessionId: string, turns?: ReadonlyArray<FoldedTurn>): Promise<Array<TypedPrompt>>;
+export declare function sessionPrompts(store: LogReader, sessionId: string, turns?: ReadonlyArray<PromptTurn>): Promise<Array<TypedPrompt>>;
 /** A transcript prompt with the plugin's image notes taken out, the fold's `[image]` placeholder
  *  lines kept: the Rewind tab's rows, where an image-only prompt still needs a label. */
 export declare const withoutImageNote: (text: string) => string;
