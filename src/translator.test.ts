@@ -672,6 +672,7 @@ console.log("translator plugin-warnings ok");
     usage: { total_tokens: 1200, tool_uses: 3, duration_ms: 900 },
   });
   assert.equal(tasks.get("a1")?.tokens, 1200, "task_progress usage.total_tokens reaches the row");
+
   const waitChunks = t.translate({
     type: "system",
     subtype: "task_notification",
@@ -681,6 +682,7 @@ console.log("translator plugin-warnings ok");
     usage: { total_tokens: 1500, tool_uses: 4, duration_ms: 1200 },
     waiting_on_agents: true,
   });
+
   const row = tasks.get("a1");
   assert.equal(row?.endedAt, undefined, "a waiting subagent stays live");
   assert.equal(row?.status, "running", "its status is not the notification's completed");

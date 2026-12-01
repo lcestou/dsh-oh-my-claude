@@ -1924,6 +1924,7 @@ export interface RouteCtx {
   listAllTranscripts: typeof listAllTranscripts;
   liveCount: SessionRouteOptions["liveCount"];
   liveTasks: SessionRouteOptions["liveTasks"];
+  taskTokens: SessionRouteOptions["taskTokens"];
   liveTurn: SessionRouteOptions["liveTurn"];
   log: SessionRouteOptions["log"];
   loginNeeded: SessionRouteOptions["loginNeeded"];
@@ -2654,6 +2655,8 @@ export interface SessionRouteOptions {
   sideQuestions?: Map<string, Array<AsideEntry>>;
   /** Claude's own live tasks for a session, for the Tasks tab. */
   liveTasks?: (sessionId: string) => Array<LiveTask>;
+  /** Tokens the session's background tasks and subagents have used, rows long dropped included. */
+  taskTokens?: (sessionId: string) => number;
   /** Ask the CLI to stop one of its tasks. */
   stopTask?: (sessionId: string, taskId: string) => Promise<{ ok: boolean; error?: string }>;
   /** Send `/compact` to the session as its next prompt, for the context nudge's button. */
@@ -2864,6 +2867,7 @@ export function registerSessionRoutes(
     permissionAsks,
     sideQuestions,
     liveTasks,
+    taskTokens,
     stopTask,
     taskOutput,
     compactNow,
@@ -3416,6 +3420,7 @@ export function registerSessionRoutes(
       listAllTranscripts,
       liveCount,
       liveTasks,
+      taskTokens,
       liveTurn,
       log,
       loginNeeded,

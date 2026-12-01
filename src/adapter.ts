@@ -612,6 +612,7 @@ export function apply(ctx: PluginContext, config: Schemastery.TypeT<typeof Confi
       pluginWarnings: (sessionId: string) =>
         adapter.ownerFor(sessionId).pluginWarningsFor(sessionId),
       liveTasks: (sessionId: string) => adapter.ownerFor(sessionId).liveTasksFor(sessionId),
+      taskTokens: (sessionId: string) => adapter.ownerFor(sessionId).taskTokensFor(sessionId),
       stopTask: (sessionId: string, taskId: string) =>
         adapter.ownerFor(sessionId).stopTask(sessionId, taskId),
       taskOutput: (sessionId: string, taskId: string) =>

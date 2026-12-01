@@ -636,7 +636,7 @@ export interface LiveTaskPatch {
   subagentType?: string;
   status?: string;
   /** The CLI's `usage.total_tokens` for the task so far: a running count, not a delta. */
-  tokens?: number;
+  tokens?: number | undefined;
   /** True on a `task_notification` with `waiting_on_agents`: the subagent ended a turn and waits
    *  for agents it started, so the task is not over. Any later status clears it. */
   waiting?: boolean;
@@ -1392,10 +1392,7 @@ export class Translator {
           // row stays live and the block stays open for that end.
           if (event.waiting_on_agents === true) {
             if (taskId !== "") {
-              this.onTask?.(taskId, {
-                waiting: true,
-                ...(typeof tokens === "number" ? { tokens } : {}),
-              });
+              this.onTask?.(taskId, { waiting: true, tokens });
             }
 
             return entry ? this.delta(entry.block, `\n${serverText("taskWaiting")}`) : [];
@@ -1405,10 +1402,8 @@ export class Translator {
             status: taskStatus(event.status ?? "done"),
             detail: summary ? clip(summary) : taskId || "?",
           });
-          const ended: LiveTaskPatch = {
-            status: event.status ?? "completed",
-            ...(typeof tokens === "number" ? { tokens } : {}),
-          };
+
+          const ended: LiveTaskPatch = { status: event.status ?? "completed", tokens };
 
           if (!entry) {
             if (taskId !== "") {

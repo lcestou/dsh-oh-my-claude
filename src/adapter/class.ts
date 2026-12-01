@@ -204,6 +204,8 @@ import { forkTranscriptText } from "../transcript.js";
 import { buildMirror } from "../claude-home.js";
 import { anthropicStatus, degradedNote, peekStatus } from "../anthropic-status.js";
 import { Translator, HOOK_RUNS_KEPT, applyTaskPatch } from "../translator.js";
+import { mergeStopped, stopLiveTasks } from "./stopped-tasks.js";
+import type { StoppedTasks } from "./stopped-tasks.js";
 import type {
   FallbackRecord,
   SuggestionRow,
@@ -2523,6 +2525,13 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    *  that ends while no turn is reading stays until the next turn drains the queue; Stop on it
    *  then shows the CLI's error. */
   readonly sessionTasks = new Map<string, Map<string, LiveTask>>();
+  /** Per session, the running token total of its background work. Kept when the process goes
+   *  (reap, eviction, exit) so the total spans the session, not one process: one number per
+   *  session this dsh ran, and a dsh session id is never reused. */
+  readonly taskTokens = new Map<string, number>();
+  /** Per session, the background tasks a process exit took with it, for the dock card. Kept past
+   *  `forgetSession` (an eviction is one such exit); cleared when the next prompt goes out. */
+  readonly exitStopped = new Map<string, StoppedTasks>();
   /** The last `HOOK_RUNS_KEPT` hook results per session, newest last, for the Diagnostics tab. */
   readonly hookRuns = new Map<string, Array<HookRun>>();
   /** dsh session id → the model switch its last turn reported (a safety refusal, a primary-model
@@ -3957,8 +3966,41 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    *  created on the first frame so a session with no tasks owns no entry. */
   noteTask(sessionId: string, taskId: string, patch: LiveTaskPatch): void {
     const tasks = this.sessionTasks.get(sessionId) ?? new Map<string, LiveTask>();
-    applyTaskPatch(tasks, taskId, patch, Date.now());
+    const gained = applyTaskPatch(tasks, taskId, patch, Date.now());
     this.sessionTasks.set(sessionId, tasks);
+
+    if (gained > 0) {
+      this.taskTokens.set(sessionId, (this.taskTokens.get(sessionId) ?? 0) + gained);
+    }
+  }
+
+  /** Tokens the session's background tasks and subagents used while this dsh ran, ended rows the
+   *  list already dropped included. 0 for a session whose tasks never reported a count. */
+  taskTokensFor(sessionId: string): number {
+    return this.taskTokens.get(sessionId) ?? 0;
+  }
+
+  /** A process for `sessionId` ended, or is about to: every task on its list that had not ended
+   *  is marked stopped and named on the session's card, since the CLI sends no frame for work its
+   *  own exit ends. Idempotent: a second call for the same exit finds nothing live. Publishes only
+   *  when something stopped. Never keeps a process alive; it runs after the decision to end it. */
+  noteExitStopped(sessionId: string): void {
+    const now = Date.now();
+    const names = stopLiveTasks(this.sessionTasks.get(sessionId), now);
+
+    if (names.length === 0) {
+      return;
+    }
+
+    const owner = this.ownerFor(sessionId);
+    const next = mergeStopped(owner.exitStopped.get(sessionId), names, now);
+
+    if (next) {
+      owner.exitStopped.set(sessionId, next);
+    }
+
+    this.log("info", `exit stopped ${names.length} background task(s) in session ${sessionId}`);
+    this.publishAsides(sessionId);
   }
 
   /** One finished hook into the session's log, dropping the oldest past `HOOK_RUNS_KEPT`. */
@@ -4153,6 +4195,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       items: o.sideQuestions.get(sessionId) ?? [],
       loginNeeded: o.loginNeeded.get(sessionId) ?? null,
       fallback: o.sessionFallbacks.get(sessionId) ?? null,
+      stoppedTasks: o.exitStopped.get(sessionId) ?? null,
       steers: (this.ownerIfLive(sessionId) ?? this).steersFor(sessionId, touch),
       suggestion: (this.ownerIfLive(sessionId) ?? this).suggestionFor(sessionId),
     };
@@ -5626,6 +5669,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         command: record.command,
         spawner: () => this.attachHold(run, record),
         onExit: (p) => {
+          // Outside the gate: a respawn replaces the map entry before the old process ends,
+          // and the tasks it took with it still need naming.
+          this.noteExitStopped(sessionId);
+
           if (this.processes.get(key2) === p) {
             this.processes.delete(key2);
             this.sessionTasks.delete(sessionId);
@@ -5838,6 +5885,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         command: spec.command,
         spawner: () => lazyHandle(attachKeeper(dir, 5000)),
         onExit: (p) => {
+          // Outside the gate: a respawn replaces the map entry before the old process ends,
+          // and the tasks it took with it still need naming.
+          this.noteExitStopped(spec.sessionId);
+
           if (this.processes.get(key2) === p) {
             this.processes.delete(key2);
             this.sessionTasks.delete(spec.sessionId);
@@ -6456,6 +6507,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         command: this.config.command,
         spawner: this.spawnerFor(options.sessionId, prep.spec),
         onExit: (p) => {
+          // Outside the gate: a respawn replaces the map entry before the old process ends,
+          // and the tasks it took with it still need naming.
+          this.noteExitStopped(options.sessionId);
+
           if (this.processes.get(key2) === p) {
             this.processes.delete(key2);
             this.sessionTasks.delete(options.sessionId);
@@ -7291,6 +7346,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       if (!p.alive || (isSettled(p) && !working && now - p.lastUsed > this.config.processIdleMs)) {
         p.kill();
         this.processes.delete(key);
+        this.noteExitStopped(this.ownSessionId(key));
         this.forgetSession(this.ownSessionId(key));
       }
     }
@@ -7316,6 +7372,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       const [key, p] = next;
       p.kill();
       this.processes.delete(key);
+      // An eviction picks settled processes, and a settled one can still run background work.
+      this.noteExitStopped(this.ownSessionId(key));
       this.forgetSession(this.ownSessionId(key));
     }
   }
@@ -7560,6 +7618,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // carried the old text.
     proc.suggestion = undefined;
     proc.resultSeen = false;
+    // The person has moved on since the exit; the card was for the gap before this prompt.
+    this.ownerFor(cont.options.sessionId).exitStopped.delete(cont.options.sessionId);
     this.publishAsides(cont.options.sessionId);
   }
 

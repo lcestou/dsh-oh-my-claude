@@ -18,6 +18,7 @@ import {
   errorText,
 } from "../shared.js";
 import type { ClientCtx } from "../shared.js";
+import { kTokens } from "../context-meter.js";
 import { t, useLocale, activeLocale } from "../i18n.js";
 import type { OmcKey } from "../i18n.js";
 
@@ -218,6 +219,8 @@ const statusWord = (status: string) =>
 function LiveTasksSection({ sessionId }: { sessionId: string }) {
   useLocale();
   const [tasks, setTasks] = useState<Array<LiveTask>>([]);
+  // The session's running total, rows the list already dropped included; 0 until a task reports.
+  const [spent, setSpent] = useState(0);
   const [output, setOutput] = useState<Record<string, string>>({});
   const [note, setNote] = useState<Record<string, string>>({});
   // A Stop or Output click outlives the tab when the panel closes before the route answers; the
@@ -235,8 +238,17 @@ function LiveTasksSection({ sessionId }: { sessionId: string }) {
 
     const load = () =>
       fetch(`${ROUTE}/live-tasks?session=${encodeURIComponent(sessionId)}`)
-        .then((r) => readJson<{ ok: true; tasks: Array<LiveTask> } | { ok: false }>(r))
-        .then((b) => live && b.ok && setTasks(b.tasks))
+        .then((r) =>
+          readJson<{ ok: true; tasks: Array<LiveTask>; tokens?: number } | { ok: false }>(r),
+        )
+        .then((b) => {
+          if (live && b.ok) {
+            setTasks(b.tasks);
+            setSpent(b.tokens ?? 0);
+          }
+
+          return undefined;
+        })
         .catch(() => {});
 
     void load();
@@ -297,7 +309,7 @@ function LiveTasksSection({ sessionId }: { sessionId: string }) {
   // section lists it with Open. Ended shell tasks stay for their Output.
   const shown = tasks.filter((task) => task.endedAt === undefined || !task.subagentType);
 
-  if (shown.length === 0) {
+  if (shown.length === 0 && spent === 0) {
     return null;
   }
 
@@ -323,10 +335,16 @@ function LiveTasksSection({ sessionId }: { sessionId: string }) {
           </button>
         )}
       </div>
+      {spent > 0 ? (
+        <div data-omc-live-tasks-spent={spent} style={{ ...meta, fontSize: 11 }}>
+          {t("panel.tasks.spent", { n: kTokens(spent) })}
+        </div>
+      ) : null}
       {shown.map((task) => (
         <div
           key={task.id}
           data-omc-live-task={task.id}
+          data-omc-live-task-waiting={task.waiting ? "" : undefined}
           style={{ ...nested, padding: "4px 0 4px 12px", fontSize: 12, lineHeight: "1.5" }}
         >
           {/* Wraps on a phone, the way the suggestion card does: the buttons drop under a long
@@ -361,8 +379,9 @@ function LiveTasksSection({ sessionId }: { sessionId: string }) {
           </div>
           <div style={{ ...meta, fontSize: 11 }}>
             {[
-              statusWord(task.status),
+              task.waiting ? t("panel.tasks.waiting") : statusWord(task.status),
               task.endedAt === undefined ? "" : ago(task.endedAt),
+              task.tokens ? t("panel.tasks.tokens", { n: kTokens(task.tokens) }) : "",
               task.backgrounded ? t("panel.tasks.background") : "",
               task.subagentType ?? "",
             ]
