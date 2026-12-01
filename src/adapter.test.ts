@@ -11607,7 +11607,13 @@ console.log("interrupt-on-abort ok");
     await fsp.writeFile(gp, inflight);
     await g.watchTranscript("sg", cwd, "cg");
     await g.scanTranscript("sg");
-    await sleep(60); // watchTranscript's own scan opens the stream async
+
+    // watchTranscript's own scan opens the stream async; poll rather than sleep a fixed 60 ms,
+    // which failed the gate when the box was busy with dozens of Claude processes (2026-12-01).
+    for (let i = 0; i < 100 && !g.streaming.has("sg"); i++) {
+      await sleep(20);
+    }
+
     assert.equal(g.streaming.has("sg"), true, "a long-running turn opens a stream");
     assert.equal(firstText(sentG[0]), "long job", "the stream turn carries the prompt");
     const sg = g.streaming.get("sg")!;
