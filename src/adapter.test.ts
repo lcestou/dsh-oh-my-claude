@@ -9380,6 +9380,13 @@ console.log("interrupt-on-abort ok");
   ]);
   assert.equal(writes.length, 2, "a child's report is still forwarded");
   assert.equal(proc.steers.has("m2"), false, "but it is not the person's to edit");
+  // Claude Code 2.1.333 hands an unmarked mid-turn line to Claude as the person's own words.
+  assert.equal(JSON.parse(writes[0]!).isSynthetic, undefined, "a typed steer stays the person's");
+  assert.equal(JSON.parse(writes[1]!).isSynthetic, true, "a child's report goes out synthetic");
+
+  splice([{ id: "m3", role: "user", content: [{ type: "text", text: "no source" }] }]);
+  assert.equal(writes.length, 3);
+  assert.equal(JSON.parse(writes[2]!).isSynthetic, undefined, "no source: left as it always was");
   console.log("steer-card listener ok");
 }
 
