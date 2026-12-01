@@ -1,7 +1,7 @@
 // Phone notices from the browser's side: the Settings block (switch, delay, this device's Web Push
 // subscription, the device list, the webhook) and the watcher that opens the session a tapped
 // notice names. The sending is the box's (src/adapter/notify.ts); this file only sets it up.
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { t, useLocale, activeLocale } from "./i18n.js";
 import {
   ROUTE,
@@ -451,7 +451,16 @@ export function PhoneNoticesBlock() {
           </div>
           <div style={{ color: T.muted, fontSize: 12, marginTop: 2 }}>
             {t("main.phone.webhookHint")}{" "}
-            <code style={{ wordBreak: "break-all" }}>{NTFY_EXAMPLE}</code>
+            {/* Breaks only before `?` and `&`, so a template like {{.message}} stays whole; a part too
+                long for the line still wraps rather than widening the page. */}
+            <code style={{ overflowWrap: "break-word" }}>
+              {NTFY_EXAMPLE.split(/(?=[?&])/).map((part, i) => (
+                <Fragment key={part}>
+                  {i > 0 && <wbr />}
+                  {part}
+                </Fragment>
+              ))}
+            </code>
           </div>
           {/* Plain http is allowed (a Home Assistant or n8n on the LAN rarely has a certificate, and
               refusing it would push people to expose it publicly instead), so a public http address
