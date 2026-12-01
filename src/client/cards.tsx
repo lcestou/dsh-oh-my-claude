@@ -26,6 +26,7 @@ import { takeDraft, subscribeDraft, noteDraft } from "./draft.js";
 import { useHintFlag } from "./hints.js";
 import { Chevron, LoginSteps, useLoginFlow } from "./boxes.js";
 import { ACCOUNT_LOGIN } from "./accounts.js";
+import { useReducedMotion } from "./reduced-motion.js";
 import { size } from "./sessions-tab.js";
 import { kTokens, loadUsage, resetText, sessionModelOf } from "./context-meter.js";
 import { StarterCard } from "./settings-card.js";
@@ -1155,7 +1156,7 @@ export function ClaudeUpdateCard({
   }, [leaving]);
   // Under reduced motion the bar stands still, so it has no end event to close on: a timer of the
   // same length closes the card instead, and hover or focus pauses it just as it pauses the bar.
-  const reduced = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+  const reduced = useReducedMotion();
   const timerRef = useRef<HoldTimer | undefined>(undefined);
   // The pause state a timer made after it must start in.
   const heldRef = useRef(held);
