@@ -433,7 +433,7 @@ import type {
   UltracodeState,
 } from "./turn.js";
 import { subagentLinkOf } from "./wake-subagent.js";
-import { mcpAllowSettings, mcpPluginIds } from "./mcp-allow.js";
+import { mcpAllowSettings, mcpPluginIds, withPluginsOff } from "./mcp-allow.js";
 import { Notifier } from "./notify.js";
 import type { NotifyEvent } from "./notify.js";
 import { announcementOf } from "./seed.js";
@@ -2278,7 +2278,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // `subagentMcp` trims a subagent's MCP servers on this box: the plugin list it switches off is
     // read from the local install, so a box or a remote workspace keeps what it loads, and under
     // `isolate` only the bridge loads already.
-    const mcpAllow =
+    const trimmedMcp =
       subagent &&
       !options.purpose &&
       !engineConfig.isolate &&
@@ -2291,6 +2291,13 @@ export class ClaudeCodeAdapter extends LlmAdapter {
             cfg.subagentMcp === "inherit" ? [] : mcpPluginIds(CLAUDE_HOME),
           )
         : undefined;
+
+    // `subagentDisabledPlugins` names its plugins itself, so it needs no local install to read and
+    // rides to a box or a remote workspace too; only a side call keeps the plugins its session has.
+    const mcpAllow = withPluginsOff(
+      trimmedMcp,
+      subagent && !options.purpose ? cfg.subagentDisabledPlugins : [],
+    );
 
     const args = buildArgs({
       ...options,
@@ -5485,6 +5492,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       const stamp = Date.now().toString(36);
       const dir = `${this.keeperDir(sessionId)}-${stamp}`;
       const unit = `omc-keeper-${basename(dir)}`;
+      const slice = this.keeperSlice(sessionId);
 
       return lazyHandle(
         spawnKeeper(
@@ -5504,7 +5512,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
             owner: this.keeperOwner,
             orphanMs: Math.max(this.config.processIdleMs, ORPHAN_FLOOR_MS),
           },
-          (argv) => launchKeeper(argv, unit),
+          (argv) => launchKeeper(argv, unit, slice),
         ),
       );
     };
@@ -9077,6 +9085,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     return undefined;
+  }
+
+  /** The systemd slice a new keeper for `sessionId` starts in: `subagentSlice` for a dsh
+   *  subagent's session, undefined for a top-level one or when the setting is empty. Left out of
+   *  the process spec on purpose: a slice only places a keeper as it starts, and moving a running
+   *  Claude would mean killing its turn, so a changed slice applies from the next spawn. */
+  keeperSlice(sessionId: string): string | undefined {
+    return (this.isSubagentSession(sessionId) && this.config.subagentSlice) || undefined;
   }
 
   /** A dsh child agent's session: a subagent or a team member. dsh settles and disposes it as soon

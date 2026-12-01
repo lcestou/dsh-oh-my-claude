@@ -2429,9 +2429,23 @@ export function readKeeperSpec(dir: string): KeeperSpec | undefined {
   }
 }
 
+/** A systemd slice unit name, as `subagentSlice` accepts it (`agents.slice`, `user-agents.slice`). */
+export const SLICE_NAME = /^[A-Za-z0-9_.:@-]+\.slice$/;
+
+/** The `systemd-run` arguments that start `argv` as scope `unit`, placed in `slice` when that is a
+ *  valid slice name. Any other slice value (empty, a typo) adds no flag rather than failing the
+ *  launch: systemd-run would refuse the whole scope and the keeper would fall back to detached. */
+export function scopeArgv(argv: Array<string>, unit: string, slice?: string): Array<string> {
+  const inSlice = slice && SLICE_NAME.test(slice) ? [`--slice=${slice}`] : [];
+
+  return ["--user", "--scope", "--quiet", "--collect", `--unit=${unit}`, ...inSlice, ...argv];
+}
+
 /** Launch the keeper in its own systemd user scope when possible (a service restart's cgroup kill
- *  then misses it), else as a detached process with its own group. */
-export function launchKeeper(argv: Array<string>, unit: string): void {
+ *  then misses it), else as a detached process with its own group. `slice` places the scope in that
+ *  user slice (`subagentSlice`); the detached fallback (macOS, Windows, no user bus) has no slices
+ *  and ignores it. */
+export function launchKeeper(argv: Array<string>, unit: string, slice?: string): void {
   /** Launch the keeper fully detached with stdio discarded, so it survives the parent that started
    *  it. */
   const detached = () => {
@@ -2446,11 +2460,10 @@ export function launchKeeper(argv: Array<string>, unit: string): void {
   try {
     const started = Date.now();
 
-    const c = spawn(
-      "systemd-run",
-      ["--user", "--scope", "--quiet", "--collect", `--unit=${unit}`, ...argv],
-      { detached: true, stdio: "ignore" },
-    );
+    const c = spawn("systemd-run", scopeArgv(argv, unit, slice), {
+      detached: true,
+      stdio: "ignore",
+    });
 
     c.on("error", detached);
     // With --scope, systemd-run runs the keeper itself and lives as long as it does. One that exits

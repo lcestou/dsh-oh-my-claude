@@ -74,7 +74,7 @@ export function mcpPluginIds(claudeHome: string): Array<string> {
 
 /** What `mcpAllowSettings` merges into `--settings`. */
 export interface McpAllowSettings {
-  allowedMcpServers: Array<{ serverName: string }>;
+  allowedMcpServers?: Array<{ serverName: string }>;
   enabledPlugins?: Record<string, false>;
 }
 
@@ -103,4 +103,24 @@ export function mcpAllowSettings(
   }
 
   return settings;
+}
+
+/** `settings` with `subagentDisabledPlugins`' ids added to its `enabledPlugins` as false, beside
+ *  the ones `subagentMcp` switched off (an id in both stays false). Works with `subagentMcp`
+ *  "inherit" (`settings` undefined) too; undefined only when neither has anything to change. */
+export function withPluginsOff(
+  settings: McpAllowSettings | undefined,
+  ids: ReadonlyArray<string>,
+): McpAllowSettings | undefined {
+  if (ids.length === 0) {
+    return settings;
+  }
+
+  return {
+    ...settings,
+    enabledPlugins: {
+      ...settings?.enabledPlugins,
+      ...Object.fromEntries(ids.map((id) => [id, false as const])),
+    },
+  };
 }

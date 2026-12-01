@@ -9,6 +9,8 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 ### Added
 
 - `subagentMcp` setting: load only the plugin's dsh server, or a named list of MCP servers, in dsh subagent sessions, while settings, hooks, skills and CLAUDE.md still load. Each subagent starts fewer MCP servers, so a session that fans out uses less memory. Plugins that ship an MCP server are switched off whole in those sessions. Off by default.
+- `subagentSlice` setting: start dsh subagents' Claude keepers in a systemd user slice of your choosing, so limits on that slice cap a swarm of subagents and leave your own sessions alone. Linux with a systemd user session. Off by default.
+- `subagentDisabledPlugins` setting: switch named Claude Code plugins off in dsh subagent sessions only, with their MCP and LSP servers, hooks and skills, so each subagent starts lighter while your own sessions keep them. Off by default.
 
 ### Fixed
 

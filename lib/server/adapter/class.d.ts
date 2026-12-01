@@ -543,6 +543,8 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
         verbatimPrompts: import("@deepseek-ai/schemastery").default<boolean, boolean>;
         isolate: import("@deepseek-ai/schemastery").default<boolean, boolean>;
         subagentMcp: import("@deepseek-ai/schemastery").default<"bridge-only" | "inherit" | string[], "bridge-only" | "inherit" | string[]>;
+        subagentSlice: import("@deepseek-ai/schemastery").default<string, string>;
+        subagentDisabledPlugins: import("@deepseek-ai/schemastery").default<string[], string[]>;
         fastMode: import("@deepseek-ai/schemastery").default<boolean, boolean>;
         commandBridge: import("@deepseek-ai/schemastery").default<boolean, boolean>;
         redactSecrets: import("@deepseek-ai/schemastery").default<boolean, boolean>;
@@ -1473,6 +1475,11 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  boundary frame can reach stdout before the row is flushed. Undefined with no transcript, no
      *  matching row after both reads, or a box that cannot be read, which is logged. */
     compactSummary(cwd: string, claudeId: string | undefined, preTokens: number | undefined): Promise<string | undefined>;
+    /** The systemd slice a new keeper for `sessionId` starts in: `subagentSlice` for a dsh
+     *  subagent's session, undefined for a top-level one or when the setting is empty. Left out of
+     *  the process spec on purpose: a slice only places a keeper as it starts, and moving a running
+     *  Claude would mean killing its turn, so a changed slice applies from the next spawn. */
+    keeperSlice(sessionId: string): string | undefined;
     /** A dsh child agent's session: a subagent or a team member. dsh settles and disposes it as soon
      *  as it is idle, so nothing is scheduled on it then (`syncCompaction`). */
     isSubagentSession(sessionId: string): boolean;

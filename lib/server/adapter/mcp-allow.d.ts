@@ -9,7 +9,7 @@ export declare const BRIDGE_SERVER = "dsh";
 export declare function mcpPluginIds(claudeHome: string): Array<string>;
 /** What `mcpAllowSettings` merges into `--settings`. */
 export interface McpAllowSettings {
-    allowedMcpServers: Array<{
+    allowedMcpServers?: Array<{
         serverName: string;
     }>;
     enabledPlugins?: Record<string, false>;
@@ -18,3 +18,7 @@ export interface McpAllowSettings {
  *  changes). The bridge is always on the allowlist, whatever the list says; `pluginIds` are the
  *  plugins to switch off whole (`mcpPluginIds`), since their servers cannot be allowlisted. */
 export declare function mcpAllowSettings(mode: SubagentMcp, pluginIds: ReadonlyArray<string>): McpAllowSettings | undefined;
+/** `settings` with `subagentDisabledPlugins`' ids added to its `enabledPlugins` as false, beside
+ *  the ones `subagentMcp` switched off (an id in both stays false). Works with `subagentMcp`
+ *  "inherit" (`settings` undefined) too; undefined only when neither has anything to change. */
+export declare function withPluginsOff(settings: McpAllowSettings | undefined, ids: ReadonlyArray<string>): McpAllowSettings | undefined;
