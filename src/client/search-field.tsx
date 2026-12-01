@@ -3,7 +3,7 @@
 // were the generic text field, which sat a shade lighter than the panel and, inside a column, had
 // its height taken by `flex: 1` down to 17 px.
 import { IconSearchOutlineMedium } from "./icons.js";
-import type { CSSProperties, KeyboardEventHandler } from "react";
+import type { CSSProperties, InputHTMLAttributes, KeyboardEventHandler } from "react";
 
 import { T } from "./shared.js";
 
@@ -36,6 +36,7 @@ export function SearchField({
   hook,
   style,
   onKeyDown,
+  inputProps,
 }: {
   value: string;
   onChange: (next: string) => void;
@@ -46,6 +47,9 @@ export function SearchField({
   style?: CSSProperties;
   /** Keys pressed in the field, for a caller that drives a list from it (the history card). */
   onKeyDown?: KeyboardEventHandler<HTMLInputElement>;
+  /** Extra attributes for the input, such as the combobox role and ARIA state the history card
+   *  sets; spread before the field's own, so they cannot replace its value or handlers. */
+  inputProps?: InputHTMLAttributes<HTMLInputElement>;
 }) {
   return (
     <div
@@ -62,6 +66,7 @@ export function SearchField({
         <IconSearchOutlineMedium size={16} />
       </span>
       <input
+        {...inputProps}
         type="search"
         id={id}
         {...(hook ? { [hook]: "" } : {})}
