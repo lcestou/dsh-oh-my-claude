@@ -2,7 +2,7 @@
 // take a tap over at least 24 by 24 px (WCAG 2.5.8) while drawing at their old size.
 import assert from "node:assert/strict";
 import { SWATCH } from "./box-colour-swatch.js";
-import { SWITCH_HIT } from "./switch.js";
+import { SWITCH_FOCUS_CSS, SWITCH_HIT } from "./switch.js";
 
 // The switch pill is 20 px tall; its hit layer reaches 2 px past each edge.
 assert.equal(SWITCH_HIT.position, "absolute");
@@ -20,5 +20,10 @@ assert.equal(SWITCH_HIT.inset, "-2px 0");
 
   assert.equal(SWATCH.margin, -4);
 }
+
+// The switch's keyboard ring is dsh's own focus token, keyed on its hook.
+assert.ok(SWITCH_FOCUS_CSS.startsWith("[data-omc-switch]:focus-visible{"));
+
+assert.ok(SWITCH_FOCUS_CSS.includes("var(--dsw-focus-ring-color"));
 
 console.log("target-size: ok");

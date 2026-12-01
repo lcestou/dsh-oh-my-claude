@@ -7,6 +7,28 @@ import { useReducedMotion } from "./reduced-motion.js";
  *  placed, so the row around the switch keeps its height. */
 export const SWITCH_HIT: CSSProperties = { position: "absolute", inset: "-2px 0" };
 
+/** The keyboard ring, as dsh draws its own: `--dsw-focus-ring-*`, which dsh turns transparent
+ *  while the pointer is in use, so a click shows no ring and a Tab does. Inside the plugin panel
+ *  the panel sheet's ring outranks this one, so switches there match the rest of the panel. */
+export const SWITCH_FOCUS_CSS =
+  "[data-omc-switch]:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,var(--omc-accent,#D97757)));outline-offset:2px}";
+
+/** Write the focus sheet into the page; rewritten on every call, so a hot reload never keeps an
+ *  older rule. Switches render inside dsh's Settings dialog too, where the panel sheet may not be. */
+function ensureSwitchStyle(): void {
+  const existing = document.getElementById("omc-switch-style");
+  const el = existing ?? document.createElement("style");
+  el.id = "omc-switch-style";
+
+  if (el.textContent !== SWITCH_FOCUS_CSS) {
+    el.textContent = SWITCH_FOCUS_CSS;
+  }
+
+  if (!existing) {
+    document.head.append(el);
+  }
+}
+
 /** dsh's own settings switch, drawn with its measurements and colour tokens: a 36 by 20 pill with a
  *  16 px thumb that slides 16 px, brand-coloured when on. Its class names are generated per build,
  *  so the look is copied rather than the class borrowed. Disabled, it dims and ignores clicks.
@@ -23,11 +45,13 @@ export function Switch({
   disabled?: boolean;
 }) {
   const motion = useReducedMotion() ? "none" : undefined;
+  ensureSwitchStyle();
 
   return (
     <button
       type="button"
       role="switch"
+      data-omc-switch=""
       aria-checked={on}
       aria-label={label}
       disabled={disabled}
