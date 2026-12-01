@@ -1,5 +1,6 @@
 // The turn record, the ultracode state, the result and login parses, the notice texts and the live-turn shape.
 // Declarations here came out of src/adapter.ts unchanged, each with the comment above it.
+import type { ForkPoint } from "../transcript.js";
 import { createHash } from "node:crypto";
 import { hostname } from "node:os";
 import { boundContextSummary } from "@deepseek-ai/dsh-llm";
@@ -764,6 +765,40 @@ export function nativeToolRows(
   const fits = formatVersion === 0 || rawRowsLoad;
 
   return { rows: wanted && fits, refused: wanted && !fits };
+}
+
+/** How many of the kept history's newest Claude Code tool calls a fork offers as cut anchors. */
+const FORK_ANCHORS = 20;
+
+/** The text of each user message, from every source: what a fork matches the transcript's prompt
+ *  rows against (a dsh notice the CLI took as a prompt has a row too). */
+const userTexts = (messages: Array<LooseMessage>): Array<string> =>
+  messages.flatMap((m) => (m.role === "user" ? [textOf(m.content)] : []));
+
+/** Where a fork's Claude copy is cut, from the fork's history (`forkTranscriptText`): the kept
+ *  part is everything up to the last assistant message. `anchors` are its newest Claude Code tool
+ *  calls (`toolu_` ids; dsh's own tools are logged under dsh's ids, which the transcript never
+ *  holds), each with the texts of the user messages that follow it there; `keep`, every prompt
+ *  kept, is the fallback for a history with none. */
+export function forkPoint(messages: Array<LooseMessage> | undefined): ForkPoint {
+  const list = messages ?? [];
+  const kept = list.slice(0, list.length - afterLastAssistant(list).length);
+  const anchors: Array<{ toolUseId: string; after: Array<string> }> = [];
+
+  for (let i = kept.length - 1; i >= 0 && anchors.length < FORK_ANCHORS; i--) {
+    const m = kept[i];
+    const content = m?.role === "assistant" && Array.isArray(m.content) ? m.content : [];
+
+    for (const b of content.toReversed()) {
+      const id = b.type === "tool-call" ? stringOf(b.id) : undefined;
+
+      if (id?.startsWith("toolu_") && anchors.length < FORK_ANCHORS) {
+        anchors.push({ toolUseId: id, after: userTexts(kept.slice(i + 1)) });
+      }
+    }
+  }
+
+  return { keep: userPromptCount(kept), anchors };
 }
 
 /** Count the human prompts dsh has in a transcript (context injections and tool results excluded). */

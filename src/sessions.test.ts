@@ -27,7 +27,7 @@ import {
   SSH_TRANSCRIPT_LISTER,
   readHints,
 } from "./sessions.js";
-import { storedHolds } from "./recall-prompts.js";
+import { storedHolds } from "./transcript.js";
 import { projectDirName } from "./adapter.js";
 import { managedDir } from "./instructions.js";
 import type {

@@ -405,6 +405,7 @@ import {
   toolSetDigest,
   stepContextFor,
   typedStepContext,
+  forkPoint,
   STREAM_MAX_MS,
   STREAM_THRESHOLD_MS,
   TOOL_IDLE_FACTOR,
@@ -413,7 +414,6 @@ import {
   TRANSCRIPT_SETTLE_MS,
   TURN_RING,
   ultracodeStatus,
-  userPromptCount,
   WAKE_TEXT,
   finishedTasksText,
   wakeOnlyTurn,
@@ -1913,16 +1913,13 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return false;
     }
 
-    // ponytail: prompt counting assumes one Claude prompt per dsh user turn; a turn dsh skipped
-    // as already-forwarded (see dropSent) shifts the cut by one.
-    const keep =
-      userPromptCount(options.messages) - userPromptCount(afterLastAssistant(options.messages));
+    const at = forkPoint(options.messages);
 
     const dest = join(this.claudeHome, "projects", projectDirName(cwd), `${id}.jsonl`);
 
     try {
       await mkdir(dirname(dest), { recursive: true });
-      await writeFile(dest, forkTranscriptText(text, parentClaude, id, keep));
+      await writeFile(dest, forkTranscriptText(text, parentClaude, id, at));
     } catch (error) {
       this.log("warn", `fork transcript copy failed: ${errorText(error)}`);
 
@@ -1930,7 +1927,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     await rememberStarted(id, true);
-    this.log("info", `forked claude session ${parentClaude} -> ${id} (${keep} prompts kept)`);
+    this.log(
+      "info",
+      `forked claude session ${parentClaude} -> ${id} (${at.anchors?.length ?? 0} tool-call anchors offered, ${at.keep} prompts if none is in the transcript)`,
+    );
 
     return true;
   }
