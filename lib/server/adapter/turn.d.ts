@@ -130,21 +130,16 @@ export declare const isOwnSource: (source: {
     kind?: string;
     plugin?: string;
 } | undefined) => boolean;
-/** The source a wake notice carries: user only when a restart notice must rearm an active goal.
- *  `logVersion` is the session log's `header.version`; from 4 up the notice carries the
- *  producer-owned kind, since the v3 wrapper fails the turn it is appended to (seen 2026-09-23 on
- *  dsh 0.1.7-alpha.2: the restart notice itself was the turn that died). */
-export declare function noticeSource(text: string, goalActive: boolean, logVersion?: number): {
+/** The source a wake notice carries: user only when a restart notice must rearm an active goal,
+ *  otherwise the producer-owned kind. Never the v3 `{ kind: "plugin", plugin }` wrapper: dsh 0.2.3
+ *  migrates every log to format v4 or later on open, and v4 refuses that wrapper
+ *  (dsh-session-format-v3-to-v4), failing the turn the notice is appended to. */
+export declare function noticeSource(text: string, goalActive: boolean): {
     readonly kind: "user";
 } | {
+    readonly kind: typeof OWN_SOURCE_KIND;
     readonly form: "notice";
     readonly summary: string;
-    readonly kind: "plugin:dsh-oh-my-claude";
-} | {
-    readonly form: "notice";
-    readonly summary: string;
-    readonly kind: "plugin";
-    readonly plugin: "dsh-oh-my-claude";
 };
 /** After an interrupt, kill a process that did not finish in time: only when no keeper owns it. */
 export declare const killAfterGrace: (spawn: string) => boolean;

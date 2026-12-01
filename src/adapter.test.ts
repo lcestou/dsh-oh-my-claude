@@ -90,6 +90,7 @@ import {
 import type { ExecLike, ToolResultMeta, TranslatorBlock, TurnRecord } from "./adapter.js";
 import { PERMISSION_MODES } from "./state.js";
 import { isJsonValue, isRec } from "./decode.js";
+import { isBlocks } from "./adapter/prompt.js";
 import {
   CHILD_ENV,
   childEnv,
@@ -671,9 +672,9 @@ const inj = message({
 });
 
 const toolMsg = message({
-  role: "user",
-  source: { kind: "tool", callId: "x" },
-  content: [{ type: "tool-result", toolCallId: ToolCallId("x"), content: [] }],
+  role: "tool",
+  toolCallId: "x",
+  content: [],
 });
 
 const history = messageList([
@@ -2879,15 +2880,9 @@ console.log("ok");
       content: [{ type: "tool-call", id: ToolCallId("c1"), name: "x", arguments: "{}" }],
     },
     {
-      role: "user",
-      source: { kind: "tool", callId: "c1" },
-      content: [
-        {
-          type: "tool-result",
-          toolCallId: ToolCallId("c1"),
-          content: [{ type: "text", text: "42" }],
-        },
-      ],
+      role: "tool",
+      toolCallId: "c1",
+      content: [{ type: "text", text: "42" }],
     },
   ]);
 
@@ -4700,7 +4695,7 @@ console.log("ok");
   assert.equal(firstMsg?.role, "user");
   assert.deepEqual(
     [firstMsg?.source?.kind, firstMsg?.source?.plugin, firstMsg?.source?.form],
-    ["plugin", "dsh-oh-my-claude", "notice"],
+    ["plugin:dsh-oh-my-claude", undefined, "notice"],
   );
   assert.equal(firstMsg && textOf(firstMsg), WAKE_TEXT);
   assert.equal(firstMsg?.content?.length, 1, "no queued notification, no task line");
@@ -4721,7 +4716,7 @@ console.log("ok");
   );
   const named = sent.at(-1)?.content;
   assert.deepEqual(
-    Array.isArray(named) ? named.map((b) => (b.type === "text" ? b.text : undefined)) : named,
+    isBlocks(named) ? named.map((b) => (b.type === "text" ? b.text : undefined)) : named,
     [
       WAKE_TEXT,
       finishedTasksText([
@@ -7476,7 +7471,7 @@ assert.deepEqual(noticeSource(RESTART_TEXT, true), { kind: "user" });
 
 assert.equal(noticeSource(RECONNECT_TEXT, true).kind, "user");
 
-assert.equal(noticeSource(RECONNECT_TEXT, false).kind, "plugin");
+assert.equal(noticeSource(RECONNECT_TEXT, false).kind, "plugin:dsh-oh-my-claude");
 
 const reconnectSource = noticeSource(RECONNECT_TEXT, false);
 
@@ -7484,31 +7479,29 @@ assert.equal("form" in reconnectSource ? reconnectSource.form : undefined, "noti
 
 assert.equal(noticeSource(LIMIT_TEXT, true).kind, "user", "a limit continue rearms a goal too");
 
-assert.equal(noticeSource(LIMIT_TEXT, false).kind, "plugin");
+assert.equal(noticeSource(LIMIT_TEXT, false).kind, "plugin:dsh-oh-my-claude");
 
-assert.equal(noticeSource("wake", true).kind, "plugin", "a plain wake never claims the user");
+assert.equal(
+  noticeSource("wake", true).kind,
+  "plugin:dsh-oh-my-claude",
+  "a plain wake never claims the user",
+);
 
-// Session format v4 refuses the `plugin` wrapper: from version 4 the notice carries the
-// producer-owned kind and no `plugin` field, and the goal rearm still claims the user.
+// dsh 0.2.3 migrates every log to format v4 or later on open, and v4 refuses the old
+// `{ kind: "plugin", plugin }` wrapper: every notice carries the producer-owned kind, with no
+// `plugin` field, whatever log version the caller could or could not read.
 {
-  const v4 = noticeSource(WAKE_TEXT, false, 4) as {
+  const notice = noticeSource(WAKE_TEXT, false) as {
     kind: string;
     form?: string;
     summary?: string;
   };
 
-  assert.equal(v4.kind, "plugin:dsh-oh-my-claude");
-  assert.equal(v4.form, "notice");
-  assert.equal(typeof v4.summary, "string");
+  assert.equal(notice.kind, "plugin:dsh-oh-my-claude");
+  assert.equal(notice.form, "notice");
+  assert.equal(typeof notice.summary, "string");
+  assert.equal("plugin" in notice, false, "no v3 plugin field");
 }
-
-assert.equal("plugin" in noticeSource(WAKE_TEXT, false, 4), false, "v4 drops the plugin field");
-
-assert.deepEqual(noticeSource(RESTART_TEXT, true, 4), { kind: "user" });
-
-assert.equal(noticeSource(WAKE_TEXT, false, 3).kind, "plugin", "v3 keeps the wrapper");
-
-assert.equal(noticeSource(WAKE_TEXT, false, 0).kind, "plugin", "unknown version keeps the wrapper");
 
 console.log("notice-source ok");
 
@@ -10042,7 +10035,7 @@ console.log("interrupt-on-abort ok");
   /** A fake dsh agent: its inbox's next-step list, what left it, and every message steered back. */
   const makeAgent = (pending: Array<Message>, onGet?: () => void) => {
     const removed: Array<string> = [];
-    const steered: Array<{ id: string; content: Array<ContentBlock> }> = [];
+    const steered: Array<{ id: string; content: ReadonlyArray<ContentBlock> }> = [];
 
     const agent = fakeAgent({
       inbox: {
@@ -11686,9 +11679,9 @@ console.log("interrupt-on-abort ok");
   // The mid-turn path has no such fallback on purpose: a tool result already carries the turn.
   const midTurn = messageList([
     {
-      role: "user",
-      source: { kind: "tool", callId: "x" },
-      content: [{ type: "tool-result", toolCallId: ToolCallId("x"), content: [] }],
+      role: "tool",
+      toolCallId: "x",
+      content: [],
     },
     cat,
     { role: "user", content: "and also this" },
@@ -12053,10 +12046,10 @@ console.log("watch-save-race ok");
     results.includes("toolu_dead"),
     "and its result placeholder was flushed when the process died, so no step ends unresolved",
   );
-  // The message is a tool-result block wrapping the text block, so the note sits two levels deep:
-  // message.content[0] is the tool-result, its .content[0] the text.
+  // dsh's createToolResultMessage builds a `role: "tool"` message whose content is the text
+  // block itself, so the note is message.content[0].text.
   const placeholder = appended.find((e) => e.type === "tool/result");
-  const note = pathIn(placeholder?.data, "message", "content", "0", "content", "0", "text");
+  const note = pathIn(placeholder?.data, "message", "content", "0", "text");
   assert.match(
     typeof note === "string" ? note : "",
     /next step/,

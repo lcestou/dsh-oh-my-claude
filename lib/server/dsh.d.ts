@@ -634,8 +634,8 @@ export interface PluginContext {
             model: string;
             maxTokens?: number;
         }, signal?: AbortSignal): Promise<{
-            config: Omit<GenerateOptions, "messages">;
-            stream(options: GenerateOptions): AsyncIterable<StreamChunk>;
+            config: Omit<GenerateOptions<string>, "messages">;
+            stream(options: GenerateOptions<string>): AsyncIterable<StreamChunk>;
         }>;
     };
     logger: {
