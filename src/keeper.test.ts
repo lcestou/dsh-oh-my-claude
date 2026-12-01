@@ -209,7 +209,17 @@ const freshOut = lines(fresh.stdout);
 
 fresh.stdin.write("c\n");
 
-await wait(500);
+// Polled rather than a fixed 500 ms, which a busy box outran (2026-12-01). The echo check below
+// still proves the handle reached the new keeper: the old one's child is gone and cannot echo.
+for (let i = 0; i < 100; i++) {
+  const pid = readKeeperInfo(raceDir)?.pid;
+
+  if (pid && pid !== oldPid && freshOut.includes("echo:c")) {
+    break;
+  }
+
+  await wait(50);
+}
 
 const freshPid = readKeeperInfo(raceDir)?.pid;
 
