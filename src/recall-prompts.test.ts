@@ -2,7 +2,12 @@
 // transcript prompt loses the plugin's image note. Shapes copied from a real dsh 0.2.3 log and a
 // Claude Code 2.1.332 transcript (2026-11-30).
 import assert from "node:assert/strict";
-import { promptsOfEvents, sessionPrompts, withoutImageNotes } from "./recall-prompts.js";
+import {
+  promptsOfEvents,
+  sessionPrompts,
+  storedCallIds,
+  withoutImageNotes,
+} from "./recall-prompts.js";
 import type { LogReader } from "./recall-prompts.js";
 
 /** One logged `user/message` from the given source with the given blocks. */
@@ -85,6 +90,11 @@ assert.equal(closed, true);
 // took as a prompt), and the CLI's interrupt echo all stay out. Newest first across both.
 const logged = [
   { ...msg("user", text("look")), time: 10 },
+  {
+    type: "assistant/message",
+    time: 12,
+    data: { message: { content: [{ type: "tool-call", id: "toolu_logged", name: "bash" }] } },
+  },
   { ...msg("tool-jobs", text("background job bash-1 finished")), time: 20 },
   { ...msg("user", text("later")), time: 40 },
 ];
@@ -94,6 +104,17 @@ const turn = (id: string, time: number, t: string) => ({
   time,
   content: [{ type: "text" as const, text: t }],
   steps: [],
+});
+
+/** One answering step that made a single tool call, `call`. */
+const step = (call: string) => ({
+  msgId: undefined,
+  id: `s-${call}`,
+  model: undefined,
+  time: 0,
+  content: [],
+  calls: [{ id: call, name: "Bash", arguments: {} }],
+  results: new Map(),
 });
 
 const both: LogReader = {
@@ -114,14 +135,20 @@ assert.deepEqual(
     turn("t2", 21, "background job bash-1 finished"),
     turn("t3", 30, "typed in a terminal"),
     turn("t4", 31, "[Request interrupted by user]"),
-    // A command turn carries dsh's runtime-context reminder on its own line.
-    turn(
-      "t5",
-      41,
-      "later <system-reminder>\nThe following information describes your current session:\n\ncwd\n</system-reminder>",
-    ),
+    // A turn dsh ran whose prompt reads differently in the transcript: one of its tool calls is in
+    // the log, so it is not a terminal turn either.
+    {
+      ...turn("t5", 41, "(see attached)"),
+      steps: [step("toolu_logged")],
+    },
+    // A terminal turn's calls are new to the log.
+    {
+      ...turn("t6", 42, "terminal with a tool"),
+      steps: [step("toolu_new")],
+    },
   ]),
   [
+    { text: "terminal with a tool", time: 42 },
     { text: "later", time: 40 },
     { text: "typed in a terminal", time: 30 },
     { text: "look", time: 10 },
@@ -138,6 +165,27 @@ const quiet: LogReader = {
 };
 
 assert.deepEqual(await sessionPrompts(quiet, "s", [turn("t1", 1, "terminal")]), []);
+
+// Tool-call ids come from assistant messages only, by block type.
+assert.deepEqual(
+  [
+    ...storedCallIds([
+      {
+        type: "assistant/message",
+        data: {
+          message: {
+            content: [
+              { type: "tool-call", id: "toolu_a" },
+              { type: "text", text: "toolu_b" },
+            ],
+          },
+        },
+      },
+      { type: "user/message", data: { content: [{ type: "tool-call", id: "toolu_c" }] } },
+    ]),
+  ],
+  ["toolu_a"],
+);
 
 // The transcript fallback: the note the plugin wrote and the fold's `[image]` line both go.
 const sha = "a0e12ac038b85d09989d5303ca1dcfda743a17a89c5798719d8abed067aa3318";

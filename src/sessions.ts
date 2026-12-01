@@ -32,7 +32,7 @@ import {
   toSessionEvents,
 } from "./transcript.js";
 import type { FoldedTranscript, FoldedTurn } from "./transcript.js";
-import { spaced, storedHolds } from "./recall-prompts.js";
+import { holdsAnyCall, spaced, storedCallIds, storedHolds } from "./recall-prompts.js";
 import { shq, sshArgs } from "./process.js";
 import { dshFloor, latestRelease, profileFromPath, updateCommand, updateOffer } from "./update.js";
 import type { UpdateOffer } from "./update.js";
@@ -2087,8 +2087,10 @@ const userMessageOf = (e: { data: Record<string, JsonValue> }) => ({
 const promptTextOf = (t: FoldedTurn): string => assistantMessageText(t.content);
 
 /** Append to a stored log the completed transcript turns it does not hold yet. A turn is new
- *  when its prompt's uuid is not a stored user message id and its text is not a stored user
- *  message text (a prompt dsh ran or mirrored carries a dsh id and matches by text only). Two
+ *  when its prompt's uuid is not a stored user message id, its text is not a stored user message
+ *  text (a prompt dsh ran or mirrored carries a dsh id and matches by text only), and none of its
+ *  tool calls is in the log (`holdsAnyCall`: a turn dsh ran whose prompt reads differently in the
+ *  transcript, a command carrying dsh's blocks, a plugin-sent `/model`, an image sent alone). Two
  *  distinct prompts with the same text, one stored, lose the other; a turn count cannot be the
  *  check, since dsh turns include notices and steers the transcript never had (146 to 86 on one
  *  log measured 2026-09-23). Skips, with a log line, when another process owns the log
@@ -2126,6 +2128,7 @@ async function foldTranscriptDelta(
     const { events } = await handle.read(0);
     const ids = new Set<string>();
     const texts = new Set<string>();
+    const calls = storedCallIds(events);
     let lastTurn = 0;
     let openTurn = false;
 
@@ -2163,7 +2166,12 @@ async function foldTranscriptDelta(
     const fresh = folded.turns.filter((t) => {
       const text = promptTextOf(t);
 
-      return !ids.has(t.id) && !CLI_ECHO.test(text) && !storedHolds(texts, text);
+      return (
+        !ids.has(t.id) &&
+        !CLI_ECHO.test(text) &&
+        !storedHolds(texts, text) &&
+        !holdsAnyCall(calls, t)
+      );
     });
 
     if (fresh.length === 0) {

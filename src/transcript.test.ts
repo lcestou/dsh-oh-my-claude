@@ -840,6 +840,44 @@ console.log("transcript ok");
   assert.equal(later.consumed, Buffer.byteLength(rest), "everything settled");
   assert.deepEqual(foreignTurns(`${ours}\n`, own).turns, [], "nothing foreign reads as no turns");
 
+  // A terminal turn that compacts midway: Claude Code writes its summary as a user row
+  // (`isCompactSummary`) inside the turn. While the turn runs, nothing is settled past its prompt;
+  // once it ends, it mirrors as one turn holding the steps from both sides of the summary.
+  const compacting = [
+    user("k1", "cli", "long job"),
+    asst("k2", "cli", [{ type: "tool_use", id: "k-c1", name: "Bash", input: {} }]),
+    user("k3", "cli", [{ type: "tool_result", tool_use_id: "k-c1", content: "out" }]),
+    row({
+      type: "user",
+      uuid: "k4",
+      timestamp: T,
+      entrypoint: "cli",
+      isCompactSummary: true,
+      message: {
+        role: "user",
+        content: "This session is being continued from a previous conversation.",
+      },
+    }),
+    asst("k5", "cli", [{ type: "tool_use", id: "k-c2", name: "Bash", input: {} }]),
+    user("k6", "cli", [{ type: "tool_result", tool_use_id: "k-c2", content: "out" }]),
+  ].join("\n");
+
+  const midway = foreignTurns(`${compacting}\n`, own);
+  assert.deepEqual([midway.turns.length, midway.consumed], [0, 0], "a compacting turn still runs");
+
+  const ended = foreignTurns(
+    `${compacting}\n${asst("k7", "cli", [{ type: "text", text: "finished" }])}\n`,
+    own,
+  );
+
+  assert.equal(ended.turns.length, 1, "one turn, not one per side of the summary");
+  assert.equal(ended.turns[0]!.content[0]!.text, "long job");
+  assert.deepEqual(
+    ended.turns[0]!.steps.flatMap((st) => st.calls.map((c) => c.id)),
+    ["k-c1", "k-c2"],
+    "the steps after the summary stay in the turn",
+  );
+
   // A background-task notification is a user row the CLI wrote itself (`promptSource: "system"`);
   // it is not a person's prompt and must not mirror as one. The typed rows around it still do.
   const notice = row({

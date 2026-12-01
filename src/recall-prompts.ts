@@ -52,11 +52,52 @@ interface LogContents {
   prompts: Array<TypedPrompt>;
   ids: Set<string>;
   texts: Set<string>;
+  calls: Set<string>;
 }
+
+/**
+ * The ids of every tool call a log's assistant messages hold. dsh stores each Claude Code call as
+ * a `tool-call` block under the CLI's own `toolu_` id, and the plugin writes a folded turn the
+ * same way, so a transcript turn with one of these ids is a turn the log already has. dsh's own
+ * tools (`mcp__dsh__*`) are stored under dsh's ids instead and never match; every other call of a
+ * turn does.
+ * @param events the log's events, in any order.
+ */
+export function storedCallIds(events: ReadonlyArray<unknown>): Set<string> {
+  const out = new Set<string>();
+
+  for (const e of events) {
+    const message =
+      isRec(e) && e.type === "assistant/message" && isRec(e.data) ? e.data.message : undefined;
+
+    const content = isRec(message) && Array.isArray(message.content) ? message.content : [];
+
+    for (const b of content) {
+      const id = isRec(b) && b.type === "tool-call" ? stringOf(b.id) : undefined;
+
+      if (id) {
+        out.add(id);
+      }
+    }
+  }
+
+  return out;
+}
+
+/** Whether any tool call of a folded transcript turn is one `storedCallIds` found in the log. */
+export const holdsAnyCall = (
+  calls: ReadonlySet<string>,
+  turn: Pick<FoldedTurn, "steps">,
+): boolean => turn.steps.some((step) => step.calls.some((c) => calls.has(c.id)));
 
 /** Reads one log's events, oldest first, into `LogContents`, prompts newest first. */
 function readLog(events: ReadonlyArray<unknown>): LogContents {
-  const out: LogContents = { prompts: [], ids: new Set(), texts: new Set() };
+  const out: LogContents = {
+    prompts: [],
+    ids: new Set(),
+    texts: new Set(),
+    calls: storedCallIds(events),
+  };
 
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i];
@@ -140,16 +181,14 @@ export async function sessionPrompts(
   // The same test `foldTranscriptDelta` uses to decide what a reopen appends.
   const typedOnlyInTerminal = turns.flatMap((t) => {
     const raw = assistantMessageText(t.content);
-    const p = turnPrompt(t);
 
-    // The cleaned text too: a slash command's transcript turn keeps dsh's runtime-context
-    // `<system-reminder>` on the command's own line (`/dsh-upgrade <system-reminder>…`, seen
-    // 2026-11-30), which the raw comparison reads as a prompt the log lacks.
     const held =
       log.ids.has(t.id) ||
       CLI_ECHO.test(raw) ||
       storedHolds(log.texts, raw) ||
-      storedHolds(log.texts, p.text);
+      holdsAnyCall(log.calls, t);
+
+    const p = turnPrompt(t);
 
     return held || p.text === "" ? [] : [p];
   });

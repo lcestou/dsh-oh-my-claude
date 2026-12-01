@@ -8,6 +8,8 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Fixed
 
+- Reopening a session from the Restore tab no longer adds a turn the session already has. A slash command sent bare (dsh's session context or model-change note attached to it), a model switch, an image sent alone, and Claude Code's compaction summary each read as new, and the turn was appended a second time with all of Claude's steps in it. A session restored or mirrored from a terminal transcript no longer shows the compaction summary as a message you sent, and the steps after a compaction stay in the turn they belong to.
+
 - Up in an empty composer and Ctrl+R's history bring back every message you sent in a Claude session. A message sent while Claude was working, with or without a pasted image, was skipped, and a prompt with a pasted image came back with the long note about where the image was saved attached to it. Both now read each Claude session's prompts from dsh's own session log, which holds them as typed, in this session's history, the workspace and machine-wide history, and a new session's recall of the workspace's latest session.
 
 ## [1.7.2] - 2026-11-30

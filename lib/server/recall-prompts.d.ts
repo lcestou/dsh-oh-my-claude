@@ -24,6 +24,17 @@ export interface TypedPrompt {
  * @param events the log's events, oldest first, as `SessionHandle.read` returns them.
  */
 export declare function promptsOfEvents(events: ReadonlyArray<unknown>): Array<TypedPrompt>;
+/**
+ * The ids of every tool call a log's assistant messages hold. dsh stores each Claude Code call as
+ * a `tool-call` block under the CLI's own `toolu_` id, and the plugin writes a folded turn the
+ * same way, so a transcript turn with one of these ids is a turn the log already has. dsh's own
+ * tools (`mcp__dsh__*`) are stored under dsh's ids instead and never match; every other call of a
+ * turn does.
+ * @param events the log's events, in any order.
+ */
+export declare function storedCallIds(events: ReadonlyArray<unknown>): Set<string>;
+/** Whether any tool call of a folded transcript turn is one `storedCallIds` found in the log. */
+export declare const holdsAnyCall: (calls: ReadonlySet<string>, turn: Pick<FoldedTurn, "steps">) => boolean;
 /** A folded transcript turn as a prompt: its text as typed (dsh's runtime block and the plugin's
  *  echoes cut by `typedPrompt`, the image notes and `[image]` lines by `withoutImageNotes`). */
 export declare const turnPrompt: (t: Pick<FoldedTurn, "time" | "content">) => TypedPrompt;
