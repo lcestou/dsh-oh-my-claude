@@ -9,6 +9,8 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 ### Fixed
 
 - Branching a Claude session at an earlier turn now rewinds Claude to exactly that turn. The copy of Claude's history was cut by counting prompts, and the count drifted: on this box 21 of 23 test branches kept turns from after the branch point, so the branched Claude remembered work its conversation did not show. The cut now follows the branch point's last tool call.
+- A branched Claude session no longer keeps a later turn whose prompt repeats one from before the branch point, such as a second "ok" or "continue". Each prompt the branch kept now matches one turn in Claude's history, so the repeat ends the copy.
+- The usage meter's history is no longer wiped when its file cannot be read for a moment (too many open files, a permission or disk error). Only a missing file starts a fresh history; any other failed read is retried, and nothing is written over the file until a read succeeds.
 
 - A session rebuilt from its Claude transcript (restored after its dsh session was deleted, or reseeded) now shows the messages you sent while Claude was working, each opening the exchange Claude's answer to it belongs to. On this box a third of a session's prompts went missing that way. dsh's own notices, which reach Claude the same way, stay out. This works for messages sent from this version on; older transcripts do not record which messages were yours.
 
