@@ -8,6 +8,8 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Fixed
 
+- Accessibility and language fixes. Ctrl+R's history search is now a proper combobox: a screen reader reads each prompt as the arrows reach it and hears how many match. The update card no longer animates its countdown bar when the system asks for reduced motion, and that setting now takes effect without a reload. Switches and box colour swatches take a tap over 24 px without looking any bigger. The text the server writes (the plan review dialog, login failures, model errors) now follows the language dsh shows even when no language was picked in Settings, and the "Claude isn't running" and shield errors are translated. Small accent-coloured text is a shade darker in light mode so it stays readable.
+
 - Branching a Claude session at an earlier turn now rewinds Claude to exactly that turn. The copy of Claude's history was cut by counting prompts, and the count drifted: on this box 21 of 23 test branches kept turns from after the branch point, so the branched Claude remembered work its conversation did not show. The cut now follows the branch point's last tool call.
 
 - A session rebuilt from its Claude transcript (restored after its dsh session was deleted, or reseeded) now shows the messages you sent while Claude was working, each opening the exchange Claude's answer to it belongs to. On this box a third of a session's prompts went missing that way. dsh's own notices, which reach Claude the same way, stay out. This works for messages sent from this version on; older transcripts do not record which messages were yours.
