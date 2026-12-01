@@ -298,13 +298,21 @@ export type ClaudeEvent =
       // subtype "task_progress": progress update for a running task, carries usage, last_tool_name, summary and workflow_progress.
       // subtype "task_notification": carries status.
       last_tool_name?: string;
+      // task_progress and task_notification send `{total_tokens, tool_uses, duration_ms}` (2.1.333);
+      // the token fields are the shape older frames were typed with and no task frame sends.
       usage?: {
         input_tokens?: number;
         output_tokens?: number;
         cache_read_input_tokens?: number;
         cache_creation_input_tokens?: number;
+        total_tokens?: number;
+        tool_uses?: number;
+        duration_ms?: number;
       };
       workflow_progress?: unknown;
+      /** task_notification only, sent only as true with status "completed": the subagent ended a
+       *  turn and waits on agents it started. Not its end, and its owner gets no message (2.1.333). */
+      waiting_on_agents?: boolean;
       // subtype "task_updated": the fields of a task that changed. `status` moves through pending,
       // running, completed, failed, killed and paused; the terminal ones are what a task that dies
       // without a notification reports.
@@ -3082,10 +3090,12 @@ export class ClaudeProcess {
         }
 
         // SAFETY: a non-null object; each field is compared to a literal, never trusted as typed
-        const r = parsed as { type?: unknown; subtype?: unknown };
+        const r = parsed as { type?: unknown; subtype?: unknown; waiting_on_agents?: unknown };
 
+        // A subagent waiting on its own agents is not done, and its owner gets no message for it:
+        // nothing for a turn to read, so it wakes no one.
         if (r.type === "system") {
-          return r.subtype === "task_notification";
+          return r.subtype === "task_notification" && r.waiting_on_agents !== true;
         }
 
         return typeof r.type === "string" && TURN_FRAMES.has(r.type);
@@ -3110,7 +3120,12 @@ export class ClaudeProcess {
         const r: unknown = JSON.parse(line);
 
         // Each field is checked for its type before use.
-        if (!isRec(r) || r.type !== "system" || r.subtype !== "task_notification") {
+        if (
+          !isRec(r) ||
+          r.type !== "system" ||
+          r.subtype !== "task_notification" ||
+          r.waiting_on_agents === true
+        ) {
           continue;
         }
 
