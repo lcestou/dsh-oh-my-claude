@@ -29,17 +29,23 @@ export interface LoadRow {
     idleMs: number;
     subagent: boolean;
     keeper: boolean;
-    /** Resident memory of the Claude process itself, bytes. */
-    rss?: number;
-    /** Resident memory of everything it started (MCP servers, shell tools), bytes. */
-    childRss?: number;
+    /** Memory of the Claude process itself, bytes, in the row's `measure`. */
+    mem?: number;
+    /** Memory of everything it started (MCP servers, shell tools), bytes, in the row's `measure`. */
+    childMem?: number;
+    /** `pss` (Linux): shared pages split between the processes sharing them, so rows add up.
+     *  `rss` (macOS, or a Linux pid whose smaps_rollup was unreadable): shared pages count in every
+     *  process, so a sum reads high. Present whenever `mem` is. */
+    measure?: MemMeasure;
 }
+/** Which memory figure a row carries; see `LoadRow.measure`. */
+export type MemMeasure = "pss" | "rss";
 /** The whole `GET /claude-processes` reply. */
 export interface LoadReply {
     ok: true;
     rows: Array<LoadRow>;
     /** False where per-process memory is not read (Windows, or the read failed). */
-    rssAvailable: boolean;
+    memAvailable: boolean;
     memory: {
         free: number;
         total: number;
@@ -47,10 +53,12 @@ export interface LoadReply {
 }
 /** The state a process is in; mid-turn wins over everything, then a park, then a background task. */
 export declare function loadState(s: Pick<LoadSource, "busy" | "claimed" | "parked" | "relays" | "working">): LoadState;
-/** One OS process: its parent, its argv, and (once read) its resident bytes. */
+/** One OS process: its parent, its argv, a key that changes if its pid is reused, and (macOS,
+ *  from `ps`) its resident bytes. */
 interface OsProc {
     ppid: number;
     args: Array<string>;
+    key?: string;
     rss?: number;
 }
 /** The session id an argv carries after `--session-id` or `--resume`, or undefined. */
@@ -73,8 +81,8 @@ export declare function boxMemory(): Promise<{
 }>;
 /**
  * The reply for the rows the adapter gave. Memory is read for this box's rows only: an SSH row's
- * local match is the ssh client, not the Claude on the far box. RSS sums are an upper bound, since
- * pages shared between processes count once per process.
+ * local match is the ssh client, not the Claude on the far box. A row is `pss` only when every
+ * process in its tree was; one RSS figure makes the row's sum an upper bound, and says so.
  */
 export declare function buildLoadReply(sources: Array<LoadSource>, now?: number): Promise<LoadReply>;
 export {};

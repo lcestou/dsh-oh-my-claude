@@ -65,7 +65,6 @@ const ctx = fakePluginContext({ on() {} });
 
   const remote: LoadSource = { ...source, sessionId: "dsh-2", box: "far" };
   const reply = await buildLoadReply([source, remote]);
-  child.kill();
 
   assert.equal(reply.ok, true);
   assert.ok(reply.memory.total > 0 && reply.memory.free > 0 && reply.memory.free <= reply.memory.total);
@@ -75,12 +74,21 @@ const ctx = fakePluginContext({ on() {} });
   assert.equal(row?.subagent, true);
 
   if (platform() === "linux" || platform() === "darwin") {
-    assert.equal(reply.rssAvailable, true);
-    assert.ok((row?.rss ?? 0) > 1_000_000, "a node child holds more than a megabyte");
-    assert.equal(row?.childRss, 0);
+    assert.equal(reply.memAvailable, true);
+    assert.ok((row?.mem ?? 0) > 1_000_000, "a node child holds more than a megabyte");
+    assert.equal(row?.childMem, 0);
+    // Pss wherever this kernel has smaps_rollup for our own child; macOS has only RSS.
+    assert.equal(row?.measure, platform() === "darwin" ? "rss" : "pss");
+
+    // A second read within the cache window answers the same figure without a new read.
+    const again = await buildLoadReply([source]);
+
+    assert.equal(again.rows[0]?.mem, row?.mem, "cached per pid between polls");
   }
 
-  assert.equal(far?.rss, undefined, "an SSH row is never matched against a local process");
+  assert.equal(far?.mem, undefined, "an SSH row is never matched against a local process");
+
+  child.kill();
 }
 
 {

@@ -37,13 +37,19 @@ const STATE_COLOR: Record<LoadState, string> = {
   idle: T.faint,
 };
 
-/** One row's memory line: own plus children, or nothing where the platform gave no figure. */
-const memLine = (row: LoadRow): string | undefined =>
-  row.rss === undefined
-    ? undefined
-    : row.childRss
-      ? t("panel.load.mem", { own: size(row.rss), kids: size(row.childRss) })
-      : size(row.rss);
+/** One row's memory line, naming its measure: own plus children, or nothing where the platform
+ *  gave no figure. */
+const memLine = (row: LoadRow): string | undefined => {
+  if (row.mem === undefined) {
+    return undefined;
+  }
+
+  const measure = t(row.measure === "rss" ? "panel.load.measure.rss" : "panel.load.measure.pss");
+
+  return row.childMem
+    ? t("panel.load.mem", { own: size(row.mem), kids: size(row.childMem), measure })
+    : t("panel.load.memOwn", { own: size(row.mem), measure });
+};
 
 /**
  * The section itself. Reads `GET /claude-processes` on mount and every POLL_MS while the page is
@@ -142,7 +148,9 @@ export function ClaudeProcesses() {
 
   const rows = reply?.rows ?? [];
   const idle = rows.filter((r) => r.state === "idle").length;
-  const total = rows.reduce((sum, r) => sum + (r.rss ?? 0) + (r.childRss ?? 0), 0);
+  const total = rows.reduce((sum, r) => sum + (r.mem ?? 0) + (r.childMem ?? 0), 0);
+  // One RSS row makes the sum an upper bound, and the line says so.
+  const anyRss = rows.some((r) => r.measure === "rss");
   const count = rows.length === 1 ? t("panel.load.countOne") : t("panel.load.count", { n: rows.length });
 
   return (
@@ -160,6 +168,8 @@ export function ClaudeProcesses() {
       <output
         aria-live="polite"
         data-omc-claude-processes-total=""
+        data-omc-memory-measure={anyRss ? "rss" : "pss"}
+        title={t(anyRss ? "panel.load.measureHint.rss" : "panel.load.measureHint.pss")}
         style={{ display: "block", fontSize: 12, lineHeight: "1.5", padding: "2px 0", whiteSpace: "normal" }}
       >
         {reply === null && error === ""
@@ -168,8 +178,13 @@ export function ClaudeProcesses() {
             ? ""
             : rows.length === 0
               ? t("panel.load.empty")
-              : reply.rssAvailable
-                ? t("panel.load.total", { count, size: size(total), idle })
+              : reply.memAvailable
+                ? t("panel.load.total", {
+                    count,
+                    size: size(total),
+                    measure: t(anyRss ? "panel.load.measure.rss" : "panel.load.measure.pss"),
+                    idle,
+                  })
                 : t("panel.load.totalNoSize", { count, idle })}
         {note !== "" && <span data-omc-claude-processes-note="">{` ${note}`}</span>}
       </output>
@@ -177,7 +192,7 @@ export function ClaudeProcesses() {
       {reply && (
         <span data-omc-box-memory="" style={{ ...meta, display: "block", whiteSpace: "normal" }}>
           {t("panel.load.free", { free: size(reply.memory.free), total: size(reply.memory.total) })}
-          {!reply.rssAvailable && rows.length > 0 ? ` ${t("panel.load.rssNA")}` : ""}
+          {!reply.memAvailable && rows.length > 0 ? ` ${t("panel.load.rssNA")}` : ""}
         </span>
       )}
       {rows.length > 0 && (

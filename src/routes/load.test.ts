@@ -94,7 +94,7 @@ const list = await call("GET", "/p/claude-processes");
 
 assert.equal(list.status, 200);
 
-assert.deepEqual(Object.keys(list.body).toSorted(), ["memory", "ok", "rows", "rssAvailable"]);
+assert.deepEqual(Object.keys(list.body).toSorted(), ["memAvailable", "memory", "ok", "rows"]);
 
 const rows = list.body.rows;
 
@@ -110,7 +110,7 @@ assert.equal(row.state, "idle");
 
 assert.equal(row.keeper, true);
 
-assert.equal(row.rss, undefined, "a temporary session has no id to match");
+assert.equal(row.mem, undefined, "a temporary session has no id to match");
 
 assert.equal((await call("POST", "/p/claude-processes/end", { session: "busy" })).status, 409);
 
