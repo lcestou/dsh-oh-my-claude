@@ -357,13 +357,13 @@ export const Config = z.object({
     .min(0)
     .default(3072)
     .description(
-      "Hold a new local Claude Code process while the box has less free memory than this (MB), counting each process started in the last 20 s as not yet loaded; 0 turns the check off. Not applied to SSH boxes",
+      "Hold a new local Claude Code process while it would leave the box less free memory than this (MB), counting it and each process started in the last 20 s as not yet loaded; 0 turns the check off. Not applied to SSH boxes",
     ),
   spawnChildMb: z
     .number()
     .step(1)
     .min(0)
-    .default(768)
+    .default(1024)
     .description(
       "Memory one new Claude Code process is assumed to take (MB) until it shows in the box's free memory",
     ),

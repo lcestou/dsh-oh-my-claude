@@ -175,7 +175,8 @@ export class MemoryGate {
 
         const t = this.now();
         this.admitted = this.admitted.filter((at) => t - at < GROW_MS);
-        const left = free - this.admitted.length * settings.perChildMb;
+        // The spawn asking now counts too: the reserve is what is left once it has grown.
+        const left = free - (this.admitted.length + 1) * settings.perChildMb;
 
         if (left >= settings.reserveMb) {
           this.admitted.push(t);

@@ -74,12 +74,12 @@ function clock() {
   assert.equal(readings.length, 0);
 }
 
-// A burst of three on one steady reading of 4500 MB: the first passes (4500 >= 3000), the second
-// sees 4500 - 700 = 3800 and passes, the third sees 4500 - 1400 = 3100 and passes, a fourth sees
-// 2400 and waits. Once GROW_MS has passed the earlier spawns are assumed to show in the reading.
+// A burst of three on one steady reading of 5200 MB, each spawn counting itself: the first leaves
+// 5200 - 700 = 4500 and passes, the second 3800, the third 3100, a fourth would leave 2400 and
+// waits. Once GROW_MS has passed the earlier spawns are assumed to show in the reading.
 {
   const c = clock();
-  const gate = new MemoryGate(async () => 4500, 1, c.now);
+  const gate = new MemoryGate(async () => 5200, 1, c.now);
   const results = await Promise.all([1, 2, 3].map(() => gate.admit(SETTINGS)));
   assert.deepEqual(
     results.map((r) => r.kind),
@@ -109,7 +109,7 @@ function clock() {
     async () => {
       c.advance(100);
 
-      return 4500;
+      return 5200;
     },
     1,
     c.now,
