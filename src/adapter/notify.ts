@@ -5,6 +5,8 @@
 import { serverText } from "../locale.js";
 import { hub } from "../events.js";
 import { errorText } from "../process.js";
+import { isRec, stringOf } from "../decode.js";
+import type { JsonValue } from "../dsh.js";
 import {
   deviceId,
   readDevices,
@@ -79,12 +81,12 @@ export function noteFor(
       : event === "failed"
         ? serverText("notifyFailed")
         : event === "approval"
-        ? serverText("notifyApproval", { tool: tool ?? "tool" })
-        : event === "question"
-          ? serverText("notifyQuestion")
-          : event === "plan"
-            ? serverText("notifyPlan")
-            : serverText("notifyTest");
+          ? serverText("notifyApproval", { tool: tool ?? "tool" })
+          : event === "question"
+            ? serverText("notifyQuestion")
+            : event === "plan"
+              ? serverText("notifyPlan")
+              : serverText("notifyTest");
 
   const named = title?.trim() || (event === "test" ? "Oh My Claude" : serverText("notifyUntitled"));
   const note: Note = { event, session, title: named.slice(0, TITLE_MAX), message };
@@ -113,12 +115,10 @@ export function lastLine(text: string | undefined): string | undefined {
 
 /** The first question of an AskUserQuestion input (`{ questions: [{ question }] }`), or undefined
  *  for any other shape: the input comes straight off the CLI's wire. */
-export function questionOf(input: unknown): string | undefined {
-  const qs = (input as { questions?: unknown } | null)?.questions;
-  const first: unknown = Array.isArray(qs) ? qs[0] : undefined;
-  const q = (first as { question?: unknown } | null)?.question;
+export function questionOf(input: Readonly<Record<string, JsonValue>>): string | undefined {
+  const first: unknown = Array.isArray(input.questions) ? input.questions[0] : undefined;
 
-  return typeof q === "string" ? q : undefined;
+  return isRec(first) ? stringOf(first.question) : undefined;
 }
 
 /** The link a notice opens: the saved origin with the session the plugin's client opens on load,
@@ -161,7 +161,13 @@ async function sendWebhook(
     const signal = AbortSignal.timeout(SEND_TIMEOUT_MS);
     const host = new URL(url).hostname;
     let target = url;
-    let res = await fetchImpl(target, { method: "POST", headers, body, signal, redirect: "manual" });
+    let res = await fetchImpl(target, {
+      method: "POST",
+      headers,
+      body,
+      signal,
+      redirect: "manual",
+    });
 
     for (let hop = 0; hop < WEBHOOK_HOPS && res.status >= 300 && res.status < 400; hop++) {
       const location = res.headers.get("location");

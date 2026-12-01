@@ -19,6 +19,8 @@ import type { ClientCtx } from "./shared.js";
 import { subscribe } from "./events.js";
 import { useHintFlag, useHintValue } from "./hints.js";
 import { Switch } from "./switch.js";
+import { NoticeChoices } from "./phone-notice-choices.js";
+import { webhookInClear } from "../notify-events.js";
 
 /** The worker and its scope. The scope covers no dsh page on purpose: push needs no controlled page,
  *  and a worker over dsh's own pages would sit in front of every request dsh makes. */
@@ -364,6 +366,8 @@ export function PhoneNoticesBlock() {
             {t("main.phone.delayHint")}
           </div>
 
+          <NoticeChoices />
+
           <div style={head}>{t("main.phone.deviceHead")}</div>
           {supported ? (
             <div style={row}>
@@ -387,6 +391,10 @@ export function PhoneNoticesBlock() {
               {t("main.phone.deviceNoApi")}
             </div>
           )}
+
+          <div data-omc-phone-push-sends="" style={{ color: T.faint, fontSize: 12, marginTop: 4 }}>
+            {t("main.phone.pushSends")}
+          </div>
 
           <div style={head}>{t("main.phone.devicesHead")}</div>
           {state && state.devices.length === 0 && (
@@ -440,6 +448,24 @@ export function PhoneNoticesBlock() {
             {t("main.phone.webhookHint")}{" "}
             <code style={{ wordBreak: "break-all" }}>{NTFY_EXAMPLE}</code>
           </div>
+          <div
+            data-omc-phone-webhook-sends=""
+            style={{ color: T.faint, fontSize: 12, marginTop: 4 }}
+          >
+            {t("main.phone.webhookSends")}
+          </div>
+          {/* Plain http is allowed (a Home Assistant or n8n on the LAN rarely has a certificate, and
+              refusing it would push people to expose it publicly instead), so a public http address
+              gets a warning rather than a refusal. */}
+          {webhookInClear(hook) && (
+            <div
+              data-omc-phone-webhook-clear=""
+              role="note"
+              style={{ color: T.warn, fontSize: 12, marginTop: 4 }}
+            >
+              {t("main.phone.webhookClear")}
+            </div>
+          )}
 
           <div style={{ ...row, marginTop: 10 }}>
             <button type="button" data-omc-phone-test="" style={btn} disabled={busy} onClick={test}>

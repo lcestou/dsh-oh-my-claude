@@ -203,8 +203,7 @@ function pushServiceOf(endpoint: string): (typeof PUSH_SERVICES)[number] | undef
 
 /** The push service's name for the list; null for an endpoint outside PUSH_SERVICES (a row saved
  *  before the list was tightened lists by its host instead, so it can still be removed). */
-export const serviceOf = (endpoint: string): string | null =>
-  pushServiceOf(endpoint)?.name ?? null;
+export const serviceOf = (endpoint: string): string | null => pushServiceOf(endpoint)?.name ?? null;
 
 /** The host of an `http:` or `https:` URL, or "?" for anything else. */
 const hostOf = (v: string): string => {

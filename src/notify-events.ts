@@ -30,7 +30,7 @@ export const eventWanted = (
  *  earns a warning, so a name that resolves somewhere public anyway is not caught; that is fine for
  *  a hint and would be wrong for a security check. */
 export function isPrivateHost(hostname: string): boolean {
-  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const h = hostname.toLowerCase().replaceAll(/^\[|\]$/g, "");
 
   if (h === "localhost" || /\.(local|lan|home\.arpa|internal|localhost)$/.test(h)) {
     return true;

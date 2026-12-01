@@ -7,7 +7,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { deliver, Notifier, noteFor } from "./notify.js";
+import { deliver, lastLine, Notifier, noteFor, questionOf } from "./notify.js";
 import type { Note, NotifyRequest } from "./notify.js";
 import { validateDevice, writeNotifyConfig } from "../notify-store.js";
 import {
@@ -126,6 +126,19 @@ const req = (id: string, event: NotifyRequest["event"]): NotifyRequest => ({
   assert.equal(noteFor("question", "s", "T", undefined, "x".repeat(500)).detail?.length, 200);
 }
 
+{
+  assert.equal(
+    lastLine("Done.\n\n- Tests pass.\n"),
+    "Tests pass.",
+    "last non-blank line, list mark off",
+  );
+  assert.equal(lastLine("Run:\n```sh\nbun test\n```"), "bun test", "fence marks skipped");
+  assert.equal(lastLine(undefined), undefined);
+  assert.equal(lastLine("\n  \n"), undefined);
+  assert.equal(questionOf({ questions: [{ question: "Which?", options: [] }] }), "Which?");
+  assert.equal(questionOf({ questions: "nope" }), undefined, "another shape reads as none");
+}
+
 // The push endpoint allowlist: exact push-service hosts, default port, no userinfo.
 {
   const ua = createECDH("prime256v1");
@@ -176,7 +189,10 @@ const req = (id: string, event: NotifyRequest["event"]): NotifyRequest => ({
     seen.push(`${url} ${init?.redirect ?? "follow"}`);
 
     if (url.endsWith("/away")) {
-      return new Response(null, { status: 302, headers: { location: "https://elsewhere.example/x" } });
+      return new Response(null, {
+        status: 302,
+        headers: { location: "https://elsewhere.example/x" },
+      });
     }
 
     if (url === "http://hook.example/up") {
@@ -191,7 +207,10 @@ const req = (id: string, event: NotifyRequest["event"]): NotifyRequest => ({
   const away = await deliver(dir, note, quiet, fake);
   assert.equal(away.webhook, "HTTP 302", "a redirect to another host is not followed");
   assert.ok(!seen.some((s) => s.startsWith("https://elsewhere.example")), "nothing sent there");
-  assert.ok(seen.every((s) => s.endsWith(" manual")), "fetch never follows on its own");
+  assert.ok(
+    seen.every((s) => s.endsWith(" manual")),
+    "fetch never follows on its own",
+  );
 
   await writeNotifyConfig(dir, { webhookUrl: "http://hook.example/up", openUrl: null });
   const up = await deliver(dir, note, quiet, fake);
