@@ -256,15 +256,16 @@ function main(dir: string) {
     unacked.set(lastOut, line);
   };
 
+  /** Set by this keeper's first write of keeper.json; until then the file is the previous keeper's. */
+  let claimed = false;
+
   /**
    * True when a newer keeper has taken this directory: a respawn reuses it while this one lingers
    * after its Claude, and the new keeper's first act is writing its own pid into keeper.json. From
    * then on keeper.json and the socket path are the new keeper's. A file that is missing or does not
    * parse counts as still ours, so a keeper alone in its directory always records its exit. False
-   * until this keeper's first write: before that the file is the previous keeper's.
+   * until `claimed`.
    */
-  let claimed = false;
-
   const superseded = () => {
     if (!claimed) {
       return false;
