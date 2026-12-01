@@ -6,6 +6,10 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ## [Unreleased]
 
+### Changed
+
+- Ctrl+R's workspace and machine-wide history, and Up in an empty composer, open fast after the first time. Each transcript's prompts and each session log's are kept until the file changes, so an unchanged history no longer reads and re-folds up to 30 transcripts on every request (on a box with 88 MB of recent transcripts: 1.7 s, during which every live session's stream paused, down to a few milliseconds). The kept prompts are capped at a few tens of MB.
+
 ### Fixed
 
 - Branching a Claude session at an earlier turn now rewinds Claude to exactly that turn. The copy of Claude's history was cut by counting prompts, and the count drifted: on this box 21 of 23 test branches kept turns from after the branch point, so the branched Claude remembered work its conversation did not show. The cut now follows the branch point's last tool call.
