@@ -1929,7 +1929,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     await rememberStarted(id, true);
     this.log(
       "info",
-      `forked claude session ${parentClaude} -> ${id} (${at.anchors?.[0] ? `cut after ${at.anchors[0].toolUseId}` : `${at.keep} prompts kept`})`,
+      `forked claude session ${parentClaude} -> ${id} (${at.anchors?.length ?? 0} tool-call anchors offered, ${at.keep} prompts if none is in the transcript)`,
     );
 
     return true;

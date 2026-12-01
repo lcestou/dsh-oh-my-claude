@@ -792,7 +792,7 @@ export function forkPoint(messages: Array<LooseMessage> | undefined): ForkPoint 
     for (const b of content.toReversed()) {
       const id = b.type === "tool-call" ? stringOf(b.id) : undefined;
 
-      if (id?.startsWith("toolu_")) {
+      if (id?.startsWith("toolu_") && anchors.length < FORK_ANCHORS) {
         anchors.push({ toolUseId: id, after: userTexts(kept.slice(i + 1)) });
       }
     }

@@ -216,8 +216,7 @@ const DSH_BLOCK =
  * A slash command as the person sent it, `/skill what they typed`, from the CLI's markup: the
  * bubble a restored session shows for it. A dsh block that is the whole args (`DSH_BLOCK`) is kept
  * and set off by a blank line, the shape every other restored prompt has, so the bubble reads like
- * its neighbours and matches dsh's stored text the way `storedHolds` (`recall-prompts.ts`)
- * compares. Undefined for text that names no command.
+ * its neighbours and matches dsh's stored text the way `storedHolds` compares. Undefined for text that names no command.
  */
 const commandPrompt = (text: string): string | undefined => {
   const cmd = commandOf(text);
@@ -1723,11 +1722,13 @@ export function forkTranscriptText(
 ): string {
   const point: ForkPoint = typeof at === "number" ? { keep: at } : at;
   const lines = stripBom(text).split("\n").filter(Boolean);
+  // Parsed once: every candidate anchor and both cut loops read the same rows.
+  const rows = lines.map((line) => parseLine(line));
   let anchor = -1;
   let after: ReadonlySet<string> = new Set();
 
   for (const candidate of point.anchors ?? []) {
-    anchor = lines.findIndex((line) => callsTool(parseLine(line), candidate.toolUseId));
+    anchor = rows.findIndex((entry) => callsTool(entry, candidate.toolUseId));
 
     if (anchor >= 0) {
       after = new Set(candidate.after.map(spaced));
@@ -1746,8 +1747,8 @@ export function forkTranscriptText(
     // them by dsh's ids, which the transcript never holds.
     let lastPrompt = -1;
 
-    for (let i = anchor + 1; i < lines.length; i++) {
-      const entry = parseLine(lines[i] ?? "");
+    for (let i = anchor + 1; i < rows.length; i++) {
+      const entry = rows[i];
 
       if (isHumanRow(entry)) {
         if (!storedHolds(after, humanRowText(entry))) {
@@ -1764,8 +1765,8 @@ export function forkTranscriptText(
   } else if (point.keep > 0) {
     let prompts = 0;
 
-    for (let i = 0; i < lines.length; i++) {
-      if (isHumanRow(parseLine(lines[i] ?? "")) && ++prompts > point.keep) {
+    for (let i = 0; i < rows.length; i++) {
+      if (isHumanRow(rows[i]) && ++prompts > point.keep) {
         end = i;
         break;
       }
