@@ -1,7 +1,7 @@
 // The Phone notices block's "which events" checkboxes and the opt-in detail switch. Both are
 // box-wide hints, so a phone opening Settings finds them as the desk left them.
 import { t, useLocale } from "./i18n.js";
-import { T } from "./shared.js";
+import { ACCENT, T } from "./shared.js";
 import { useHintFlag, useHintValue } from "./hints.js";
 import { DETAIL_KEY, NOTIFY_EVENTS, skipKey } from "../notify-events.js";
 import type { ChosenEvent } from "../notify-events.js";
@@ -17,6 +17,20 @@ const eventLabel = (event: ChosenEvent): string =>
     plan: t("main.phone.event.plan"),
   })[event];
 
+/** A checkbox row: the whole label is the hit area, 32 px tall here and 44 px at phone width
+ *  (`[data-omc-phone-row]` in phone-style.ts). */
+const rowStyle = {
+  display: "flex",
+  alignItems: "center",
+  gap: 10,
+  minHeight: 32,
+  cursor: "pointer",
+} as const;
+
+/** The box itself, a little over the browser's 13 px, in the plugin's accent rather than the
+ *  browser's blue. */
+const boxStyle = { width: 16, height: 16, margin: 0, accentColor: ACCENT, flexShrink: 0 } as const;
+
 /** One event's checkbox. Checked while the event sends; unchecking stores `true` under its skip
  *  key, checking removes the key, so a box back on every event stores nothing at all. Each row
  *  reads its own hint and re-reads on HINTS_EVENT, so a change from another tab shows here. */
@@ -24,12 +38,11 @@ function EventRow({ event }: { event: ChosenEvent }) {
   const [skip, setSkip] = useHintValue(skipKey(event));
 
   return (
-    <label
-      style={{ display: "flex", alignItems: "center", gap: 8, padding: "2px 0", cursor: "pointer" }}
-    >
+    <label data-omc-phone-row="" style={rowStyle}>
       <input
         type="checkbox"
         data-omc-phone-event={event}
+        style={boxStyle}
         checked={skip !== true}
         onChange={(e) => setSkip(e.target.checked ? null : true)}
       />
@@ -57,19 +70,30 @@ export function NoticeChoices() {
         ))}
       </fieldset>
 
-      <label
-        style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, cursor: "pointer" }}
+      <div
+        data-omc-phone-detail-head=""
+        style={{
+          color: T.muted,
+          fontSize: 12,
+          marginTop: 14,
+          paddingTop: 10,
+          borderTop: `1px solid ${T.border}`,
+        }}
       >
+        {t("main.phone.detailHead")}
+      </div>
+      <label data-omc-phone-row="" style={rowStyle}>
         <input
           type="checkbox"
           data-omc-phone-detail=""
+          style={boxStyle}
           checked={detail}
           onChange={(e) => setDetail(e.target.checked)}
           aria-describedby="omc-phone-detail-warn"
         />
         <span>{t("main.phone.detailLabel")}</span>
       </label>
-      <div id="omc-phone-detail-warn" style={{ color: T.faint, fontSize: 12, marginTop: 2 }}>
+      <div id="omc-phone-detail-warn" style={{ color: T.muted, fontSize: 12 }}>
         {t("main.phone.detailWarn")}
       </div>
     </>

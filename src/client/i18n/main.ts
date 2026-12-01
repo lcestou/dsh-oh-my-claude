@@ -454,7 +454,10 @@ export const en = {
     "One line on what Claude did while you were on another session, asked when you come back to one that finished without you. Costs a model call each time.",
   "main.phone.title": "Phone notices",
   "main.phone.desc":
-    "Reach your phone or another computer when Claude finishes or waits for you, with no dsh tab open. A notice carries the session's title (often written from your first message), what Claude is waiting for and, for an approval, the tool's name. Nothing else from the chat unless you turn on the detail below.",
+    "Reach your phone or another computer when Claude finishes or waits for you, with no dsh tab open.",
+  "main.phone.sendsHead": "What gets sent",
+  "main.phone.sendsNotice":
+    "A notice carries the session's title (often written from your first message), what Claude is waiting for and, for an approval, the tool's name. Nothing else from the chat unless you turn on the detail.",
   "main.phone.delayLabel": "Wait before sending",
   "main.phone.delayAria": "How long to wait before a phone notice goes out",
   "main.phone.delayHint": "Answer or send a new message within this time and nothing goes out.",
@@ -465,8 +468,9 @@ export const en = {
   "main.phone.event.question": "Claude asks a question",
   "main.phone.event.plan": "Claude has a plan for you to review",
   "main.phone.detailLabel": "Include the question, or the last line of Claude's reply",
+  "main.phone.detailHead": "Detail",
   "main.phone.detailWarn":
-    "Off by default. That text goes to the push service and the webhook, and shows on a lock screen.",
+    "That text goes to the push service and the webhook, and shows on a lock screen.",
   "main.phone.pushSends":
     "A push goes through your browser's push service (Google, Mozilla, Apple or Microsoft, depending on the browser), encrypted so only your device can read it. It holds the session title, the event and, with detail on, that text.",
   "main.phone.webhookSends":
@@ -1120,7 +1124,10 @@ export const zh = {
     "当你回到一个在你不在时完成的会话时，用一行说明 Claude 在你处理其他会话期间做了什么。每次都会消耗一次模型调用。",
   "main.phone.title": "手机通知",
   "main.phone.desc":
-    "Claude 完成或等你回应时，即使没有打开 dsh 标签页，也会通知你的手机或另一台电脑。通知包含会话标题（常由你的第一条消息生成）、Claude 在等什么，以及审批时的工具名称。除非你开启下方的详情，否则不含对话中的其他内容。",
+    "Claude 完成或等你回应时，即使没有打开 dsh 标签页，也会通知你的手机或另一台电脑。",
+  "main.phone.sendsHead": "会发送什么",
+  "main.phone.sendsNotice":
+    "通知包含会话标题（常由你的第一条消息生成）、Claude 在等什么，以及审批时的工具名称。除非你开启详情，否则不含对话中的其他内容。",
   "main.phone.delayLabel": "发送前等待",
   "main.phone.delayAria": "手机通知发出前等待多久",
   "main.phone.delayHint": "在此时间内回应或发送新消息，就不会发出通知。",
@@ -1131,7 +1138,8 @@ export const zh = {
   "main.phone.event.question": "Claude 提出问题",
   "main.phone.event.plan": "Claude 有计划等你审阅",
   "main.phone.detailLabel": "附上问题，或 Claude 回复的最后一行",
-  "main.phone.detailWarn": "默认关闭。这段文字会发送到推送服务和 webhook，并显示在锁屏上。",
+  "main.phone.detailHead": "详情",
+  "main.phone.detailWarn": "这段文字会发送到推送服务和 webhook，并显示在锁屏上。",
   "main.phone.pushSends":
     "推送经由你浏览器的推送服务（Google、Mozilla、Apple 或 Microsoft，取决于浏览器）发送，并经过加密，只有你的设备能读取。内容为会话标题、事件，以及开启详情时的那段文字。",
   "main.phone.webhookSends":

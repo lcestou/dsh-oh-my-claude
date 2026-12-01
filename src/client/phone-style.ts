@@ -31,6 +31,7 @@ export const PHONE_CSS = [
   "  [data-omc-wrap-lead] { flex: 1 1 calc(100% - 16px) !important; }",
   "  [data-omc-wrap-tail] { order: 9; flex: 1 1 100% !important; white-space: normal !important; display: -webkit-box !important; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }",
   "  [data-omc-cost-slot] { flex-shrink: 0 !important; }",
+  "  [data-omc-phone-row] { min-height: 44px !important; }",
   "  [data-omc-dock-stack] { max-height: 45dvh !important; overflow-y: auto !important; overscroll-behavior: contain; }",
   "  [data-omc-dock-stack] > * { flex-shrink: 0 !important; }",
   "}",
