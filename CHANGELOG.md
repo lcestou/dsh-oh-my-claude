@@ -6,6 +6,10 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ## [Unreleased]
 
+### Changed
+
+- Each session's keeper, the small process that holds Claude across a dsh restart, now uses less memory: about 13 MB of its own instead of 14 MB when it starts, and 17 MB instead of 28 MB after relaying a long session's output. It starts Node in a memory-saving mode, at the cost of a little more CPU per line it passes on.
+
 ### Fixed
 
 - Branching a Claude session at an earlier turn now rewinds Claude to exactly that turn. The copy of Claude's history was cut by counting prompts, and the count drifted: on this box 21 of 23 test branches kept turns from after the branch point, so the branched Claude remembered work its conversation did not show. The cut now follows the branch point's last tool call.
