@@ -8,7 +8,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Fixed
 
-- The plugin's state no longer grows with every session ever made. The cost rows of sessions deleted from dsh are dropped once per start (capped at 3,000 sessions), a turn end no longer re-reads the whole cost file before writing it, and saved image copies unused for 90 days are deleted (`imageCopyDays`, 0 keeps them).
+- The plugin's state no longer grows with every session ever made. The cost rows of sessions deleted from dsh are dropped once per start (capped at 3,000 sessions), a turn end no longer re-reads the whole cost file before writing it, and saved image copies can be deleted after a number of unused days with the new `imageCopyDays` setting (off by default).
 
 - Branching a Claude session at an earlier turn now rewinds Claude to exactly that turn. The copy of Claude's history was cut by counting prompts, and the count drifted: on this box 21 of 23 test branches kept turns from after the branch point, so the branched Claude remembered work its conversation did not show. The cut now follows the branch point's last tool call.
 

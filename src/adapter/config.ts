@@ -249,7 +249,7 @@ export const Config = z.object({
     .number()
     .step(1)
     .min(0)
-    .default(90)
+    .default(0)
     .description(
       "Delete the plugin's saved copies of pasted images that no turn has used for this many days, checked when dsh starts. dsh keeps its own copy; 0 keeps them forever",
     ),
