@@ -18,7 +18,7 @@
 // instead of throwing React error #130.
 // oxlint-disable-next-line import/no-namespace
 import * as primitives from "@deepseek-ai/dsh-client-ui-primitives";
-import type { CSSProperties, JSX } from "react";
+import type { CSSProperties, ReactNode } from "react";
 
 /** What every icon component takes, on both dsh lines. */
 export interface IconProps {
@@ -29,7 +29,8 @@ export interface IconProps {
   style?: CSSProperties | undefined;
 }
 
-type IconComponent = (props: IconProps) => JSX.Element | null;
+/** A glyph component: dsh 0.2.3 types its icons as returning `ReactNode`, older lines `JSX.Element`. */
+type IconComponent = (props: IconProps) => ReactNode;
 
 /** Every name this plugin draws, under both schemes: the 0.1.7 name first, then the one 0.1.5 and
  *  0.1.6 published. Each is optional because the installed dsh only declares one of the pair. */

@@ -216,11 +216,12 @@ async function main(): Promise<void> {
       process.exit(1);
     }
 
-    if (
-      sourceKind === "plugin" &&
-      sourcePlugin === "dsh-oh-my-claude" &&
-      classified !== undefined
-    ) {
+    // The plugin's own notices: the v4 producer-owned kind, or the v3 wrapper in an older log.
+    const ownNotice =
+      sourceKind === "plugin:dsh-oh-my-claude" ||
+      (sourceKind === "plugin" && sourcePlugin === "dsh-oh-my-claude");
+
+    if (ownNotice && classified !== undefined) {
       console.error(`FAIL: ${key} should be undefined, got ${classified}`);
       process.exit(1);
     }
