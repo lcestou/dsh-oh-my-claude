@@ -187,6 +187,35 @@ const block = (index: number, id: string) => [
   assert.notEqual(gated.parked, "steer", "a block reason is not where the CLI takes a steer");
 }
 
+/** The echo of a relayed stdin line the plugin marked `isSynthetic`, in the shape Claude Code
+ *  2.1.333 replays it under `--replay-user-messages` (probed 2026-12-01). The plugin does not pass
+ *  that flag, so none comes today; if one ever does, it must not be read as a boundary. */
+const relayEcho: ClaudeEvent = {
+  type: "user",
+  isSynthetic: true,
+  message: { content: [{ type: "text", text: "chunk done" }] },
+};
+
+{
+  // A relayed report goes out marked; the CLI takes it at the tool result, which carries no mark,
+  // so the step still parks there and not at the echo that follows it.
+  const relayed = await step([
+    { type: "assistant", message: { id: "m1", content: [call("b1", "Bash")] } },
+    result("b1"),
+    relayEcho,
+  ]);
+
+  assert.deepEqual(relayed, { left: 1, parked: "steer" }, "parks at the result, before the echo");
+
+  const echoOnly = await step([
+    { type: "assistant", message: { id: "m1", content: [{ type: "text", text: "working" }] } },
+    relayEcho,
+    { type: "result", subtype: "success", is_error: false, result: "" },
+  ]);
+
+  assert.notEqual(echoOnly.parked, "steer", "a marked echo alone is no boundary");
+}
+
 rmSync(stateDir, { recursive: true, force: true });
 
 console.log("steer park ok");

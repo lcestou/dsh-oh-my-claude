@@ -3,7 +3,7 @@
 // transcripts (2026-12-01).
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { TYPED_META, isTypedSteerUuid, typedSteerUuid } from "./typed-steers.js";
+import { TYPED_META, isTypedSteerUuid, relayedNotTyped, typedSteerUuid } from "./typed-steers.js";
 import { typedMessagesOf } from "./transcript.js";
 
 // A marked uuid is a v4 uuid the check knows; plain random ones never read as marked.
@@ -65,5 +65,31 @@ assert.deepEqual(typedMessagesOf(result), ["first", "second"]);
 assert.deepEqual(typedMessagesOf({ ...result, mcpMeta: { _meta: { other: ["x"] } } }), []);
 
 assert.deepEqual(typedMessagesOf({ type: "assistant" }), []);
+
+// Which mid-turn lines go out `isSynthetic`: anything a producer sent, never the person's, and not a
+// message with no source (unknown stays as it was).
+assert.equal(relayedNotTyped({ kind: "user" }), false);
+
+assert.equal(relayedNotTyped({ kind: "agent-message" }), true);
+
+assert.equal(relayedNotTyped({ kind: "runtime-context" }), true);
+
+assert.equal(relayedNotTyped({}), false);
+
+assert.equal(relayedNotTyped(undefined), false);
+
+// A relayed line marked `isSynthetic` comes back as a meta row with an unclassified origin
+// (2.1.333, probed 2026-12-01); its plain uuid keeps it out of the person's messages.
+assert.deepEqual(
+  typedMessagesOf({
+    ...queued(randomUUID(), [text("chunk done")]),
+    attachment: {
+      ...queued(randomUUID(), [text("chunk done")]).attachment,
+      origin: { kind: "unclassified" },
+      isMeta: true,
+    },
+  }),
+  [],
+);
 
 console.log("typed-steers: ok");

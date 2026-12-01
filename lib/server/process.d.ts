@@ -508,8 +508,12 @@ export declare const sshSpawner: (host: string, resolveCwd?: (cwd: string) => st
  *  writes. `uuid` names the line for a later `cancel_async_message`; the CLI keeps it as the message's id.
  *  `composed` marks it as the SDK's `verbatimPrompts` does (`client_composed`): the CLI then sends the
  *  text as written, with no `@path` expansion, no slash-command dispatch and none of the context it
- *  attaches at a turn's start (nested CLAUDE.md files, skill and tool listings, reminders). */
-export declare function userTurnLine(content: unknown, uuid?: string, composed?: boolean): string;
+ *  attaches at a turn's start (nested CLAUDE.md files, skill and tool listings, reminders).
+ *  `synthetic` marks text the person did not type (a child's report, a job line, a notice) as
+ *  `isSynthetic`: since 2.1.333 the CLI otherwise hands an unmarked mid-turn line to Claude as "The
+ *  user sent a new message", and a marked one as "[MESSAGE FROM NON-USER SOURCE - NOT USER INPUT]"
+ *  (probed 2026-12-01). */
+export declare function userTurnLine(content: unknown, uuid?: string, composed?: boolean, synthetic?: boolean): string;
 /** stdin line answering one of the CLI's control requests with a result. */
 export declare function controlResponseLine(requestId: string, response: unknown): string;
 /** stdin line asking the CLI to stop the current turn; it answers with a result and stays alive. */
