@@ -18,7 +18,10 @@ export const STOPPED_TASKS_NAMED = 20;
 /** Marks every row of `tasks` that has not ended as `stopped` at `now`, and returns their
  *  descriptions, oldest first. A row already ended is left alone, so a second call for the same
  *  exit returns nothing. Undefined (a session with no task frames) returns nothing. */
-export function stopLiveTasks(tasks: Map<string, LiveTask> | undefined, now: number): Array<string> {
+export function stopLiveTasks(
+  tasks: Map<string, LiveTask> | undefined,
+  now: number,
+): Array<string> {
   const live = [...(tasks?.values() ?? [])]
     .filter((row) => row.endedAt === undefined)
     .toSorted((a, b) => a.at - b.at);

@@ -25,6 +25,7 @@ const row = (id: string, at: number, endedAt?: number): LiveTask => ({
     ["a", row("a", 1)],
     ["done", row("done", 0, 5)],
   ]);
+
   tasks.get("b")!.waiting = true;
   assert.deepEqual(stopLiveTasks(tasks, 9), ["job a", "job b"], "live rows, oldest first");
   assert.equal(tasks.get("a")?.status, "stopped");
@@ -50,13 +51,16 @@ const row = (id: string, at: number, endedAt?: number): LiveTask => ({
     fakePluginContext({ on() {} }),
     Config({ maxProcesses: 1, processIdleMs: 3_600_000 }),
   );
+
   let killed = 0;
+
   const proc = fakeClaudeProcess({
     lastUsed: Date.now() - 1000,
     kill() {
       killed++;
     },
   });
+
   adapter.processes.set(registryKey("claude-code", "s1"), proc);
   adapter.noteTask("s1", "t1", { description: "sleep 600", backgrounded: true, status: "running" });
   adapter.noteTask("s1", "t1", { tokens: 2500 });
