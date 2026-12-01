@@ -163,6 +163,7 @@ export {
   sideQuestionsIn,
   stepContextFor,
   typedStepContext,
+  forkPoint,
   toolResultFor,
   type TurnRecord,
   type TurnsReply,

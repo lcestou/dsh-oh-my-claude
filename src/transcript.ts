@@ -1606,44 +1606,88 @@ export async function readTranscript(
   return folded;
 }
 
-/** A Claude Code transcript copied under a new id, cut before the (keep+1)-th human prompt so a
- *  dsh fork at an earlier turn rewinds Claude too. keep <= 0 keeps everything. */
+/** Where a dsh fork cuts its Claude copy (`forkPoint` in `adapter/turn.ts`): after the transcript
+ *  row that made the first of `anchors` the transcript has (the kept history's Claude Code tool
+ *  calls, newest first), then that anchor's `promptsAfter` more prompts; `keep`, the kept history's
+ *  prompt count, is the fallback when the transcript has none of them. */
+export interface ForkPoint {
+  keep: number;
+  anchors?: Array<{ toolUseId: string; promptsAfter: number }>;
+}
+
+/** Whether a transcript row is a prompt a person (or the plugin, for them) sent: a user row that is
+ *  not a subagent's, a skill body, a task notice, a compaction summary or a tool result. */
+const isHumanRow = (entry: Rec | undefined): boolean => {
+  const message = isRec(entry?.message) ? entry.message : undefined;
+  const content = message?.content;
+
+  return (
+    entry?.type === "user" &&
+    entry.isSidechain !== true &&
+    // Skill bodies and task notices are user rows nobody typed; the lister and the fold skip
+    // them, and counting them here cut the copy a prompt or more too early.
+    entry.isMeta !== true &&
+    !isSystemPrompt(entry) &&
+    entry.isCompactSummary !== true &&
+    (typeof content === "string" ||
+      (Array.isArray(content) && !content.some((b) => isRec(b) && b.type === "tool_result")))
+  );
+};
+
+/** Whether a transcript row is the assistant row that made tool call `id`. */
+const callsTool = (entry: Rec | undefined, id: string): boolean => {
+  const content =
+    entry?.type === "assistant" && isRec(entry.message) ? entry.message.content : undefined;
+
+  return (
+    Array.isArray(content) && content.some((b) => isRec(b) && b.type === "tool_use" && b.id === id)
+  );
+};
+
+/**
+ * A Claude Code transcript copied under a new id and cut where a dsh fork's kept history ends, so a
+ * fork at an earlier turn rewinds Claude too. The cut is anchored on the kept history's last Claude
+ * Code tool call the transcript has, which dsh and the transcript both name by the CLI's `toolu_`
+ * id: counting prompts from the
+ * start drifted, since the transcript holds prompt rows dsh does not count (plugin notices sent as
+ * prompts, command echoes) and dsh holds prompts the transcript has no row for (messages sent
+ * mid-turn). On this box's 40 newest sessions 19 of 23 forks were cut in the wrong place that way,
+ * by up to 1,119 rows (2026-12-01). With no such call in the transcript, it falls back to cutting
+ * before the (keep+1)-th prompt row; keep <= 0 keeps everything.
+ */
 export function forkTranscriptText(
   text: string,
   fromId: string,
   toId: string,
-  keep: number,
+  at: number | ForkPoint,
 ): string {
-  const out: Array<string> = [];
-  let prompts = 0;
+  const point: ForkPoint = typeof at === "number" ? { keep: at } : at;
+  const lines = stripBom(text).split("\n").filter(Boolean);
+  let anchor = -1;
+  let after = 0;
 
-  for (const line of stripBom(text).split("\n")) {
-    if (!line) {
-      continue;
+  for (const candidate of point.anchors ?? []) {
+    anchor = lines.findIndex((line) => callsTool(parseLine(line), candidate.toolUseId));
+
+    if (anchor >= 0) {
+      after = candidate.promptsAfter;
+      break;
     }
+  }
 
-    if (keep > 0) {
-      const entry = parseLine(line);
-      const message = isRec(entry?.message) ? entry.message : undefined;
-      const content = message?.content;
+  const [from, allowed] = anchor >= 0 ? [anchor + 1, after] : [0, point.keep];
+  let end = lines.length;
 
-      const human =
-        entry?.type === "user" &&
-        entry.isSidechain !== true &&
-        // Skill bodies and task notices are user rows nobody typed; the lister and the fold skip
-        // them, and counting them here cut the copy a prompt or more too early.
-        entry.isMeta !== true &&
-        !isSystemPrompt(entry) &&
-        (typeof content === "string" ||
-          (Array.isArray(content) && !content.some((b) => isRec(b) && b.type === "tool_result")));
+  if (anchor >= 0 || point.keep > 0) {
+    let prompts = 0;
 
-      if (human && ++prompts > keep) {
+    for (let i = from; i < lines.length; i++) {
+      if (isHumanRow(parseLine(lines[i] ?? "")) && ++prompts > allowed) {
+        end = i;
         break;
       }
     }
-
-    out.push(line);
   }
 
-  return `${out.join("\n").replaceAll(fromId, toId)}\n`;
+  return `${lines.slice(0, end).join("\n").replaceAll(fromId, toId)}\n`;
 }

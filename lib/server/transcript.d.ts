@@ -235,7 +235,27 @@ export declare const subagentsDir: (path: string) => string;
  * throws, rather than reading as a session with no history.
  */
 export declare function readTranscript(box: FsBox, path: string): Promise<FoldedTranscript | undefined>;
-/** A Claude Code transcript copied under a new id, cut before the (keep+1)-th human prompt so a
- *  dsh fork at an earlier turn rewinds Claude too. keep <= 0 keeps everything. */
-export declare function forkTranscriptText(text: string, fromId: string, toId: string, keep: number): string;
+/** Where a dsh fork cuts its Claude copy (`forkPoint` in `adapter/turn.ts`): after the transcript
+ *  row that made the first of `anchors` the transcript has (the kept history's Claude Code tool
+ *  calls, newest first), then that anchor's `promptsAfter` more prompts; `keep`, the kept history's
+ *  prompt count, is the fallback when the transcript has none of them. */
+export interface ForkPoint {
+    keep: number;
+    anchors?: Array<{
+        toolUseId: string;
+        promptsAfter: number;
+    }>;
+}
+/**
+ * A Claude Code transcript copied under a new id and cut where a dsh fork's kept history ends, so a
+ * fork at an earlier turn rewinds Claude too. The cut is anchored on the kept history's last Claude
+ * Code tool call the transcript has, which dsh and the transcript both name by the CLI's `toolu_`
+ * id: counting prompts from the
+ * start drifted, since the transcript holds prompt rows dsh does not count (plugin notices sent as
+ * prompts, command echoes) and dsh holds prompts the transcript has no row for (messages sent
+ * mid-turn). On this box's 40 newest sessions 19 of 23 forks were cut in the wrong place that way,
+ * by up to 1,119 rows (2026-12-01). With no such call in the transcript, it falls back to cutting
+ * before the (keep+1)-th prompt row; keep <= 0 keeps everything.
+ */
+export declare function forkTranscriptText(text: string, fromId: string, toId: string, at: number | ForkPoint): string;
 export {};
