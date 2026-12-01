@@ -433,6 +433,8 @@ import type {
   UltracodeState,
 } from "./turn.js";
 import { subagentLinkOf } from "./wake-subagent.js";
+import { loadState } from "./load.js";
+import type { LoadSource } from "./load.js";
 import { Notifier } from "./notify.js";
 import type { NotifyEvent } from "./notify.js";
 import { announcementOf } from "./seed.js";
@@ -1610,6 +1612,99 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         if (key.startsWith(`${mount.providerId}:`) && p.alive) {
           n++;
         }
+      }
+    }
+
+    return n;
+  }
+
+  /** Every live Claude process across every mount, as the load view's raw facts. A dsh title wins
+   *  over the CLI's own; a session dsh no longer holds falls back to the CLI's or to none. */
+  loadSources(): Array<LoadSource> {
+    const out: Array<LoadSource> = [];
+
+    for (const mount of ClaudeCodeAdapter.mounts(this)) {
+      for (const [key, p] of mount.processes) {
+        if (!key.startsWith(`${mount.providerId}:`) || !p.alive) {
+          continue;
+        }
+
+        const sessionId = mount.ownSessionId(key);
+        let title = p.title;
+
+        try {
+          const session = mount.ctx?.sessions?.get?.(asSessionId(sessionId));
+          title = (session && mount.ctx?.get?.("sessionTitle")?.get(session)?.title) || title;
+        } catch {
+          // A session dsh is closing: keep the CLI's title.
+        }
+
+        const source: LoadSource = {
+          sessionId,
+          claudeId: p.spec.sessionId,
+          box: mount.loginKey,
+          busy: p.busy,
+          claimed: p.claimed,
+          parked: p.parked !== undefined,
+          relays: p.relays.size,
+          working: mount.liveTasksFor(sessionId).some((t) => t.endedAt === undefined),
+          startedAt: p.startedAt,
+          lastUsed: p.lastUsed,
+          subagent: mount.isSubagentSession(sessionId),
+          keeper: p.spec.child === undefined,
+        };
+
+        if (title) {
+          source.title = title;
+        }
+
+        out.push(source);
+      }
+    }
+
+    return out;
+  }
+
+  /** End one session's process the way the reaper does (kill, drop, forget). Anything not idle is
+   *  refused with "busy" unless `force`, which the panel sends only after a person confirmed. The
+   *  session resumes from its transcript on its next message. */
+  endProcess(sessionId: string, force: boolean): "ended" | "busy" | "missing" {
+    for (const mount of ClaudeCodeAdapter.mounts(this)) {
+      const key = registryKey(mount.providerId, sessionId);
+      const p = mount.processes.get(key);
+
+      if (!p) {
+        continue;
+      }
+
+      const working = mount.liveTasksFor(sessionId).some((t) => t.endedAt === undefined);
+
+      if (
+        !force &&
+        loadState({ busy: p.busy, claimed: p.claimed, parked: p.parked !== undefined, relays: p.relays.size, working }) !==
+          "idle"
+      ) {
+        return "busy";
+      }
+
+      p.kill();
+      mount.processes.delete(key);
+      mount.forgetSession(sessionId);
+
+      return "ended";
+    }
+
+    return "missing";
+  }
+
+  /** End every idle process across mounts, never one mid-turn, parked or running a task; returns
+   *  how many went. */
+  endIdleProcesses(): number {
+    let n = 0;
+
+    for (const s of this.loadSources()) {
+      if (loadState(s) === "idle" && this.endProcess(s.sessionId, false) === "ended") {
+        n++;
       }
     }
 
@@ -5847,6 +5942,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
       proc.key = specKey(procSpec);
       proc.resuming = true;
+
+      if (info.startedAt > 0) {
+        proc.startedAt = info.startedAt;
+      }
+
       this.carryTotals(proc, spec.sessionId);
       proc.onIdleResult = () => this.wake(spec.sessionId, proc);
       this.hookProcess(proc, spec.sessionId);

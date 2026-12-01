@@ -137,6 +137,8 @@ import { testGateRoutes } from "./routes/test-gate.js";
 import { statusRoutes } from "./routes/status.js";
 import { controlsRoutes } from "./routes/controls.js";
 import { tasksRoutes } from "./routes/tasks.js";
+import { loadRoutes } from "./routes/load.js";
+import type { LoadSource } from "./adapter/load.js";
 import { notifyRoutes, PUSH_SW_PATH, servePushSw } from "./routes/notify.js";
 import { secondOpinionRoutes } from "./routes/second-opinion.js";
 
@@ -1924,6 +1926,7 @@ export interface RouteCtx {
   listAllTranscripts: typeof listAllTranscripts;
   liveCount: SessionRouteOptions["liveCount"];
   liveTasks: SessionRouteOptions["liveTasks"];
+  load: SessionRouteOptions["load"];
   liveTurn: SessionRouteOptions["liveTurn"];
   log: SessionRouteOptions["log"];
   loginNeeded: SessionRouteOptions["loginNeeded"];
@@ -2654,6 +2657,12 @@ export interface SessionRouteOptions {
   sideQuestions?: Map<string, Array<AsideEntry>>;
   /** Claude's own live tasks for a session, for the Tasks tab. */
   liveTasks?: (sessionId: string) => Array<LiveTask>;
+  /** The load view: every live Claude process's facts, and the reaper's kill for one or all idle. */
+  load?: {
+    sources: () => Array<LoadSource>;
+    end: (sessionId: string, force: boolean) => "ended" | "busy" | "missing";
+    endIdle: () => number;
+  };
   /** Ask the CLI to stop one of its tasks. */
   stopTask?: (sessionId: string, taskId: string) => Promise<{ ok: boolean; error?: string }>;
   /** Send `/compact` to the session as its next prompt, for the context nudge's button. */
@@ -2864,6 +2873,7 @@ export function registerSessionRoutes(
     permissionAsks,
     sideQuestions,
     liveTasks,
+    load,
     stopTask,
     taskOutput,
     compactNow,
@@ -3416,6 +3426,7 @@ export function registerSessionRoutes(
       listAllTranscripts,
       liveCount,
       liveTasks,
+      load,
       liveTurn,
       log,
       loginNeeded,
@@ -3541,7 +3552,7 @@ export function registerSessionRoutes(
       );
     }
 
-    const afterBoxes = [tasksRoutes(routeCtx)];
+    const afterBoxes = [tasksRoutes(routeCtx), loadRoutes(routeCtx)];
     host.effect?.(() => {
       // Exact beats prefix, so this one path skips the login the prefix route requires. Registered
       // first: the route tests' fake webServer keeps the last handler it is given, the prefix one.

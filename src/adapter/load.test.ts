@@ -1,0 +1,120 @@
+// The load view: states, the pid match over a fake process table, a real OS read of a child this
+// test starts, and the adapter's end guard, which never ends a process that is not idle unless forced.
+import { strict as assert } from "node:assert";
+import { spawn } from "node:child_process";
+import { platform } from "node:os";
+import { ClaudeCodeAdapter } from "./class.js";
+import { Config } from "./config.js";
+import { buildLoadReply, descendants, loadState, matchPids, sessionArg } from "./load.js";
+import type { LoadSource } from "./load.js";
+import { registryKey } from "./types.js";
+import { fakeClaudeProcess, fakePluginContext } from "../test-context.js";
+
+const quiet = { busy: false, claimed: false, parked: false, relays: 0, working: false };
+
+assert.equal(loadState(quiet), "idle");
+
+assert.equal(loadState({ ...quiet, claimed: true }), "busy", "a spawn still initializing is busy");
+
+assert.equal(loadState({ ...quiet, busy: true, parked: true }), "busy", "mid-turn wins");
+
+assert.equal(loadState({ ...quiet, relays: 1 }), "parked");
+
+assert.equal(loadState({ ...quiet, working: true }), "background");
+
+assert.equal(sessionArg(["claude", "-p", "--resume", "abc"]), "abc");
+
+assert.equal(sessionArg(["claude", "--session-id", "def", "-p"]), "def");
+
+assert.equal(sessionArg(["claude", "-p"]), undefined);
+
+{
+  // 10 wraps 11 with the same flags; 12 and 13 are MCP servers under 11; 20 is unrelated.
+  const table = new Map([
+    [10, { ppid: 1, args: ["node", "cli.js", "--resume", "s1"] }],
+    [11, { ppid: 10, args: ["claude", "--resume", "s1"] }],
+    [12, { ppid: 11, args: ["mcp-a"] }],
+    [13, { ppid: 12, args: ["mcp-b"] }],
+    [20, { ppid: 1, args: ["claude", "--session-id", "other"] }],
+  ]);
+
+  assert.deepEqual([...matchPids(table, new Set(["s1"]))], [["s1", 10]], "topmost match only");
+  assert.deepEqual(descendants(table, 10).toSorted((a, b) => a - b), [11, 12, 13]);
+}
+
+const ctx = fakePluginContext({ on() {} });
+
+{
+  // A real child whose argv carries the flag: this box's own read finds it and its memory.
+  const id = "load-test-0000";
+  const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)", "--", "--session-id", id]);
+  await new Promise((r) => {
+    setTimeout(r, 300);
+  });
+
+  const source: LoadSource = {
+    sessionId: "dsh-1",
+    claudeId: id,
+    box: "",
+    ...quiet,
+    startedAt: Date.now() - 5000,
+    lastUsed: Date.now() - 2000,
+    subagent: true,
+    keeper: false,
+  };
+
+  const remote: LoadSource = { ...source, sessionId: "dsh-2", box: "far" };
+  const reply = await buildLoadReply([source, remote]);
+  child.kill();
+
+  assert.equal(reply.ok, true);
+  assert.ok(reply.memory.total > 0 && reply.memory.free > 0 && reply.memory.free <= reply.memory.total);
+  const [row, far] = reply.rows;
+  assert.equal(row?.state, "idle");
+  assert.ok((row?.ageMs ?? 0) >= 5000 && (row?.idleMs ?? 0) >= 2000);
+  assert.equal(row?.subagent, true);
+
+  if (platform() === "linux" || platform() === "darwin") {
+    assert.equal(reply.rssAvailable, true);
+    assert.ok((row?.rss ?? 0) > 1_000_000, "a node child holds more than a megabyte");
+    assert.equal(row?.childRss, 0);
+  }
+
+  assert.equal(far?.rss, undefined, "an SSH row is never matched against a local process");
+}
+
+{
+  const adapter = new ClaudeCodeAdapter(ctx, Config({}));
+  const kills: Array<string> = [];
+
+  /** A live process for `id` that records its own kill. */
+  const put = (id: string, fields: Parameters<typeof fakeClaudeProcess>[0] = {}) =>
+    adapter.processes.set(
+      registryKey("claude-code", id),
+      fakeClaudeProcess({ lastUsed: Date.now(), ...fields, kill: () => kills.push(id) }),
+    );
+
+  put("idle");
+  put("idle2");
+  put("busy", { busy: true });
+  put("parked", { parked: "steer" });
+
+  const states = Object.fromEntries(adapter.loadSources().map((s) => [s.sessionId, loadState(s)]));
+  assert.deepEqual(states, { idle: "idle", idle2: "idle", busy: "busy", parked: "parked" });
+
+  assert.equal(adapter.endProcess("busy", false), "busy", "mid-turn refused without force");
+  assert.equal(adapter.endProcess("parked", false), "busy", "parked refused without force");
+  assert.equal(adapter.endProcess("gone", false), "missing");
+  assert.deepEqual(kills, []);
+
+  assert.equal(adapter.endProcess("idle", false), "ended");
+  assert.equal(adapter.processes.has(registryKey("claude-code", "idle")), false);
+
+  assert.equal(adapter.endIdleProcesses(), 1, "only idle2 is idle now");
+  assert.deepEqual(kills, ["idle", "idle2"]);
+
+  assert.equal(adapter.endProcess("busy", true), "ended", "a confirmed force ends a busy one");
+  assert.deepEqual(kills, ["idle", "idle2", "busy"]);
+}
+
+console.log("load ok");
