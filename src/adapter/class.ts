@@ -346,6 +346,8 @@ import {
 import type { LoadedImage, LooseMessage, NativeCopies } from "./prompt.js";
 import { pruneReplaced, seedTranscriptText } from "./seed.js";
 import { busyEnterOf, CommandRows, commandNameOf, leavesQueue, lineReceipt } from "./lane.js";
+import { localSpawnGate } from "./memory-gate.js";
+import type { Admission, MemoryGate } from "./memory-gate.js";
 import {
   accessModeOf,
   approvalsDisabled,
@@ -536,6 +538,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    *  tokens for real. Set by the live translator, cleared when the turn ends; a session with no entry
    *  has no turn running. */
   readonly liveTurn = new Map<string, LiveTurn>();
+  /** Holds local spawns while the box is short of memory. Shared by every adapter in this dsh
+   *  (each account is one), since they all spawn into the same memory. */
+  memoryGate: MemoryGate = localSpawnGate;
   /** The model last written to workspace-models.json per cwd, so a turn on the same model writes nothing. */
   readonly workspaceModelWritten = new Map<string, string>();
   /** The sizes last written to context-sizes.json per cwd, as `key:value` pairs in a fixed order,
@@ -4102,6 +4107,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       r.relayMs = now - live.relay.at;
     }
 
+    if (live.memoryWaitAt !== undefined) {
+      r.memoryWaitMs = now - live.memoryWaitAt;
+    }
+
     if (live.compactingAt !== undefined) {
       r.compactingMs = now - live.compactingAt;
     }
@@ -6333,6 +6342,56 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
   // ── persistent path ──────────────────────────────────────────────────────
 
+  /**
+   * Hold a local spawn until the memory gate finds room, naming the wait on the turn's status row
+   * meanwhile. Throws an LlmError naming free memory and the reserve when the longest wait passes,
+   * and an ABORTED one when the turn is stopped while held; either way the status row is cleared,
+   * since no turn started to clear it.
+   */
+  async admitSpawn(options: SessionOptions): Promise<void> {
+    const id = options.sessionId;
+    const publish = () =>
+      hub.flush(`live-turn:${id}`, { kind: "live-turn", session: id, data: this.liveTurnReply(id) });
+    const show = (waiting: boolean) => {
+      const now = Date.now();
+      const cur = this.liveTurn.get(id) ?? { at: now, frameAt: now };
+      cur.memoryWaitAt = waiting ? now : undefined;
+      this.liveTurn.set(id, cur);
+      publish();
+    };
+    const clear = () => {
+      this.liveTurn.delete(id);
+      publish();
+    };
+    const settings = {
+      reserveMb: this.config.spawnReserveMb,
+      perChildMb: this.config.spawnChildMb,
+      maxWaitMs: this.config.spawnMaxWaitMs,
+    };
+    let r: Admission;
+
+    try {
+      r = await this.memoryGate.admit(settings, options.signal, show);
+    } catch {
+      // The gate rejects only when the turn's signal fires.
+      clear();
+      throw new LlmError("aborted", "ABORTED");
+    }
+
+    if (r.kind === "timeout") {
+      clear();
+      this.log("warn", `spawn held for memory gave up: ${r.availableMb} MB free`);
+      throw new LlmError(
+        serverText("memoryWaitTimeout", {
+          free: String(r.availableMb),
+          reserve: String(settings.reserveMb),
+          min: String(Math.round(settings.maxWaitMs / 60_000)),
+        }),
+        "PROVIDER_ERROR",
+      );
+    }
+  }
+
   /** Reuse the session's process when its spec still matches; otherwise replace it. */
   async acquire(options: SessionOptions, forceFresh?: boolean) {
     // The turn's abort signal is dropped: a revive long after this turn must not inherit its abort.
@@ -6448,6 +6507,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     if (!proc) {
+      // Only a local spawn is held for memory: an SSH box's or remote workspace's is not ours.
+      if (!this.config.sshHost && !remoteWorkspaceFor(prep.cwd)) {
+        await this.admitSpawn(options);
+      }
+
       this.evict();
       proc = new ClaudeProcess({
         args: prep.args,

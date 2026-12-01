@@ -8,6 +8,8 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Fixed
 
+- A burst of sessions and subagents can no longer start so many local Claude Code processes at once that the box runs out of memory. Each one takes about 750 MB with its MCP servers, and `maxProcesses` never held back busy ones: on 2026-12-01, 47 of them got the box's local model killed. A new local process now waits while free memory is under `spawnReserveMb` (default 3072 MB, counting each process started in the last 20 s at `spawnChildMb`, default 768 MB), the turn's status line says it is waiting for free memory, and after `spawnMaxWaitMs` (default 10 min) the turn fails with an error naming the free memory instead of starting. Stop ends the wait. Set `spawnReserveMb` to 0 to turn it off; SSH boxes and systems without `/proc/meminfo` are not checked.
+
 - Branching a Claude session at an earlier turn now rewinds Claude to exactly that turn. The copy of Claude's history was cut by counting prompts, and the count drifted: on this box 21 of 23 test branches kept turns from after the branch point, so the branched Claude remembered work its conversation did not show. The cut now follows the branch point's last tool call.
 
 - A session rebuilt from its Claude transcript (restored after its dsh session was deleted, or reseeded) now shows the messages you sent while Claude was working, each opening the exchange Claude's answer to it belongs to. On this box a third of a session's prompts went missing that way. dsh's own notices, which reach Claude the same way, stay out. This works for messages sent from this version on; older transcripts do not record which messages were yours.

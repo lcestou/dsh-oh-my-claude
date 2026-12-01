@@ -185,3 +185,7 @@ export class MemoryGate {
     }
   }
 }
+
+/** The gate every adapter in this dsh shares: accounts are separate adapters spawning into one
+ *  box's memory, so a gate each would let a burst across accounts pass on one reading. */
+export const localSpawnGate = new MemoryGate();

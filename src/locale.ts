@@ -192,6 +192,8 @@ const EN = {
     "/{command} works in Claude Code sessions. This session runs on {provider}; pick a Claude model to use it.",
   btwSent: "Side question sent. The answer opens in the ✻ aside bubble.",
   idleStopped: "claude produced no output for {s}s and was stopped",
+  memoryWaitTimeout:
+    "Claude Code was not started: the box has {free} MB of free memory, under the {reserve} MB reserve, and none came free in {min} min. Close other sessions or programs and send the message again, or lower spawnReserveMb in the plugin's settings.",
   testGateFixing: "Tests failed, Claude is fixing them ({attempt}/{tries})",
   claudeExited: "claude exited {code}: {detail}",
   noOutput: "no output",
@@ -360,6 +362,8 @@ const ZH = {
     "/{command} 只能在 Claude Code 会话中使用。此会话使用的是 {provider}；请先选择一个 Claude 模型。",
   btwSent: "旁问已发送。回答会显示在 ✻ 旁问气泡中。",
   idleStopped: "claude 连续 {s} 秒没有输出，已停止",
+  memoryWaitTimeout:
+    "Claude Code 未启动：本机空闲内存为 {free} MB，低于 {reserve} MB 的预留值，{min} 分钟内也没有空出来。请关闭其他会话或程序后重新发送消息，或在插件设置中调低 spawnReserveMb。",
   testGateFixing: "测试失败，Claude 正在修复（{attempt}/{tries}）",
   claudeExited: "claude 已退出（{code}）：{detail}",
   noOutput: "无输出",

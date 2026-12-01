@@ -4,7 +4,10 @@ import { strict as assert } from "node:assert";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { fakePluginContext } from "../test-context.js";
 import { tempDir } from "../test-tmp.js";
+import { ClaudeCodeAdapter } from "./class.js";
+import { Config } from "./config.js";
 import { GROW_MS, MemoryGate, readMemAvailableMb } from "./memory-gate.js";
 
 const SETTINGS = { reserveMb: 3000, perChildMb: 700, maxWaitMs: 60_000 };
@@ -171,6 +174,51 @@ function clock() {
   writeFileSync(file, "MemTotal:       49152000 kB\n");
   assert.equal(await readMemAvailableMb(file), undefined);
   assert.equal(await readMemAvailableMb(join(dir, "absent")), undefined);
+}
+
+// The adapter: a spawn held past the longest wait fails the turn with free memory and the reserve
+// named, a stop ends the hold as an abort, and either way the status row is cleared.
+{
+  const adapter = new ClaudeCodeAdapter(
+    fakePluginContext({}),
+    Config({ spawnReserveMb: 3000, spawnMaxWaitMs: 60_000 }),
+  );
+  adapter.stateDir = tempDir("omc-gate-");
+  const c = clock();
+  adapter.memoryGate = new MemoryGate(
+    async () => {
+      c.advance(30_000);
+
+      return 1200;
+    },
+    1,
+    c.now,
+  );
+  // SAFETY: test fixture, the fields admitSpawn reads
+  const options = { sessionId: "s1", messages: [] } as unknown as Parameters<
+    ClaudeCodeAdapter["admitSpawn"]
+  >[0];
+  await assert.rejects(adapter.admitSpawn(options), (e: Error) => {
+    assert.match(e.message, /1200 MB/);
+    assert.match(e.message, /3000 MB reserve/);
+
+    return true;
+  });
+  assert.equal(adapter.liveTurn.has("s1"), false);
+
+  adapter.memoryGate = new MemoryGate(async () => 100, 20);
+  const ctl = new AbortController();
+  const held = adapter.admitSpawn({ ...options, signal: ctl.signal });
+  await new Promise((r) => setTimeout(r, 5));
+  // The row names the wait.
+  assert.ok("memoryWaitMs" in adapter.liveTurnReply("s1"));
+  ctl.abort();
+  await assert.rejects(held, (e: Error & { failure?: { code?: string } }) => {
+    assert.equal(e.failure?.code, "ABORTED");
+
+    return true;
+  });
+  assert.equal(adapter.liveTurn.has("s1"), false);
 }
 
 console.log("memory-gate: ok");
