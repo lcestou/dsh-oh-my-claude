@@ -1,4 +1,4 @@
-// `subagentMcp`: the settings each mode hands a subagent's Claude, the plugins it switches off, and
+// Settings → Subagents' MCP choice: the settings each mode hands a subagent's Claude, the plugins it switches off, and
 // how those settings reach --settings.
 import { strict as assert } from "node:assert";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
@@ -6,11 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildArgs } from "./cli.js";
 import { Config } from "./config.js";
-import { mcpAllowSettings, mcpPluginIds } from "./mcp-allow.js";
-
-assert.equal(new Config({}).subagentMcp, "inherit", "off by default");
-
-assert.deepEqual(new Config({ subagentMcp: ["headroom"] }).subagentMcp, ["headroom"]);
+import { installedPlugins, mcpAllowSettings, mcpPluginIds } from "./mcp-allow.js";
 
 assert.equal(mcpAllowSettings("inherit", ["x@y"]), undefined, "inherit changes nothing");
 
@@ -63,6 +59,16 @@ writeFileSync(
 );
 
 assert.deepEqual(mcpPluginIds(home).toSorted(), ["context-mode@context-mode", "svelte@svelte"]);
+
+assert.deepEqual(
+  installedPlugins(home),
+  [
+    { id: "caveman@caveman", mcp: false },
+    { id: "context-mode@context-mode", mcp: true },
+    { id: "svelte@svelte", mcp: true },
+  ],
+  "Settings lists every plugin, sorted, with whether it ships a server",
+);
 
 // buildArgs: merged into --settings beside other keys, never on a side call.
 const mcpAllow = mcpAllowSettings("bridge-only", ["svelte@svelte"]);

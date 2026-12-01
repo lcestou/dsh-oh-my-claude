@@ -28,6 +28,7 @@ import { STATE_DIR } from "./state.js";
 import { SOCKET_PATH_MAX, keeperSocketPath } from "./keeper-socket.js";
 import { isWebUrl } from "./web-url.js";
 import { isJsonValue, isRec } from "./decode.js";
+import { SLICE_NAME } from "./subagent-hints.js";
 
 export type { JsonValue } from "./dsh.js";
 
@@ -1929,8 +1930,8 @@ export interface ClaudeProcessSpec {
   /** Spawned with the test gate's Stop hook in --settings. Present only when on, so every spec saved
    *  before the gate existed keys the same; a flip replaces the process on the next turn. */
   testGate?: true;
-  /** Hash of the `subagentMcp` settings a subagent was spawned with. Present only when the setting
-   *  trims anything, so every spec saved before it existed keys the same. */
+  /** Hash of the Settings → Subagents MCP and plugin settings a subagent was spawned with. Present
+   *  only when they trim anything, so every spec saved before it existed keys the same. */
   mcpAllow?: string;
   /** The base URL a settings file gave the CLI at spawn, when it is not the one dsh itself was
    *  started with: a router switched on in settings.json. Absent otherwise, so every spec saved
@@ -2429,9 +2430,6 @@ export function readKeeperSpec(dir: string): KeeperSpec | undefined {
   }
 }
 
-/** A systemd slice unit name, as `subagentSlice` accepts it (`agents.slice`, `user-agents.slice`). */
-export const SLICE_NAME = /^[A-Za-z0-9_.:@-]+\.slice$/;
-
 /** The `systemd-run` arguments that start `argv` as scope `unit`, placed in `slice` when that is a
  *  valid slice name. Any other slice value (empty, a typo) adds no flag rather than failing the
  *  launch: systemd-run would refuse the whole scope and the keeper would fall back to detached. */
@@ -2443,8 +2441,8 @@ export function scopeArgv(argv: Array<string>, unit: string, slice?: string): Ar
 
 /** Launch the keeper in its own systemd user scope when possible (a service restart's cgroup kill
  *  then misses it), else as a detached process with its own group. `slice` places the scope in that
- *  user slice (`subagentSlice`); the detached fallback (macOS, Windows, no user bus) has no slices
- *  and ignores it. */
+ *  user slice (Settings → Subagents); the detached fallback (macOS, Windows, no user bus) has no
+ *  slices and ignores it. */
 export function launchKeeper(argv: Array<string>, unit: string, slice?: string): void {
   /** Launch the keeper fully detached with stdio discarded, so it survives the parent that started
    *  it. */

@@ -154,6 +154,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     displayName: string;
     settingsNs: string;
     stateDir: string;
+    /** The box's hints as the last `prepare` read them: the keeper launch that follows a turn's
+     *  prepare takes the subagent slice from here (`keeperSlice`). Empty, so no slice, before then. */
+    boxHintsSeen: Record<string, boolean | number>;
     /** Attach the mounted context and config, then load every persisted store (permission modes, tool modes, terminal sync, turn records, asides, starters and limit waits) so a resumed adapter reads as it left off. */
     constructor(ctx: PluginContext, config: Schemastery.TypeT<typeof Config>);
     /** Put the stored turn records back, merged under any a live turn already wrote, then repair
@@ -542,9 +545,6 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
         systemPrompt: import("@deepseek-ai/schemastery").default<"claude" | "dsh", "claude" | "dsh">;
         verbatimPrompts: import("@deepseek-ai/schemastery").default<boolean, boolean>;
         isolate: import("@deepseek-ai/schemastery").default<boolean, boolean>;
-        subagentMcp: import("@deepseek-ai/schemastery").default<"bridge-only" | "inherit" | string[], "bridge-only" | "inherit" | string[]>;
-        subagentSlice: import("@deepseek-ai/schemastery").default<string, string>;
-        subagentDisabledPlugins: import("@deepseek-ai/schemastery").default<string[], string[]>;
         fastMode: import("@deepseek-ai/schemastery").default<boolean, boolean>;
         commandBridge: import("@deepseek-ai/schemastery").default<boolean, boolean>;
         redactSecrets: import("@deepseek-ai/schemastery").default<boolean, boolean>;
@@ -1475,8 +1475,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  boundary frame can reach stdout before the row is flushed. Undefined with no transcript, no
      *  matching row after both reads, or a box that cannot be read, which is logged. */
     compactSummary(cwd: string, claudeId: string | undefined, preTokens: number | undefined): Promise<string | undefined>;
-    /** The systemd slice a new keeper for `sessionId` starts in: `subagentSlice` for a dsh
-     *  subagent's session, undefined for a top-level one or when the setting is empty. Left out of
+    /** The systemd slice a new keeper for `sessionId` starts in: the Settings → Subagents slice for a
+     *  dsh subagent's session, read from the hints the last `prepare` saw (the turn that spawns the
+     *  keeper), undefined for a top-level one or when no slice is set. Left out of
      *  the process spec on purpose: a slice only places a keeper as it starts, and moving a running
      *  Claude would mean killing its turn, so a changed slice applies from the next spawn. */
     keeperSlice(sessionId: string): string | undefined;

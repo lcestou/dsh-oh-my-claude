@@ -3,7 +3,7 @@
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import z from "@deepseek-ai/schemastery";
-import { SLICE_NAME, resolveCommand } from "../process.js";
+import { resolveCommand } from "../process.js";
 import { STATE_DIR } from "../state.js";
 import { versionOf } from "../report.js";
 import type { RemoteWorkspace } from "../sessions.js";
@@ -105,9 +105,6 @@ export type Config = {
   systemPrompt: "claude" | "dsh";
   verbatimPrompts: boolean;
   isolate: boolean;
-  subagentMcp: "inherit" | "bridge-only" | Array<string>;
-  subagentSlice: string;
-  subagentDisabledPlugins: Array<string>;
   replayToolTextLimit: number;
   thinkingDisplay: "" | "summarized" | "highlights" | "omitted";
   fastMode: boolean;
@@ -289,26 +286,6 @@ export const Config = z.object({
     .default(false)
     .description(
       "Run Claude Code as the model engine only. It reads none of the user's Claude Code settings (--setting-sources '' and --strict-mcp-config: no settings files, hooks, permission rules, MCP servers or synced skills), loads no CLAUDE.md, keeps no auto memory, file checkpoints or away summaries, offers no advisor or bundled skills, guesses no next prompt and adds no commit attribution, and the plugin sets the telemetry, error-report, feedback and nonessential-traffic switches off itself. CLAUDE_CODE_SIMPLE and CLAUDE_CODE_EFFORT_LEVEL are cleared from its environment, a relayed dsh tool may run for as long as dsh needs, and a large dsh result reaches Claude whole so dsh's own truncation applies. Local spawns only",
-    ),
-  subagentMcp: z
-    .union([z.const("inherit"), z.const("bridge-only"), z.array(z.string())])
-    .default("inherit")
-    .description(
-      "Which MCP servers a dsh subagent's Claude loads. inherit: whatever the user's settings load. bridge-only: only the plugin's own dsh server. A list of server names: those user, project or --mcp-config servers beside the dsh server, which always stays. Unlike isolate, settings, hooks, skills and CLAUDE.md still load. A plugin's MCP server cannot be listed by name, so every installed plugin that ships one (context-mode, svelte …) is switched off whole in these sessions, hooks included, rather than left with hooks that point at a missing tool. Local spawns only; ignored under isolate",
-    ),
-  subagentSlice: z
-    .string()
-    // Empty (off) or a slice unit name; anything else fails here rather than at systemd-run.
-    .pattern(new RegExp(`^$|${SLICE_NAME.source}`))
-    .default("")
-    .description(
-      "dsh subagent sessions only: start each subagent's Claude keeper in this systemd user slice (systemd-run --slice=<name>, e.g. agents.slice), so a slice with memory or CPU limits caps subagents while your own sessions stay outside it. Empty: no slice flag. Linux with a systemd user session only; elsewhere the keeper starts as before. A running keeper keeps its slice until it is next started",
-    ),
-  subagentDisabledPlugins: z
-    .array(z.string().pattern(/^[^@\s]+@[^@\s]+$/))
-    .default([])
-    .description(
-      "dsh subagent sessions only: Claude Code plugins to switch off in each subagent's Claude, by their enabledPlugins id (name@marketplace, e.g. svelte@svelte). Each listed plugin loads none of its MCP servers, LSP servers, hooks or skills there, which saves the memory those servers take per subagent. Your own sessions keep every plugin. A changed list replaces the subagent's process on its next turn",
     ),
   fastMode: z
     .boolean()

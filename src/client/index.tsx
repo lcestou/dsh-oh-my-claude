@@ -81,6 +81,7 @@ import {
 } from "./settings-card.js";
 import { EngineModeCard } from "./engine-card.js";
 import { ShortcutSwitches } from "./shortcut-switches.js";
+import { SubagentLimitsBlock } from "./subagent-limits.js";
 import { KeeperSwitch } from "./keeper-switch.js";
 import { mountShortcutRows } from "./shortcut-rows.js";
 
@@ -380,6 +381,7 @@ export function apply(ctx: ClientCtx) {
             is the one experiment here. */}
         <ContextSwitch ctx={ctx} />
         <EngineModeCard />
+        <SubagentLimitsBlock />
         <ReturnRecapSwitch />
         <SecondOpinionRow />
         <TestGateRow ctx={ctx} />

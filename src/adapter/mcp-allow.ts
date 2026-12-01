@@ -1,4 +1,4 @@
-// `subagentMcp`: which MCP servers a dsh subagent's Claude loads, short of `isolate`'s all-or-nothing.
+// Settings → Subagents: which MCP servers a dsh subagent's Claude loads, short of `isolate`'s all-or-nothing.
 //
 // Probed on Claude Code 2.1.333, `claude -p "say ok" --max-turns 1 --output-format stream-json
 // --verbose`, reading the `system/init` frame, with a `dsh` http server in --mcp-config:
@@ -64,12 +64,29 @@ function shipsMcpServer(dir: string): boolean {
  *  server, read from `<claudeHome>/plugins/installed_plugins.json`. Answers [] when that file is
  *  missing or unreadable, so a box with no plugins needs nothing switched off. */
 export function mcpPluginIds(claudeHome: string): Array<string> {
+  return installedPlugins(claudeHome).flatMap((p) => (p.mcp ? [p.id] : []));
+}
+
+/** One installed Claude Code plugin as Settings → Subagents lists it. */
+export interface InstalledPlugin {
+  /** The `enabledPlugins` id, `name@marketplace`. */
+  id: string;
+  /** Whether any of its installs declares an MCP server. */
+  mcp: boolean;
+}
+
+/** Every plugin in `<claudeHome>/plugins/installed_plugins.json`, sorted by id. [] when the file is
+ *  missing or unreadable (no plugins installed, or a Claude Code that keeps them elsewhere). */
+export function installedPlugins(claudeHome: string): Array<InstalledPlugin> {
   const text = readText(join(claudeHome, "plugins", "installed_plugins.json"));
   const installed = text === undefined ? undefined : parsedWith(Installed, text);
 
-  return Object.entries(installed?.plugins ?? {}).flatMap(([id, installs]) =>
-    installs.some((one) => shipsMcpServer(one.installPath)) ? [id] : [],
-  );
+  return Object.entries(installed?.plugins ?? {})
+    .map(([id, installs]) => ({
+      id,
+      mcp: installs.some((one) => shipsMcpServer(one.installPath)),
+    }))
+    .toSorted((a, b) => a.id.localeCompare(b.id));
 }
 
 /** What `mcpAllowSettings` merges into `--settings`. */
@@ -105,9 +122,9 @@ export function mcpAllowSettings(
   return settings;
 }
 
-/** `settings` with `subagentDisabledPlugins`' ids added to its `enabledPlugins` as false, beside
- *  the ones `subagentMcp` switched off (an id in both stays false). Works with `subagentMcp`
- *  "inherit" (`settings` undefined) too; undefined only when neither has anything to change. */
+/** `settings` with the plugins Settings switches off in subagents added to its `enabledPlugins` as
+ *  false, beside the ones the MCP choice switched off (an id in both stays false). Works with the
+ *  MCP choice "inherit" (`settings` undefined) too; undefined only when neither changes anything. */
 export function withPluginsOff(
   settings: McpAllowSettings | undefined,
   ids: ReadonlyArray<string>,
