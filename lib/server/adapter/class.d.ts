@@ -950,7 +950,8 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     private publishAwaiting;
     /** Hand a finished turn or an open prompt to the phone notifier, which sends it after the box's
      *  delay unless the prompt with `requestId` was answered, or a prompt or steer went to the session,
-     *  by then. Does nothing while phone notices are off; the notifier reads the switch itself. */
+     *  by then. Does nothing while phone notices or this event are off; the notifier reads the
+     *  switches itself. `detail` is read at send time and only when the person opted in to it. */
     private notifyLater;
     /** The asides body for one session to its streams, read from the session's mount. A publish
      *  does not re-arm hold timers (`touch: false`); only the card's own read does. */
