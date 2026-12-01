@@ -57,9 +57,6 @@ export const PROCESS_REGISTRY = Symbol.for("dsh-oh-my-claude.processes");
 /** Per-session turn accounting on globalThis: the route registered at boot must read the buffer a hot-reloaded adapter fills. */
 export const TURN_RECORDS = Symbol.for("dsh-oh-my-claude.turns");
 
-/** Set once the saved image copies were pruned, so a hot reload or a second route does not walk them again. */
-export const IMAGE_PRUNE = Symbol.for("dsh-oh-my-claude.imagePrune");
-
 /** The CLI's last slash-command catalog, so a hot-reloaded adapter re-registers the bridge without a new init frame. */
 export const COMMAND_CATALOG = Symbol.for("dsh-oh-my-claude.commands");
 

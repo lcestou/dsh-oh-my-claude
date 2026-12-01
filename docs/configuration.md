@@ -28,7 +28,6 @@ Every key the plugin reads, with its default. All keys are optional; a fresh ins
 | `hookRows` | `true` | Show Claude Code hook starts and results as reasoning lines (adds `--include-hook-events`). |
 | `resume` | `true` | Keep one Claude Code session per dsh session. |
 | `idleTimeoutMs` | `1800000` | Kill the child when no stream event arrives for this long; surfaces as `IDLE_TIMEOUT`. A tool call in flight gets twice as long, and nothing is killed while an approval, a question or a plan review waits for your answer. |
-| `imageCopyDays` | `0` | Days a saved copy of a pasted image may go unused before it is deleted, checked when dsh starts. The copy is what Claude opens by path; dsh keeps its own, and a turn that sends the image again writes the copy back. `0` (the default) keeps every copy: Claude can lose access to an old image by path once its copy goes, so deletion is opt-in. |
 | `toolTextLimit` | `600` | Characters of a tool result kept in its session row. |
 | `debug` | `false` | Log the spawn arguments (prompt redacted) and cwd per call. |
 | `approvals` | `true` | Relay Claude Code permission prompts and AskUserQuestion to dsh dialogs. |

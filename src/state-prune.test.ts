@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdir, readdir, readFile, utimes, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { pruneDeletedSessions, pruneImageCopies } from "./state-prune.js";
+import { pruneDeletedSessions } from "./state-prune.js";
 import { saveTurnRecords, TURNS_FILE, TURNS_GRACE_MS, TURNS_SESSIONS_MAX } from "./state.js";
 import { tempDir } from "./test-tmp.js";
 
@@ -85,22 +85,6 @@ const stored = async (dir: string) =>
   assert.ok(
     !kept.includes(`s${TURNS_SESSIONS_MAX}`) && !kept.includes(`s${TURNS_SESSIONS_MAX + 1}`),
   );
-}
-
-// Image copies unused past the cap are deleted; newer ones stay; 0 days keeps all.
-{
-  const dir = tempDir("omc-prune-images-");
-  await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, "old.png"), "x");
-  await writeFile(join(dir, "new.png"), "x");
-  const old = new Date(now - 100 * DAY);
-  await utimes(join(dir, "old.png"), old, old);
-
-  assert.equal(await pruneImageCopies(dir, 0), 0);
-  assert.equal((await readdir(dir)).length, 2);
-  assert.equal(await pruneImageCopies(dir, 90), 1);
-  assert.deepEqual(await readdir(dir), ["new.png"]);
-  assert.equal(await pruneImageCopies(join(dir, "missing"), 90), 0);
 }
 
 console.log("state-prune tests passed");
