@@ -19,9 +19,13 @@ import type { LoadReply, LoadRow, LoadState } from "../../adapter/load.js";
 /** How often the open section re-reads the list; it reads nothing while the tab is hidden. */
 const POLL_MS = 5000;
 
-/** Bytes as MB under a gigabyte and GB with one decimal above, decimal units like the OS tools. */
+/** Bytes in binary units, labelled as such: whole MiB under a GiB, GiB with one decimal above.
+ *  Binary because RAM is sold and reported that way (`free -h`, a "48 GB" box is 48 GiB); every
+ *  figure in the section goes through here so the rows, the total and the box line agree. */
 const size = (bytes: number): string =>
-  bytes < 1e9 ? `${Math.round(bytes / 1e6)} MB` : `${(bytes / 1e9).toFixed(1)} GB`;
+  bytes < 2 ** 30
+    ? `${Math.round(bytes / 2 ** 20)} MiB`
+    : `${(bytes / 2 ** 30).toFixed(1)} GiB`;
 
 /** A duration in the largest whole unit that fits: minutes, hours, then days; under a minute reads as such. */
 const span = (ms: number): string => {
@@ -40,27 +44,45 @@ const span = (ms: number): string => {
     : t("panel.load.dur.d", { n: Math.floor(min / 1440) });
 };
 
-/** The colour token each state's pill takes: idle is the quiet one, a turn the brand colour. */
+/** The colour token each state's pill takes: idle the quiet one, a turn the brand colour, a park
+ *  (waiting on a relayed tool or a steer, which needs someone) the warning colour, and a background
+ *  task (Claude working on its own) the success colour, so the two non-idle quiet states differ. */
 const STATE_COLOR: Record<LoadState, string> = {
   busy: T.brand,
   parked: T.warn,
-  background: T.warn,
+  background: T.ok,
   idle: T.faint,
 };
 
-/** One row's memory line, naming its measure: own plus children, or nothing where the platform
- *  gave no figure. */
+/** One row's memory: own plus children, or nothing where the platform gave no figure. The
+ *  measure (PSS or RSS) is named once, on the total line, not on every row. */
 const memLine = (row: LoadRow): string | undefined => {
   if (row.mem === undefined) {
     return undefined;
   }
 
-  const measure = t(row.measure === "rss" ? "panel.load.measure.rss" : "panel.load.measure.pss");
-
   return row.childMem
-    ? t("panel.load.mem", { own: size(row.mem), kids: size(row.childMem), measure })
-    : t("panel.load.memOwn", { own: size(row.mem), measure });
+    ? t("panel.load.mem", { own: size(row.mem), kids: size(row.childMem) })
+    : size(row.mem);
 };
+
+/** Both labels of the End button in one grid cell, the inactive one hidden: the button is always as
+ *  wide as the longer label in the current language, so turning into the confirm moves nothing.
+ *  `visibility: hidden` also keeps the inactive label out of the accessible name. */
+function EndLabel({ asking }: { asking: boolean }) {
+  useLocale();
+
+  return (
+    <span style={{ display: "inline-grid" }}>
+      <span style={{ gridArea: "1 / 1", visibility: asking ? "hidden" : "visible" }}>
+        {t("panel.load.end")}
+      </span>
+      <span style={{ gridArea: "1 / 1", visibility: asking ? "visible" : "hidden" }}>
+        {t("panel.load.endConfirm")}
+      </span>
+    </span>
+  );
+}
 
 /**
  * The section itself. Reads `GET /claude-processes` on mount and every POLL_MS while the page is
@@ -225,7 +247,8 @@ export function ClaudeProcesses() {
       {rows.length > 0 && (
         <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
           {rows.map((row) => {
-            const title = row.title ?? row.sessionId.slice(0, 8);
+            const shortId = row.sessionId.slice(0, 8);
+            const title = row.title ?? t("panel.load.untitled");
             const mem = memLine(row);
             const asking = confirming === row.sessionId;
 
@@ -239,28 +262,33 @@ export function ClaudeProcesses() {
                   padding: "4px 0 4px 12px",
                   fontSize: 12,
                   lineHeight: "1.5",
-                  display: "flex",
-                  gap: 8,
+                  // Line 1 title and state, line 2 the facts and End: the same at 390 px and wide.
+                  display: "grid",
+                  gridTemplateColumns: "minmax(0, 1fr) auto",
+                  columnGap: 8,
+                  rowGap: 2,
                   alignItems: "center",
-                  flexWrap: "wrap",
                 }}
               >
-                <span style={{ flex: "1 1 160px", minWidth: 0, overflowWrap: "anywhere" }}>
-                  <span style={{ color: T.text }}>{title}</span>
-                  <span style={{ ...meta, display: "block", whiteSpace: "normal" }}>
-                    {[
-                      row.box === "" ? t("panel.load.thisBox") : row.box,
-                      t("panel.load.age", { age: span(row.ageMs), idle: span(row.idleMs) }),
-                      mem,
-                      row.subagent ? t("panel.load.subagent") : undefined,
-                      row.keeper ? t("panel.load.keeper") : undefined,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </span>
+                <span style={{ minWidth: 0, overflowWrap: "anywhere", color: T.text }}>
+                  {title}
+                  {row.title === undefined && (
+                    <span style={{ ...meta, marginLeft: 6, fontFamily: T.mono }}>{shortId}</span>
+                  )}
                 </span>
-                <span style={pill(STATE_COLOR[row.state])}>
+                <span style={{ ...pill(STATE_COLOR[row.state]), justifySelf: "end" }}>
                   {t(`panel.load.state.${row.state}`)}
+                </span>
+                <span style={{ ...meta, minWidth: 0, whiteSpace: "normal" }}>
+                  {[
+                    row.box === "" ? t("panel.load.thisBox") : row.box,
+                    t("panel.load.age", { age: span(row.ageMs), idle: span(row.idleMs) }),
+                    mem,
+                    row.subagent ? t("panel.load.subagent") : undefined,
+                    row.keeper ? t("panel.load.keeper") : undefined,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </span>
                 <button
                   type="button"
@@ -268,16 +296,18 @@ export function ClaudeProcesses() {
                     ...btn,
                     fontSize: 12,
                     padding: "3px 10px",
+                    justifySelf: "end",
                     color: asking ? T.err : undefined,
                   }}
                   data-omc-claude-process-end={row.sessionId}
+                  data-omc-confirming={asking ? "" : undefined}
                   aria-label={t(asking ? "panel.load.endConfirmLabel" : "panel.load.endLabel", {
-                    title,
+                    title: row.title ?? `${title} ${shortId}`,
                   })}
                   onClick={() => void end(row)}
                   onBlur={() => asking && setConfirming(null)}
                 >
-                  {asking ? t("panel.load.endConfirm") : t("panel.load.end")}
+                  <EndLabel asking={asking} />
                 </button>
               </li>
             );
