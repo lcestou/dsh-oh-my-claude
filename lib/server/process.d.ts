@@ -322,6 +322,8 @@ export interface RelayResult {
         mediaType: string;
         data: string;
     }>;
+    /** The person's own messages appended to `text`, for the reply's `_meta` (`typed-steers.ts`). */
+    typed?: Array<string>;
 }
 /** A dsh tool Claude called over the bridge, as its tool_use block streamed: the name without the
  *  `mcp__dsh__` prefix and the arguments as JSON text, which stays partial until the block stops. */

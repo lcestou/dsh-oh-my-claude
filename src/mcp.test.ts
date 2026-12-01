@@ -207,6 +207,33 @@ assert.equal(rpcFirstText(relayed), 'relayed subagent_local {"a":1}');
 
 assert.equal(rpcResult(relayed).isError, undefined);
 
+assert.equal(JSON.stringify(relayed).includes("_meta"), false, "no person's messages, no _meta");
+
+// The person's own mid-turn messages ride in `_meta`, which Claude Code keeps on the transcript
+// row and never shows the model; the text Claude reads is unchanged.
+const withTyped = await handleRpc(
+  {
+    jsonrpc: "2.0",
+    id: 9,
+    method: "tools/call",
+    params: { name: "subagent_local", arguments: {} },
+  },
+  {
+    ...env,
+    relay: async () => ({
+      text: "result\n\n<user_messages_during_tool_call>\nhi\n</user_messages_during_tool_call>",
+      typed: ["hi"],
+    }),
+  },
+);
+
+assert.ok(
+  JSON.stringify(withTyped).includes('"_meta":{"dsh-oh-my-claude/typed":["hi"]}'),
+  "the reply lists the person's message in _meta",
+);
+
+assert.match(rpcFirstText(withTyped) ?? "", /^result\n\n<user_messages_during_tool_call>/);
+
 // Claude Code stamps each tools/call with the tool_use block it answers; the relay gets that id so
 // the adapter can mark exactly that block as drawn by dsh, and gets none from a CLI that sends none.
 {

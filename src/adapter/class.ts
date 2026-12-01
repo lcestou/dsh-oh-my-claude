@@ -404,6 +404,7 @@ import {
   specKey,
   toolSetDigest,
   stepContextFor,
+  typedStepContext,
   STREAM_MAX_MS,
   STREAM_THRESHOLD_MS,
   TOOL_IDLE_FACTOR,
@@ -422,6 +423,7 @@ import {
   WATCH_LOOKBACK_BYTES,
   isSpliceEvent,
 } from "./turn.js";
+import { typedSteerUuid } from "../typed-steers.js";
 import type {
   IdleTarget,
   LiveTurn,
@@ -453,6 +455,12 @@ const hasSession = (options: GenerateOptions): options is SessionOptions =>
 const restoreQuietly = (work: () => Promise<void>): void => {
   work().catch(() => {});
 };
+
+/** The uuid a mid-turn message's stdin line carries: marked when a person typed it, so a session
+ *  rebuilt from the transcript shows it (`typed-steers.ts`); none for dsh's own notices, which the
+ *  CLI then names itself. */
+const steerUuidFor = (m: LooseMessage): string | undefined =>
+  m.source?.kind === "user" ? typedSteerUuid() : undefined;
 
 /** The LlmAdapter that drives the logged-in Claude Code CLI: it owns the live `claude` processes, bridges dsh's commands and routes into them, and mirrors their transcript back into dsh. */
 export class ClaudeCodeAdapter extends LlmAdapter {
@@ -837,7 +845,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
           }
 
           proc.sent.add(key);
-          const uuid = randomUUID();
+          // A person's message carries the mark a rebuilt session reads it back by (`typed-steers.ts`).
+          const uuid = typed ? typedSteerUuid() : randomUUID();
           const at = Date.now();
           // Fire and forget: the splice handler is synchronous, and the row follows the write.
           void (async () => {
@@ -865,7 +874,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
           continue;
         }
 
-        const uuid = randomUUID();
+        const uuid = typed ? typedSteerUuid() : randomUUID();
 
         if (proc.write(buildInput(text, [], uuid, this.composedFor(sessionId, text)))) {
           proc.sent.add(key);
@@ -3272,7 +3281,13 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         if (
           proc.busy &&
           proc.write(
-            buildInput(waiting.text, [], randomUUID(), this.composedFor(sessionId, waiting.text)),
+            // Only a typed steer is on the card, so the resend carries the person's mark.
+            buildInput(
+              waiting.text,
+              [],
+              typedSteerUuid(),
+              this.composedFor(sessionId, waiting.text),
+            ),
           )
         ) {
           proc.forwarded += 1;
@@ -7469,12 +7484,13 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         const key = steerKey(m);
 
         if (key && !proc.sent.has(key) && imageRefs([m]).length > 0) {
-          await this.writeSteerMessage(m, key, proc, cont.options);
+          await this.writeSteerMessage(m, key, proc, cont.options, steerUuidFor(m));
         }
       }
 
       // steers and notices ride on the last result
       const extra = stepContextFor(cont.options.messages, prep.drops, proc.sent, prep.copies);
+      const typed = typedStepContext(cont.options.messages, prep.drops, proc.sent, prep.copies);
       // An image in dsh's result (read_image) goes back as MCP image content; dropped, Claude
       // would read the text line about the image and never see it. On a box the bridge is off.
       await loadRelayImages(cont.results, this.ctx.attachments, cont.options.signal, (msg) =>
@@ -7487,7 +7503,19 @@ export class ClaudeCodeAdapter extends LlmAdapter {
           return;
         } // cannot happen: results were built from relays.keys()
 
-        relay.resolve(i === relays.length - 1 ? { ...result, text: result.text + extra } : result);
+        if (i !== relays.length - 1) {
+          relay.resolve(result);
+
+          return;
+        }
+
+        const last: RelayResult = { ...result, text: result.text + extra };
+
+        if (typed.length > 0) {
+          last.typed = typed;
+        }
+
+        relay.resolve(last);
       });
 
       return;
@@ -7503,7 +7531,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
           continue;
         }
 
-        await this.writeSteerMessage(m, key, proc, cont.options);
+        await this.writeSteerMessage(m, key, proc, cont.options, steerUuidFor(m));
       }
 
       return;

@@ -11,6 +11,7 @@
 // bridge served only there is unreachable and Claude sees zero dsh tools. Plain `dsh web` has no
 // gate and keeps the web server route alone, whose port is the one dsh was started on. The web
 // server route is registered either way, and is the fallback when the listener cannot start.
+import { TYPED_META } from "./typed-steers.js";
 import { setTimeout as sleep } from "node:timers/promises";
 import { idOf, isRec } from "./decode.js";
 import { randomUUID, timingSafeEqual } from "node:crypto";
@@ -688,6 +689,8 @@ interface CallResult {
     { type: "text"; text: string } | { type: "image"; data: string; mimeType: string }
   >;
   isError?: boolean;
+  /** MCP metadata Claude Code keeps on the transcript row and never shows the model. */
+  _meta?: Record<string, JsonValue>;
 }
 
 /** A JSON-RPC reply: a result, or an error object. */
@@ -921,6 +924,10 @@ export async function handleRpc(
 
           if (relayed.isError) {
             result.isError = true;
+          }
+
+          if (relayed.typed && relayed.typed.length > 0) {
+            result["_meta"] = { [TYPED_META]: relayed.typed };
           }
 
           return reply(result);

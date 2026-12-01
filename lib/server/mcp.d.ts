@@ -93,6 +93,8 @@ interface CallResult {
         mimeType: string;
     }>;
     isError?: boolean;
+    /** MCP metadata Claude Code keeps on the transcript row and never shows the model. */
+    _meta?: Record<string, JsonValue>;
 }
 /** A JSON-RPC reply: a result, or an error object. */
 /** What the bridge answers a JSON-RPC request with: the handshake, an empty pong, the tool list,

@@ -944,7 +944,9 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
         return json(res, 200, { prompts: [] });
       }
 
+      // A message sent mid-turn is no point the CLI can rewind to; recall still walks it.
       const prompts: Array<RewindPrompt> = folded.turns
+        .filter((t) => recall || t.steer !== true)
         .map((t) => {
           // The plugin's image note goes in every case; recall also drops the `[image]` line,
           // which the Rewind tab keeps so an image-only row still reads as something.

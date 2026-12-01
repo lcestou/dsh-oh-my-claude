@@ -50,6 +50,7 @@ import {
   toolResultFor,
   sideQuestionsIn,
   stepContextFor,
+  typedStepContext,
   forkTranscriptText,
   userPromptCount,
   keepsLiveTurn,
@@ -868,6 +869,21 @@ const skill = (name: string): LooseMessage =>
       "\n\n<user_messages_during_tool_call>\n/ic-logos again\n</user_messages_during_tool_call>",
       "a skill invoked mid-turn is filtered the same way on the steer path",
     );
+
+    // Of what rides on a tool result, only what the person typed is listed for the reply's `_meta`.
+    const midTurn = messageList([
+      { role: "user", content: "go" },
+      { role: "assistant", content: "on it" },
+      { role: "user", source: { kind: "user", rpcId: "s2" }, content: "is it done?" },
+      {
+        role: "user",
+        source: { kind: "subagent-settled" },
+        content: "Background subagent x finished",
+      },
+    ]);
+
+    assert.deepEqual(typedStepContext(midTurn), ["is it done?"]);
+    assert.match(stepContextFor(midTurn), /is it done\?\n\nBackground subagent x finished/);
   } finally {
     if (saved === undefined) {
       delete g[COMMAND_CATALOG];

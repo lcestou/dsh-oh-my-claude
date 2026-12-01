@@ -268,6 +268,9 @@ export declare function dropSent<T extends LooseMessage>(messages: Array<T> | un
  *  ride along with it. Empty when there is nothing. A message already written live to stdin is
  *  skipped, so Claude reads it once. */
 export declare function stepContextFor(messages: Array<LooseMessage> | undefined, drops?: ReadonlySet<ContextSource>, sent?: ReadonlySet<string>, copies?: NativeCopies): string;
+/** The person's own messages among what `stepContextFor` appends, for the result's `_meta`
+ *  (`typed-steers.ts`): the transcript keeps them there, and a rebuilt session shows them. */
+export declare function typedStepContext(messages: Array<LooseMessage> | undefined, drops?: ReadonlySet<ContextSource>, sent?: ReadonlySet<string>, copies?: NativeCopies): Array<string>;
 /** A fresh user message that is nothing but `/btw <question>`, and the question it carries. */
 export interface SideQuestion {
     message: LooseMessage;

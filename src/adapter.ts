@@ -162,6 +162,7 @@ export {
   type SideQuestion,
   sideQuestionsIn,
   stepContextFor,
+  typedStepContext,
   toolResultFor,
   type TurnRecord,
   type TurnsReply,

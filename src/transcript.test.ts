@@ -1476,3 +1476,198 @@ assert.equal(commandTitle("<local-command-stdout>Set model</local-command-stdout
     ["real question"],
   );
 }
+
+// A person's message sent while Claude works, as Claude Code records it (row order from a real
+// 2.1.333 transcript): the tool result, then the stdin line as a `queued_command` attachment, then
+// the steps that answer it. Marked at send time (`typed-steers.ts`), it opens its own exchange; an
+// unmarked one (a dsh notice) folds nothing; one the CLI also delivered as a prompt folds there.
+{
+  const { typedSteerUuid, TYPED_META } = await import("./typed-steers.js");
+  /** One transcript row as Claude Code writes it. */
+  const line = (o: Record<string, unknown>) => JSON.stringify(o);
+  const T = "2026-12-01T10:00:00Z";
+
+  /** A prompt, one tool call and its result, a queued line under `queuedUuid`, any `extra` rows,
+   *  then Claude's reply. */
+  const base = (queuedUuid: string, extra: Array<string> = []) =>
+    [
+      line({
+        type: "user",
+        uuid: "p1",
+        timestamp: T,
+        message: { role: "user", content: [{ type: "text", text: "run it" }] },
+      }),
+      line({
+        type: "assistant",
+        uuid: "a1",
+        timestamp: T,
+        message: {
+          id: "m1",
+          role: "assistant",
+          content: [{ type: "tool_use", id: "toolu_1", name: "Bash", input: {} }],
+        },
+      }),
+      line({
+        type: "user",
+        uuid: "r1",
+        timestamp: T,
+        message: {
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "done" }],
+        },
+      }),
+      line({
+        type: "attachment",
+        uuid: "q1",
+        timestamp: T,
+        attachment: {
+          type: "queued_command",
+          prompt: [{ type: "text", text: "also say banana" }],
+          source_uuid: queuedUuid,
+          commandMode: "prompt",
+        },
+      }),
+      ...extra,
+      line({
+        type: "assistant",
+        uuid: "a2",
+        timestamp: T,
+        message: { id: "m2", role: "assistant", content: [{ type: "text", text: "banana" }] },
+      }),
+    ].join("\n") + "\n";
+
+  const marked = typedSteerUuid();
+  const folded = foldTranscript(base(marked));
+
+  assert.deepEqual(
+    folded.turns.map((t) => [
+      t.content.map((c) => c.text).join(""),
+      t.steer === true,
+      t.steps.length,
+    ]),
+    [
+      ["run it", false, 1],
+      ["also say banana", true, 1],
+    ],
+    "the marked message opens the exchange its answer belongs to",
+  );
+  assert.equal(folded.turns[1]!.id, marked, "named by the stdin line's uuid");
+  assert.deepEqual(
+    foldTranscript(base("0b1f2c3d-0000-4000-8000-000000000000")).turns.map(
+      (t) => t.content[0]?.text,
+    ),
+    ["run it"],
+    "an unmarked queued line (a dsh notice) folds nothing",
+  );
+
+  const deliveredAgain = line({
+    type: "user",
+    uuid: marked,
+    timestamp: T,
+    message: { role: "user", content: [{ type: "text", text: "also say banana" }] },
+  });
+
+  assert.deepEqual(
+    foldTranscript(base(marked, [deliveredAgain])).turns.map((t) => [
+      t.content[0]?.text,
+      t.steer === true,
+    ]),
+    [
+      ["run it", false],
+      ["also say banana", false],
+    ],
+    "delivered as a prompt of its own, it folds there once",
+  );
+
+  // The same message riding on a dsh tool's result: listed in the row's `mcpMeta`.
+  const riding =
+    [
+      line({
+        type: "user",
+        uuid: "p1",
+        timestamp: T,
+        message: { role: "user", content: [{ type: "text", text: "run it" }] },
+      }),
+      line({
+        type: "assistant",
+        uuid: "a1",
+        timestamp: T,
+        message: {
+          id: "m1",
+          role: "assistant",
+          content: [{ type: "tool_use", id: "toolu_1", name: "mcp__dsh__bash", input: {} }],
+        },
+      }),
+      line({
+        type: "user",
+        uuid: "r1",
+        timestamp: T,
+        mcpMeta: { _meta: { [TYPED_META]: ["is it done?", "and the logs"] } },
+        message: {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "toolu_1",
+              content:
+                "ok\n\n<user_messages_during_tool_call>\nis it done?\n\nand the logs\n</user_messages_during_tool_call>",
+            },
+          ],
+        },
+      }),
+      line({
+        type: "assistant",
+        uuid: "a2",
+        timestamp: T,
+        message: { id: "m2", role: "assistant", content: [{ type: "text", text: "yes" }] },
+      }),
+    ].join("\n") + "\n";
+
+  assert.deepEqual(
+    foldTranscript(riding).turns.map((t) => [
+      t.content.map((c) => c.text).join(""),
+      t.steer === true,
+      t.steps.length,
+    ]),
+    [
+      ["run it", false, 1],
+      ["is it done?\n\nand the logs", true, 1],
+    ],
+    "messages a result carried open one exchange",
+  );
+
+  // Taken before Claude's first reply, the message has no step of its own to open: it joins the
+  // prompt's turn as its own block, and neither is lost.
+  const early =
+    [
+      line({
+        type: "user",
+        uuid: "p1",
+        timestamp: T,
+        message: { role: "user", content: [{ type: "text", text: "run it" }] },
+      }),
+      line({
+        type: "attachment",
+        uuid: "q1",
+        timestamp: T,
+        attachment: {
+          type: "queued_command",
+          prompt: [{ type: "text", text: "and hurry" }],
+          source_uuid: typedSteerUuid(),
+          commandMode: "prompt",
+        },
+      }),
+      line({
+        type: "assistant",
+        uuid: "a1",
+        timestamp: T,
+        message: { id: "m1", role: "assistant", content: [{ type: "text", text: "ok" }] },
+      }),
+    ].join("\n") + "\n";
+
+  assert.deepEqual(
+    foldTranscript(early).turns.map((t) => [t.content.map((c) => c.text), t.steps.length]),
+    [[["run it", "\n\nand hurry"], 1]],
+  );
+  console.log("typed steers in the fold ok");
+}
