@@ -346,7 +346,7 @@ import {
 import type { LoadedImage, LooseMessage, NativeCopies } from "./prompt.js";
 import { pruneReplaced, seedTranscriptText } from "./seed.js";
 import { busyEnterOf, CommandRows, commandNameOf, leavesQueue, lineReceipt } from "./lane.js";
-import { effectiveReserveMb, localSpawnGate } from "./memory-gate.js";
+import { gateSettingsOf, localSpawnGate } from "./memory-gate.js";
 import type { Admission, MemoryGate } from "./memory-gate.js";
 import {
   accessModeOf,
@@ -6343,7 +6343,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   // ── persistent path ──────────────────────────────────────────────────────
 
   /**
-   * Hold a local spawn until the memory gate finds room, naming the wait on the turn's status row
+   * Hold a local spawn until the memory gate finds room (only while Settings → Memory is switched
+   * on; otherwise it returns at once without reading memory), naming the wait on the turn's status row
    * meanwhile. Throws an LlmError naming free memory and the reserve when the longest wait passes,
    * and an ABORTED one when the turn is stopped while held; either way the status row is cleared,
    * since no turn started to clear it.
@@ -6369,11 +6370,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       publish();
     };
 
-    const settings = {
-      reserveMb: effectiveReserveMb(this.config.spawnReserveMb, totalmem()),
-      perChildMb: this.config.spawnChildMb,
-      maxWaitMs: this.config.spawnMaxWaitMs,
-    };
+    // Read per spawn from the hints store Settings writes, so a flip applies to the next spawn.
+    // Off unless the switch is on; an unreadable store reads as off.
+    const settings = gateSettingsOf(
+      await readHints(join(STATE_DIR, "hints.json")).catch(() => ({})),
+      totalmem(),
+    );
 
     let r: Admission;
 

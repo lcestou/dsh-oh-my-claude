@@ -116,9 +116,6 @@ export type Config = {
   approvals: boolean;
   processIdleMs: number;
   maxProcesses: number;
-  spawnReserveMb: number;
-  spawnChildMb: number;
-  spawnMaxWaitMs: number;
   providerId: string;
   providerName: string;
 };
@@ -351,30 +348,6 @@ export const Config = z.object({
     .min(1)
     .default(4)
     .description("Cap on live Claude Code processes; the longest-idle one is evicted first"),
-  spawnReserveMb: z
-    .number()
-    .step(1)
-    .min(0)
-    .default(3072)
-    .description(
-      "Hold a new local Claude Code process while it would leave the box less free memory than this (MB), counting it and each process started in the last 20 s as not yet loaded; capped at 8% of the box's memory, so a small machine keeps less. 0 turns the check off. Linux, macOS and Windows; not applied to SSH boxes",
-    ),
-  spawnChildMb: z
-    .number()
-    .step(1)
-    .min(0)
-    .default(1024)
-    .description(
-      "Memory one new Claude Code process is assumed to take (MB) until it shows in the box's free memory",
-    ),
-  spawnMaxWaitMs: z
-    .number()
-    .step(1)
-    .min(0)
-    .default(10 * 60 * 1000)
-    .description(
-      "Longest a new Claude Code process waits for free memory before the turn fails with an error",
-    ),
   configDir: z
     .string()
     .default("")

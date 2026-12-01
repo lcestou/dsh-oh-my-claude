@@ -134,6 +134,7 @@ import { transcriptsRoutes } from "./routes/transcripts.js";
 import { filesRoutes } from "./routes/files.js";
 import { settingsRoutes } from "./routes/settings.js";
 import { testGateRoutes } from "./routes/test-gate.js";
+import { memoryRoutes } from "./routes/memory.js";
 import { statusRoutes } from "./routes/status.js";
 import { controlsRoutes } from "./routes/controls.js";
 import { tasksRoutes } from "./routes/tasks.js";
@@ -3506,6 +3507,7 @@ export function registerSessionRoutes(
       controlsRoutes(routeCtx),
       notifyRoutes(routeCtx),
       testGateRoutes({ ROUTE_PREFIX, stateDir: STATE_DIR, json, readBody }),
+      memoryRoutes({ ROUTE_PREFIX, json }),
       secondOpinionRoutes(routeCtx),
     ];
 

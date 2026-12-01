@@ -67,9 +67,6 @@ export type Config = {
     approvals: boolean;
     processIdleMs: number;
     maxProcesses: number;
-    spawnReserveMb: number;
-    spawnChildMb: number;
-    spawnMaxWaitMs: number;
     providerId: string;
     providerName: string;
 };
@@ -139,9 +136,6 @@ export declare const Config: z<Schemastery.ObjectS<{
     approvals: z<boolean, boolean>;
     processIdleMs: z<number, number>;
     maxProcesses: z<number, number>;
-    spawnReserveMb: z<number, number>;
-    spawnChildMb: z<number, number>;
-    spawnMaxWaitMs: z<number, number>;
     configDir: z<string, string>;
     ownTranscripts: z<boolean, boolean>;
     providerId: z<string, string>;
@@ -197,9 +191,6 @@ export declare const Config: z<Schemastery.ObjectS<{
     approvals: z<boolean, boolean>;
     processIdleMs: z<number, number>;
     maxProcesses: z<number, number>;
-    spawnReserveMb: z<number, number>;
-    spawnChildMb: z<number, number>;
-    spawnMaxWaitMs: z<number, number>;
     configDir: z<string, string>;
     ownTranscripts: z<boolean, boolean>;
     providerId: z<string, string>;

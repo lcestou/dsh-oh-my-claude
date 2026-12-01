@@ -557,9 +557,6 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
         approvals: import("@deepseek-ai/schemastery").default<boolean, boolean>;
         processIdleMs: import("@deepseek-ai/schemastery").default<number, number>;
         maxProcesses: import("@deepseek-ai/schemastery").default<number, number>;
-        spawnReserveMb: import("@deepseek-ai/schemastery").default<number, number>;
-        spawnChildMb: import("@deepseek-ai/schemastery").default<number, number>;
-        spawnMaxWaitMs: import("@deepseek-ai/schemastery").default<number, number>;
         configDir: import("@deepseek-ai/schemastery").default<string, string>;
         ownTranscripts: import("@deepseek-ai/schemastery").default<boolean, boolean>;
         providerId: import("@deepseek-ai/schemastery").default<string, string>;
@@ -1289,7 +1286,8 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** The stream entry point: answer a session-title request directly, run a one-shot when there is no resume path, otherwise delegate to the persistent turn loop. */
     stream(options: GenerateOptions): AsyncGenerator<StreamChunk>;
     /**
-     * Hold a local spawn until the memory gate finds room, naming the wait on the turn's status row
+     * Hold a local spawn until the memory gate finds room (only while Settings → Memory is switched
+     * on; otherwise it returns at once without reading memory), naming the wait on the turn's status row
      * meanwhile. Throws an LlmError naming free memory and the reserve when the longest wait passes,
      * and an ABORTED one when the turn is stopped while held; either way the status row is cleared,
      * since no turn started to clear it.

@@ -143,7 +143,7 @@ declare const EN: {
     readonly claudeOnly: "/{command} works in Claude Code sessions. This session runs on {provider}; pick a Claude model to use it.";
     readonly btwSent: "Side question sent. The answer opens in the ✻ aside bubble.";
     readonly idleStopped: "claude produced no output for {s}s and was stopped";
-    readonly memoryWaitTimeout: "Claude Code was not started: the box has {free} MB of free memory, under the {reserve} MB reserve, and none came free in {min} min. Close other sessions or programs and send the message again, or lower spawnReserveMb in the plugin's settings.";
+    readonly memoryWaitTimeout: "Claude Code was not started: the box has {free} MB of free memory, under the {reserve} MB reserve, and none came free in {min} min. Close other sessions or programs and send the message again, or lower the reserve under Settings → Oh My Claude → Memory.";
     readonly testGateFixing: "Tests failed, Claude is fixing them ({attempt}/{tries})";
     readonly claudeExited: "claude exited {code}: {detail}";
     readonly noOutput: "no output";

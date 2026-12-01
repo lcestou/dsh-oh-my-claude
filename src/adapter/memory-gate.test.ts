@@ -11,6 +11,7 @@ import { ClaudeCodeAdapter } from "./class.js";
 import { Config } from "./config.js";
 import {
   effectiveReserveMb,
+  gateSettingsOf,
   GROW_MS,
   MemoryGate,
   parseVmStat,
@@ -195,15 +196,33 @@ function clock() {
   assert.equal(await readMemAvailableMb(join(dir, "absent")), undefined);
 }
 
-// The adapter: a spawn held past the longest wait fails the turn with free memory and the reserve
-// named, a stop ends the hold as an abort, and either way the status row is cleared.
+// The adapter reads its settings from the hints store Settings writes, per spawn. Off (the default)
+// spawns without reading memory; on, a spawn held past the longest wait fails the turn with free
+// memory and the reserve named, a stop ends the hold as an abort, and either way the status row is
+// cleared; switched off again, the next spawn passes without a reading.
 {
-  const adapter = new ClaudeCodeAdapter(
-    fakePluginContext({}),
-    Config({ spawnReserveMb: 3000, spawnMaxWaitMs: 60_000 }),
-  );
-
+  const stateDir = process.env.DSH_OMC_STATE_DIR;
+  assert.ok(stateDir, "run with DSH_OMC_STATE_DIR set to a temp dir: this test writes hints.json");
+  const hints = join(stateDir, "hints.json");
+  const adapter = new ClaudeCodeAdapter(fakePluginContext({}), Config({}));
   adapter.stateDir = tempDir("omc-gate-");
+  let reads = 0;
+
+  /** A reader that counts its calls and always finds the box short. */
+  const short = async () => {
+    reads++;
+
+    return 100;
+  };
+
+  adapter.memoryGate = new MemoryGate(short, 1);
+  await adapter.admitSpawn("s0");
+  assert.equal(reads, 0, "off by default: no memory read");
+
+  writeFileSync(
+    hints,
+    JSON.stringify({ memoryGateOn: true, memoryGateReserveMb: 1000, memoryGateWaitMin: 1 }),
+  );
   const c = clock();
   adapter.memoryGate = new MemoryGate(
     async () => {
@@ -217,7 +236,7 @@ function clock() {
 
   await assert.rejects(adapter.admitSpawn("s1"), (e: Error) => {
     assert.match(e.message, /1200 MB/);
-    assert.match(e.message, /3000 MB reserve/);
+    assert.match(e.message, /1000 MB reserve/);
 
     return true;
   });
@@ -236,6 +255,37 @@ function clock() {
     return true;
   });
   assert.equal(adapter.liveTurn.has("s1"), false);
+
+  // A hint change applies to the next spawn, with no restart.
+  writeFileSync(hints, JSON.stringify({ memoryGateReserveMb: 1000 }));
+  adapter.memoryGate = new MemoryGate(short, 1);
+  reads = 0;
+  await adapter.admitSpawn("s2");
+  assert.equal(reads, 0, "switched off: no memory read");
+}
+
+// The hint reader: off unless the switch is on, defaults for unset fields, wait in minutes.
+{
+  const gb = 1024 ** 3;
+  assert.equal(gateSettingsOf({}, 48 * gb).reserveMb, 0);
+  assert.equal(gateSettingsOf({ memoryGateReserveMb: 2000 }, 48 * gb).reserveMb, 0);
+  assert.deepEqual(gateSettingsOf({ memoryGateOn: true }, 48 * gb), {
+    reserveMb: 3072,
+    perChildMb: 1024,
+    maxWaitMs: 600_000,
+  });
+  assert.deepEqual(
+    gateSettingsOf(
+      {
+        memoryGateOn: true,
+        memoryGateReserveMb: 5000,
+        memoryGateChildMb: 500,
+        memoryGateWaitMin: 2,
+      },
+      16 * gb,
+    ),
+    { reserveMb: 1310, perChildMb: 500, maxWaitMs: 120_000 },
+  );
 }
 
 // macOS: free, inactive, speculative and purgeable pages count as usable; wired and active do not.

@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { freemem, platform } from "node:os";
+import { MEMORY_DEFAULTS, MEMORY_HINTS } from "../memory-hints.js";
 
 // Admission control for local Claude Code spawns. Each local child is a full `claude` plus its own
 // copy of every MCP server and a keeper, about 750 MB on 2026-12-01; a burst of subagent fan-outs
@@ -16,8 +17,8 @@ export const GROW_MS = 20_000;
 /** How often a waiting spawn reads memory again. */
 export const POLL_MS = 2000;
 
-/** What one admission is checked against; read from the plugin config per spawn, so a settings
- *  change applies to the next spawn. */
+/** What one admission is checked against; read from the hints store per spawn (gateSettingsOf),
+ *  so a Settings change applies to the next spawn. */
 export interface MemoryGateSettings {
   /** Free memory, in MB, below which a spawn waits, after taking off what recent spawns have not
    *  yet shown; 0 turns the gate off. */
@@ -94,7 +95,7 @@ export function readAvailableMb(): Promise<number | undefined> {
   }
 }
 
-/** The share of a box's memory the reserve never exceeds: `spawnReserveMb` suits a large box, and
+/** The share of a box's memory the reserve never exceeds: the default reserve suits a large box, and
  *  on an 8 GB laptop 3 GB kept free would hold spawns that would run fine. */
 export const RESERVE_SHARE = 0.08;
 
@@ -106,6 +107,33 @@ export function effectiveReserveMb(configuredMb: number, totalBytes: number): nu
   }
 
   return Math.max(1, Math.min(configuredMb, Math.floor((totalBytes / MB) * RESERVE_SHARE)));
+}
+
+/**
+ * The settings one spawn is checked against, from the hints store and the box's total memory.
+ * Off (the default, the switch never flipped) reads as reserve 0, which admits without reading
+ * memory. A field left unset falls back to MEMORY_DEFAULTS; a reserve set to 0 is off too.
+ */
+export function gateSettingsOf(
+  hints: Record<string, boolean | number>,
+  totalBytes: number,
+): MemoryGateSettings {
+  const num = (key: string, fallback: number) => {
+    const v = hints[key];
+
+    // readHints keeps only `true` and non-negative numbers, so anything else is a number.
+    return v === undefined || v === true || v === false ? fallback : v;
+  };
+
+  const on = hints[MEMORY_HINTS.on] === true;
+
+  return {
+    reserveMb: on
+      ? effectiveReserveMb(num(MEMORY_HINTS.reserveMb, MEMORY_DEFAULTS.reserveMb), totalBytes)
+      : 0,
+    perChildMb: num(MEMORY_HINTS.childMb, MEMORY_DEFAULTS.childMb),
+    maxWaitMs: num(MEMORY_HINTS.waitMin, MEMORY_DEFAULTS.waitMin) * 60_000,
+  };
 }
 
 /** Stands in for a callback until its promise executor sets the real one. */
