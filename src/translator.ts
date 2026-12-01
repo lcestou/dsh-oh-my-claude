@@ -1392,10 +1392,13 @@ export class Translator {
           // row stays live and the block stays open for that end.
           if (event.waiting_on_agents === true) {
             if (taskId !== "") {
-              this.onTask?.(taskId, {
-                waiting: true,
-                ...(typeof tokens === "number" ? { tokens } : {}),
-              });
+              const waiting: LiveTaskPatch = { waiting: true };
+
+              if (typeof tokens === "number") {
+                waiting.tokens = tokens;
+              }
+
+              this.onTask?.(taskId, waiting);
             }
 
             return entry ? this.delta(entry.block, `\n${serverText("taskWaiting")}`) : [];
@@ -1405,10 +1408,12 @@ export class Translator {
             status: taskStatus(event.status ?? "done"),
             detail: summary ? clip(summary) : taskId || "?",
           });
-          const ended: LiveTaskPatch = {
-            status: event.status ?? "completed",
-            ...(typeof tokens === "number" ? { tokens } : {}),
-          };
+
+          const ended: LiveTaskPatch = { status: event.status ?? "completed" };
+
+          if (typeof tokens === "number") {
+            ended.tokens = tokens;
+          }
 
           if (!entry) {
             if (taskId !== "") {

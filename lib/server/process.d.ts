@@ -136,8 +136,14 @@ export type ClaudeEvent = {
         output_tokens?: number;
         cache_read_input_tokens?: number;
         cache_creation_input_tokens?: number;
+        total_tokens?: number;
+        tool_uses?: number;
+        duration_ms?: number;
     };
     workflow_progress?: unknown;
+    /** task_notification only, sent only as true with status "completed": the subagent ended a
+     *  turn and waits on agents it started. Not its end, and its owner gets no message (2.1.333). */
+    waiting_on_agents?: boolean;
     patch?: {
         status?: string;
         error?: string;
