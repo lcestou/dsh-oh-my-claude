@@ -2730,6 +2730,7 @@ console.log("sessions ok");
     return rows;
   };
 
+  /** The CLI's markup for a slash command `/name` sent with `args`. */
   const command = (name: string, args: string) =>
     `<command-message>${name}</command-message>\n<command-name>/${name}</command-name>\n<command-args>${args}</command-args>`;
 
@@ -2759,7 +2760,8 @@ console.log("sessions ok");
     "a bare command carrying dsh's model note is the stored command",
   );
 
-  // The same turns with no tool call: only the prompt can say it is stored.
+  /** `transcript(2)` with prompt 2 a bare `/burn` whose args are `args`, and no tool call: only
+   *  the prompt can say the turn is stored. */
   const textOnly = (args: string) => {
     const rows = transcript(2);
     const second = rows[2];
