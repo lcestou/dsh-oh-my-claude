@@ -419,7 +419,7 @@ export function buildArgs({
   permissionMode,
   dshSystem,
   testGate,
-}: Pick<GenerateOptions, "reasoningEffort" | "system" | "purpose"> & {
+}: Pick<GenerateOptions<string>, "reasoningEffort" | "system" | "purpose"> & {
   /** dsh's own system prompt (`dshSystemPrompt`), passed only under `systemPrompt: dsh`. It
    *  replaces Claude Code's prompt rather than following it. */
   dshSystem?: string | undefined;

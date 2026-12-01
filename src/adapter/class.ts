@@ -159,7 +159,6 @@ import {
   writeJson,
 } from "../state.js";
 import { suggestRule } from "../permissions.js";
-import { currentLogVersion } from "../rows-probe.js";
 import type { ToolMode, ToolModeInfo } from "../rows-probe.js";
 import { readSshToken, THIS_BOX } from "../ssh-login.js";
 import { CHILD_ENV, SECURE_STORAGE_ENV, childEnv, errorText, windowEnvPairs } from "../process.js";
@@ -338,6 +337,7 @@ import {
   relayFileHandles,
   selectTurns,
   dshSystemPrompt,
+  isBlocks,
   isCliCommandLine,
   STEER_COPY_CAP_MS,
   steerKey,
@@ -447,7 +447,7 @@ const notifier = new Notifier({
 });
 
 /** Whether a request names its session; the persistent path needs one. */
-const hasSession = (options: GenerateOptions): options is SessionOptions =>
+const hasSession = (options: GenerateOptions<string>): options is SessionOptions =>
   options.sessionId !== undefined && options.sessionId !== null && options.sessionId !== "";
 
 /** Start one store's restore in the background. A store that fails to load, or whose restore
@@ -796,7 +796,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
         const text = textOf(m.content);
         // Anything but text cannot go over stdin; the chips name only what carries a reference.
-        const whole = Array.isArray(m.content) && m.content.some((b) => b.type !== "text");
+        const whole = isBlocks(m.content) && m.content.some((b) => b.type !== "text");
         const attachments = attachmentsOf(m.content);
 
         if (!text && !whole) {
@@ -1691,7 +1691,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   override async prepareCall(provider: string, model: string, _signal?: AbortSignal) {
     return {
       model: await this.fullModelInfo(provider, model),
-      stream: (options: GenerateOptions) => this.stream(options),
+      stream: (options: GenerateOptions<string>) => this.stream(options),
     };
   }
 
@@ -1891,7 +1891,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
   /** A dsh fork of a Claude session becomes a Claude fork: the parent's transcript is copied under
    *  the new id, cut at the forked turn. True when a copy was made. */
-  async forkTranscript(options: GenerateOptions, cwd: string, id: string): Promise<boolean> {
+  async forkTranscript(
+    options: GenerateOptions<string>,
+    cwd: string,
+    id: string,
+  ): Promise<boolean> {
     let header;
 
     try {
@@ -2054,7 +2058,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** Everything one turn needs: spawn args + spec for the long-lived process, and the stdin line for this turn. */
   // SAFETY: options shape from dsh LlmAdapter.generate() contract
   async prepare(
-    options: GenerateOptions,
+    options: GenerateOptions<string>,
     { forceFresh = false }: { forceFresh?: boolean } = {},
   ): Promise<TurnPrep> {
     // Title/compaction one-shots run from a scratch dir so their transcripts never show up in a
@@ -2072,10 +2076,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     );
 
     if (!options.purpose && isOrphanedStandIn(cwd)) {
-      throw new LlmError(
-        `This session belongs to a remote workspace that was removed (${basename(cwd)}), so it has no box to run on. Add the same folder on the same box again from the sidebar's Add workspace, and the session continues there.`,
-        "PROVIDER_ERROR",
-      );
+      throw LlmError.fromFailure({
+        message: `This session belongs to a remote workspace that was removed (${basename(cwd)}), so it has no box to run on. Add the same folder on the same box again from the sidebar's Add workspace, and the session continues there.`,
+        code: "PROVIDER_ERROR",
+      });
     }
 
     const cli = await probeCli(execFile, this.commandFor(targetHost), targetHost);
@@ -3356,9 +3360,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // A save keeps every file and image the held messages carried; only the words change. Blank
     // words are allowed while one is left, so an image can go without its caption.
     const kept = hold.messages.flatMap((m) =>
-      Array.isArray(m.content)
-        ? m.content.filter((b) => b.type === "file" || b.type === "image")
-        : [],
+      isBlocks(m.content) ? m.content.filter((b) => b.type === "file" || b.type === "image") : [],
     );
 
     if (how !== "restore" && how !== "drop" && how.text.trim() === "" && kept.length === 0) {
@@ -6283,7 +6285,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * new block's index from colliding with one already sent. Other chunks (usage) and the finish
    * pass through; a call that fails sends its finish and no text.
    */
-  async *titleOneShot(options: GenerateOptions): AsyncGenerator<StreamChunk> {
+  async *titleOneShot(options: GenerateOptions<string>): AsyncGenerator<StreamChunk> {
     let text = "";
 
     for await (const c of this.oneShot(options)) {
@@ -6307,7 +6309,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   }
 
   /** The stream entry point: answer a session-title request directly, run a one-shot when there is no resume path, otherwise delegate to the persistent turn loop. */
-  async *stream(options: GenerateOptions): AsyncGenerator<StreamChunk> {
+  async *stream(options: GenerateOptions<string>): AsyncGenerator<StreamChunk> {
     if (options.purpose === "session-title" && options.sessionId) {
       const title = await this.titleFromCli(options.sessionId, titleInput(options.messages));
 
@@ -6431,7 +6433,18 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // end that running turn to make room for this one, so the second caller is refused instead;
     // `busy` is cleared in the turn loop's `finally`, so a failed turn does not wedge the session.
     if (proc?.alive && proc.busy) {
-      throw new LlmError("a turn is already running in this session", "PROVIDER_BUSY");
+      // The plugin's own codes (PROVIDER_BUSY, PROVIDER_ERROR) are not in dsh's built-in list, so
+      // they go through fromFailure, dsh's path for a provider-chosen code. No code thrown here is
+      // retried: dsh-agent-loop rethrows an error raised by stream() without asking the retry
+      // policy, and ends the turn as an error with this message and code. On a terminal error
+      // chunk the default retry policy skips any code outside its retryableCodes (dsh-llm-retry;
+      // only a provider set to the "always" policy retries every code), and the manual Continue
+      // offer (dsh-api-session-controller CONTINUABLE_FAILURES) skips these too, so a second
+      // prompt is never sent into a turn that is still running.
+      throw LlmError.fromFailure({
+        message: "a turn is already running in this session",
+        code: "PROVIDER_BUSY",
+      });
     }
 
     // The watcher saw a terminal write turns into this session since the process last spoke: its
@@ -7450,7 +7463,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    *  it cannot: a file on a dsh without `fileRequestText`, or an image with no attachment store to
    *  load it from; that message waits for the boundary instead. */
   private withFileHandles(m: LooseMessage): LooseMessage | undefined {
-    if (!Array.isArray(m.content)) {
+    if (!isBlocks(m.content)) {
       return m;
     }
 
@@ -7576,7 +7589,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     );
 
     if (prep.input === null || !proc.write(prep.input)) {
-      throw new LlmError("claude process is not running", "PROVIDER_ERROR");
+      throw LlmError.fromFailure({
+        message: "claude process is not running",
+        code: "PROVIDER_ERROR",
+      });
     }
 
     proc.promptSentAt = Date.now();
@@ -9128,7 +9144,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     if (this.compactQueued.has(sessionId)) {
       await note("refused: a typed /compact runs on the CLI in this turn");
-      throw new LlmError("a typed /compact runs on the CLI in this turn", "PROVIDER_ERROR");
+      throw LlmError.fromFailure({
+        message: "a typed /compact runs on the CLI in this turn",
+        code: "PROVIDER_ERROR",
+      });
     }
 
     if (route.kind === "fallback") {
@@ -9153,7 +9172,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         void this.syncCompaction(sessionId);
       }
 
-      throw new LlmError(route.why, "PROVIDER_ERROR");
+      throw LlmError.fromFailure({ message: route.why, code: "PROVIDER_ERROR" });
     }
 
     const startedAt = Date.now();
@@ -9392,21 +9411,6 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     const { agent, how } = found;
-    // The session's log format decides the shape of the notice's source. When the session is not
-    // readable here (an adopted agent, an inactive scope) the catalog's own version stands in: on
-    // one install every loaded log is at that version, since dsh migrates on open (9 session dirs
-    // held both a v3 and a v4 file on 2026-09-23). Only with neither does the v3 wrapper go out.
-    let logVersion = 0;
-
-    try {
-      logVersion = this.ctx?.sessions?.get?.(asSessionId(sessionId))?.header?.version ?? 0;
-    } catch {
-      // sessions service unavailable in this scope: fall through to the catalog
-    }
-
-    if (logVersion === 0) {
-      logVersion = (await currentLogVersion()) ?? 0;
-    }
 
     if (text === RESTART_TEXT || text === RELOAD_TEXT) {
       // A notice from a previous boot or reload may still sit in the durable inbox: do not stack
@@ -9464,9 +9468,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
           { type: "text", text },
           ...(extra ? [{ type: "text" as const, text: extra }] : []),
         ],
-        // dsh 0.1.7's v4 log refuses the v3 `{ kind: "plugin", plugin }` wrapper and takes the
-        // producer-owned kind instead, which src/dsh.ts declares on MessageSourceMap.
-        source: noticeSource(text, goalActive, logVersion),
+        // The producer-owned kind, which src/dsh.ts declares on MessageSourceMap.
+        source: noticeSource(text, goalActive),
       });
 
       agent.followup(notice);
@@ -10048,7 +10051,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** Run one request on a fresh CLI process that exits after its answer, for side calls such as a
    *  session title. No tool activity is shown, and a permission or control request is refused
    *  rather than asked, since nobody is watching a side call. */
-  async *oneShot(options: GenerateOptions): AsyncGenerator<StreamChunk> {
+  async *oneShot(options: GenerateOptions<string>): AsyncGenerator<StreamChunk> {
     const { cwd, args, session, input } = await this.prepare(options);
 
     const proc = new ClaudeProcess({

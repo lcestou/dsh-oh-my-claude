@@ -128,7 +128,7 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** The options of each session's last turn, newest last, so `revive` can respawn a process the
      *  idle eviction killed with the spec the next turn would use. Survives eviction on purpose;
      *  lost on a dsh restart, where the keeper normally keeps the process alive anyway. */
-    readonly lastTurnOptions: Map<string, SessionOptions>;
+    readonly lastTurnOptions: Map<string, any>;
     /** Steers taken back for an edit, per session, keyed by the hold's first message id. */
     readonly heldSteers: Map<string, Map<string, HeldSteer>>;
     /** Sessions whose last turn failed for want of a login, and the box that turn ran on. The composer
@@ -387,7 +387,7 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  plugin's own readouts are injected into that ring. */
     prepareCall(provider: string, model: string, _signal?: AbortSignal): Promise<{
         model: LlmResolvedModelInfo;
-        stream: (options: GenerateOptions) => AsyncGenerator<StreamChunk, any, any>;
+        stream: (options: GenerateOptions<string>) => AsyncGenerator<StreamChunk, any, any>;
     }>;
     /** Full metadata for one model, capacity included: the single source both methods above narrow. */
     private fullModelInfo;
@@ -429,7 +429,7 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     loadImages(refs: Array<ImageAttachmentRef>, signal: AbortSignal | undefined, host?: string, capMs?: number): Promise<Array<LoadedImage>>;
     /** A dsh fork of a Claude session becomes a Claude fork: the parent's transcript is copied under
      *  the new id, cut at the forked turn. True when a copy was made. */
-    forkTranscript(options: GenerateOptions, cwd: string, id: string): Promise<boolean>;
+    forkTranscript(options: GenerateOptions<string>, cwd: string, id: string): Promise<boolean>;
     /**
      * Write dsh's log as the Claude transcript `id` resumes from (`seed.ts`), for a turn that would
      * otherwise send the whole history as one prompt. A transcript already there (a fresh start
@@ -453,7 +453,7 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      */
     dropRefused(proc: ClaudeProcess, cwd: string, id: string): Promise<void>;
     /** Everything one turn needs: spawn args + spec for the long-lived process, and the stdin line for this turn. */
-    prepare(options: GenerateOptions, { forceFresh }?: {
+    prepare(options: GenerateOptions<string>, { forceFresh }?: {
         forceFresh?: boolean;
     }): Promise<TurnPrep>;
     /** Claude slash commands already registered as dsh commands, name → disposer. */
@@ -1278,9 +1278,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * new block's index from colliding with one already sent. Other chunks (usage) and the finish
      * pass through; a call that fails sends its finish and no text.
      */
-    titleOneShot(options: GenerateOptions): AsyncGenerator<StreamChunk>;
+    titleOneShot(options: GenerateOptions<string>): AsyncGenerator<StreamChunk>;
     /** The stream entry point: answer a session-title request directly, run a one-shot when there is no resume path, otherwise delegate to the persistent turn loop. */
-    stream(options: GenerateOptions): AsyncGenerator<StreamChunk>;
+    stream(options: GenerateOptions<string>): AsyncGenerator<StreamChunk>;
     /** Reuse the session's process when its spec still matches; otherwise replace it. */
     acquire(options: SessionOptions, forceFresh?: boolean): Promise<{
         prep: TurnPrep;
@@ -1556,5 +1556,5 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** Run one request on a fresh CLI process that exits after its answer, for side calls such as a
      *  session title. No tool activity is shown, and a permission or control request is refused
      *  rather than asked, since nobody is watching a side call. */
-    oneShot(options: GenerateOptions): AsyncGenerator<StreamChunk>;
+    oneShot(options: GenerateOptions<string>): AsyncGenerator<StreamChunk>;
 }
