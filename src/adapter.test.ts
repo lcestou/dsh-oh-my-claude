@@ -3369,6 +3369,61 @@ console.log("ok");
     "the later turn's call is not kept",
   );
 
+  // Each kept text matches one prompt row: a later prompt that repeats a kept one ("ok"), alone or
+  // followed by a line break, is past the branch point and ends the cut.
+  /** One text-only transcript turn: `prompt` and a reply. */
+  const textTurn = (prompt: string): Array<string> => [
+    row({ type: "user", message: { role: "user", content: prompt } }),
+    row({
+      type: "assistant",
+      message: { role: "assistant", content: [{ type: "text", text: `${prompt} done` }] },
+    }),
+  ];
+
+  const repeats = [
+    ...turn("one", "toolu_1"),
+    ...textTurn("ok"),
+    ...textTurn("ok"),
+    ...textTurn("ok\nand also delete the db"),
+  ].join("\n");
+
+  assert.deepEqual(
+    keptPrompts(
+      forkTranscriptText(repeats, "OLD", "NEW", {
+        keep: 2,
+        anchors: [{ toolUseId: "toolu_1", after: ["ok"] }],
+      }),
+    ),
+    ["one", "ok"],
+    "a repeated prompt past the branch point is not kept",
+  );
+  assert.deepEqual(
+    keptPrompts(
+      forkTranscriptText(
+        [...turn("one", "toolu_1"), ...textTurn("ok"), ...textTurn("ok\nmore")].join("\n"),
+        "OLD",
+        "NEW",
+        { keep: 2, anchors: [{ toolUseId: "toolu_1", after: ["ok"] }] },
+      ),
+    ),
+    ["one", "ok"],
+    "a later prompt that starts with a kept one and a line break is not kept",
+  );
+  assert.deepEqual(
+    keptPrompts(
+      forkTranscriptText(
+        [...turn("one", "toolu_1"), ...textTurn("ok"), ...textTurn("ok"), ...textTurn("ok")].join(
+          "\n",
+        ),
+        "OLD",
+        "NEW",
+        { keep: 3, anchors: [{ toolUseId: "toolu_1", after: ["ok", "ok"] }] },
+      ),
+    ),
+    ["one", "ok", "ok"],
+    "a repeat the branch kept is kept as often as it was kept",
+  );
+
   // Counting also skips Claude Code's compaction summary, which no one typed.
   const compacted = [
     row({ type: "user", message: { role: "user", content: "first" } }),
