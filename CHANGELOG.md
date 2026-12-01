@@ -6,7 +6,19 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ## [Unreleased]
 
+### Added
+
+- Phone notices: choose which events send one (a turn finishes, a turn ends with an error, Claude waits for an approval, asks a question, or has a plan to review). Every event stays on until you turn it off, so a box already set up keeps sending what it sent. A turn that ends with an error now says so instead of "finished".
+- Phone notices can include the question Claude asked, or the last line of its reply. Off by default; Settings says that text goes to the push service and the webhook.
+
+### Changed
+
+- Settings → Phone notices now says what a push and the webhook receive and who can read them, and warns when the webhook is plain http to an address on the internet.
+- The webhook follows a redirect only to its own host; one to another host ends the send.
+
 ### Fixed
+
+- A device can only subscribe through a real browser push service: Google's FCM, Mozilla's autopush, Apple's web push or Microsoft's WNS, on its push path, with no port or user name in the address. Any other host under the same company domain (Google Cloud Storage, for one) was accepted before.
 
 - Branching a Claude session at an earlier turn now rewinds Claude to exactly that turn. The copy of Claude's history was cut by counting prompts, and the count drifted: on this box 21 of 23 test branches kept turns from after the branch point, so the branched Claude remembered work its conversation did not show. The cut now follows the branch point's last tool call.
 

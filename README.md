@@ -219,11 +219,11 @@ Add a second Claude Code login under Settings → Oh My Claude → Boxes → Add
 
 ## What it touches
 
-- **Runs** the `claude` binary you already have, on this box or on one you add over SSH.
+- **Runs** the `claude` binary you already have, on this box or on one you add over SSH, and, with the test gate on, the test command you saved.
 - **Reads** Claude Code's login (`~/.claude/.credentials.json`, on macOS the `Claude Code-credentials` Keychain entry, or for an account the entry Claude Code names after its config dir, when that file has no live token, or `ANTHROPIC_API_KEY` when set) to fetch the model list and your plan usage. That token goes only to `api.anthropic.com`.
-- **Writes** its own state under `~/.local/state/dsh-oh-my-claude/`; login tokens for SSH boxes are files only you can read. CLAUDE.md, settings.json and MCP servers change only when you edit them from the panel.
+- **Writes** its own state under `~/.local/state/dsh-oh-my-claude/`; login tokens for SSH boxes are files only you can read. It also writes Claude Code transcripts under `~/.claude/projects/` (forks, rebuilt sessions, a refused one renamed aside) and repairs a dsh session log dsh can no longer load, keeping the original. CLAUDE.md, settings.json, skills and MCP servers change only when you edit them from the panel.
 - **Listens** on a Unix socket for the keeper that holds Claude across a dsh restart. Its HTTP routes live inside dsh's own server, so on DSH Web it opens no TCP port. Under DSH Desktop, whose web server answers 403 to anything but its own window, the bridge that hands dsh's tools to Claude also listens on 127.0.0.1, behind the same key.
-- **Calls out** to `api.anthropic.com` (models, plan usage), `status.anthropic.com`, `downloads.claude.ai` (the CLI's release pointer), `registry.npmjs.org` (plugin update check) and `api.github.com` (the repo's star count). SSH goes only to boxes you add.
+- **Calls out** to `api.anthropic.com` (models, plan usage), `status.anthropic.com`, `downloads.claude.ai` (the CLI's release pointer), `registry.npmjs.org` (plugin update check) and `api.github.com` (the repo's star count). SSH goes only to boxes you add. With phone notices on, it also posts to your browser's push service (Apple, Google, Mozilla or Microsoft) and to the webhook URL you set. With second opinion on, a turn's changed files and prompt go to the model you picked, through dsh.
 
 ## Not covered
 

@@ -161,6 +161,7 @@ async function sendWebhook(
     const signal = AbortSignal.timeout(SEND_TIMEOUT_MS);
     const host = new URL(url).hostname;
     let target = url;
+
     let res = await fetchImpl(target, {
       method: "POST",
       headers,
