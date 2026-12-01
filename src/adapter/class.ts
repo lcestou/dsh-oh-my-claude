@@ -6348,10 +6348,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * and an ABORTED one when the turn is stopped while held; either way the status row is cleared,
    * since no turn started to clear it.
    */
-  async admitSpawn(options: SessionOptions): Promise<void> {
-    const id = options.sessionId;
+  async admitSpawn(id: string, signal?: AbortSignal): Promise<void> {
     const publish = () =>
-      hub.flush(`live-turn:${id}`, { kind: "live-turn", session: id, data: this.liveTurnReply(id) });
+      hub.flush(`live-turn:${id}`, {
+        kind: "live-turn",
+        session: id,
+        data: this.liveTurnReply(id),
+      });
+
     const show = (waiting: boolean) => {
       const now = Date.now();
       const cur = this.liveTurn.get(id) ?? { at: now, frameAt: now };
@@ -6359,19 +6363,22 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       this.liveTurn.set(id, cur);
       publish();
     };
+
     const clear = () => {
       this.liveTurn.delete(id);
       publish();
     };
+
     const settings = {
       reserveMb: this.config.spawnReserveMb,
       perChildMb: this.config.spawnChildMb,
       maxWaitMs: this.config.spawnMaxWaitMs,
     };
+
     let r: Admission;
 
     try {
-      r = await this.memoryGate.admit(settings, options.signal, show);
+      r = await this.memoryGate.admit(settings, signal, show);
     } catch {
       // The gate rejects only when the turn's signal fires.
       clear();
@@ -6509,7 +6516,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     if (!proc) {
       // Only a local spawn is held for memory: an SSH box's or remote workspace's is not ours.
       if (!this.config.sshHost && !remoteWorkspaceFor(prep.cwd)) {
-        await this.admitSpawn(options);
+        await this.admitSpawn(options.sessionId, options.signal);
       }
 
       this.evict();

@@ -3,6 +3,7 @@
 import { strict as assert } from "node:assert";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { fakePluginContext } from "../test-context.js";
 import { tempDir } from "../test-tmp.js";
@@ -35,11 +36,13 @@ function clock() {
 // Reserve 0 turns it off: even with no memory at all the spawn goes ahead without a read.
 {
   let reads = 0;
+
   const gate = new MemoryGate(async () => {
     reads += 1;
 
     return 0;
   }, 1);
+
   assert.deepEqual(await gate.admit({ ...SETTINGS, reserveMb: 0 }), { kind: "ok" });
   assert.equal(reads, 0);
 }
@@ -54,6 +57,7 @@ function clock() {
 {
   const c = clock();
   const readings = [1000, 1500, 5000];
+
   const gate = new MemoryGate(
     async () => {
       c.advance(2000);
@@ -63,6 +67,7 @@ function clock() {
     1,
     c.now,
   );
+
   const waits: Array<boolean> = [];
   assert.deepEqual(await gate.admit(SETTINGS, undefined, (w) => waits.push(w)), { kind: "ok" });
   assert.deepEqual(waits, [true, false]);
@@ -83,6 +88,7 @@ function clock() {
 
   const ctl = new AbortController();
   let waited = false;
+
   const fourth = gate.admit(SETTINGS, ctl.signal, (w) => {
     if (w) {
       waited = true;
@@ -90,6 +96,7 @@ function clock() {
       c.advance(GROW_MS);
     }
   });
+
   assert.deepEqual(await fourth, { kind: "ok" });
   assert.ok(waited, "the fourth spawn waited for the first three to settle");
 }
@@ -97,6 +104,7 @@ function clock() {
 // Four arriving together on one reading: three pass, the fourth cannot, and gives up.
 {
   const c = clock();
+
   const gate = new MemoryGate(
     async () => {
       c.advance(100);
@@ -106,9 +114,11 @@ function clock() {
     1,
     c.now,
   );
+
   const results = await Promise.all(
     [1, 2, 3, 4].map(() => gate.admit({ ...SETTINGS, maxWaitMs: 1000 })),
   );
+
   assert.deepEqual(
     results.map((r) => r.kind),
     ["ok", "ok", "ok", "timeout"],
@@ -118,6 +128,7 @@ function clock() {
 // Times out with the last reading when room never comes, and records nothing.
 {
   const c = clock();
+
   const gate = new MemoryGate(
     async () => {
       c.advance(2000);
@@ -127,6 +138,7 @@ function clock() {
     1,
     c.now,
   );
+
   const r = await gate.admit({ ...SETTINGS, maxWaitMs: 10_000 });
   assert.deepEqual(r, { kind: "timeout", availableMb: 1200 });
 }
@@ -150,16 +162,15 @@ function clock() {
   const first = gate.admit(SETTINGS);
   const ctl = new AbortController();
   const second = gate.admit(SETTINGS, ctl.signal);
-  let thirdDone = false;
-  const third = gate.admit(SETTINGS).then((r) => {
-    thirdDone = true;
+  const third = gate.admit(SETTINGS);
 
-    return r;
-  });
   ctl.abort(new Error("stopped"));
   await assert.rejects(second, /stopped/);
-  await new Promise((r) => setTimeout(r, 30));
-  assert.equal(thirdDone, false, "the third must not pass while the first is still checking");
+  assert.equal(
+    await Promise.race([third, delay(30, "pending")]),
+    "pending",
+    "the third must not pass while the first is still checking",
+  );
   free = 100_000;
   assert.equal((await first).kind, "ok");
   assert.equal((await third).kind, "ok");
@@ -183,6 +194,7 @@ function clock() {
     fakePluginContext({}),
     Config({ spawnReserveMb: 3000, spawnMaxWaitMs: 60_000 }),
   );
+
   adapter.stateDir = tempDir("omc-gate-");
   const c = clock();
   adapter.memoryGate = new MemoryGate(
@@ -194,11 +206,8 @@ function clock() {
     1,
     c.now,
   );
-  // SAFETY: test fixture, the fields admitSpawn reads
-  const options = { sessionId: "s1", messages: [] } as unknown as Parameters<
-    ClaudeCodeAdapter["admitSpawn"]
-  >[0];
-  await assert.rejects(adapter.admitSpawn(options), (e: Error) => {
+
+  await assert.rejects(adapter.admitSpawn("s1"), (e: Error) => {
     assert.match(e.message, /1200 MB/);
     assert.match(e.message, /3000 MB reserve/);
 
@@ -208,8 +217,8 @@ function clock() {
 
   adapter.memoryGate = new MemoryGate(async () => 100, 20);
   const ctl = new AbortController();
-  const held = adapter.admitSpawn({ ...options, signal: ctl.signal });
-  await new Promise((r) => setTimeout(r, 5));
+  const held = adapter.admitSpawn("s1", ctl.signal);
+  await delay(5);
   // The row names the wait.
   assert.ok("memoryWaitMs" in adapter.liveTurnReply("s1"));
   ctl.abort();

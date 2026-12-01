@@ -45,6 +45,9 @@ export async function readMemAvailableMb(path = "/proc/meminfo"): Promise<number
   return m ? Math.floor(Number(m[1]) / 1024) : undefined;
 }
 
+/** Stands in for a callback until its promise executor sets the real one. */
+const noop = () => {};
+
 /** Resolves after `ms`, or rejects with the abort reason as soon as `signal` fires. */
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -58,6 +61,7 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
       clearTimeout(timer);
       reject(signal?.reason);
     };
+
     const timer = setTimeout(() => {
       signal?.removeEventListener("abort", onAbort);
       resolve();
@@ -69,24 +73,33 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 
 /** Waits for `p`, or rejects with the abort reason when `signal` fires first. `p` itself never
  *  rejects here (it is the queue's tail), so only the abort can reject. */
-function untilAbort(p: Promise<void>, signal?: AbortSignal): Promise<void> {
+async function untilAbort(p: Promise<void>, signal?: AbortSignal): Promise<void> {
   if (!signal) {
-    return p;
+    await p;
+
+    return;
   }
 
-  if (signal.aborted) {
-    return Promise.reject(signal.reason);
-  }
+  signal.throwIfAborted();
+  let onAbort = noop;
 
-  return new Promise((resolve, reject) => {
-    const onAbort = () => reject(signal.reason);
-
-    signal.addEventListener("abort", onAbort, { once: true });
-    void p.then(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    });
+  const aborted = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(signal.reason);
   });
+
+  signal.addEventListener("abort", onAbort, { once: true });
+
+  try {
+    await Promise.race([p, aborted]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
+/** Settles once both `a` and `b` have; neither rejects, they are queue slots. */
+async function both(a: Promise<void>, b: Promise<void>): Promise<void> {
+  await a;
+  await b;
 }
 
 /**
@@ -100,6 +113,7 @@ export class MemoryGate {
   /** When recent spawns were admitted; entries older than GROW_MS are dropped on each check. */
   private admitted: Array<number> = [];
 
+  /** The defaults read this box's /proc/meminfo every POLL_MS on the real clock. */
   constructor(
     private readonly read: () => Promise<number | undefined> = readMemAvailableMb,
     private readonly pollMs = POLL_MS,
@@ -121,14 +135,16 @@ export class MemoryGate {
       return { kind: "ok" };
     }
 
-    let release = () => {};
-    const mine = new Promise<void>((r) => {
-      release = r;
+    let release = noop;
+
+    const mine = new Promise<void>((resolve) => {
+      release = resolve;
     });
+
     const prev = this.tail;
     // The tail settles only when the previous admission and this one have both finished, so an
     // admission aborted while queued does not let the next one past a check still running.
-    this.tail = Promise.all([prev, mine]).then(() => {});
+    this.tail = both(prev, mine);
 
     try {
       await untilAbort(prev, signal);

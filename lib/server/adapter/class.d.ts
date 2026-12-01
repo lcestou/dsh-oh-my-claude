@@ -28,6 +28,7 @@ import type { AsideEntry, AsidesReply, AwaitingRow, ControlReply, ContextUsageRe
 import type { MirrorQueue, StreamState, TranscriptWatch } from "./transcript-watch.js";
 import type { LoadedImage, LooseMessage, NativeCopies } from "./prompt.js";
 import { CommandRows } from "./lane.js";
+import type { MemoryGate } from "./memory-gate.js";
 import type { IdleTarget, LiveTurn, ResultFrame, TurnRecord, TurnsReply, UltracodeState } from "./turn.js";
 /** The LlmAdapter that drives the logged-in Claude Code CLI: it owns the live `claude` processes, bridges dsh's commands and routes into them, and mirrors their transcript back into dsh. */
 export declare class ClaudeCodeAdapter extends LlmAdapter {
@@ -95,6 +96,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  tokens for real. Set by the live translator, cleared when the turn ends; a session with no entry
      *  has no turn running. */
     readonly liveTurn: Map<string, LiveTurn>;
+    /** Holds local spawns while the box is short of memory. Shared by every adapter in this dsh
+     *  (each account is one), since they all spawn into the same memory. */
+    memoryGate: MemoryGate;
     /** The model last written to workspace-models.json per cwd, so a turn on the same model writes nothing. */
     readonly workspaceModelWritten: Map<string, string>;
     /** The sizes last written to context-sizes.json per cwd, as `key:value` pairs in a fixed order,
@@ -553,6 +557,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
         approvals: import("@deepseek-ai/schemastery").default<boolean, boolean>;
         processIdleMs: import("@deepseek-ai/schemastery").default<number, number>;
         maxProcesses: import("@deepseek-ai/schemastery").default<number, number>;
+        spawnReserveMb: import("@deepseek-ai/schemastery").default<number, number>;
+        spawnChildMb: import("@deepseek-ai/schemastery").default<number, number>;
+        spawnMaxWaitMs: import("@deepseek-ai/schemastery").default<number, number>;
         configDir: import("@deepseek-ai/schemastery").default<string, string>;
         ownTranscripts: import("@deepseek-ai/schemastery").default<boolean, boolean>;
         providerId: import("@deepseek-ai/schemastery").default<string, string>;
@@ -1281,6 +1288,13 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     titleOneShot(options: GenerateOptions): AsyncGenerator<StreamChunk>;
     /** The stream entry point: answer a session-title request directly, run a one-shot when there is no resume path, otherwise delegate to the persistent turn loop. */
     stream(options: GenerateOptions): AsyncGenerator<StreamChunk>;
+    /**
+     * Hold a local spawn until the memory gate finds room, naming the wait on the turn's status row
+     * meanwhile. Throws an LlmError naming free memory and the reserve when the longest wait passes,
+     * and an ABORTED one when the turn is stopped while held; either way the status row is cleared,
+     * since no turn started to clear it.
+     */
+    admitSpawn(id: string, signal?: AbortSignal): Promise<void>;
     /** Reuse the session's process when its spec still matches; otherwise replace it. */
     acquire(options: SessionOptions, forceFresh?: boolean): Promise<{
         prep: TurnPrep;
