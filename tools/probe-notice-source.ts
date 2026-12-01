@@ -160,9 +160,9 @@ async function main(): Promise<number> {
   console.log(`dsh session format v${version}`);
 
   const sources: Array<[string, Source]> = [
-    ["wake notice", noticeSource(WAKE_TEXT, false, version)],
-    ["restart notice, goal active", noticeSource(RESTART_TEXT, true, version)],
-    ["restart notice, no goal", noticeSource(RESTART_TEXT, false, version)],
+    ["wake notice", noticeSource(WAKE_TEXT, false)],
+    ["restart notice, goal active", noticeSource(RESTART_TEXT, true)],
+    ["restart notice, no goal", noticeSource(RESTART_TEXT, false)],
     ["typed prompt", { kind: "user" }],
   ];
 
