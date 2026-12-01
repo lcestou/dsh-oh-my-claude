@@ -15,6 +15,7 @@ import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ACCENT,
+  ACCENT_TEXT,
   ROUTE,
   T,
   btn,
@@ -1082,7 +1083,7 @@ export function LoginSteps({
         <>
           <div>
             {t("main.login.openBefore")}
-            <a href={login.url} target="_blank" rel="noreferrer" style={{ color: ACCENT }}>
+            <a href={login.url} target="_blank" rel="noreferrer" style={{ color: ACCENT_TEXT }}>
               {t("main.login.linkText")}
             </a>
             {t("main.login.openAfter")}
@@ -2000,7 +2001,7 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
                         href={tsLogin.url}
                         target="_blank"
                         rel="noreferrer"
-                        style={{ color: ACCENT }}
+                        style={{ color: ACCENT_TEXT }}
                       >
                         {t("main.boxes.approveTailnet")}
                       </a>

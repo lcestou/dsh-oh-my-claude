@@ -205,6 +205,13 @@ export const CLAUDE_ORANGE = "#D97757";
 export const ACCENT = "var(--omc-accent, #D97757)";
 export const SHIMMER = "var(--omc-shimmer, #F59575)";
 
+/** The accent for small text. Claude's orange is 3.0:1 on a white page, under the 4.5:1 that text
+ *  at 12 or 13 px needs; mixed a quarter toward the page's own text colour it reaches about 5:1 in
+ *  light mode (darker) and stays above 7:1 in dark mode (lighter), and still reads as the accent.
+ *  Borders, bars and icons keep ACCENT: non-text needs only 3:1. */
+// currentColor, not T.text's `inherit` fallback, which color-mix cannot take.
+export const ACCENT_TEXT = `color-mix(in srgb, ${ACCENT} 75%, var(--dsw-alias-label-primary, currentColor))`;
+
 /** The accent as the panel and its trigger see it: `--omc-accent-panel` where ensurePanelStyle
  *  sets it (the panel group switch can point that at dsh's brand colour), the page accent elsewhere. */
 export const PANEL_ACCENT = "var(--omc-accent-panel, var(--omc-accent, #D97757))";

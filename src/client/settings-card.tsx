@@ -13,7 +13,7 @@ import {
   select,
   inputStyle,
   DOCK_ATTR,
-  ACCENT,
+  ACCENT_TEXT,
   isClaudeSession,
   claudeProviderOf,
   openSessionId,
@@ -1385,7 +1385,7 @@ export function ProxyFirstPartySwitch() {
               href="https://github.com/headroomlabs-ai/headroom"
               target="_blank"
               rel="noreferrer"
-              style={{ color: ACCENT }}
+              style={{ color: ACCENT_TEXT }}
             >
               Headroom
             </a>

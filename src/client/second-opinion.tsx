@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { t, useLocale } from "./i18n.js";
 import {
   ACCENT,
+  ACCENT_TEXT,
   DOCK_ATTR,
   DOCK_CARD,
   ROUTE,
@@ -197,13 +198,13 @@ export function SecondOpinionCard({
               onClick={() => setOpen((o) => !o)}
               style={{ ...HEADER_TOGGLE, flex: "0 0 auto", padding: "6px 0" }}
             >
-              <span style={{ color: ACCENT, fontWeight: 600, fontSize: 12 }}>
+              <span style={{ color: ACCENT_TEXT, fontWeight: 600, fontSize: 12 }}>
                 {t("secondOpinion.title")}
               </span>
               <Chevron open={open} />
             </button>
           ) : (
-            <span style={{ color: ACCENT, fontWeight: 600, fontSize: 12, padding: "6px 0" }}>
+            <span style={{ color: ACCENT_TEXT, fontWeight: 600, fontSize: 12, padding: "6px 0" }}>
               {t("secondOpinion.title")}
             </span>
           )}
