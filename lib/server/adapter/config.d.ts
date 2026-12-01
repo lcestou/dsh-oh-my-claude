@@ -56,6 +56,7 @@ export type Config = {
     systemPrompt: "claude" | "dsh";
     verbatimPrompts: boolean;
     isolate: boolean;
+    subagentMcp: "inherit" | "bridge-only" | Array<string>;
     replayToolTextLimit: number;
     thinkingDisplay: "" | "summarized" | "highlights" | "omitted";
     fastMode: boolean;
@@ -125,6 +126,7 @@ export declare const Config: z<Schemastery.ObjectS<{
     systemPrompt: z<"claude" | "dsh", "claude" | "dsh">;
     verbatimPrompts: z<boolean, boolean>;
     isolate: z<boolean, boolean>;
+    subagentMcp: z<"bridge-only" | "inherit" | string[], "bridge-only" | "inherit" | string[]>;
     fastMode: z<boolean, boolean>;
     commandBridge: z<boolean, boolean>;
     redactSecrets: z<boolean, boolean>;
@@ -180,6 +182,7 @@ export declare const Config: z<Schemastery.ObjectS<{
     systemPrompt: z<"claude" | "dsh", "claude" | "dsh">;
     verbatimPrompts: z<boolean, boolean>;
     isolate: z<boolean, boolean>;
+    subagentMcp: z<"bridge-only" | "inherit" | string[], "bridge-only" | "inherit" | string[]>;
     fastMode: z<boolean, boolean>;
     commandBridge: z<boolean, boolean>;
     redactSecrets: z<boolean, boolean>;

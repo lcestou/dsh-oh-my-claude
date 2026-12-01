@@ -6,6 +6,10 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ## [Unreleased]
 
+### Added
+
+- `subagentMcp` setting: load only the plugin's dsh server, or a named list of MCP servers, in dsh subagent sessions, while settings, hooks, skills and CLAUDE.md still load. Each subagent starts fewer MCP servers, so a session that fans out uses less memory. Plugins that ship an MCP server are switched off whole in those sessions. Off by default.
+
 ### Fixed
 
 - Branching a Claude session at an earlier turn now rewinds Claude to exactly that turn. The copy of Claude's history was cut by counting prompts, and the count drifted: on this box 21 of 23 test branches kept turns from after the branch point, so the branched Claude remembered work its conversation did not show. The cut now follows the branch point's last tool call.

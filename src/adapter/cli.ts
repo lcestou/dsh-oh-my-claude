@@ -8,6 +8,7 @@ import type { GenerateOptions } from "@deepseek-ai/dsh-llm";
 import type { JsonValue, ToolSchema } from "../dsh.js";
 import { KEY_ENV, KEY_HEADER } from "../mcp-config.js";
 import { ISOLATED_ENV, ISOLATED_SETTINGS } from "./isolate.js";
+import type { McpAllowSettings } from "./mcp-allow.js";
 import type { stopHookSettings } from "../test-gate.js";
 import { CHILD_ENV, shq, sshArgs, userTurnLine } from "../process.js";
 import { probeRawToolRows } from "../rows-probe.js";
@@ -419,6 +420,7 @@ export function buildArgs({
   permissionMode,
   dshSystem,
   testGate,
+  mcpAllow,
 }: Pick<GenerateOptions, "reasoningEffort" | "system" | "purpose"> & {
   /** dsh's own system prompt (`dshSystemPrompt`), passed only under `systemPrompt: dsh`. It
    *  replaces Claude Code's prompt rather than following it. */
@@ -438,6 +440,9 @@ export function buildArgs({
   /** The test gate's Stop hook (`stopHookSettings`), when the workspace has the gate on. Merged
    *  into --settings for a session's own process; a side call never gets it. */
   testGate?: ReturnType<typeof stopHookSettings> | undefined;
+  /** `subagentMcp`'s settings (`mcpAllowSettings`) for a subagent's own process. Merged into
+   *  --settings; a side call never gets it. */
+  mcpAllow?: McpAllowSettings | undefined;
 }) {
   const args = ["-p"];
 
@@ -487,6 +492,10 @@ export function buildArgs({
   // `--setting-sources ""` leaves on (probed on 2.1.332).
   if (testGate && !purpose) {
     settings.hooks = testGate;
+  }
+
+  if (mcpAllow && !purpose) {
+    Object.assign(settings, mcpAllow);
   }
 
   if (Object.keys(settings).length > 0 && supports(flags, "--settings")) {

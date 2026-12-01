@@ -542,6 +542,7 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
         systemPrompt: import("@deepseek-ai/schemastery").default<"claude" | "dsh", "claude" | "dsh">;
         verbatimPrompts: import("@deepseek-ai/schemastery").default<boolean, boolean>;
         isolate: import("@deepseek-ai/schemastery").default<boolean, boolean>;
+        subagentMcp: import("@deepseek-ai/schemastery").default<"bridge-only" | "inherit" | string[], "bridge-only" | "inherit" | string[]>;
         fastMode: import("@deepseek-ai/schemastery").default<boolean, boolean>;
         commandBridge: import("@deepseek-ai/schemastery").default<boolean, boolean>;
         redactSecrets: import("@deepseek-ai/schemastery").default<boolean, boolean>;

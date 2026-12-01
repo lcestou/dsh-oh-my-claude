@@ -1929,6 +1929,9 @@ export interface ClaudeProcessSpec {
   /** Spawned with the test gate's Stop hook in --settings. Present only when on, so every spec saved
    *  before the gate existed keys the same; a flip replaces the process on the next turn. */
   testGate?: true;
+  /** Hash of the `subagentMcp` settings a subagent was spawned with. Present only when the setting
+   *  trims anything, so every spec saved before it existed keys the same. */
+  mcpAllow?: string;
   /** The base URL a settings file gave the CLI at spawn, when it is not the one dsh itself was
    *  started with: a router switched on in settings.json. Absent otherwise, so every spec saved
    *  before the field existed keys the same. A process reads its environment once, so a router

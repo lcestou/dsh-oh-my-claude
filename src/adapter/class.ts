@@ -433,6 +433,7 @@ import type {
   UltracodeState,
 } from "./turn.js";
 import { subagentLinkOf } from "./wake-subagent.js";
+import { mcpAllowSettings, mcpPluginIds } from "./mcp-allow.js";
 import { Notifier } from "./notify.js";
 import type { NotifyEvent } from "./notify.js";
 import { announcementOf } from "./seed.js";
@@ -2274,6 +2275,23 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         ? undefined
         : await gateHookFor(STATE_DIR, cwd, options.sessionId, this.config.idleTimeoutMs);
 
+    // `subagentMcp` trims a subagent's MCP servers on this box: the plugin list it switches off is
+    // read from the local install, so a box or a remote workspace keeps what it loads, and under
+    // `isolate` only the bridge loads already.
+    const mcpAllow =
+      subagent &&
+      !options.purpose &&
+      !engineConfig.isolate &&
+      !this.config.sshHost &&
+      !remoteWorkspaceFor(cwd)
+        ? mcpAllowSettings(
+            cfg.subagentMcp,
+            // shortcut: reads the default Claude home, not an account's own CLAUDE_CONFIG_DIR; pass the
+            // account dir here if accounts ever carry different plugin sets.
+            cfg.subagentMcp === "inherit" ? [] : mcpPluginIds(CLAUDE_HOME),
+          )
+        : undefined;
+
     const args = buildArgs({
       ...options,
       model,
@@ -2287,6 +2305,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       mcp: mcpBridge,
       dshSystem,
       testGate,
+      mcpAllow,
     });
 
     // Spec = what a running process was spawned with. `resuming` is deliberately left out: it flips
@@ -2325,6 +2344,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // session's next turn, which resumes the conversation.
     if (testGate) {
       spec.testGate = true;
+    }
+
+    // The servers and plugins a process loads are fixed at spawn too: a changed list replaces it.
+    if (mcpAllow) {
+      spec.mcpAllow = createHash("sha256")
+        .update(JSON.stringify(mcpAllow))
+        .digest("hex")
+        .slice(0, 16);
     }
 
     // An environment is fixed at spawn, so the switch joins the spec: a session already running
