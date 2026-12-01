@@ -181,7 +181,7 @@ import {
   mirrorReplyBlocks,
   alreadyShown,
 } from "../transcript.js";
-import { copyToAt, homeAt, readFromAt, readTextAt, sizeAt } from "../remote-fs.js";
+import { copyToAt, homeAt, plainSizeAt, readFromAt, readTextAt, sizeAt } from "../remote-fs.js";
 import type { FsBox } from "../remote-fs.js";
 import { checkoutRoot } from "../repo.js";
 import { NEW_FILE_MAX_BYTES, opinions, requestText } from "./second-opinion.js";
@@ -4297,8 +4297,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // 60 s, not the Changes tab's 10: the first turn after a spawn waits on MCP servers loading.
       diff: () => this.workspaceDiff(sessionId, 60_000),
       read: async (path) => {
-        const at = join(await (root ??= checkoutRoot(box, ws?.remoteCwd ?? cwd)), path);
-        const bytes = await sizeAt(box, at);
+        const top = await (root ??= checkoutRoot(box, ws?.remoteCwd ?? cwd));
+        const at = join(top, path);
+        // A link's target, or a file a linked directory takes out of the checkout, is not sent.
+        const bytes = await plainSizeAt(box, top, at);
+
+        if (bytes === "symlink" || bytes === "outside") {
+          return { withheld: bytes };
+        }
 
         if (bytes === null || bytes > NEW_FILE_MAX_BYTES) {
           return null;
@@ -4307,7 +4313,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         const text = await readTextAt(box, at);
 
         // A NUL byte means a binary file the CLI did not flag; it is named, not sent.
-        return text?.includes("\u0000") ? null : text;
+        return text === null || text.includes("\u0000") ? null : { text };
       },
       llm: this.ctx.llm,
     };
