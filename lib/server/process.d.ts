@@ -1038,6 +1038,9 @@ export declare class ClaudeProcess {
      *  turn ended as "claude exited 143: no output" (2026-11-10, eleven subagents started at once
      *  against a cap of four). */
     claimed: boolean;
+    /** When this Claude started, in ms: construction time, or the keeper's own start for a process
+     *  adopted after a dsh restart, so the load view's age is the process's, not this object's. */
+    startedAt: number;
     lastUsed: number;
     stderr: string;
     stray: string;

@@ -86,6 +86,16 @@ The tab also carries the session's own report block (the same redacted report as
 
 When Anthropic's Models API reports an effort level the plugin does not offer yet, a line under the runtime names it with the models that carry it. The picker leaves such a level out until a plugin update adds it, so this line is how a new one gets noticed.
 
+### Claude processes
+
+Under the dsh hooks line, the Diagnostics tab lists every Claude process this dsh runs, across sessions and SSH boxes, so a box under a swarm of subagents shows where its memory went before something gets killed for want of it. A total line reads "12 Claude processes, 9.4 GB, 3 idle", with the box's free memory under it. Each row is the session's title, its box, how long the process has run and sat idle, its memory and the memory of everything it started (MCP servers, shell tools), whether it is a subagent, and whether it runs under a keeper that survives a dsh restart. The state is working (mid-turn), waiting (parked on a relayed tool or a steer), background task, or idle.
+
+End on an idle row ends that process the way the idle reaper does; the session resumes from its transcript on its next message. On any other row the first click turns the button into "End mid-turn?" and only a second click ends it. End all idle, shown once two rows are idle, never touches a process that is not idle. The list reads every 5 s while the tab is open and the page is visible, and not at all otherwise.
+
+Memory is read on Linux from `/proc` and on macOS from one `ps`; free memory on Linux is `MemAvailable`. Windows lists the processes without per-process memory, and an SSH box's processes have none either, since they run on the other machine. The sums count pages shared between processes once per process, so they read high rather than low.
+
+Routes: `GET /dsh-oh-my-claude/claude-processes` returns `{ ok, rows, rssAvailable, memory: { free, total } }`, each row `{ sessionId, title?, box, state, ageMs, idleMs, subagent, keeper, rss?, childRss? }` with memory in bytes. `POST /dsh-oh-my-claude/claude-processes/end` takes `{ session, force? }` and answers 409 for a process that is not idle unless `force` is `true`, 404 for none. `POST /dsh-oh-my-claude/claude-processes/end-idle` answers `{ ok, ended }`.
+
 ## Tasks
 
 The Tasks tab shows both goals a session can hold and its scheduled tasks, each section only when it has something in it. A session with none of them says so in one line.

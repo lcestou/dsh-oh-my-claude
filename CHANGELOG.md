@@ -6,6 +6,10 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ## [Unreleased]
 
+### Added
+
+- A Claude processes section in the Diagnostics tab lists every live Claude process with its session, state, age, idle time and memory (its own and its child processes'), shows the box's free memory, and ends idle processes one at a time or all at once. A process mid-turn ends only after a second, confirming click.
+
 ### Fixed
 
 - Branching a Claude session at an earlier turn now rewinds Claude to exactly that turn. The copy of Claude's history was cut by counting prompts, and the count drifted: on this box 21 of 23 test branches kept turns from after the branch point, so the branched Claude remembered work its conversation did not show. The cut now follows the branch point's last tool call.

@@ -29,6 +29,7 @@ import type { MirrorQueue, StreamState, TranscriptWatch } from "./transcript-wat
 import type { LoadedImage, LooseMessage, NativeCopies } from "./prompt.js";
 import { CommandRows } from "./lane.js";
 import type { IdleTarget, LiveTurn, ResultFrame, TurnRecord, TurnsReply, UltracodeState } from "./turn.js";
+import type { LoadSource } from "./load.js";
 /** The LlmAdapter that drives the logged-in Claude Code CLI: it owns the live `claude` processes, bridges dsh's commands and routes into them, and mirrors their transcript back into dsh. */
 export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** The context `apply` mounted this instance with. Read it through `ctx`. */
@@ -350,6 +351,16 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** Live Claude processes on `host` (this box when empty), across every mount there. The row shows
      *  the count when the box reads logged out: those still answer on the login they loaded at start. */
     liveCount(host: string): number;
+    /** Every live Claude process across every mount, as the load view's raw facts. A dsh title wins
+     *  over the CLI's own; a session dsh no longer holds falls back to the CLI's or to none. */
+    loadSources(): Array<LoadSource>;
+    /** End one session's process the way the reaper does (kill, drop, forget). Anything not idle is
+     *  refused with "busy" unless `force`, which the panel sends only after a person confirmed. The
+     *  session resumes from its transcript on its next message. */
+    endProcess(sessionId: string, force: boolean): "ended" | "busy" | "missing";
+    /** End every idle process across mounts, never one mid-turn, parked or running a task; returns
+     *  how many went. */
+    endIdleProcesses(): number;
     /** A panel login on `host` (this box when empty) succeeded: its providers list models again and
      *  the cards for sessions on that box read done. */
     loginDone(host: string): void;
