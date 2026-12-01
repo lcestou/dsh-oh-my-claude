@@ -23,9 +23,7 @@ const POLL_MS = 5000;
  *  Binary because RAM is sold and reported that way (`free -h`, a "48 GB" box is 48 GiB); every
  *  figure in the section goes through here so the rows, the total and the box line agree. */
 const size = (bytes: number): string =>
-  bytes < 2 ** 30
-    ? `${Math.round(bytes / 2 ** 20)} MiB`
-    : `${(bytes / 2 ** 30).toFixed(1)} GiB`;
+  bytes < 2 ** 30 ? `${Math.round(bytes / 2 ** 20)} MiB` : `${(bytes / 2 ** 30).toFixed(1)} GiB`;
 
 /** A duration in the largest whole unit that fits: minutes, hours, then days; under a minute reads as such. */
 const span = (ms: number): string => {
