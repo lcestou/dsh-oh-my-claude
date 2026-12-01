@@ -38,6 +38,10 @@ export interface HealHost {
 }
 /** The plugin's own word for a log that loads today and is refused after its first live turn. */
 export declare const HEADLESS = "headless";
+/** The header out of either shape `list()` answers. */
+export declare const headerOf: (item: HealHeader | {
+    header: HealHeader;
+}) => HealHeader;
 /** Ask dsh to load the log the way a click would, without taking its write lock. Undefined when
  *  it loads with a system head; the sentinel `"headless"` when it loads but its first surface
  *  row (`SURFACE`) is not a `system/message`, the shape a restore seeded before #101 that has

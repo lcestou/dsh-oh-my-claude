@@ -156,6 +156,10 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     stateDir: string;
     /** Attach the mounted context and config, then load every persisted store (permission modes, tool modes, terminal sync, turn records, asides, starters and limit waits) so a resumed adapter reads as it left off. */
     constructor(ctx: PluginContext, config: Schemastery.TypeT<typeof Config>);
+    /** Once per process, from the default instance: delete the saved image copies unused for
+     *  `imageCopyDays`. Image copies live under the one shared state dir whichever route wrote
+     *  them, so a per-route instance leaves this to the default one. */
+    private pruneImagesOnce;
     /** Put the stored turn records back, merged under any a live turn already wrote, then repair
      *  once per state directory the costs stored as a session's running total. Rejects when the
      *  records cannot be read; the constructor's catch keeps the empty buffer. */
@@ -535,6 +539,7 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
         hookRows: import("@deepseek-ai/schemastery").default<boolean, boolean>;
         resume: import("@deepseek-ai/schemastery").default<boolean, boolean>;
         idleTimeoutMs: import("@deepseek-ai/schemastery").default<number, number>;
+        imageCopyDays: import("@deepseek-ai/schemastery").default<number, number>;
         toolTextLimit: import("@deepseek-ai/schemastery").default<number, number>;
         thinkingDisplay: import("@deepseek-ai/schemastery").default<"" | "highlights" | "omitted" | "summarized", "" | "highlights" | "omitted" | "summarized">;
         replayToolTextLimit: import("@deepseek-ai/schemastery").default<number, number>;

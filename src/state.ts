@@ -151,10 +151,16 @@ async function keepUnreadable(file: string): Promise<void> {
 export async function writeJson(
   file: string,
   value: unknown,
-  opts: { pretty?: boolean; mode?: number } = {},
+  opts: { pretty?: boolean; mode?: number; ours?: boolean } = {},
 ): Promise<void> {
   await mkdir(dirname(file), { recursive: true });
-  await keepUnreadable(file);
+
+  // `ours`: this process wrote the file last, so its text is the JSON it wrote; parsing it again
+  // costs a full read on every write of a large file.
+  if (!opts.ours) {
+    await keepUnreadable(file);
+  }
+
   const tmp = `${file}.tmp-${randomUUID()}`;
   const text = opts.pretty ? `${JSON.stringify(value, null, 2)}\n` : JSON.stringify(value);
   await writeFile(
@@ -866,24 +872,117 @@ export function saveTurnRecords(
 ): Promise<void> {
   const run = turnsQueue(async () => {
     const file = TURNS_FILE(dir);
-    let obj: Record<string, unknown> = {};
-
-    try {
-      const parsed: unknown = JSON.parse(await readFile(file, "utf8"));
-
-      // An array is an object too, and a key set on one is not written back: every record lost.
-      if (isRec(parsed)) {
-        obj = parsed;
-      }
-    } catch {
-      // No file yet, or not JSON: start from an empty map.
-    }
+    const obj = await turnsMap(file);
 
     obj[sessionId] = records;
-    await writeJson(file, obj);
+    await writeTurns(file, obj);
   });
 
   return run;
+}
+
+/** The map each turns file held after this process last wrote it. Every write of the file goes
+ *  through `turnsQueue`, so this is the file's content; a turn end then skips re-reading and
+ *  re-parsing a file that grows with every session (1.6 MB, 32 ms a turn on a heavy box). A hand
+ *  edit made while dsh runs is overwritten by the next turn end. */
+const turnsWritten = new Map<string, Record<string, unknown>>();
+
+/** The stored turns map for `file`: the copy this process last wrote, else the file parsed. An
+ *  absent or unreadable file, or one of the wrong shape, answers an empty map. */
+async function turnsMap(file: string): Promise<Record<string, unknown>> {
+  const known = turnsWritten.get(file);
+
+  if (known) {
+    return known;
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(await readFile(file, "utf8"));
+
+    // An array is an object too, and a key set on one is not written back: every record lost.
+    if (isRec(parsed)) {
+      return parsed;
+    }
+  } catch {
+    // No file yet, or not JSON: start from an empty map.
+  }
+
+  return {};
+}
+
+/** Write the turns map atomically and remember it as the file's content. A failed write forgets
+ *  the copy, so the next write reads the file again rather than trusting memory. */
+async function writeTurns(file: string, obj: Record<string, unknown>): Promise<void> {
+  const ours = turnsWritten.has(file);
+
+  turnsWritten.delete(file);
+  await writeJson(file, obj, { ours });
+  turnsWritten.set(file, obj);
+}
+
+/** The time of a stored session's newest turn row; 0 for a value that is not a list of rows. */
+const lastAt = (v: unknown): number =>
+  Array.isArray(v)
+    ? Math.max(0, ...v.map((r) => (isRec(r) && typeof r.at === "number" ? r.at : 0)))
+    : 0;
+
+/** How long a session missing from dsh's list keeps its turn rows. A session made after the list
+ *  was read writes its first row before the prune runs; this keeps that row. */
+export const TURNS_GRACE_MS = 3_600_000;
+
+/** The most sessions `turns.json` keeps, the newest by last turn. A backstop for when dsh's list
+ *  still names every session ever made: at about 1 KB a session, 3,000 is a 3 MB file. */
+export const TURNS_SESSIONS_MAX = 3000;
+
+/**
+ * Drop the turn rows of sessions dsh no longer has, then the oldest sessions past
+ * `TURNS_SESSIONS_MAX`. `live` is every session id dsh lists. An empty `live` prunes nothing: it is
+ * what a failed or not-yet-ready list looks like, and pruning on it would wipe every cost record.
+ * Rows newer than `TURNS_GRACE_MS` stay whatever the list says. Answers how many sessions were
+ * dropped; the file is rewritten only when that is more than none.
+ */
+export function pruneTurnRecords(
+  dir: string,
+  live: ReadonlySet<string>,
+  now = Date.now(),
+): Promise<number> {
+  return turnsQueue(async () => {
+    if (live.size === 0) {
+      return 0;
+    }
+
+    const file = TURNS_FILE(dir);
+    const obj = await turnsMap(file);
+
+    let dropped = 0;
+
+    for (const [id, rows] of Object.entries(obj)) {
+      if (!live.has(id) && now - lastAt(rows) > TURNS_GRACE_MS) {
+        delete obj[id];
+        dropped++;
+      }
+    }
+
+    const keys = Object.keys(obj);
+
+    if (keys.length > TURNS_SESSIONS_MAX) {
+      const oldest = keys
+        .toSorted((a, b) => lastAt(obj[b]) - lastAt(obj[a]))
+        .slice(TURNS_SESSIONS_MAX);
+
+      for (const id of oldest) {
+        delete obj[id];
+      }
+
+      dropped += oldest.length;
+    }
+
+    if (dropped > 0) {
+      await writeTurns(file, obj);
+    }
+
+    return dropped;
+  });
 }
 
 /** Per-session `/btw` asides; keyed by dsh session id; value is the session's aside ring. */

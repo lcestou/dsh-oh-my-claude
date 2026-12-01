@@ -34,6 +34,8 @@ export declare const CLAUDE_UPDATE_TICK: unique symbol;
 export declare const PROCESS_REGISTRY: unique symbol;
 /** Per-session turn accounting on globalThis: the route registered at boot must read the buffer a hot-reloaded adapter fills. */
 export declare const TURN_RECORDS: unique symbol;
+/** Set once the saved image copies were pruned, so a hot reload or a second route does not walk them again. */
+export declare const IMAGE_PRUNE: unique symbol;
 /** The CLI's last slash-command catalog, so a hot-reloaded adapter re-registers the bridge without a new init frame. */
 export declare const COMMAND_CATALOG: unique symbol;
 /** dsh session ids marked temporary (/temporary): their Claude processes keep no transcript. */
