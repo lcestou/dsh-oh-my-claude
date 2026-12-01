@@ -657,6 +657,7 @@ export const en = {
   "main.selection.asking": "Asking…",
   "main.selection.noProcess":
     "Claude isn't running for this session. Send a message first, then ask again.",
+  "main.error.noLiveProcess": "Claude isn't running for this session. Send a message first.",
   "main.selection.askFailed": "Couldn't send the question. Try again.",
   // Cost dialog detail rows
   "main.cost.lastTurn": "Last turn",
@@ -1300,6 +1301,7 @@ export const zh = {
   "main.selection.ask": "提问",
   "main.selection.asking": "正在提问…",
   "main.selection.noProcess": "此会话的 Claude 未在运行。请先发送一条消息，再提问。",
+  "main.error.noLiveProcess": "此会话的 Claude 未在运行。请先发送一条消息。",
   "main.selection.askFailed": "问题未能发送，请重试。",
   "main.cost.lastTurn": "上一轮",
   "main.cost.turns": "轮数",

@@ -6,6 +6,7 @@
 import { NewSessionDefaultRow } from "./new-session-default.js";
 import { SecondOpinionCard, SecondOpinionRow } from "./second-opinion.js";
 import { installLocale, t, useLocale } from "./i18n.js";
+import { reportLocale } from "./report-locale.js";
 import { useEffect, useState } from "react";
 import type { SessionData } from "./shared.js";
 import {
@@ -266,6 +267,8 @@ export function apply(ctx: ClientCtx) {
   ctx.effect?.(() => retire);
   // First, so every string drawn below is already in the language the person picked.
   whenContextGone(installLocale(ctx));
+  // Then the server hears which language that is, for the text it builds.
+  whenContextGone(reportLocale());
   // The composer gestures as rows in dsh's Keyboard shortcuts dialog, while this plugin is mounted.
   ctx.effect?.(() => mountShortcutRows(ctx));
   followDeepLink(ctx);

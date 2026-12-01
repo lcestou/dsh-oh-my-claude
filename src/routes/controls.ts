@@ -25,6 +25,8 @@ import { EFFORTS_ALL } from "../adapter/catalog.js";
 import type { CustomModel } from "../adapter/config.js";
 import { parseCustomModels } from "../adapter/custom-models.js";
 import { serverText } from "../locale.js";
+import { stringOf } from "../decode.js";
+import { parseLocaleTag, saveClientLocale } from "../client-locale.js";
 import { typedPrompt } from "../transcript.js";
 import { sessionPrompts, withoutImageNote, withoutImageNotes } from "../recall-prompts.js";
 import type { AsideEntry, RewindPrompt } from "../adapter/types.js";
@@ -93,6 +95,20 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
       validId,
       workspaceDiff,
     } = ctx;
+
+    // The language the browser shows, posted on load and on each switch, so the server's own
+    // on-screen text matches it (src/client-locale.ts). Box-wide: the last tab to speak decides.
+    if (req.method === "POST" && url.pathname === `${ROUTE_PREFIX}/client-locale`) {
+      const tag = parseLocaleTag(stringOf((await readBody(req)).locale));
+
+      if (!tag) {
+        return json(res, 400, { error: "locale must be a language tag" });
+      }
+
+      await saveClientLocale(STATE_DIR, tag);
+
+      return json(res, 200, { locale: tag });
+    }
 
     // The starter card's store: a session's own opening prompt and the `default` one it
     // falls back to. A POST with blank text clears the key, which is how the card's

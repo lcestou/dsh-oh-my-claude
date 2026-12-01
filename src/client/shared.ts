@@ -534,12 +534,18 @@ export const isJsonString = (value: Json | undefined): value is string => typeof
 /** True for a JSON number; a numeric string is not one. */
 export const isJsonNumber = (value: Json | undefined): value is number => typeof value === "number";
 
+/** A server message as a person reads it: the one refusal they can hit by acting before a turn
+ *  starts gets dsh's language; every other message passes through as written. */
+const shownError = (message: string): string =>
+  message.startsWith("no live Claude process") ? t("main.error.noLiveProcess") : message;
+
 /** The text a caught value shows on screen: an `Error`'s message, dsh's host message when a
  *  directory call rejects with one, anything else stringified (a rejection is not always an
- *  `Error`, and reading `.message` off one that is not shows nothing). */
+ *  `Error`, and reading `.message` off one that is not shows nothing). The server's "no live
+ *  Claude process" refusal, which code elsewhere matches in English, is shown in dsh's language. */
 export const errorText = (cause: unknown): string => {
   if (cause instanceof Error) {
-    return cause.message;
+    return shownError(cause.message);
   }
 
   // dsh's host business failures reject with `{ rpcError: { message } }` rather than an Error.
@@ -552,11 +558,11 @@ export const errorText = (cause: unknown): string => {
       "message" in rpc &&
       typeof rpc.message === "string"
     ) {
-      return rpc.message;
+      return shownError(rpc.message);
     }
   }
 
-  return String(cause);
+  return shownError(String(cause));
 };
 
 /** Decode a reply from this plugin's own routes; a non-2xx status throws its `error` text. */
