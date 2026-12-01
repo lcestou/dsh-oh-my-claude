@@ -350,5 +350,9 @@ export async function buildLoadReply(
     }),
   );
 
-  return { ok: true, rows, memAvailable: table !== undefined, memory: await boxMemory() };
+  // The platform's answer, not whether this list needed a read: a box with only SSH rows still
+  // reads per-process memory, it just has none of its own to show.
+  const memAvailable = table !== undefined || platform() === "linux" || platform() === "darwin";
+
+  return { ok: true, rows, memAvailable, memory: await boxMemory() };
 }

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { btn, errText, errorText, meta, readJson, ROUTE, sectionHead, T } from "../shared.js";
 import { t, useLocale } from "../i18n.js";
+import { subscribe } from "../events.js";
 import { rowMem, shortId, sortRows } from "./processes-rows.js";
 import type { LoadReply, LoadRow, LoadState } from "../../adapter/load.js";
 
@@ -46,12 +47,60 @@ const STATE_COLOR: Record<LoadState, string> = {
   idle: T.faint,
 };
 
-/** The state word that opens a row's second line, with the time since the process was last used
- *  where that time means something (idle for how long, working for how long). */
-const stateWord = (row: LoadRow): string =>
-  row.state === "idle" || row.state === "busy"
-    ? t(`panel.load.state.${row.state}`, { time: span(row.idleMs) })
-    : t(`panel.load.state.${row.state}`);
+/** A working process silent this long gets a "quiet" note on its row. */
+const QUIET_MS = 2 * 60_000;
+
+/** The words that open a row's second line: the state, with a time only where it can be named
+ *  truly (how long idle), and a separate "quiet" note for a working process that has written
+ *  nothing for over QUIET_MS. */
+const stateWord = (row: LoadRow): Array<string> => {
+  // `idleMs` is the time since the CLI last wrote anything. For an idle process that is how long it
+  // has been idle. For a working one it is not working time but silence, worth showing only once
+  // it is long enough to suggest a stuck turn. A park or a background task has no time we can name.
+  if (row.state === "idle") {
+    return [t("panel.load.state.idle", { time: span(row.idleMs) })];
+  }
+
+  if (row.state === "busy" && row.idleMs > QUIET_MS) {
+    return [t("panel.load.state.busy"), t("panel.load.quiet", { time: span(row.idleMs) })];
+  }
+
+  return [t(`panel.load.state.${row.state}`)];
+};
+
+/** A row's second line as its parts in order: the state words, the age, children's memory when
+ *  there is any, then the exceptions only (an SSH box, no keeper, a subagent). */
+const metaParts = (row: LoadRow): Array<string> => {
+  const parts = [...stateWord(row), t("panel.load.up", { age: span(row.ageMs) })];
+
+  if (row.childMem) {
+    parts.push(t("panel.load.childMem", { kids: size(row.childMem) }));
+  }
+
+  if (row.box !== "") {
+    parts.push(row.box);
+  }
+
+  if (!row.keeper) {
+    parts.push(t("panel.load.endsWithDsh"));
+  }
+
+  if (row.subagent) {
+    parts.push(t("panel.load.subagent"));
+  }
+
+  return parts;
+};
+
+/** The note a failed End or End all idle leaves, translated: the route's codes and anything else
+ *  (a network failure, a 501) mapped to a fixed line, so no raw code or English error reaches the
+ *  screen. */
+const endNote = (error: string | undefined): string =>
+  error === "busy"
+    ? t("panel.load.note.busy")
+    : error === "missing"
+      ? t("panel.load.note.missing")
+      : t("panel.load.note.failed");
 
 /** Both labels of the End button in one grid cell, the inactive one hidden: the button is always as
  *  wide as the longer label in the current language, so turning into the confirm moves nothing.
@@ -116,9 +165,24 @@ export function ClaudeProcesses() {
       }
     }, POLL_MS);
 
+    // A spawn, exit, End from another tab, reaper kill or turn change re-reads within ~300 ms rather
+    // than at the next tick. The server already coalesces; this debounce absorbs a burst of them.
+    let soon: ReturnType<typeof setTimeout> | undefined;
+
+    const off = subscribe("processes", () => {
+      clearTimeout(soon);
+      soon = setTimeout(() => {
+        if (document.visibilityState === "visible") {
+          void load();
+        }
+      }, 300);
+    });
+
     return () => {
       mounted.current = false;
       clearInterval(timer);
+      clearTimeout(soon);
+      off();
     };
   }, []);
 
@@ -156,7 +220,12 @@ export function ClaudeProcesses() {
     const b = await post("end", JSON.stringify({ session: row.sessionId, force }));
 
     if (mounted.current) {
-      setNote(b.ok ? "" : (b.error ?? ""));
+      setNote(b.ok ? "" : endNote(b.error));
+
+      // It turned busy between the last read and this click: the next click confirms.
+      if (b.error === "busy") {
+        setConfirming(row.sessionId);
+      }
     }
   };
 
@@ -165,7 +234,7 @@ export function ClaudeProcesses() {
     const b = await post("end-idle", "{}");
 
     if (mounted.current) {
-      setNote(b.ok ? t("panel.load.ended", { n: b.ended ?? 0 }) : (b.error ?? ""));
+      setNote(b.ok ? t("panel.load.ended", { n: b.ended ?? 0 }) : endNote(b.error));
     }
   };
 
@@ -277,7 +346,8 @@ export function ClaudeProcesses() {
                   >
                     {title}
                     {row.title === undefined && (
-                      <span style={{ ...meta, marginLeft: 6, fontFamily: T.mono }}>{id}</span>
+                      // A real space, so a copy or a screen reader gets "Untitled session 1a2b3c4d".
+                      <span style={{ ...meta, fontFamily: T.mono }}>{` ${id}`}</span>
                     )}
                   </span>
                   {row.mem !== undefined && (
@@ -314,18 +384,14 @@ export function ClaudeProcesses() {
                   </button>
                 </div>
                 <div style={{ ...meta, paddingLeft: 16, whiteSpace: "normal" }}>
-                  {[
-                    stateWord(row),
-                    t("panel.load.up", { age: span(row.ageMs) }),
-                    row.childMem
-                      ? t("panel.load.childMem", { kids: size(row.childMem) })
-                      : undefined,
-                    row.box === "" ? undefined : row.box,
-                    row.keeper ? undefined : t("panel.load.endsWithDsh"),
-                    row.subagent ? t("panel.load.subagent") : undefined,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
+                  {/* Each part whole on one line, so a narrow row wraps only between parts: in Chinese
+                      a bare string broke "随 dsh 结束" before its last character. */}
+                  {metaParts(row).map((part, n) => (
+                    <span key={part}>
+                      {n > 0 ? " · " : ""}
+                      <span style={{ whiteSpace: "nowrap" }}>{part}</span>
+                    </span>
+                  ))}
                 </div>
               </li>
             );

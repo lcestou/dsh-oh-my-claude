@@ -223,6 +223,9 @@ export interface EventData {
   boxes: Record<string, never>;
   /** A phone-notice device or the webhook was added, removed or changed; readers fetch again. */
   notify: Record<string, never>;
+  /** A Claude process spawned, exited, was ended, or started or finished a turn, on any session;
+   *  the Claude processes section reads its route again. */
+  processes: Record<string, never>;
   ping: Record<string, never>;
 }
 
@@ -242,6 +245,7 @@ export const KINDS = [
   "second-opinion-setting",
   "boxes",
   "notify",
+  "processes",
   "ping",
 ] as const;
 
@@ -266,6 +270,7 @@ const subscribers = {
   "second-opinion-setting": new Set(),
   boxes: new Set(),
   notify: new Set(),
+  processes: new Set(),
   ping: new Set(),
 } satisfies Registry;
 

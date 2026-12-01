@@ -351,9 +351,19 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** Live Claude processes on `host` (this box when empty), across every mount there. The row shows
      *  the count when the box reads logged out: those still answer on the login they loaded at start. */
     liveCount(host: string): number;
-    /** Every live Claude process across every mount, as the load view's raw facts. A dsh title wins
-     *  over the CLI's own; a session dsh no longer holds falls back to the CLI's or to none. */
+    /** Every live Claude process across every mount, as the load view's raw facts. The title is
+     *  dsh's session title, else the name dsh shows for a child agent, else the CLI's own, else none. */
     loadSources(): Array<LoadSource>;
+    /** The name dsh gave a child agent (`ui-review` from a subagent call), the last part of its
+     *  path in the tree; undefined for a root, an unnamed child (dsh answers its Session id), or a
+     *  session with no live agent. dsh titles child sessions with neither the title service nor the
+     *  CLI, so without this every subagent row read "Untitled session". */
+    childAgentName(sessionId: string): string | undefined;
+    /** Tell every open tab the process list changed: a spawn, an exit, a kill, a turn starting or
+     *  ending. Box-wide (`session: null`) and empty: the Claude processes section re-reads the route,
+     *  which also reads memory, so the event stays cheap. Coalesced to one per 300 ms, since a swarm
+     *  starts many turns at once. */
+    publishProcesses(): void;
     /** End one session's process the way the reaper does (kill, drop, forget). Anything not idle is
      *  refused with "busy" unless `force`, which the panel sends only after a person confirmed. The
      *  session resumes from its transcript on its next message. */

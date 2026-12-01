@@ -9,6 +9,7 @@ import { buildLoadReply, descendants, loadState, matchPids, sessionArg } from ".
 import type { LoadSource } from "./load.js";
 import { registryKey } from "./types.js";
 import { fakeClaudeProcess, fakePluginContext } from "../test-context.js";
+import { hub } from "../events.js";
 
 const quiet = { busy: false, claimed: false, parked: false, relays: 0, working: false };
 
@@ -123,19 +124,129 @@ const ctx = fakePluginContext({ on() {} });
   const states = Object.fromEntries(adapter.loadSources().map((s) => [s.sessionId, loadState(s)]));
   assert.deepEqual(states, { idle: "idle", idle2: "idle", busy: "busy", parked: "parked" });
 
+  // Every coalesced event key the adapter queues, so the processes event can be checked.
+  const queued: Array<string> = [];
+  const coalesce = hub.coalesce.bind(hub);
+  hub.coalesce = (key, build, ms) => {
+    queued.push(key);
+    coalesce(key, build, ms);
+  };
+
   assert.equal(adapter.endProcess("busy", false), "busy", "mid-turn refused without force");
   assert.equal(adapter.endProcess("parked", false), "busy", "parked refused without force");
   assert.equal(adapter.endProcess("gone", false), "missing");
   assert.deepEqual(kills, []);
 
+  assert.deepEqual(queued, [], "a refused End changes nothing and announces nothing");
   assert.equal(adapter.endProcess("idle", false), "ended");
+  assert.deepEqual(queued, ["processes"], "an End tells every tab");
+
+  // The reaper's kill announces too.
+  put("stale", { lastUsed: Date.now() - 10 * 60 * 60 * 1000 });
+  queued.length = 0;
+  adapter.reapIdle();
+  assert.deepEqual(queued, ["processes"], "a reaped process tells every tab");
+  hub.coalesce = coalesce;
   assert.equal(adapter.processes.has(registryKey("claude-code", "idle")), false);
 
   assert.equal(adapter.endIdleProcesses(), 1, "only idle2 is idle now");
-  assert.deepEqual(kills, ["idle", "idle2"]);
+  assert.deepEqual(kills, ["idle", "stale", "idle2"]);
 
   assert.equal(adapter.endProcess("busy", true), "ended", "a confirmed force ends a busy one");
-  assert.deepEqual(kills, ["idle", "idle2", "busy"]);
+  assert.deepEqual(kills, ["idle", "stale", "idle2", "busy"]);
+}
+
+{
+  // memAvailable is the platform's answer, not whether a row matched: SSH-only and no-claudeId
+  // lists still read per-process memory where /proc or ps exists.
+  const base: LoadSource = {
+    sessionId: "x",
+    claudeId: null,
+    box: "",
+    ...quiet,
+    startedAt: Date.now(),
+    lastUsed: Date.now(),
+    subagent: false,
+    keeper: true,
+  };
+
+  const can = platform() === "linux" || platform() === "darwin";
+
+  assert.equal(
+    (await buildLoadReply([{ ...base, box: "far", claudeId: "s" }])).memAvailable,
+    can,
+    "SSH only",
+  );
+  assert.equal((await buildLoadReply([base])).memAvailable, can, "no claudeId");
+  assert.equal((await buildLoadReply([])).memAvailable, can, "no rows");
+}
+
+{
+  // Title order: dsh's session title, then the name dsh shows for a child agent (its last path
+  // part), then the CLI's own; none of them leaves no title for the client to call untitled.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- loadSources reads only that a session exists and hands it back to sessionTitle.get
+  const held = { header: {} } as never;
+
+  /** A stand-in agent per session id; namesOf reads only which one it is. */
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the fake namesOf reads only `id`
+  const agentOf = (id: string) => ({ id }) as never;
+
+  const selfOf: Record<string, string> = {
+    child: "lead/ui-review",
+    "child-cli": "builder",
+    unnamed: "unnamed",
+    root: "lead",
+  };
+
+  const titled = new ClaudeCodeAdapter(
+    fakePluginContext({
+      on() {},
+      sessions: { get: (id) => (id === "named" || id === "dsh-only" ? held : undefined) },
+      agents: { get: (id) => (id in selfOf ? agentOf(id) : undefined) },
+      services: {
+        sessionTitle: {
+          rename() {},
+          get: (s) => (s === held ? { title: "dsh name", source: { kind: "user" } } : undefined),
+        },
+        subagents: {
+          sendMessage: async () => "",
+          namesOf: (agent: { id: string }) => ({ self: selfOf[agent.id] ?? agent.id }),
+        },
+      },
+    }),
+    Config({}),
+  );
+
+  // The registry is shared by every adapter in this file; earlier blocks' processes stay in it.
+  titled.processes.clear();
+
+  const put = (id: string, title?: string) =>
+    titled.processes.set(
+      registryKey("claude-code", id),
+      fakeClaudeProcess({ lastUsed: Date.now(), ...(title ? { title } : {}) }),
+    );
+
+  put("named", "cli name");
+  put("dsh-only");
+  put("cli-only", "cli name");
+  put("child");
+  put("child-cli", "cli name");
+  put("unnamed");
+  put("root");
+  put("none");
+
+  const titles = Object.fromEntries(titled.loadSources().map((s) => [s.sessionId, s.title]));
+
+  assert.deepEqual(titles, {
+    named: "dsh name",
+    "dsh-only": "dsh name",
+    "cli-only": "cli name",
+    child: "ui-review",
+    "child-cli": "builder",
+    unnamed: undefined,
+    root: undefined,
+    none: undefined,
+  });
 }
 
 console.log("load ok");
