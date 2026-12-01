@@ -18,7 +18,8 @@ import {
   errorText,
 } from "../shared.js";
 import type { ClientCtx } from "../shared.js";
-import { kTokens } from "../context-meter.js";
+// The cost readout's token format (`48K`, `1.3M`), so every count in the panel reads alike.
+import { formatCacheRead } from "../cost.js";
 import { t, useLocale, activeLocale } from "../i18n.js";
 import type { OmcKey } from "../i18n.js";
 
@@ -336,8 +337,11 @@ function LiveTasksSection({ sessionId }: { sessionId: string }) {
         )}
       </div>
       {spent > 0 ? (
-        <div data-omc-live-tasks-spent={spent} style={{ ...meta, fontSize: 11 }}>
-          {t("panel.tasks.spent", { n: kTokens(spent) })}
+        <div
+          data-omc-live-tasks-spent={spent}
+          style={{ fontSize: 12, lineHeight: "1.5", padding: "4px 0" }}
+        >
+          {t("panel.tasks.spent", { n: formatCacheRead(spent) })}
         </div>
       ) : null}
       {shown.map((task) => (
@@ -381,7 +385,7 @@ function LiveTasksSection({ sessionId }: { sessionId: string }) {
             {[
               task.waiting ? t("panel.tasks.waiting") : statusWord(task.status),
               task.endedAt === undefined ? "" : ago(task.endedAt),
-              task.tokens ? t("panel.tasks.tokens", { n: kTokens(task.tokens) }) : "",
+              task.tokens ? t("panel.tasks.tokens", { n: formatCacheRead(task.tokens) }) : "",
               task.backgrounded ? t("panel.tasks.background") : "",
               task.subagentType ?? "",
             ]
