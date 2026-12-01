@@ -1,19 +1,9 @@
 // The Claude processes section of the Diagnostics tab: every live Claude this dsh runs, what each
 // holds in memory, and an End for the idle ones, so a box under a subagent swarm is not a black box.
 import { useEffect, useRef, useState } from "react";
-import {
-  btn,
-  errText,
-  errorText,
-  meta,
-  nested,
-  pill,
-  readJson,
-  ROUTE,
-  sectionHead,
-  T,
-} from "../shared.js";
+import { btn, errText, errorText, meta, readJson, ROUTE, sectionHead, T } from "../shared.js";
 import { t, useLocale } from "../i18n.js";
+import { rowMem, shortId, sortRows } from "./processes-rows.js";
 import type { LoadReply, LoadRow, LoadState } from "../../adapter/load.js";
 
 /** How often the open section re-reads the list; it reads nothing while the tab is hidden. */
@@ -45,9 +35,10 @@ const span = (ms: number): string => {
     : t("panel.load.dur.d", { n: Math.floor(min / 1440) });
 };
 
-/** The colour token each state's pill takes: idle the quiet one, a turn the brand colour, a park
+/** The colour token each state's dot takes: idle the quiet one, a turn the brand colour, a park
  *  (waiting on a relayed tool or a steer, which needs someone) the warning colour, and a background
- *  task (Claude working on its own) the success colour, so the two non-idle quiet states differ. */
+ *  task (Claude working on its own) the success colour. The dot is decoration; the state word on
+ *  line 2 is what a screen reader hears. */
 const STATE_COLOR: Record<LoadState, string> = {
   busy: T.brand,
   parked: T.warn,
@@ -55,17 +46,12 @@ const STATE_COLOR: Record<LoadState, string> = {
   idle: T.faint,
 };
 
-/** One row's memory: own plus children, or nothing where the platform gave no figure. The
- *  measure (PSS or RSS) is named once, on the total line, not on every row. */
-const memLine = (row: LoadRow): string | undefined => {
-  if (row.mem === undefined) {
-    return undefined;
-  }
-
-  return row.childMem
-    ? t("panel.load.mem", { own: size(row.mem), kids: size(row.childMem) })
-    : size(row.mem);
-};
+/** The state word that opens a row's second line, with the time since the process was last used
+ *  where that time means something (idle for how long, working for how long). */
+const stateWord = (row: LoadRow): string =>
+  row.state === "idle" || row.state === "busy"
+    ? t(`panel.load.state.${row.state}`, { time: span(row.idleMs) })
+    : t(`panel.load.state.${row.state}`);
 
 /** Both labels of the End button in one grid cell, the inactive one hidden: the button is always as
  *  wide as the longer label in the current language, so turning into the confirm moves nothing.
@@ -183,25 +169,43 @@ export function ClaudeProcesses() {
     }
   };
 
-  const rows = reply?.rows ?? [];
+  const rows = sortRows(reply?.rows ?? []);
   const idle = rows.filter((r) => r.state === "idle").length;
-  const total = rows.reduce((sum, r) => sum + (r.mem ?? 0) + (r.childMem ?? 0), 0);
+  const total = rows.reduce((sum, r) => sum + rowMem(r), 0);
   // One RSS row makes the sum an upper bound, and the line says so.
   const anyRss = rows.some((r) => r.measure === "rss");
 
   const count =
     rows.length === 1 ? t("panel.load.countOne") : t("panel.load.count", { n: rows.length });
 
+  // "4 processes · 1.3 GiB PSS · 18.8 GiB free of 47.0 GiB"; memory only where it was read.
+  const summary =
+    reply === null
+      ? []
+      : [
+          rows.length === 0 ? t("panel.load.empty") : count,
+          reply.memAvailable && rows.length > 0
+            ? `${size(total)} ${t(anyRss ? "panel.load.measure.rss" : "panel.load.measure.pss")}`
+            : undefined,
+        ].filter((part) => part !== undefined);
+
   return (
     <section data-omc-claude-processes="" aria-labelledby="omc-claude-processes-head">
-      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+      <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
         <h3 id="omc-claude-processes-head" style={{ ...sectionHead, flex: 1 }}>
           {t("panel.load.head")}
         </h3>
         {idle > 1 && (
           <button
             type="button"
-            style={btn}
+            style={{
+              ...btn,
+              fontSize: 12,
+              padding: "2px 6px",
+              border: "none",
+              background: "transparent",
+              color: T.brand,
+            }}
             data-omc-claude-processes-end-idle=""
             onClick={() => void endIdle()}
           >
@@ -214,43 +218,27 @@ export function ClaudeProcesses() {
         data-omc-claude-processes-total=""
         data-omc-memory-measure={anyRss ? "rss" : "pss"}
         title={t(anyRss ? "panel.load.measureHint.rss" : "panel.load.measureHint.pss")}
-        style={{
-          display: "block",
-          fontSize: 12,
-          lineHeight: "1.5",
-          padding: "2px 0",
-          whiteSpace: "normal",
-        }}
+        style={{ ...meta, display: "block", padding: "0 0 4px", whiteSpace: "normal" }}
       >
-        {reply === null && error === ""
-          ? t("loading")
-          : reply === null
-            ? ""
-            : rows.length === 0
-              ? t("panel.load.empty")
-              : reply.memAvailable
-                ? t("panel.load.total", {
-                    count,
-                    size: size(total),
-                    measure: t(anyRss ? "panel.load.measure.rss" : "panel.load.measure.pss"),
-                    idle,
-                  })
-                : t("panel.load.totalNoSize", { count, idle })}
-        {note !== "" && <span data-omc-claude-processes-note="">{` ${note}`}</span>}
+        {reply === null && error === "" ? t("loading") : summary.join(" · ")}
+        {reply && (
+          <span data-omc-box-memory="">
+            {`${summary.length > 0 ? " · " : ""}${t("panel.load.free", {
+              free: size(reply.memory.free),
+              total: size(reply.memory.total),
+            })}`}
+            {!reply.memAvailable && rows.length > 0 ? ` ${t("panel.load.rssNA")}` : ""}
+          </span>
+        )}
+        {note !== "" && <span data-omc-claude-processes-note="">{` · ${note}`}</span>}
       </output>
       {error !== "" && <span style={errText}>{t("panel.load.unreadable", { error })}</span>}
-      {reply && (
-        <span data-omc-box-memory="" style={{ ...meta, display: "block", whiteSpace: "normal" }}>
-          {t("panel.load.free", { free: size(reply.memory.free), total: size(reply.memory.total) })}
-          {!reply.memAvailable && rows.length > 0 ? ` ${t("panel.load.rssNA")}` : ""}
-        </span>
-      )}
       {rows.length > 0 && (
         <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
-          {rows.map((row) => {
-            const shortId = row.sessionId.slice(0, 8);
+          {rows.map((row, i) => {
+            const id = shortId(row.sessionId);
             const title = row.title ?? t("panel.load.untitled");
-            const mem = memLine(row);
+            const mem = rowMem(row);
             const asking = confirming === row.sessionId;
 
             return (
@@ -259,57 +247,86 @@ export function ClaudeProcesses() {
                 data-omc-claude-process={row.sessionId}
                 data-omc-claude-process-state={row.state}
                 style={{
-                  ...nested,
-                  padding: "4px 0 4px 12px",
+                  padding: "6px 0",
+                  borderTop: i === 0 ? undefined : `1px solid ${T.border}`,
                   fontSize: 12,
                   lineHeight: "1.5",
-                  // Line 1 title and state, line 2 the facts and End: the same at 390 px and wide.
-                  display: "grid",
-                  gridTemplateColumns: "minmax(0, 1fr) auto",
-                  columnGap: 8,
-                  rowGap: 2,
-                  alignItems: "center",
                 }}
               >
-                <span style={{ minWidth: 0, overflowWrap: "anywhere", color: T.text }}>
-                  {title}
-                  {row.title === undefined && (
-                    <span style={{ ...meta, marginLeft: 6, fontFamily: T.mono }}>{shortId}</span>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      flex: "0 0 auto",
+                      width: 8,
+                      height: 8,
+                      borderRadius: "50%",
+                      background: STATE_COLOR[row.state],
+                    }}
+                  />
+                  <span
+                    title={row.title}
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                      color: T.text,
+                    }}
+                  >
+                    {title}
+                    {row.title === undefined && (
+                      <span style={{ ...meta, marginLeft: 6, fontFamily: T.mono }}>{id}</span>
+                    )}
+                  </span>
+                  {row.mem !== undefined && (
+                    <span
+                      data-omc-claude-process-mem=""
+                      style={{
+                        flex: "0 0 auto",
+                        fontVariantNumeric: "tabular-nums",
+                        color: T.text,
+                      }}
+                    >
+                      {size(mem)}
+                    </span>
                   )}
-                </span>
-                <span style={{ ...pill(STATE_COLOR[row.state]), justifySelf: "end" }}>
-                  {t(`panel.load.state.${row.state}`)}
-                </span>
-                <span style={{ ...meta, minWidth: 0, whiteSpace: "normal" }}>
+                  <button
+                    type="button"
+                    style={{
+                      ...btn,
+                      flex: "0 0 auto",
+                      fontSize: 12,
+                      lineHeight: "18px",
+                      padding: "2px 8px",
+                      color: asking ? T.err : undefined,
+                    }}
+                    data-omc-claude-process-end={row.sessionId}
+                    data-omc-confirming={asking ? "" : undefined}
+                    aria-label={t(asking ? "panel.load.endConfirmLabel" : "panel.load.endLabel", {
+                      title: row.title ?? `${title} ${id}`,
+                    })}
+                    onClick={() => void end(row)}
+                    onBlur={() => asking && setConfirming(null)}
+                  >
+                    <EndLabel asking={asking} />
+                  </button>
+                </div>
+                <div style={{ ...meta, paddingLeft: 16, whiteSpace: "normal" }}>
                   {[
-                    row.box === "" ? t("panel.load.thisBox") : row.box,
-                    t("panel.load.age", { age: span(row.ageMs), idle: span(row.idleMs) }),
-                    mem,
+                    stateWord(row),
+                    t("panel.load.up", { age: span(row.ageMs) }),
+                    row.childMem
+                      ? t("panel.load.childMem", { kids: size(row.childMem) })
+                      : undefined,
+                    row.box === "" ? undefined : row.box,
+                    row.keeper ? undefined : t("panel.load.endsWithDsh"),
                     row.subagent ? t("panel.load.subagent") : undefined,
-                    row.keeper ? t("panel.load.keeper") : undefined,
                   ]
                     .filter(Boolean)
                     .join(" · ")}
-                </span>
-                <button
-                  type="button"
-                  style={{
-                    ...btn,
-                    fontSize: 12,
-                    padding: "3px 10px",
-                    justifySelf: "end",
-                    color: asking ? T.err : undefined,
-                  }}
-                  data-omc-claude-process-end={row.sessionId}
-                  data-omc-confirming={asking ? "" : undefined}
-                  aria-label={t(asking ? "panel.load.endConfirmLabel" : "panel.load.endLabel", {
-                    title: row.title ?? `${title} ${shortId}`,
-                  })}
-                  onClick={() => void end(row)}
-                  onBlur={() => asking && setConfirming(null)}
-                >
-                  <EndLabel asking={asking} />
-                </button>
+                </div>
               </li>
             );
           })}
