@@ -187,6 +187,10 @@ export interface SubagentMessenger {
     content: Array<ContentBlock>,
     options: { signal: AbortSignal },
   ): Promise<string>;
+  /** Mirrors: @deepseek-ai/dsh-subagent `SubagentRuntime.namesOf`. `self` is `lead` for a root, the
+   *  slash-separated path of names for a named child, otherwise the child's Session id; throws
+   *  when the agent is not a live tree member. Optional: older mirrors lack it. */
+  namesOf?(agent: Agent): { self: string; parent?: string };
 }
 
 /** A model route as dsh-agent's `AgentModel` records it and dsh-llm's call config carries it. */

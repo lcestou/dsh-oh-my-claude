@@ -433,6 +433,8 @@ import type {
   UltracodeState,
 } from "./turn.js";
 import { subagentLinkOf } from "./wake-subagent.js";
+import { loadState } from "./load.js";
+import type { LoadSource } from "./load.js";
 import { Notifier } from "./notify.js";
 import type { NotifyEvent } from "./notify.js";
 import { announcementOf } from "./seed.js";
@@ -1600,6 +1602,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
         p.kill();
         mount.processes.delete(key);
+        mount.publishProcesses();
       }
 
       mount.setLoggedIn(false);
@@ -1620,6 +1623,150 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         if (key.startsWith(`${mount.providerId}:`) && p.alive) {
           n++;
         }
+      }
+    }
+
+    return n;
+  }
+
+  /** Every live Claude process across every mount, as the load view's raw facts. The title is
+   *  dsh's session title, else the name dsh shows for a child agent, else the CLI's own, else none. */
+  loadSources(): Array<LoadSource> {
+    const out: Array<LoadSource> = [];
+
+    for (const mount of ClaudeCodeAdapter.mounts(this)) {
+      for (const [key, p] of mount.processes) {
+        if (!key.startsWith(`${mount.providerId}:`) || !p.alive) {
+          continue;
+        }
+
+        const sessionId = mount.ownSessionId(key);
+        let dshTitle: string | undefined;
+
+        try {
+          const session = mount.ctx?.sessions?.get?.(asSessionId(sessionId));
+          dshTitle = session && mount.ctx?.get?.("sessionTitle")?.get(session)?.title;
+        } catch {
+          // A session dsh is closing: fall through to the other names.
+        }
+
+        // dsh's title, then the name dsh shows for a child agent, then the CLI's own title.
+        const title =
+          dshTitle ||
+          mount.childAgentName(sessionId) ||
+          mount.childKinds.get(sessionId)?.name ||
+          p.title;
+
+        const source: LoadSource = {
+          sessionId,
+          claudeId: p.spec.sessionId,
+          box: mount.loginKey,
+          busy: p.busy,
+          claimed: p.claimed,
+          parked: p.parked !== undefined,
+          relays: p.relays.size,
+          working: mount.liveTasksFor(sessionId).some((t) => t.endedAt === undefined),
+          startedAt: p.startedAt,
+          lastUsed: p.lastUsed,
+          subagent: mount.isSubagentSession(sessionId) || mount.childKinds.has(sessionId),
+          keeper: p.spec.child === undefined,
+        };
+
+        if (title) {
+          source.title = title;
+        }
+
+        out.push(source);
+      }
+    }
+
+    return out;
+  }
+
+  /** Record that a session is a dsh child agent, and its name, while dsh still holds it; a top-level
+   *  session records nothing. Called at spawn, before dsh can dispose the child. */
+  rememberChild(sessionId: string): void {
+    if (!this.isSubagentSession(sessionId)) {
+      return;
+    }
+
+    const name = this.childAgentName(sessionId);
+    this.childKinds.set(sessionId, name ? { name } : {});
+  }
+
+  /** The name dsh gave a child agent (`ui-review` from a subagent call), the last part of its
+   *  path in the tree; undefined for a root, an unnamed child (dsh answers its Session id), or a
+   *  session with no live agent. dsh titles child sessions with neither the title service nor the
+   *  CLI, so without this every subagent row read "Untitled session". */
+  childAgentName(sessionId: string): string | undefined {
+    try {
+      const agent = this.ctx?.agents?.get?.(asSessionId(sessionId));
+      const self = agent && this.ctx?.get?.("subagents")?.namesOf?.(agent).self;
+
+      if (!self || self === "lead" || self === sessionId) {
+        return undefined;
+      }
+
+      return self.split("/").at(-1) || undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Tell every open tab the process list changed: a spawn, an exit, a kill, a turn starting or
+   *  ending. Box-wide (`session: null`) and empty: the Claude processes section re-reads the route,
+   *  which also reads memory, so the event stays cheap. Coalesced to one per 300 ms, since a swarm
+   *  starts many turns at once. */
+  publishProcesses(): void {
+    hub.coalesce("processes", () => ({ kind: "processes", session: null, data: {} }), 300);
+  }
+
+  /** End one session's process the way the reaper does (kill, drop, forget). Anything not idle is
+   *  refused with "busy" unless `force`, which the panel sends only after a person confirmed. The
+   *  session resumes from its transcript on its next message. */
+  endProcess(sessionId: string, force: boolean): "ended" | "busy" | "missing" {
+    for (const mount of ClaudeCodeAdapter.mounts(this)) {
+      const key = registryKey(mount.providerId, sessionId);
+      const p = mount.processes.get(key);
+
+      if (!p) {
+        continue;
+      }
+
+      const working = mount.liveTasksFor(sessionId).some((t) => t.endedAt === undefined);
+
+      if (
+        !force &&
+        loadState({
+          busy: p.busy,
+          claimed: p.claimed,
+          parked: p.parked !== undefined,
+          relays: p.relays.size,
+          working,
+        }) !== "idle"
+      ) {
+        return "busy";
+      }
+
+      p.kill();
+      mount.processes.delete(key);
+      mount.forgetSession(sessionId);
+      mount.publishProcesses();
+
+      return "ended";
+    }
+
+    return "missing";
+  }
+
+  /** End every idle process across mounts, never one mid-turn, parked or running a task; returns
+   *  how many went. */
+  endIdleProcesses(): number {
+    let n = 0;
+
+    for (const s of this.loadSources()) {
+      if (loadState(s) === "idle" && this.endProcess(s.sessionId, false) === "ended") {
+        n++;
       }
     }
 
@@ -2475,6 +2622,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   private ultracodeSaved: Promise<void> = Promise.resolve();
   /** dsh session id → the tool names its last init frame reported; absent until one arrives. */
   readonly sessionTools = new Map<string, Array<string>>();
+  /** dsh session id → it is a dsh child agent, with the name dsh gave it when it has one. Recorded
+   *  at spawn (`rememberChild`) while dsh still holds the session: dsh disposes an idle child, and
+   *  from then neither its session nor its agent answers, so the processes list would show a
+   *  finished subagent as an untitled top-level session. Dropped with the process. */
+  readonly childKinds = new Map<string, { name?: string }>();
   /** dsh session id → the command names the CLI last reported (init or commands_changed); absent
    *  until one arrives. Read by `composedFor`. */
   readonly sessionCommands = new Map<string, Array<string>>();
@@ -5646,6 +5798,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         onExit: (p) => {
           if (this.processes.get(key2) === p) {
             this.processes.delete(key2);
+            this.publishProcesses();
             this.sessionTasks.delete(sessionId);
           }
         },
@@ -5657,6 +5810,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       proc.onIdleResult = () => this.wake(sessionId, proc);
       this.hookProcess(proc, sessionId);
       this.processes.set(key2, proc);
+      this.publishProcesses();
       // Again on a reattach: the CLI re-applies the preference, and a keeper left by an older
       // plugin never had one.
       void this.sendInitialize(proc);
@@ -5858,6 +6012,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         onExit: (p) => {
           if (this.processes.get(key2) === p) {
             this.processes.delete(key2);
+            this.publishProcesses();
             this.sessionTasks.delete(spec.sessionId);
           }
         },
@@ -5865,10 +6020,16 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
       proc.key = specKey(procSpec);
       proc.resuming = true;
+
+      if (info.startedAt > 0) {
+        proc.startedAt = info.startedAt;
+      }
+
       this.carryTotals(proc, spec.sessionId);
       proc.onIdleResult = () => this.wake(spec.sessionId, proc);
       this.hookProcess(proc, spec.sessionId);
       this.processes.set(key2, proc);
+      this.publishProcesses();
       adoptedNow.add(spec.sessionId);
       void this.sendInitialize(proc);
       await trace(
@@ -6256,6 +6417,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
       proc.kill();
       this.processes.delete(key);
+      this.publishProcesses();
       this.forgetSession(this.ownSessionId(key));
     }
 
@@ -6478,6 +6640,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     if (!proc) {
       this.evict();
+      this.rememberChild(options.sessionId);
       proc = new ClaudeProcess({
         args: prep.args,
         cwd: prep.cwd,
@@ -6487,6 +6650,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         onExit: (p) => {
           if (this.processes.get(key2) === p) {
             this.processes.delete(key2);
+            this.publishProcesses();
             this.sessionTasks.delete(options.sessionId);
             // A dead process has no waiting steers; the card clears now, not at the fallback.
             this.publishAsides(options.sessionId);
@@ -6499,6 +6663,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       this.hookProcess(proc, options.sessionId);
       proc.claimed = true;
       this.processes.set(key2, proc);
+      this.publishProcesses();
       // Awaited: the write must precede the first prompt's (see sendInitialize).
       await this.sendInitialize(proc);
       // The spawn is where `liveMode` changes without a pick.
@@ -7278,6 +7443,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    */
   forgetSession(sessionId: string) {
     this.sessionTools.delete(sessionId);
+    this.childKinds.delete(sessionId);
     // Safe to drop with the process: the next turn's `prepare` records the config again before
     // anything reads it, and a new process reports its own commands; until it does, any `/name`
     // goes as a command, as on a session's first process.
@@ -7321,6 +7487,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         p.kill();
         this.processes.delete(key);
         this.forgetSession(this.ownSessionId(key));
+        this.publishProcesses();
       }
     }
   }
@@ -7346,6 +7513,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       p.kill();
       this.processes.delete(key);
       this.forgetSession(this.ownSessionId(key));
+      this.publishProcesses();
     }
   }
 
@@ -7864,6 +8032,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       cont.proc.relays.clear();
       cont.proc.kill();
       this.processes.delete(registryKey(this.providerId, options.sessionId));
+      this.publishProcesses();
       yield* this.turn(options, true);
 
       return;
@@ -8349,6 +8518,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     options.signal?.addEventListener("abort", onAbort, { once: true });
     proc.busy = true;
+    this.publishProcesses();
 
     if (cont.mode === "prompt") {
       void this.withdrawDrainNotices(options.sessionId);
@@ -8810,6 +8980,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       this.awaitingInput.delete(options.sessionId);
       this.publishAwaiting();
       proc.busy = false;
+      this.publishProcesses();
       proc.lastUsed = Date.now();
       void this.watchTranscript(options.sessionId, prep.cwd, prep.session?.id);
       void this.pumpMirror(options.sessionId);
@@ -8869,6 +9040,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         } else {
           proc.kill();
           this.processes.delete(registryKey(this.providerId, options.sessionId));
+          this.publishProcesses();
         }
       }
     }
@@ -9301,6 +9473,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     };
 
     proc.busy = true;
+    this.publishProcesses();
     proc.compacting = true;
     proc.lastUsed = Date.now();
     signal?.addEventListener("abort", onAbort, { once: true });
@@ -9335,6 +9508,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       this.clearIdle(idleKey);
       signal?.removeEventListener("abort", onAbort);
       proc.busy = false;
+      this.publishProcesses();
       proc.compacting = false;
       proc.lastUsed = Date.now();
     }
