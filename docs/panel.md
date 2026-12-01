@@ -96,7 +96,7 @@ Memory on Linux is PSS, read from `/proc/<pid>/smaps_rollup`: a page several pro
 
 Reading PSS walks each process's page tables, which costs far more than RSS. Each figure is kept for up to 30 s and the re-reads are spread over several polls. On a 16-core box at load average 60, with 28 Claudes and about 200 processes under them, the first read cost 1.1 s of CPU and each 5 s poll after it about 0.3 s.
 
-Routes: `GET /dsh-oh-my-claude/claude-processes` returns `{ ok, rows, memAvailable, memory: { free, total } }`, each row `{ sessionId, title?, box, state, ageMs, idleMs, subagent, keeper, mem?, childMem?, measure? }` with memory in bytes and `measure` either `pss` or `rss`. `POST /dsh-oh-my-claude/claude-processes/end` takes `{ session, force? }` and answers 409 for a process that is not idle unless `force` is `true`, 404 for none. `POST /dsh-oh-my-claude/claude-processes/end-idle` answers `{ ok, ended }`.
+Routes: `GET /dsh-oh-my-claude/claude-processes` returns `{ ok, rows, memAvailable, memory: { free, total } }`, each row `{ sessionId, title?, box, state, ageMs, startedAt, idleMs, subagent, keeper, mem?, childMem?, measure? }` with memory in bytes and `measure` either `pss` or `rss`. `POST /dsh-oh-my-claude/claude-processes/end` takes `{ session, force? }` and answers 409 for a process that is not idle unless `force` is `true`, 404 for none. `POST /dsh-oh-my-claude/claude-processes/end-idle` answers `{ ok, ended }`.
 
 ## Tasks
 

@@ -35,6 +35,9 @@ export interface LoadRow {
   box: string;
   state: LoadState;
   ageMs: number;
+  /** When the process started, ms since epoch: with the session id, names this one process, so a
+   *  new process for the same session is a different row to the client. */
+  startedAt: number;
   idleMs: number;
   subagent: boolean;
   keeper: boolean;
@@ -97,6 +100,20 @@ const memCache = new Map<string, { bytes: number; measure: MemMeasure; at: numbe
  *  known pid costs one read of stat per poll instead of two. */
 const argvCache = new Map<string, Array<string>>();
 
+/** A process younger than this may not have exec'd yet: its cmdline can still be its parent's
+ *  (a keeper's or dsh's), so it is read again on each poll until it is this old. */
+const ARGV_SETTLE_S = 5;
+
+/** Linux's USER_HZ, the unit of a stat starttime. Fixed at 100 by the kernel's user ABI on every
+ *  architecture Node runs on; `getconf CLK_TCK` would cost a spawn per poll to say the same. */
+const CLK_TCK = 100;
+
+/** True when a command line read now can be kept for the life of the process: the process is
+ *  old enough to have exec'd. `uptimeS` is the box's uptime and `startTicks` the process's stat
+ *  starttime; an unreadable uptime (NaN) never caches, which costs reads, not correctness. */
+export const argvSettled = (startTicks: number, uptimeS: number): boolean =>
+  uptimeS - startTicks / CLK_TCK >= ARGV_SETTLE_S;
+
 /** The session id an argv carries after `--session-id` or `--resume`, or undefined. */
 export function sessionArg(args: Array<string>): string | undefined {
   const i = args.findIndex((a) => a === "--session-id" || a === "--resume");
@@ -110,18 +127,22 @@ export function sessionArg(args: Array<string>): string | undefined {
  * is enough to find a session id flag; Windows returns undefined, since neither exists there and
  * a WMI query per poll costs more than the view is worth. A process that exits mid-walk is skipped.
  */
-async function osProcesses(): Promise<Map<number, OsProc> | undefined> {
+async function osProcesses(procRoot: string): Promise<Map<number, OsProc> | undefined> {
   const table = new Map<number, OsProc>();
 
   if (platform() === "linux") {
-    const names = await readdir("/proc").catch(() => []);
+    const names = await readdir(procRoot).catch(() => []);
+
+    const uptimeS = Number(
+      (await readFile(`${procRoot}/uptime`, "utf8").catch(() => "")).split(" ")[0] || Number.NaN,
+    );
 
     await Promise.all(
       names
         .filter((n) => /^\d+$/.test(n))
         .map(async (n) => {
           try {
-            const stat = await readFile(`/proc/${n}/stat`, "utf8");
+            const stat = await readFile(`${procRoot}/${n}/stat`, "utf8");
             // The command name in stat may hold spaces and parens; the fields after its last ")"
             // are fixed: state (field 3), ppid (4), ... starttime (22).
             const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
@@ -129,10 +150,13 @@ async function osProcesses(): Promise<Map<number, OsProc> | undefined> {
             let args = argvCache.get(key);
 
             if (!args) {
-              args = (await readFile(`/proc/${n}/cmdline`, "utf8")).split("\0").filter(Boolean);
+              args = (await readFile(`${procRoot}/${n}/cmdline`, "utf8"))
+                .split("\0")
+                .filter(Boolean);
 
-              // A process that has not exec'd yet shows its parent's argv or none: cache only a real one.
-              if (args.length > 0) {
+              // A process that has not exec'd yet shows its parent's argv or none: cache only once
+              // it is old enough to have exec'd, so every settled pid costs one stat read a poll.
+              if (args.length > 0 && argvSettled(Number(fields[19]), uptimeS)) {
                 argvCache.set(key, args);
               }
             }
@@ -154,7 +178,8 @@ async function osProcesses(): Promise<Map<number, OsProc> | undefined> {
       }
     }
 
-    return table;
+    // Nothing read (no /proc, or every pid refused): say so rather than report zero memory.
+    return table.size > 0 ? table : undefined;
   }
 
   if (platform() === "darwin") {
@@ -199,6 +224,7 @@ async function memOf(
   pid: number,
   table: Map<number, OsProc>,
   now: number,
+  procRoot: string,
 ): Promise<{ bytes: number; measure?: MemMeasure }> {
   const p = table.get(pid);
 
@@ -212,8 +238,8 @@ async function memOf(
     return hit;
   }
 
-  const pss = await procKb(`/proc/${pid}/smaps_rollup`, "Pss");
-  const rss = pss === undefined ? await procKb(`/proc/${pid}/status`, "VmRSS") : undefined;
+  const pss = await procKb(`${procRoot}/${pid}/smaps_rollup`, "Pss");
+  const rss = pss === undefined ? await procKb(`${procRoot}/${pid}/status`, "VmRSS") : undefined;
 
   if (pss === undefined && rss === undefined) {
     return { bytes: 0 };
@@ -302,10 +328,12 @@ export async function boxMemory(): Promise<{ free: number; total: number }> {
  * The reply for the rows the adapter gave. Memory is read for this box's rows only: an SSH row's
  * local match is the ssh client, not the Claude on the far box. A row is `pss` only when every
  * process in its tree was; one RSS figure makes the row's sum an upper bound, and says so.
+ * `procRoot` is where Linux's /proc is read from; tests point it at a fake tree.
  */
 export async function buildLoadReply(
   sources: Array<LoadSource>,
   now = Date.now(),
+  procRoot = "/proc",
 ): Promise<LoadReply> {
   const local = new Set<string>();
 
@@ -315,7 +343,7 @@ export async function buildLoadReply(
     }
   }
 
-  const table = local.size > 0 ? await osProcesses().catch(() => undefined) : undefined;
+  const table = local.size > 0 ? await osProcesses(procRoot).catch(() => undefined) : undefined;
   const pids = table ? matchPids(table, local) : new Map<string, number>();
 
   const rows = await Promise.all(
@@ -325,6 +353,7 @@ export async function buildLoadReply(
         box: s.box,
         state: loadState(s),
         ageMs: Math.max(0, now - s.startedAt),
+        startedAt: s.startedAt,
         idleMs: Math.max(0, now - s.lastUsed),
         subagent: s.subagent,
         keeper: s.keeper,
@@ -338,7 +367,7 @@ export async function buildLoadReply(
 
       if (table && pid !== undefined) {
         const [own, ...kids] = await Promise.all(
-          [pid, ...descendants(table, pid)].map((d) => memOf(d, table, now)),
+          [pid, ...descendants(table, pid)].map((d) => memOf(d, table, now, procRoot)),
         );
 
         row.mem = own?.bytes ?? 0;
@@ -350,9 +379,11 @@ export async function buildLoadReply(
     }),
   );
 
-  // The platform's answer, not whether this list needed a read: a box with only SSH rows still
-  // reads per-process memory, it just has none of its own to show.
-  const memAvailable = table !== undefined || platform() === "linux" || platform() === "darwin";
+  // Whether this poll read per-process memory. A list with nothing local to read (SSH rows, rows
+  // with no session id) gets the platform's answer; one whose read failed says "not available"
+  // rather than show 0.
+  const memAvailable =
+    local.size > 0 ? table !== undefined : platform() === "linux" || platform() === "darwin";
 
   return { ok: true, rows, memAvailable, memory: await boxMemory() };
 }

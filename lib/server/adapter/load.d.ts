@@ -26,6 +26,9 @@ export interface LoadRow {
     box: string;
     state: LoadState;
     ageMs: number;
+    /** When the process started, ms since epoch: with the session id, names this one process, so a
+     *  new process for the same session is a different row to the client. */
+    startedAt: number;
     idleMs: number;
     subagent: boolean;
     keeper: boolean;
@@ -61,6 +64,10 @@ interface OsProc {
     key?: string;
     rss?: number;
 }
+/** True when a command line read now can be kept for the life of the process: the process is
+ *  old enough to have exec'd. `uptimeS` is the box's uptime and `startTicks` the process's stat
+ *  starttime; an unreadable uptime (NaN) never caches, which costs reads, not correctness. */
+export declare const argvSettled: (startTicks: number, uptimeS: number) => boolean;
 /** The session id an argv carries after `--session-id` or `--resume`, or undefined. */
 export declare function sessionArg(args: Array<string>): string | undefined;
 /**
@@ -83,6 +90,7 @@ export declare function boxMemory(): Promise<{
  * The reply for the rows the adapter gave. Memory is read for this box's rows only: an SSH row's
  * local match is the ssh client, not the Claude on the far box. A row is `pss` only when every
  * process in its tree was; one RSS figure makes the row's sum an upper bound, and says so.
+ * `procRoot` is where Linux's /proc is read from; tests point it at a fake tree.
  */
-export declare function buildLoadReply(sources: Array<LoadSource>, now?: number): Promise<LoadReply>;
+export declare function buildLoadReply(sources: Array<LoadSource>, now?: number, procRoot?: string): Promise<LoadReply>;
 export {};

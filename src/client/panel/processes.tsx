@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { btn, errText, errorText, meta, readJson, ROUTE, sectionHead, T } from "../shared.js";
 import { t, useLocale } from "../i18n.js";
 import { subscribe } from "../events.js";
-import { rowMem, shortId, sortRows } from "./processes-rows.js";
+import { confirmKey, confirmShown, rowMem, shortId, sortRows } from "./processes-rows.js";
 import type { LoadReply, LoadRow, LoadState } from "../../adapter/load.js";
 
 /** How often the open section re-reads the list; it reads nothing while the tab is hidden. */
@@ -148,6 +148,9 @@ export function ClaudeProcesses() {
         if (mounted.current) {
           setReply(b);
           setError("");
+          // Disarm a confirm whose process left the list or went idle, so it never comes back
+          // armed if that row turns busy again.
+          setConfirming((armed) => (b.rows.some((r) => confirmShown(armed, r)) ? armed : null));
         }
       } catch (error_) {
         if (mounted.current) {
@@ -210,8 +213,8 @@ export function ClaudeProcesses() {
   const end = async (row: LoadRow) => {
     const force = row.state !== "idle";
 
-    if (force && confirming !== row.sessionId) {
-      setConfirming(row.sessionId);
+    if (force && !confirmShown(confirming, row)) {
+      setConfirming(confirmKey(row));
 
       return;
     }
@@ -224,7 +227,7 @@ export function ClaudeProcesses() {
 
       // It turned busy between the last read and this click: the next click confirms.
       if (b.error === "busy") {
-        setConfirming(row.sessionId);
+        setConfirming(confirmKey(row));
       }
     }
   };
@@ -308,7 +311,7 @@ export function ClaudeProcesses() {
             const id = shortId(row.sessionId);
             const title = row.title ?? t("panel.load.untitled");
             const mem = rowMem(row);
-            const asking = confirming === row.sessionId;
+            const asking = confirmShown(confirming, row);
 
             return (
               <li
@@ -387,7 +390,8 @@ export function ClaudeProcesses() {
                   {/* Each part whole on one line, so a narrow row wraps only between parts: in Chinese
                       a bare string broke "随 dsh 结束" before its last character. */}
                   {metaParts(row).map((part, n) => (
-                    <span key={part}>
+                    // By position: parts can repeat (an SSH box named "subagent" beside the tag).
+                    <span key={n}>
                       {n > 0 ? " · " : ""}
                       <span style={{ whiteSpace: "nowrap" }}>{part}</span>
                     </span>

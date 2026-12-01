@@ -5,7 +5,17 @@ import { spawn } from "node:child_process";
 import { platform } from "node:os";
 import { ClaudeCodeAdapter } from "./class.js";
 import { Config } from "./config.js";
-import { buildLoadReply, descendants, loadState, matchPids, sessionArg } from "./load.js";
+import {
+  argvSettled,
+  buildLoadReply,
+  descendants,
+  loadState,
+  matchPids,
+  sessionArg,
+} from "./load.js";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { LoadSource } from "./load.js";
 import { registryKey } from "./types.js";
 import { fakeClaudeProcess, fakePluginContext } from "../test-context.js";
@@ -247,6 +257,89 @@ const ctx = fakePluginContext({ on() {} });
     root: undefined,
     none: undefined,
   });
+}
+
+assert.equal(argvSettled(100, 1000), true, "started 999 s ago");
+
+assert.equal(argvSettled(99_950, 1000), false, "started half a second ago: maybe not exec'd yet");
+
+assert.equal(argvSettled(100, Number.NaN), false, "no uptime: never cache");
+
+if (platform() === "linux") {
+  // A fake /proc: uptime 1000 s, and pids whose stat, cmdline and smaps_rollup the test writes.
+  const fakeProc = (): string => {
+    const root = mkdtempSync(join(tmpdir(), "omc-proc-"));
+
+    writeFileSync(join(root, "uptime"), "1000.00 2000.00");
+
+    return root;
+  };
+
+  /** One fake pid: stat with its starttime (field 22) under ppid 1, its argv, and 1 MiB of Pss. */
+  const pid = (root: string, n: number, startTicks: number, argv: Array<string>) => {
+    mkdirSync(join(root, String(n)), { recursive: true });
+    writeFileSync(
+      join(root, String(n), "stat"),
+      `${n} (x) S 1 ${Array.from({ length: 17 }, () => "0").join(" ")} ${startTicks} 0`,
+    );
+    writeFileSync(join(root, String(n), "cmdline"), `${argv.join("\0")}\0`);
+    writeFileSync(join(root, String(n), "smaps_rollup"), "Pss:    1024 kB\n");
+  };
+
+  const local = (claudeId: string): LoadSource => ({
+    sessionId: claudeId,
+    claudeId,
+    box: "",
+    busy: false,
+    claimed: false,
+    parked: false,
+    relays: 0,
+    working: false,
+    startedAt: Date.now(),
+    lastUsed: Date.now(),
+    subagent: false,
+    keeper: true,
+  });
+
+  // A young process first seen with its parent's argv is read again and matched once it exec'd.
+  const young = fakeProc();
+
+  pid(young, 50, 99_950, ["node", "keeper.js"]);
+  assert.equal(
+    (await buildLoadReply([local("s-young")], Date.now(), young)).rows[0]?.mem,
+    undefined,
+  );
+  writeFileSync(join(young, "50", "cmdline"), "claude\0--session-id\0s-young\0");
+  assert.equal(
+    (await buildLoadReply([local("s-young")], Date.now(), young)).rows[0]?.mem,
+    1_048_576,
+    "a young pid's argv is not cached",
+  );
+
+  // A settled process's argv is kept: a later change to its cmdline is not read.
+  const old = fakeProc();
+
+  pid(old, 60, 100, ["claude", "--session-id", "s-old"]);
+  assert.equal((await buildLoadReply([local("s-old")], Date.now(), old)).rows[0]?.mem, 1_048_576);
+  writeFileSync(join(old, "60", "cmdline"), "something-else\0");
+  assert.equal(
+    (await buildLoadReply([local("s-old")], Date.now(), old)).rows[0]?.mem,
+    1_048_576,
+    "a settled pid's argv comes from the cache",
+  );
+
+  // Nothing read: an empty /proc, a missing one, or pids that all refuse. Not available, not 0.
+  const empty = fakeProc();
+  const refusing = fakeProc();
+
+  mkdirSync(join(refusing, "70"));
+
+  for (const root of [empty, join(empty, "missing"), refusing]) {
+    const reply = await buildLoadReply([local("s-x")], Date.now(), root);
+
+    assert.equal(reply.memAvailable, false, `failed read at ${root}`);
+    assert.equal(reply.rows[0]?.mem, undefined);
+  }
 }
 
 console.log("load ok");
