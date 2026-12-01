@@ -259,6 +259,52 @@ const ctx = fakePluginContext({ on() {} });
   });
 }
 
+{
+  // A child agent's row keeps its name and subagent tag after dsh disposes the idle child: dsh
+  // settles a child as soon as it is idle, and from then neither its session nor its agent answers
+  // (seen live 2026-12-01: finished subagents read "Untitled session"). Recorded at spawn.
+  let live = true;
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- isSubagentSession reads only header.origin
+  const childSession = { header: { origin: "subagent" } } as never;
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the fake namesOf reads only `id`
+  const childAgent = { id: "kid" } as never;
+
+  const later = new ClaudeCodeAdapter(
+    fakePluginContext({
+      on() {},
+      sessions: { get: (id) => (live && id === "kid" ? childSession : undefined) },
+      agents: { get: (id) => (live && id === "kid" ? childAgent : undefined) },
+      services: {
+        subagents: {
+          sendMessage: async () => "",
+          namesOf: () => ({ self: "lead/name-check" }),
+        },
+      },
+    }),
+    Config({}),
+  );
+
+  later.processes.clear();
+  later.rememberChild("kid");
+  later.processes.set(
+    registryKey("claude-code", "kid"),
+    fakeClaudeProcess({ lastUsed: Date.now() }),
+  );
+  live = false;
+
+  const [kid] = later.loadSources();
+  assert.equal(kid?.subagent, true, "still a subagent after dsh disposed it");
+  assert.equal(kid?.title, "name-check", "still named after dsh disposed it");
+
+  later.forgetSession("kid");
+  later.processes.set(
+    registryKey("claude-code", "kid"),
+    fakeClaudeProcess({ lastUsed: Date.now() }),
+  );
+  assert.equal(later.loadSources()[0]?.subagent, false, "forgotten with its process");
+  later.processes.clear();
+}
+
 assert.equal(argvSettled(100, 1000), true, "started 999 s ago");
 
 assert.equal(argvSettled(99_950, 1000), false, "started half a second ago: maybe not exec'd yet");

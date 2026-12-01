@@ -354,6 +354,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** Every live Claude process across every mount, as the load view's raw facts. The title is
      *  dsh's session title, else the name dsh shows for a child agent, else the CLI's own, else none. */
     loadSources(): Array<LoadSource>;
+    /** Record that a session is a dsh child agent, and its name, while dsh still holds it; a top-level
+     *  session records nothing. Called at spawn, before dsh can dispose the child. */
+    rememberChild(sessionId: string): void;
     /** The name dsh gave a child agent (`ui-review` from a subagent call), the last part of its
      *  path in the tree; undefined for a root, an unnamed child (dsh answers its Session id), or a
      *  session with no live agent. dsh titles child sessions with neither the title service nor the
@@ -517,6 +520,13 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     private ultracodeSaved;
     /** dsh session id → the tool names its last init frame reported; absent until one arrives. */
     readonly sessionTools: Map<string, string[]>;
+    /** dsh session id → it is a dsh child agent, with the name dsh gave it when it has one. Recorded
+     *  at spawn (`rememberChild`) while dsh still holds the session: dsh disposes an idle child, and
+     *  from then neither its session nor its agent answers, so the processes list would show a
+     *  finished subagent as an untitled top-level session. Dropped with the process. */
+    readonly childKinds: Map<string, {
+        name?: string;
+    }>;
     /** dsh session id → the command names the CLI last reported (init or commands_changed); absent
      *  until one arrives. Read by `composedFor`. */
     readonly sessionCommands: Map<string, string[]>;

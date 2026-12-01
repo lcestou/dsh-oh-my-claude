@@ -1651,7 +1651,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         }
 
         // dsh's title, then the name dsh shows for a child agent, then the CLI's own title.
-        const title = dshTitle || mount.childAgentName(sessionId) || p.title;
+        const title =
+          dshTitle ||
+          mount.childAgentName(sessionId) ||
+          mount.childKinds.get(sessionId)?.name ||
+          p.title;
 
         const source: LoadSource = {
           sessionId,
@@ -1664,7 +1668,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
           working: mount.liveTasksFor(sessionId).some((t) => t.endedAt === undefined),
           startedAt: p.startedAt,
           lastUsed: p.lastUsed,
-          subagent: mount.isSubagentSession(sessionId),
+          subagent: mount.isSubagentSession(sessionId) || mount.childKinds.has(sessionId),
           keeper: p.spec.child === undefined,
         };
 
@@ -1677,6 +1681,17 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     return out;
+  }
+
+  /** Record that a session is a dsh child agent, and its name, while dsh still holds it; a top-level
+   *  session records nothing. Called at spawn, before dsh can dispose the child. */
+  rememberChild(sessionId: string): void {
+    if (!this.isSubagentSession(sessionId)) {
+      return;
+    }
+
+    const name = this.childAgentName(sessionId);
+    this.childKinds.set(sessionId, name ? { name } : {});
   }
 
   /** The name dsh gave a child agent (`ui-review` from a subagent call), the last part of its
@@ -2607,6 +2622,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   private ultracodeSaved: Promise<void> = Promise.resolve();
   /** dsh session id → the tool names its last init frame reported; absent until one arrives. */
   readonly sessionTools = new Map<string, Array<string>>();
+  /** dsh session id → it is a dsh child agent, with the name dsh gave it when it has one. Recorded
+   *  at spawn (`rememberChild`) while dsh still holds the session: dsh disposes an idle child, and
+   *  from then neither its session nor its agent answers, so the processes list would show a
+   *  finished subagent as an untitled top-level session. Dropped with the process. */
+  readonly childKinds = new Map<string, { name?: string }>();
   /** dsh session id → the command names the CLI last reported (init or commands_changed); absent
    *  until one arrives. Read by `composedFor`. */
   readonly sessionCommands = new Map<string, Array<string>>();
@@ -6620,6 +6640,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     if (!proc) {
       this.evict();
+      this.rememberChild(options.sessionId);
       proc = new ClaudeProcess({
         args: prep.args,
         cwd: prep.cwd,
@@ -7422,6 +7443,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    */
   forgetSession(sessionId: string) {
     this.sessionTools.delete(sessionId);
+    this.childKinds.delete(sessionId);
     // Safe to drop with the process: the next turn's `prepare` records the config again before
     // anything reads it, and a new process reports its own commands; until it does, any `/name`
     // goes as a command, as on a session's first process.
