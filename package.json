@@ -54,7 +54,7 @@
     "@cloudflare/oxlint-config": "0.2.0",
     "@deepseek-ai/cordis": "4.2.0-alpha.2",
     "@deepseek-ai/dsh-brand": "0.2.3-alpha.3",
-    "@deepseek-ai/dsh-client-ui-primitives": "0.2.3-alpha.3",
+    "@deepseek-ai/dsh-client-ui-primitives": "^0.1.2-rc.1",
     "@deepseek-ai/dsh-llm": "0.2.3-alpha.3",
     "@oxlint/plugins": "^1.95.0",
     "@types/node": "^26.4.1",
