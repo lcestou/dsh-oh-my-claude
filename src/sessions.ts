@@ -89,6 +89,7 @@ import { currentLogVersion, loadSessionCatalog } from "./rows-probe.js";
 import { serverText } from "./locale.js";
 import { knownRefusal } from "./session-repair.js";
 import { healLog, probeLoad, rawLogPath, sweepRefusedLogs } from "./session-heal.js";
+import { pruneDeletedSessions } from "./state-prune.js";
 import type { HealHost, RepairsSummary } from "./session-heal.js";
 import type { ToolMode, ToolModeInfo } from "./rows-probe.js";
 import { isPluginScope, pluginScopeNeedsCwd } from "./plugins.js";
@@ -3323,9 +3324,10 @@ export function registerSessionRoutes(
     if (!sweepFlag[HEAL_SWEEP]) {
       sweepFlag[HEAL_SWEEP] = true;
       setTimeout(() => {
-        void sweepRefusedLogs(heal).catch((cause: unknown) =>
-          log("warn", `heal sweep: ${errorText(cause)}`),
-        );
+        void sweepRefusedLogs(heal)
+          .catch((cause: unknown) => log("warn", `heal sweep: ${errorText(cause)}`))
+          // Same once-per-process walk: drop the cost rows of sessions dsh has deleted.
+          .then(() => pruneDeletedSessions(heal));
       }, HEAL_SWEEP_DELAY_MS).unref?.();
     }
 

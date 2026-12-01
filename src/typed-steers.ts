@@ -32,3 +32,9 @@ export const typedSteerUuid = (): string => {
 /** Whether `v` is a uuid `typedSteerUuid` made. */
 export const isTypedSteerUuid = (v: string | undefined): boolean =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-5ee7d5ce[0-9a-f]{4}$/.test(v ?? "");
+
+/** Whether a mid-turn message is text the person did not type (a subagent's report, a job line, a
+ *  producer's notice), so its stdin line goes out `isSynthetic`. A message with no source at all is
+ *  not marked: nothing says it is not theirs, and an unmarked line is how every message went before. */
+export const relayedNotTyped = (source: { kind?: string } | undefined): boolean =>
+  source?.kind !== undefined && source.kind !== "user";

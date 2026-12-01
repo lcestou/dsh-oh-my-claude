@@ -3,7 +3,14 @@ import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { attachKeeper, keeperHolder, pidAlive, readKeeperInfo, spawnKeeper } from "./process.js";
+import {
+  attachKeeper,
+  KEEPER_RUNTIME_FLAGS,
+  keeperHolder,
+  pidAlive,
+  readKeeperInfo,
+  spawnKeeper,
+} from "./process.js";
 import { tempDir } from "./test-tmp.js";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -34,6 +41,8 @@ const lines = (r: NodeJS.ReadableStream) => {
 
 const wait = (ms: number) => sleep(ms);
 
+let launched: ReadonlyArray<string> = [];
+
 const h1 = await spawnKeeper(
   dir,
   {
@@ -44,9 +53,16 @@ const h1 = await spawnKeeper(
     sessionId: "s-test",
   },
   (argv) => {
+    launched = argv;
     const c = spawn(argv[0]!, argv.slice(1), { detached: true, stdio: "ignore" });
     c.unref();
   },
+);
+
+assert.deepEqual(
+  launched.slice(1, 1 + KEEPER_RUNTIME_FLAGS.length),
+  [...KEEPER_RUNTIME_FLAGS],
+  "the keeper starts with its runtime flags ahead of the script",
 );
 
 const out1 = lines(h1.stdout);
@@ -209,16 +225,66 @@ const freshOut = lines(fresh.stdout);
 
 fresh.stdin.write("c\n");
 
-await wait(500);
+/** Poll `check` every 50 ms for up to 5 s: a loaded box can take seconds to start a keeper. */
+const until = async (check: () => boolean) => {
+  const end = Date.now() + 5000;
 
-const freshPid = readKeeperInfo(raceDir)?.pid;
+  while (!check() && Date.now() < end) {
+    await wait(50);
+  }
+};
 
-assert.ok(freshPid && freshPid !== oldPid, `new keeper has its own pid (${oldPid} → ${freshPid})`);
+await until(() => freshOut.includes("echo:c"));
 
 assert.ok(
   freshOut.includes("echo:c"),
   `new handle talks to the new keeper: ${JSON.stringify(freshOut)}`,
 );
+
+const freshPid = readKeeperInfo(raceDir)?.pid;
+
+assert.ok(freshPid && freshPid !== oldPid, `new keeper has its own pid (${oldPid} → ${freshPid})`);
+
+// The order a loaded box produces: the new keeper is up before the old one reads its kill. Forced
+// here by ending the old Claude only after the respawn. The old keeper must then leave the new
+// one's record and socket alone, or a dsh restart reads the directory as dead and drops the live
+// Claude, or finds no socket to attach to.
+const raceDir2 = tempDir("omc-keeper-race2-");
+const old2 = await spawnInto(raceDir2);
+const old2Pid = readKeeperInfo(raceDir2)?.pid;
+const fresh2 = await spawnInto(raceDir2);
+const fresh2Pid = readKeeperInfo(raceDir2)?.pid;
+
+assert.ok(fresh2Pid && fresh2Pid !== old2Pid, "second keeper wrote its record");
+
+old2.terminate();
+
+await old2.done;
+
+await until(() => !pidAlive(old2Pid ?? -1));
+
+assert.ok(!pidAlive(old2Pid ?? -1), "old keeper left after its Claude");
+
+const info2 = readKeeperInfo(raceDir2);
+
+assert.equal(info2?.pid, fresh2Pid, "the old keeper's exit does not overwrite the new record");
+
+assert.equal(info2?.exit, null, "the record still says the new Claude runs");
+
+const again = await attachKeeper(raceDir2, 2000);
+const againOut = lines(again.stdout);
+
+again.stdin.write("d\n");
+
+await until(() => againOut.includes("echo:d"));
+
+assert.ok(againOut.includes("echo:d"), "a later attach still reaches the new keeper's socket");
+
+await fresh2.done; // the re-attach replaced this connection
+
+again.terminate();
+
+await again.done;
 
 fresh.terminate();
 
@@ -240,9 +306,11 @@ await Promise.race([h1.done, wait(3000)]);
 // And prove it. A keeper survives its child by 3 s so an attached client can read the exit, so
 // poll rather than assert once. Without this the leak above was invisible: the suite passed
 // green while every run left a keeper and a `claude` behind for the box to accumulate.
-const pids = [oldPid, ...[dir, logDir, logDir2, raceDir].map((d) => readKeeperInfo(d)?.pid)].filter(
-  (p): p is number => typeof p === "number",
-);
+const pids = [
+  oldPid,
+  old2Pid,
+  ...[dir, logDir, logDir2, raceDir, raceDir2].map((d) => readKeeperInfo(d)?.pid),
+].filter((p): p is number => typeof p === "number");
 
 const deadline = Date.now() + 8000;
 let alive = pids.filter((p) => pidAlive(p));

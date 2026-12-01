@@ -398,7 +398,7 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  plugin's own readouts are injected into that ring. */
     prepareCall(provider: string, model: string, _signal?: AbortSignal): Promise<{
         model: LlmResolvedModelInfo;
-        stream: (options: GenerateOptions) => AsyncGenerator<StreamChunk, any, any>;
+        stream: (options: GenerateOptions<string>) => AsyncGenerator<StreamChunk, any, any>;
     }>;
     /** Full metadata for one model, capacity included: the single source both methods above narrow. */
     private fullModelInfo;
@@ -440,7 +440,7 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     loadImages(refs: Array<ImageAttachmentRef>, signal: AbortSignal | undefined, host?: string, capMs?: number): Promise<Array<LoadedImage>>;
     /** A dsh fork of a Claude session becomes a Claude fork: the parent's transcript is copied under
      *  the new id, cut at the forked turn. True when a copy was made. */
-    forkTranscript(options: GenerateOptions, cwd: string, id: string): Promise<boolean>;
+    forkTranscript(options: GenerateOptions<string>, cwd: string, id: string): Promise<boolean>;
     /**
      * Write dsh's log as the Claude transcript `id` resumes from (`seed.ts`), for a turn that would
      * otherwise send the whole history as one prompt. A transcript already there (a fresh start
@@ -464,7 +464,7 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      */
     dropRefused(proc: ClaudeProcess, cwd: string, id: string): Promise<void>;
     /** Everything one turn needs: spawn args + spec for the long-lived process, and the stdin line for this turn. */
-    prepare(options: GenerateOptions, { forceFresh }?: {
+    prepare(options: GenerateOptions<string>, { forceFresh }?: {
         forceFresh?: boolean;
     }): Promise<TurnPrep>;
     /** Claude slash commands already registered as dsh commands, name → disposer. */
@@ -513,62 +513,62 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** dsh session id → the config its last turn ran on, set by `prepare` when it is not the
      *  plugin's own (engine mode). The bridge's tool list and the steer writers read it through
      *  `configFor` between turns; absent means the plugin's own config. */
-    readonly sessionConfigs: Map<string, Schemastery.ObjectT<{
-        command: import("@deepseek-ai/schemastery").default<string, string>;
-        spawn: import("@deepseek-ai/schemastery").default<"dsh" | "keeper" | "node", "dsh" | "keeper" | "node">;
-        sshHost: import("@deepseek-ai/schemastery").default<string, string>;
-        permissionMode: import("@deepseek-ai/schemastery").default<"acceptEdits" | "auto" | "bypassPermissions" | "dontAsk" | "dsh" | "manual" | "plan", "acceptEdits" | "auto" | "bypassPermissions" | "dontAsk" | "dsh" | "manual" | "plan">;
-        hiddenModels: import("@deepseek-ai/schemastery").default<string[], string[]>;
+    readonly sessionConfigs: Map<string, Schemastery.ObjectT<NoInfer<{
+        command: import("@deepseek-ai/schemastery").default<string, string, "defined">;
+        spawn: import("@deepseek-ai/schemastery").default<"dsh" | "keeper" | "node", "dsh" | "keeper" | "node", "plain">;
+        sshHost: import("@deepseek-ai/schemastery").default<string, string, "defined">;
+        permissionMode: import("@deepseek-ai/schemastery").default<"acceptEdits" | "auto" | "bypassPermissions" | "dontAsk" | "dsh" | "manual" | "plan", "acceptEdits" | "auto" | "bypassPermissions" | "dontAsk" | "dsh" | "manual" | "plan", "defined">;
+        hiddenModels: import("@deepseek-ai/schemastery").default<string[], string[], "defined">;
         customModels: import("@deepseek-ai/schemastery").default<({
             model?: string | null | undefined;
             label?: string | null | undefined;
             contextWindow?: number | null | undefined;
             efforts?: string[] | null | undefined;
-        } & import("@deepseek-ai/cosmokit").Dict)[], Schemastery.ObjectT<{
-            model: import("@deepseek-ai/schemastery").default<string, string>;
-            label: import("@deepseek-ai/schemastery").default<string, string>;
-            contextWindow: import("@deepseek-ai/schemastery").default<number, number>;
-            efforts: import("@deepseek-ai/schemastery").default<string[], string[]>;
-        }>[]>;
-        allowedTools: import("@deepseek-ai/schemastery").default<string[], string[]>;
-        disallowedTools: import("@deepseek-ai/schemastery").default<string[], string[]>;
-        builtinTools: import("@deepseek-ai/schemastery").default<string[], string[]>;
-        toolLoading: import("@deepseek-ai/schemastery").default<"claude" | "dsh", "claude" | "dsh">;
-        followToolSet: import("@deepseek-ai/schemastery").default<boolean, boolean>;
-        addDirs: import("@deepseek-ai/schemastery").default<string[], string[]>;
-        pluginDirs: import("@deepseek-ai/schemastery").default<string[], string[]>;
-        pluginUrls: import("@deepseek-ai/schemastery").default<string[], string[]>;
-        maxTurns: import("@deepseek-ai/schemastery").default<number, number>;
-        maxBudgetUsd: import("@deepseek-ai/schemastery").default<number, number>;
-        titleModel: import("@deepseek-ai/schemastery").default<string, string>;
-        toolActivity: import("@deepseek-ai/schemastery").default<boolean, boolean>;
-        toolsInline: import("@deepseek-ai/schemastery").default<boolean, boolean>;
-        hookRows: import("@deepseek-ai/schemastery").default<boolean, boolean>;
-        resume: import("@deepseek-ai/schemastery").default<boolean, boolean>;
-        idleTimeoutMs: import("@deepseek-ai/schemastery").default<number, number>;
-        toolTextLimit: import("@deepseek-ai/schemastery").default<number, number>;
-        thinkingDisplay: import("@deepseek-ai/schemastery").default<"" | "highlights" | "omitted" | "summarized", "" | "highlights" | "omitted" | "summarized">;
-        replayToolTextLimit: import("@deepseek-ai/schemastery").default<number, number>;
-        dshTools: import("@deepseek-ai/schemastery").default<boolean, boolean>;
-        systemPrompt: import("@deepseek-ai/schemastery").default<"claude" | "dsh", "claude" | "dsh">;
-        verbatimPrompts: import("@deepseek-ai/schemastery").default<boolean, boolean>;
-        isolate: import("@deepseek-ai/schemastery").default<boolean, boolean>;
-        fastMode: import("@deepseek-ai/schemastery").default<boolean, boolean>;
-        commandBridge: import("@deepseek-ai/schemastery").default<boolean, boolean>;
-        redactSecrets: import("@deepseek-ai/schemastery").default<boolean, boolean>;
-        persistTodos: import("@deepseek-ai/schemastery").default<boolean, boolean>;
-        cliCompaction: import("@deepseek-ai/schemastery").default<boolean, boolean>;
-        refusalAsFailure: import("@deepseek-ai/schemastery").default<boolean, boolean>;
-        continueAfterLimit: import("@deepseek-ai/schemastery").default<boolean, boolean>;
-        debug: import("@deepseek-ai/schemastery").default<boolean, boolean>;
-        approvals: import("@deepseek-ai/schemastery").default<boolean, boolean>;
-        processIdleMs: import("@deepseek-ai/schemastery").default<number, number>;
-        maxProcesses: import("@deepseek-ai/schemastery").default<number, number>;
-        configDir: import("@deepseek-ai/schemastery").default<string, string>;
-        ownTranscripts: import("@deepseek-ai/schemastery").default<boolean, boolean>;
-        providerId: import("@deepseek-ai/schemastery").default<string, string>;
-        providerName: import("@deepseek-ai/schemastery").default<string, string>;
-    }>>;
+        } & import("@deepseek-ai/cosmokit").Dict)[], Schemastery.ObjectT<NoInfer<{
+            model: import("@deepseek-ai/schemastery").default<string, string, "defined">;
+            label: import("@deepseek-ai/schemastery").default<string, string, "plain">;
+            contextWindow: import("@deepseek-ai/schemastery").default<number, number, "plain">;
+            efforts: import("@deepseek-ai/schemastery").default<string[], string[], "plain">;
+        }>>[], "defined">;
+        allowedTools: import("@deepseek-ai/schemastery").default<string[], string[], "defined">;
+        disallowedTools: import("@deepseek-ai/schemastery").default<string[], string[], "defined">;
+        builtinTools: import("@deepseek-ai/schemastery").default<string[], string[], "defined">;
+        toolLoading: import("@deepseek-ai/schemastery").default<"claude" | "dsh", "claude" | "dsh", "defined">;
+        followToolSet: import("@deepseek-ai/schemastery").default<boolean, boolean, "defined">;
+        addDirs: import("@deepseek-ai/schemastery").default<string[], string[], "defined">;
+        pluginDirs: import("@deepseek-ai/schemastery").default<string[], string[], "defined">;
+        pluginUrls: import("@deepseek-ai/schemastery").default<string[], string[], "defined">;
+        maxTurns: import("@deepseek-ai/schemastery").default<number, number, "plain">;
+        maxBudgetUsd: import("@deepseek-ai/schemastery").default<number, number, "plain">;
+        titleModel: import("@deepseek-ai/schemastery").default<string, string, "defined">;
+        toolActivity: import("@deepseek-ai/schemastery").default<boolean, boolean, "defined">;
+        toolsInline: import("@deepseek-ai/schemastery").default<boolean, boolean, "plain">;
+        hookRows: import("@deepseek-ai/schemastery").default<boolean, boolean, "defined">;
+        resume: import("@deepseek-ai/schemastery").default<boolean, boolean, "defined">;
+        idleTimeoutMs: import("@deepseek-ai/schemastery").default<number, number, "defined">;
+        toolTextLimit: import("@deepseek-ai/schemastery").default<number, number, "defined">;
+        thinkingDisplay: import("@deepseek-ai/schemastery").default<"" | "highlights" | "omitted" | "summarized", "" | "highlights" | "omitted" | "summarized", "defined">;
+        replayToolTextLimit: import("@deepseek-ai/schemastery").default<number, number, "defined">;
+        dshTools: import("@deepseek-ai/schemastery").default<boolean, boolean, "defined">;
+        systemPrompt: import("@deepseek-ai/schemastery").default<"claude" | "dsh", "claude" | "dsh", "defined">;
+        verbatimPrompts: import("@deepseek-ai/schemastery").default<boolean, boolean, "defined">;
+        isolate: import("@deepseek-ai/schemastery").default<boolean, boolean, "defined">;
+        fastMode: import("@deepseek-ai/schemastery").default<boolean, boolean, "defined">;
+        commandBridge: import("@deepseek-ai/schemastery").default<boolean, boolean, "defined">;
+        redactSecrets: import("@deepseek-ai/schemastery").default<boolean, boolean, "defined">;
+        persistTodos: import("@deepseek-ai/schemastery").default<boolean, boolean, "defined">;
+        cliCompaction: import("@deepseek-ai/schemastery").default<boolean, boolean, "defined">;
+        refusalAsFailure: import("@deepseek-ai/schemastery").default<boolean, boolean, "defined">;
+        continueAfterLimit: import("@deepseek-ai/schemastery").default<boolean, boolean, "defined">;
+        debug: import("@deepseek-ai/schemastery").default<boolean, boolean, "defined">;
+        approvals: import("@deepseek-ai/schemastery").default<boolean, boolean, "defined">;
+        processIdleMs: import("@deepseek-ai/schemastery").default<number, number, "defined">;
+        maxProcesses: import("@deepseek-ai/schemastery").default<number, number, "defined">;
+        configDir: import("@deepseek-ai/schemastery").default<string, string, "defined">;
+        ownTranscripts: import("@deepseek-ai/schemastery").default<boolean, boolean, "defined">;
+        providerId: import("@deepseek-ai/schemastery").default<string, string, "defined">;
+        providerName: import("@deepseek-ai/schemastery").default<string, string, "defined">;
+    }>>>;
     /** The config `sessionId`'s turns run on, as its last `prepare` worked it out; the plugin's own
      *  config before a session's first turn, for a side call, and for a session not in engine mode. */
     configFor(sessionId: string | undefined): ClaudeCodeAdapter["config"];
@@ -1289,9 +1289,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * new block's index from colliding with one already sent. Other chunks (usage) and the finish
      * pass through; a call that fails sends its finish and no text.
      */
-    titleOneShot(options: GenerateOptions): AsyncGenerator<StreamChunk>;
+    titleOneShot(options: GenerateOptions<string>): AsyncGenerator<StreamChunk>;
     /** The stream entry point: answer a session-title request directly, run a one-shot when there is no resume path, otherwise delegate to the persistent turn loop. */
-    stream(options: GenerateOptions): AsyncGenerator<StreamChunk>;
+    stream(options: GenerateOptions<string>): AsyncGenerator<StreamChunk>;
     /** Reuse the session's process when its spec still matches; otherwise replace it. */
     acquire(options: SessionOptions, forceFresh?: boolean): Promise<{
         prep: TurnPrep;
@@ -1414,7 +1414,8 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     continuationFor(options: SessionOptions, forceFresh?: boolean): Continuation;
     /** Write one mid-turn message to the CLI's stdin whole, marking it sent on a good write so no
      *  later delivery repeats it; `uuid` names the line for `cancel_async_message`. Answers whether
-     *  it was written: false for a message with neither text nor image, and for a dead process. */
+     *  it was written: false for a message with neither text nor image, and for a dead process.
+     *  Text the person did not type goes out `isSynthetic` (`relayedNotTyped`). */
     private writeSteerMessage;
     /** A copy of a mid-turn message with each file block replaced by the `[File …]` text dsh would
      *  send for it, so the message can go over stdin before dsh assembles a request. Undefined when
@@ -1566,5 +1567,5 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** Run one request on a fresh CLI process that exits after its answer, for side calls such as a
      *  session title. No tool activity is shown, and a permission or control request is refused
      *  rather than asked, since nobody is watching a side call. */
-    oneShot(options: GenerateOptions): AsyncGenerator<StreamChunk>;
+    oneShot(options: GenerateOptions<string>): AsyncGenerator<StreamChunk>;
 }

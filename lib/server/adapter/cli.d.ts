@@ -79,7 +79,7 @@ export declare function dshToolsGuidance(tools?: ReadonlyArray<ToolSchema>, buil
  * of its own, and never carries a permission mode, allowed tools, budget or resume. Everything
  * after that early return applies only to a real conversation turn.
  */
-export declare function buildArgs({ model, reasoningEffort, system, purpose, config, session, accessMode, flags, promptText, mcp, temporary, permissionMode, dshSystem, testGate, }: Pick<GenerateOptions, "reasoningEffort" | "system" | "purpose"> & {
+export declare function buildArgs({ model, reasoningEffort, system, purpose, config, session, accessMode, flags, promptText, mcp, temporary, permissionMode, dshSystem, testGate, }: Pick<GenerateOptions<string>, "reasoningEffort" | "system" | "purpose"> & {
     /** dsh's own system prompt (`dshSystemPrompt`), passed only under `systemPrompt: dsh`. It
      *  replaces Claude Code's prompt rather than following it. */
     dshSystem?: string | undefined;
@@ -111,7 +111,9 @@ export declare function buildInput(prompt: string, images: Array<{
     data: string;
 }>, uuid?: string, 
 /** Send it as written (`verbatimPrompts`); never for a line that is a command for the CLI. */
-composed?: boolean): string;
+composed?: boolean, 
+/** Text the person did not type; the line goes out `isSynthetic` (see `userTurnLine`). */
+synthetic?: boolean): string;
 /** Names from the CLI's init frame that dsh's command grammar accepts (lowercase, `[a-z0-9_-]`), deduped. */
 export declare function commandNames(value: JsonValue | undefined): Array<string>;
 /**

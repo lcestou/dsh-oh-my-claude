@@ -599,6 +599,11 @@ export interface LiveTask {
   at: number;
   /** When a terminal status landed; unset while the task runs. */
   endedAt?: number;
+  /** Tokens the task has used so far, from the CLI's `usage.total_tokens`; unset until a frame
+   *  carries one (a shell task never does). */
+  tokens?: number;
+  /** The subagent finished a turn and waits on agents of its own: still live, not done. */
+  waiting?: boolean;
 }
 
 /** How many ended tasks a session keeps on its list; the oldest ended one goes when a new one ends. */
@@ -623,12 +628,18 @@ export const HOOK_RUNS_KEPT = 100;
 /** The longest hook output a kept run carries. */
 export const HOOK_OUTPUT_LIMIT = 4000;
 
-/** What one task frame changes on a `LiveTask`; `task_started` sets everything, the rest a status. */
+/** What one task frame changes on a `LiveTask`; `task_started` sets everything, the rest a status.
+ *  A `task_progress` frame sends no status, only its token count. */
 export interface LiveTaskPatch {
   description?: string;
   backgrounded?: boolean;
   subagentType?: string;
-  status: string;
+  status?: string;
+  /** The CLI's `usage.total_tokens` for the task so far: a running count, not a delta. */
+  tokens?: number;
+  /** True on a `task_notification` with `waiting_on_agents`: the subagent ended a turn and waits
+   *  for agents it started, so the task is not over. Any later status clears it. */
+  waiting?: boolean;
 }
 
 /** Apply one task frame to a session's live list: a start inserts, a status updates, a terminal
@@ -636,18 +647,60 @@ export interface LiveTaskPatch {
  *  rows go past `ENDED_TASKS_KEPT`. A status for a task the map never saw is dropped (its start was
  *  read by a process this adapter no longer has), and a start for a known id only moves its status.
  *  A terminal status on an already ended row changes nothing: the CLI sends `killed` then `stopped`
- *  for one Stop, and the first is the one that ended it. */
+ *  for one Stop, and the first is the one that ended it. A `waiting` patch marks the row and any
+ *  later status clears the mark. Returns how many tokens the row gained; 0 for a row the map does
+ *  not hold. */
 export function applyTaskPatch(
   tasks: Map<string, LiveTask>,
   taskId: string,
   patch: LiveTaskPatch,
   now: number,
-): void {
-  const row = tasks.get(taskId);
+): number {
+  let row = tasks.get(taskId);
+
+  if (!row && patch.description !== undefined) {
+    row = {
+      id: taskId,
+      description: patch.description,
+      backgrounded: patch.backgrounded === true,
+      subagentType: patch.subagentType,
+      status: patch.status ?? "running",
+      at: now,
+    };
+    tasks.set(taskId, row);
+  }
+
+  if (!row) {
+    return 0;
+  }
+
+  // The count only grows; a lower one (a resumed task restarting its count) adds nothing and
+  // leaves the row at what it already spent.
+  const gained =
+    patch.tokens !== undefined && patch.tokens > (row.tokens ?? 0)
+      ? patch.tokens - (row.tokens ?? 0)
+      : 0;
+
+  if (gained > 0) {
+    row.tokens = patch.tokens;
+  }
+
+  if (patch.waiting === true && row.endedAt === undefined) {
+    row.waiting = true;
+  }
+
+  if (patch.status === undefined) {
+    return gained;
+  }
+
+  // Any status ends a wait: a start resumes the subagent, a terminal one ends it.
+  if (row.waiting) {
+    row.waiting = undefined;
+  }
 
   if (TASK_TERMINAL.has(patch.status)) {
-    if (!row || row.endedAt !== undefined) {
-      return;
+    if (row.endedAt !== undefined) {
+      return gained;
     }
 
     row.status = patch.status;
@@ -660,18 +713,11 @@ export function applyTaskPatch(
     for (const old of ended.slice(0, Math.max(0, ended.length - ENDED_TASKS_KEPT))) {
       tasks.delete(old.id);
     }
-  } else if (row) {
+  } else {
     row.status = patch.status;
-  } else if (patch.description !== undefined) {
-    tasks.set(taskId, {
-      id: taskId,
-      description: patch.description,
-      backgrounded: patch.backgrounded === true,
-      subagentType: patch.subagentType,
-      status: patch.status,
-      at: now,
-    });
   }
+
+  return gained;
 }
 
 /** The CLI's guess at the next prompt after a turn, as the composer card offers it. */
@@ -1270,6 +1316,13 @@ export class Translator {
         if (event.subtype === "task_progress") {
           const taskId = event.task_id ?? "";
           const entry = this.taskBlocks.get(taskId);
+          const tokens = event.usage?.total_tokens;
+
+          // Above the block guard, like task_updated: a background task's count keeps climbing
+          // after the turn that started it, when no translator holds its block.
+          if (taskId && typeof tokens === "number") {
+            this.onTask?.(taskId, { tokens });
+          }
 
           if (!entry) {
             return [];
@@ -1292,16 +1345,15 @@ export class Translator {
             return [];
           }
 
-          const usage = event.usage ?? {};
-          const input = usage.input_tokens ?? 0;
-          const output = usage.output_tokens ?? 0;
           const lines: Array<string> = [];
 
           if (toolNameChanged) {
             let toolLine = clip(toolName);
 
-            if (input > 0 || output > 0) {
-              toolLine += ` · ${input}→${output}t`;
+            // The CLI's task usage is a running total, not an input/output split (2.1.333 sends
+            // `usage: {total_tokens, tool_uses, duration_ms}`).
+            if (typeof tokens === "number" && tokens > 0) {
+              toolLine += ` · ${tokens}t`;
             }
 
             lines.push(toolLine);
@@ -1332,14 +1384,40 @@ export class Translator {
           const handed = this.redact ? this.redact(handedRaw) : handedRaw;
           const summary = handed || (event.summary ?? "").trim();
 
+          const tokens = event.usage?.total_tokens;
+
+          // A subagent that ended a turn and now waits on agents it started is not done: the
+          // notification says `completed`, but its `summary` is no result and the real end comes
+          // in a later frame (the CLI's own description of `waiting_on_agents`, 2.1.333). The
+          // row stays live and the block stays open for that end.
+          if (event.waiting_on_agents === true) {
+            if (taskId !== "") {
+              const waiting: LiveTaskPatch = { waiting: true };
+
+              if (typeof tokens === "number") {
+                waiting.tokens = tokens;
+              }
+
+              this.onTask?.(taskId, waiting);
+            }
+
+            return entry ? this.delta(entry.block, `\n${serverText("taskWaiting")}`) : [];
+          }
+
           const completionLine = serverText("taskLine", {
             status: taskStatus(event.status ?? "done"),
             detail: summary ? clip(summary) : taskId || "?",
           });
 
+          const ended: LiveTaskPatch = { status: event.status ?? "completed" };
+
+          if (typeof tokens === "number") {
+            ended.tokens = tokens;
+          }
+
           if (!entry) {
             if (taskId !== "") {
-              this.onTask?.(taskId, { status: event.status ?? "completed" });
+              this.onTask?.(taskId, ended);
             }
 
             return this.wholeBlock("reasoning", completionLine);
@@ -1351,7 +1429,7 @@ export class Translator {
             ...this.endBlock(entry.block),
           );
           this.taskBlocks.delete(taskId);
-          this.onTask?.(taskId, { status: event.status ?? "completed" });
+          this.onTask?.(taskId, ended);
 
           return events;
         }
