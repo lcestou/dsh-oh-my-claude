@@ -1,4 +1,6 @@
+import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
+import { freemem, platform } from "node:os";
 
 // Admission control for local Claude Code spawns. Each local child is a full `claude` plus its own
 // copy of every MCP server and a keeper, about 750 MB on 2026-12-01; a burst of subagent fan-outs
@@ -29,8 +31,8 @@ export interface MemoryGateSettings {
 /** How an admission ended: `ok` spawns, `timeout` carries the last reading for the error. */
 export type Admission = { kind: "ok" } | { kind: "timeout"; availableMb: number };
 
-/** Reads MemAvailable from /proc/meminfo in MB, or undefined where there is no such file (macOS,
- *  Windows) or the line is missing: the gate then lets every spawn through. */
+/** Reads MemAvailable from /proc/meminfo in MB (Linux), or undefined when the file or the line is
+ *  missing. */
 export async function readMemAvailableMb(path = "/proc/meminfo"): Promise<number | undefined> {
   let text: string;
 
@@ -43,6 +45,67 @@ export async function readMemAvailableMb(path = "/proc/meminfo"): Promise<number
   const m = /^MemAvailable:\s+(\d+)\s*kB/m.exec(text);
 
   return m ? Math.floor(Number(m[1]) / 1024) : undefined;
+}
+
+/** Bytes in a megabyte, for the readers that report bytes. */
+const MB = 1024 * 1024;
+
+/** Free memory in MB from macOS `vm_stat`: free, inactive, speculative and purgeable pages, which
+ *  the kernel hands out before it swaps. `os.freemem()` counts free pages only there, a fraction of
+ *  what is usable, and would hold every spawn on a Mac. Undefined when `vm_stat` fails or prints
+ *  nothing this parser knows. */
+export function parseVmStat(text: string): number | undefined {
+  const size = /page size of (\d+) bytes/.exec(text);
+
+  const pages = (name: string) =>
+    Number(new RegExp(`^${name}:\\s+(\\d+)`, "m").exec(text)?.[1] ?? 0);
+
+  const usable =
+    pages("Pages free") +
+    pages("Pages inactive") +
+    pages("Pages speculative") +
+    pages("Pages purgeable");
+
+  return size && usable > 0 ? Math.floor((usable * Number(size[1])) / MB) : undefined;
+}
+
+/** Runs `vm_stat` (2 s limit) and parses it; undefined on any failure, which turns the gate off. */
+function readVmStatMb(): Promise<number | undefined> {
+  return new Promise((resolve) => {
+    execFile("vm_stat", { timeout: 2000 }, (err, out) =>
+      resolve(err ? undefined : parseVmStat(out)),
+    );
+  });
+}
+
+/** Memory a new process can get without swapping, in MB, on this platform: Linux MemAvailable,
+ *  macOS `vm_stat`, Windows `os.freemem()` (the available physical memory, standby list included).
+ *  Undefined elsewhere, which lets every spawn through. */
+export function readAvailableMb(): Promise<number | undefined> {
+  switch (platform()) {
+    case "linux":
+      return readMemAvailableMb();
+    case "darwin":
+      return readVmStatMb();
+    case "win32":
+      return Promise.resolve(Math.floor(freemem() / MB));
+    default:
+      return Promise.resolve(undefined);
+  }
+}
+
+/** The share of a box's memory the reserve never exceeds: `spawnReserveMb` suits a large box, and
+ *  on an 8 GB laptop 3 GB kept free would hold spawns that would run fine. */
+export const RESERVE_SHARE = 0.08;
+
+/** The reserve a spawn is checked against: the configured one, capped at RESERVE_SHARE of the
+ *  box's total memory. 0 (off) stays 0. */
+export function effectiveReserveMb(configuredMb: number, totalBytes: number): number {
+  if (configuredMb <= 0) {
+    return 0;
+  }
+
+  return Math.max(1, Math.min(configuredMb, Math.floor((totalBytes / MB) * RESERVE_SHARE)));
 }
 
 /** Stands in for a callback until its promise executor sets the real one. */
@@ -113,9 +176,9 @@ export class MemoryGate {
   /** When recent spawns were admitted; entries older than GROW_MS are dropped on each check. */
   private admitted: Array<number> = [];
 
-  /** The defaults read this box's /proc/meminfo every POLL_MS on the real clock. */
+  /** The defaults read this platform's free memory every POLL_MS on the real clock. */
   constructor(
-    private readonly read: () => Promise<number | undefined> = readMemAvailableMb,
+    private readonly read: () => Promise<number | undefined> = readAvailableMb,
     private readonly pollMs = POLL_MS,
     private readonly now: () => number = Date.now,
   ) {}
@@ -168,7 +231,7 @@ export class MemoryGate {
       for (;;) {
         const free = await this.read();
 
-        // No meminfo on this platform: no gate.
+        // No reading on this platform: no gate.
         if (free === undefined) {
           return { kind: "ok" };
         }

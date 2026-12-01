@@ -9,7 +9,13 @@ import { fakePluginContext } from "../test-context.js";
 import { tempDir } from "../test-tmp.js";
 import { ClaudeCodeAdapter } from "./class.js";
 import { Config } from "./config.js";
-import { GROW_MS, MemoryGate, readMemAvailableMb } from "./memory-gate.js";
+import {
+  effectiveReserveMb,
+  GROW_MS,
+  MemoryGate,
+  parseVmStat,
+  readMemAvailableMb,
+} from "./memory-gate.js";
 
 const SETTINGS = { reserveMb: 3000, perChildMb: 700, maxWaitMs: 60_000 };
 
@@ -43,7 +49,9 @@ function clock() {
     return 0;
   }, 1);
 
-  assert.deepEqual(await gate.admit({ ...SETTINGS, reserveMb: 0 }), { kind: "ok" });
+  assert.deepEqual(await gate.admit({ ...SETTINGS, reserveMb: 0 }), {
+    kind: "ok",
+  });
   assert.equal(reads, 0);
 }
 
@@ -228,6 +236,33 @@ function clock() {
     return true;
   });
   assert.equal(adapter.liveTurn.has("s1"), false);
+}
+
+// macOS: free, inactive, speculative and purgeable pages count as usable; wired and active do not.
+{
+  const out = [
+    "Mach Virtual Memory Statistics: (page size of 16384 bytes)",
+    "Pages free:                               10000.",
+    "Pages active:                            500000.",
+    "Pages inactive:                           50000.",
+    "Pages speculative:                         4000.",
+    "Pages wired down:                        200000.",
+    "Pages purgeable:                           1536.",
+  ].join("\n");
+
+  // (10000 + 50000 + 4000 + 1536) * 16384 bytes = 1024 MB
+  assert.equal(parseVmStat(out), 1024);
+  assert.equal(parseVmStat("garbage"), undefined);
+}
+
+// The reserve is capped at 8% of total memory, so a small box is not held at a large box's number.
+{
+  const gb = 1024 ** 3;
+  assert.equal(effectiveReserveMb(3072, 48 * gb), 3072);
+  assert.equal(effectiveReserveMb(3072, 16 * gb), 1310);
+  assert.equal(effectiveReserveMb(3072, 8 * gb), 655);
+  assert.equal(effectiveReserveMb(0, 8 * gb), 0);
+  assert.equal(effectiveReserveMb(500, 16 * gb), 500);
 }
 
 console.log("memory-gate: ok");

@@ -6,7 +6,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { access, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { existsSync, watch } from "node:fs";
 import { dirname } from "node:path";
-import { hostname, tmpdir } from "node:os";
+import { hostname, tmpdir, totalmem } from "node:os";
 import { basename, join } from "node:path";
 import type { FarEnv, Spawner, SubprocessHandle, CliModel, WaitingSteer } from "../process.js";
 import { boxRouteKnown, boxRouteOf, boxRouteState } from "./box-route.js";
@@ -346,7 +346,7 @@ import {
 import type { LoadedImage, LooseMessage, NativeCopies } from "./prompt.js";
 import { pruneReplaced, seedTranscriptText } from "./seed.js";
 import { busyEnterOf, CommandRows, commandNameOf, leavesQueue, lineReceipt } from "./lane.js";
-import { localSpawnGate } from "./memory-gate.js";
+import { effectiveReserveMb, localSpawnGate } from "./memory-gate.js";
 import type { Admission, MemoryGate } from "./memory-gate.js";
 import {
   accessModeOf,
@@ -6370,7 +6370,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     };
 
     const settings = {
-      reserveMb: this.config.spawnReserveMb,
+      reserveMb: effectiveReserveMb(this.config.spawnReserveMb, totalmem()),
       perChildMb: this.config.spawnChildMb,
       maxWaitMs: this.config.spawnMaxWaitMs,
     };
