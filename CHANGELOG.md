@@ -6,6 +6,10 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ## [Unreleased]
 
+### Changed
+
+- Each session's keeper, the small process that holds Claude across a dsh restart, now uses less memory: about 13 MB of its own instead of 14 MB when it starts, and 17 MB instead of 28 MB after relaying a long session's output. It starts Node in a memory-saving mode, at the cost of a little more CPU per line it passes on.
+
 ### Fixed
 
 - A Claude session restarted in place (a model switch, a retry) now survives the next dsh restart. The previous Claude's keeper lingers 3 seconds after its Claude ends, and on its way out it wrote its own exit over the new keeper's record and deleted the new keeper's socket. The next dsh start then read the session as ended and dropped the live Claude, or could not reach it. A busy box made the overlap more likely.

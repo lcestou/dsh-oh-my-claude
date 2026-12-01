@@ -3,7 +3,14 @@ import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { attachKeeper, keeperHolder, pidAlive, readKeeperInfo, spawnKeeper } from "./process.js";
+import {
+  attachKeeper,
+  KEEPER_RUNTIME_FLAGS,
+  keeperHolder,
+  pidAlive,
+  readKeeperInfo,
+  spawnKeeper,
+} from "./process.js";
 import { tempDir } from "./test-tmp.js";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -34,6 +41,8 @@ const lines = (r: NodeJS.ReadableStream) => {
 
 const wait = (ms: number) => sleep(ms);
 
+let launched: ReadonlyArray<string> = [];
+
 const h1 = await spawnKeeper(
   dir,
   {
@@ -44,9 +53,16 @@ const h1 = await spawnKeeper(
     sessionId: "s-test",
   },
   (argv) => {
+    launched = argv;
     const c = spawn(argv[0]!, argv.slice(1), { detached: true, stdio: "ignore" });
     c.unref();
   },
+);
+
+assert.deepEqual(
+  launched.slice(1, 1 + KEEPER_RUNTIME_FLAGS.length),
+  [...KEEPER_RUNTIME_FLAGS],
+  "the keeper starts with its runtime flags ahead of the script",
 );
 
 const out1 = lines(h1.stdout);
