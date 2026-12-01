@@ -594,6 +594,75 @@ import type {
   );
   assert.equal(r.error, "session and uuid required");
 
+  // A message sent mid-turn, marked when the plugin wrote it, folds as its own exchange: recall
+  // walks it, the Rewind tab leaves it out (the CLI holds no user message to rewind to).
+  {
+    const { typedSteerUuid } = await import("./typed-steers.js");
+
+    await writeFile(
+      join(tmp, "claude", "projects", projectDirName(cwd), "steer1.jsonl"),
+      line({
+        type: "user",
+        uuid: "s-1",
+        timestamp: "2026-09-05T10:00:00Z",
+        message: { role: "user", content: [{ type: "text", text: "start it" }] },
+      }) +
+        line({
+          type: "assistant",
+          uuid: "s-a1",
+          timestamp: "2026-09-05T10:00:01Z",
+          message: {
+            id: "sm1",
+            role: "assistant",
+            content: [{ type: "tool_use", id: "toolu_s1", name: "Bash", input: {} }],
+          },
+        }) +
+        line({
+          type: "user",
+          uuid: "s-r1",
+          timestamp: "2026-09-05T10:00:02Z",
+          message: {
+            role: "user",
+            content: [{ type: "tool_result", tool_use_id: "toolu_s1", content: "ok" }],
+          },
+        }) +
+        line({
+          type: "attachment",
+          uuid: "s-q1",
+          timestamp: "2026-09-05T10:00:03Z",
+          attachment: {
+            type: "queued_command",
+            prompt: [{ type: "text", text: "sent while it ran" }],
+            source_uuid: typedSteerUuid(),
+            commandMode: "prompt",
+          },
+        }) +
+        line({
+          type: "assistant",
+          uuid: "s-a2",
+          timestamp: "2026-09-05T10:00:04Z",
+          message: { id: "sm2", role: "assistant", content: [{ type: "text", text: "noted" }] },
+        }),
+    );
+
+    const at = `session=steer1&cwd=${encodeURIComponent(cwd)}`;
+
+    r = await respond("GET", `/dsh-oh-my-claude/rewind?${at}&full=1`);
+    assert.deepEqual(
+      rowsOf(r.prompts, { text: "string" }).map((p) => p.text),
+      ["start it"],
+      "Rewind leaves the mid-turn message out",
+    );
+    r = await respond("GET", `/dsh-oh-my-claude/rewind?${at}&full=1&recall=1`);
+    assert.deepEqual(
+      rowsOf(r.prompts, { text: "string" }).map((p) => p.text),
+      ["sent while it ran", "start it"],
+      "recall walks it",
+    );
+    // Gone again, so the workspace history below reads the transcripts it was written for.
+    await rm(join(tmp, "claude", "projects", projectDirName(cwd), "steer1.jsonl"));
+  }
+
   // Rewind and recall on a session that has a dsh log. The Rewind tab (`full=1`) needs each row's
   // transcript uuid, so it reads the transcript even then; recall (`recall=1`) reads the log.
   const sha = "a0e12ac038b85d09989d5303ca1dcfda743a17a89c5798719d8abed067aa3318";

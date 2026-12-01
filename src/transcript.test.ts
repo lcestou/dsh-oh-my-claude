@@ -1483,9 +1483,12 @@ assert.equal(commandTitle("<local-command-stdout>Set model</local-command-stdout
 // unmarked one (a dsh notice) folds nothing; one the CLI also delivered as a prompt folds there.
 {
   const { typedSteerUuid, TYPED_META } = await import("./typed-steers.js");
+  /** One transcript row as Claude Code writes it. */
   const line = (o: Record<string, unknown>) => JSON.stringify(o);
   const T = "2026-12-01T10:00:00Z";
 
+  /** A prompt, one tool call and its result, a queued line under `queuedUuid`, any `extra` rows,
+   *  then Claude's reply. */
   const base = (queuedUuid: string, extra: Array<string> = []) =>
     [
       line({
@@ -1631,6 +1634,40 @@ assert.equal(commandTitle("<local-command-stdout>Set model</local-command-stdout
       ["is it done?\n\nand the logs", true, 1],
     ],
     "messages a result carried open one exchange",
+  );
+
+  // Taken before Claude's first reply, the message has no step of its own to open: it joins the
+  // prompt's turn as its own block, and neither is lost.
+  const early =
+    [
+      line({
+        type: "user",
+        uuid: "p1",
+        timestamp: T,
+        message: { role: "user", content: [{ type: "text", text: "run it" }] },
+      }),
+      line({
+        type: "attachment",
+        uuid: "q1",
+        timestamp: T,
+        attachment: {
+          type: "queued_command",
+          prompt: [{ type: "text", text: "and hurry" }],
+          source_uuid: typedSteerUuid(),
+          commandMode: "prompt",
+        },
+      }),
+      line({
+        type: "assistant",
+        uuid: "a1",
+        timestamp: T,
+        message: { id: "m1", role: "assistant", content: [{ type: "text", text: "ok" }] },
+      }),
+    ].join("\n") + "\n";
+
+  assert.deepEqual(
+    foldTranscript(early).turns.map((t) => [t.content.map((c) => c.text), t.steps.length]),
+    [[["run it", "\n\nand hurry"], 1]],
   );
   console.log("typed steers in the fold ok");
 }
