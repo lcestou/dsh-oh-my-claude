@@ -1,6 +1,7 @@
 // Claude Code transcripts (~/.claude/projects/<cwd>/<uuid>.jsonl) → dsh session events, so a
 // session started in the terminal can be opened in dsh with its history and resumed from there.
 // This is an I/O boundary: transcript lines are decoded here and typed shapes leave.
+import { TYPED_META, isTypedSteerUuid } from "./typed-steers.js";
 import { stringOf, isJsonValue } from "./decode.js";
 import { open, readdir, stat } from "node:fs/promises";
 import { readAt } from "./remote-fs.js";
@@ -625,6 +626,9 @@ export interface FoldedTurn {
   steps: Array<FoldedStep>;
   /** The prompt was a slash command, rebuilt from the CLI's markup by `commandPrompt`. */
   command?: true;
+  /** Opened by a message a person sent while Claude was working (`typed-steers.ts`). The CLI holds
+   *  no user message for it, so it is not a point the Rewind tab can rewind to. */
+  steer?: true;
 }
 
 export interface FoldedTranscript {
@@ -706,6 +710,59 @@ const deliveredAsPrompt = (text: string): Set<string> => {
   return out;
 };
 
+/** The person's mid-turn messages a transcript row carries a mark for (`typed-steers.ts`): the text of a marked
+ *  `queued_command` attachment's prompt, or the texts a tool result row's `mcpMeta` lists. Empty
+ *  for every other row. */
+export function typedMessagesOf(rec: Rec): Array<string> {
+  const attachment =
+    rec.type === "attachment" && isRec(rec.attachment) ? rec.attachment : undefined;
+
+  if (attachment?.type === "queued_command" && isTypedSteerUuid(stringOf(attachment.source_uuid))) {
+    const prompt = attachment.prompt;
+
+    const text =
+      stringOf(prompt) ??
+      (Array.isArray(prompt)
+        ? prompt
+            .map((b) => (isRec(b) && b.type === "text" ? (stringOf(b.text) ?? "") : ""))
+            .join("")
+        : "");
+
+    return text.trim() === "" ? [] : [text];
+  }
+
+  const meta =
+    rec.type === "user" && isRec(rec.mcpMeta) && isRec(rec.mcpMeta["_meta"])
+      ? rec.mcpMeta["_meta"]
+      : undefined;
+
+  const typed = meta?.[TYPED_META];
+
+  return Array.isArray(typed)
+    ? typed.flatMap((t) => {
+        const text = stringOf(t);
+
+        return text && text.trim() !== "" ? [text] : [];
+      })
+    : [];
+}
+
+/** The uuids of a transcript's user rows: a marked mid-turn message the CLI delivered as a prompt
+ *  of its own has one under its stdin line's uuid. */
+const userRowUuids = (text: string): Set<string> => {
+  const out = new Set<string>();
+
+  for (const line of stripBom(text).split("\n")) {
+    const rec = parseLine(line);
+
+    if (rec?.type === "user" && typeof rec.uuid === "string") {
+      out.add(rec.uuid);
+    }
+  }
+
+  return out;
+};
+
 /** Folds raw transcript lines into turns, dropping injected noise (hook output, reminders, the
  *  stdout of a command the CLI ran itself) and turning a slash command into the prompt a person
  *  sent, but never dropping a message the CLI removed: it keeps such a line and folds it at its own prompt
@@ -713,6 +770,7 @@ const deliveredAsPrompt = (text: string): Set<string> => {
 export function foldTranscript(text: string): FoldedTranscript {
   const turns: Array<FoldedTurn> = [];
   const delivered = deliveredAsPrompt(text);
+  const promptUuids = userRowUuids(text);
   let cur: FoldedTurn | undefined;
   let title: string | undefined;
   let command = "";
@@ -728,6 +786,24 @@ export function foldTranscript(text: string): FoldedTranscript {
     cur = undefined;
   };
 
+  /** Opens the exchange a person's mid-turn messages start: the steps after them answer them.
+   *  Onto a turn with no step yet (two such messages in a row) they are added instead, since
+   *  `close` would drop that turn. */
+  const steer = (texts: Array<string>, rec: Rec, id: string) => {
+    const joined = texts.join("\n\n");
+
+    if (cur && cur.steps.length === 0) {
+      cur.content.push({ type: "text", text: `\n\n${joined}` });
+
+      return;
+    }
+
+    close();
+    const at = timeOf(rec, Date.now());
+    createdAt ??= at;
+    cur = { id, time: at, content: [{ type: "text", text: joined }], steps: [], steer: true };
+  };
+
   for (const line of stripBom(text).split("\n")) {
     const rec = parseLine(line);
 
@@ -741,6 +817,19 @@ export function foldTranscript(text: string): FoldedTranscript {
 
     if (rec.type === "summary" && typeof rec.summary === "string") {
       title = rec.summary;
+      continue;
+    }
+
+    // A person's message written to stdin mid-turn, marked when the plugin sent it. One the CLI
+    // later delivered as a prompt of its own has a user row under the same uuid and folds there.
+    if (rec.type === "attachment") {
+      const typed = typedMessagesOf(rec);
+      const source = isRec(rec.attachment) ? rec.attachment.source_uuid : undefined;
+
+      if (typed.length > 0 && !(typeof source === "string" && promptUuids.has(source))) {
+        steer(typed, rec, typeof source === "string" ? source : `s${turns.length}`);
+      }
+
       continue;
     }
 
@@ -806,6 +895,13 @@ export function foldTranscript(text: string): FoldedTranscript {
             isError: r.is_error === true,
             time: timeOf(rec, step.time),
           });
+        }
+
+        // The person's messages that rode on this result, listed in its `mcpMeta`.
+        const typed = typedMessagesOf(rec);
+
+        if (typed.length > 0) {
+          steer(typed, rec, typeof rec.uuid === "string" ? rec.uuid : `s${turns.length}`);
         }
 
         continue;

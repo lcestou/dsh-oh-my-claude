@@ -497,6 +497,8 @@ export interface RelayResult {
   refs?: Array<ImageAttachmentRef>;
   /** Those images loaded for the MCP reply, which carries them as image content. */
   images?: Array<{ mediaType: string; data: string }>;
+  /** The person's own messages appended to `text`, for the reply's `_meta` (`typed-steers.ts`). */
+  typed?: Array<string>;
 }
 
 /** A dsh tool Claude called over the bridge, as its tool_use block streamed: the name without the

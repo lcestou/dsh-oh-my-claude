@@ -1,5 +1,7 @@
 import type { FsBox } from "./remote-fs.js";
 import type { JsonValue } from "./dsh.js";
+/** A decoded transcript line: any JSON object. Fields are read with narrowing, never assumed. */
+type Rec = Record<string, unknown>;
 /**
  * What a person typed, out of a prompt as the CLI stored it. dsh sends its own text in the same
  * user message: an approval-policy notice ahead of the prompt when the access mode changed, and its
@@ -109,6 +111,9 @@ export interface FoldedTurn {
     steps: Array<FoldedStep>;
     /** The prompt was a slash command, rebuilt from the CLI's markup by `commandPrompt`. */
     command?: true;
+    /** Opened by a message a person sent while Claude was working (`typed-steers.ts`). The CLI holds
+     *  no user message for it, so it is not a point the Rewind tab can rewind to. */
+    steer?: true;
 }
 export interface FoldedTranscript {
     turns: Array<FoldedTurn>;
@@ -120,6 +125,10 @@ export interface FoldedTranscript {
      *  a transcript older than the field. */
     permissionMode: string | undefined;
 }
+/** The person's mid-turn messages a transcript row carries a mark for (`typed-steers.ts`): the text of a marked
+ *  `queued_command` attachment's prompt, or the texts a tool result row's `mcpMeta` lists. Empty
+ *  for every other row. */
+export declare function typedMessagesOf(rec: Rec): Array<string>;
 /** Folds raw transcript lines into turns, dropping injected noise (hook output, reminders, the
  *  stdout of a command the CLI ran itself) and turning a slash command into the prompt a person
  *  sent, but never dropping a message the CLI removed: it keeps such a line and folds it at its own prompt
@@ -229,3 +238,4 @@ export declare function readTranscript(box: FsBox, path: string): Promise<Folded
 /** A Claude Code transcript copied under a new id, cut before the (keep+1)-th human prompt so a
  *  dsh fork at an earlier turn rewinds Claude too. keep <= 0 keeps everything. */
 export declare function forkTranscriptText(text: string, fromId: string, toId: string, keep: number): string;
+export {};

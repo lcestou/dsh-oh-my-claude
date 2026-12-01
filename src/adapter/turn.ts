@@ -641,17 +641,16 @@ export function dropSent<T extends LooseMessage>(
   });
 }
 
-/** What dsh delivered at this step boundary besides the tool result: steers the user sent while
- *  the tool ran, subagent notices, other injections. Claude only sees the tool result, so they
- *  ride along with it. Empty when there is nothing. A message already written live to stdin is
- *  skipped, so Claude reads it once. */
-export function stepContextFor(
+/** The messages dsh delivered at this step boundary besides the tool result, in order, each with
+ *  whether a person typed it (`source.kind` "user") rather than dsh producing it. A message already
+ *  written live to stdin is skipped, so Claude reads it once. */
+function stepContextParts(
   messages: Array<LooseMessage> | undefined,
-  drops: ReadonlySet<ContextSource> = new Set(),
-  sent: ReadonlySet<string> = new Set(),
-  copies: NativeCopies = CLI_COPIES,
-): string {
-  const parts = [];
+  drops: ReadonlySet<ContextSource>,
+  sent: ReadonlySet<string>,
+  copies: NativeCopies,
+): Array<{ text: string; typed: boolean }> {
+  const parts: Array<{ text: string; typed: boolean }> = [];
 
   for (const m of afterLastAssistant(messages)) {
     if (m.role !== "user") {
@@ -669,13 +668,39 @@ export function stepContextFor(
     const text = promptTextOf(m, drops, copies);
 
     if (text) {
-      parts.push(text);
+      parts.push({ text, typed: m.source?.kind === "user" });
     }
   }
+
+  return parts;
+}
+
+/** What dsh delivered at this step boundary besides the tool result: steers the user sent while
+ *  the tool ran, subagent notices, other injections. Claude only sees the tool result, so they
+ *  ride along with it. Empty when there is nothing. A message already written live to stdin is
+ *  skipped, so Claude reads it once. */
+export function stepContextFor(
+  messages: Array<LooseMessage> | undefined,
+  drops: ReadonlySet<ContextSource> = new Set(),
+  sent: ReadonlySet<string> = new Set(),
+  copies: NativeCopies = CLI_COPIES,
+): string {
+  const parts = stepContextParts(messages, drops, sent, copies).map((p) => p.text);
 
   return parts.length === 0
     ? ""
     : `\n\n<user_messages_during_tool_call>\n${parts.join("\n\n")}\n</user_messages_during_tool_call>`;
+}
+
+/** The person's own messages among what `stepContextFor` appends, for the result's `_meta`
+ *  (`typed-steers.ts`): the transcript keeps them there, and a rebuilt session shows them. */
+export function typedStepContext(
+  messages: Array<LooseMessage> | undefined,
+  drops: ReadonlySet<ContextSource> = new Set(),
+  sent: ReadonlySet<string> = new Set(),
+  copies: NativeCopies = CLI_COPIES,
+): Array<string> {
+  return stepContextParts(messages, drops, sent, copies).flatMap((p) => (p.typed ? [p.text] : []));
 }
 
 /** A fresh user message that is nothing but `/btw <question>`, and the question it carries. */
