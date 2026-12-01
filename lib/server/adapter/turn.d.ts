@@ -311,8 +311,8 @@ export declare function nativeToolRows(config: {
 /** Where a fork's Claude copy is cut, from the fork's history (`forkTranscriptText`): the kept
  *  part is everything up to the last assistant message. `anchors` are its newest Claude Code tool
  *  calls (`toolu_` ids; dsh's own tools are logged under dsh's ids, which the transcript never
- *  holds), each with the person's prompts that follow it there; `keep`, every prompt kept, is the
- *  fallback for a history with none. */
+ *  holds), each with the texts of the user messages that follow it there; `keep`, every prompt
+ *  kept, is the fallback for a history with none. */
 export declare function forkPoint(messages: Array<LooseMessage> | undefined): ForkPoint;
 /** Count the human prompts dsh has in a transcript (context injections and tool results excluded). */
 export declare function userPromptCount(messages: Array<LooseMessage> | undefined): number;

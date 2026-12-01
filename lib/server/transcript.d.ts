@@ -235,15 +235,33 @@ export declare const subagentsDir: (path: string) => string;
  * throws, rather than reading as a session with no history.
  */
 export declare function readTranscript(box: FsBox, path: string): Promise<FoldedTranscript | undefined>;
+/** A prompt's text with each run of spaces and tabs as one space and no space at either end of a
+ *  line, so the same words compare equal however the CLI and dsh each spaced them. */
+export declare const spaced: (text: string) => string;
+/** Whether a transcript prompt is one the stored log already holds: the stored text, alone or
+ *  followed by a line break. The adapter sends a typed prompt to the CLI with more after it that
+ *  dsh does not store: its context blocks after a blank line (the runtime snapshot, instructions,
+ *  the skill catalog; measured 2026-09-23: 542 characters against 150 for the same prompt), and an
+ *  attached file's handle on the very next line. Spacing is not compared: dsh stores what was typed,
+ *  trailing space and all, and the CLI trims a slash command's args. Measured 2026-10-07 over 551
+ *  stored logs with the exact comparison this replaces: 84 of 139 slash-command prompts and every
+ *  prompt with an attachment read as missing, and would have been appended a second time. A short
+ *  stored text can shadow a later prompt that begins with it and a line break; that reads as stored,
+ *  the safe side. Narrowing it to a blank line or a file handle was tried and put back the same day:
+ *  an attached image (`[image]`) and a subagent's finish notice also follow on the next line, and
+ *  twelve stored prompts in those 551 logs read as missing again.
+ *  @param texts stored user texts, each already through `spaced` */
+export declare const storedHolds: (texts: ReadonlySet<string>, prompt: string) => boolean;
 /** Where a dsh fork cuts its Claude copy (`forkPoint` in `adapter/turn.ts`): after the transcript
  *  row that made the first of `anchors` the transcript has (the kept history's Claude Code tool
- *  calls, newest first), then that anchor's `promptsAfter` more prompts; `keep`, the kept history's
- *  prompt count, is the fallback when the transcript has none of them. */
+ *  calls, newest first), and after each prompt row past it whose text is one of that anchor's
+ *  `after` (the kept history's user messages past the call, from every source); `keep`, the kept
+ *  history's prompt count, is the fallback when the transcript has none of the calls. */
 export interface ForkPoint {
     keep: number;
     anchors?: Array<{
         toolUseId: string;
-        promptsAfter: number;
+        after: Array<string>;
     }>;
 }
 /**
@@ -253,9 +271,10 @@ export interface ForkPoint {
  * id: counting prompts from the
  * start drifted, since the transcript holds prompt rows dsh does not count (plugin notices sent as
  * prompts, command echoes) and dsh holds prompts the transcript has no row for (messages sent
- * mid-turn). On this box's 40 newest sessions 19 of 23 forks were cut in the wrong place that way,
- * by up to 1,119 rows (2026-12-01). With no such call in the transcript, it falls back to cutting
- * before the (keep+1)-th prompt row; keep <= 0 keeps everything.
+ * mid-turn). On this box's 40 newest sessions 21 of 23 forks were cut in the wrong place that way,
+ * by up to 1,119 rows (2026-12-01). Past the anchor the prompt rows are matched by text (see
+ * `ForkPoint`). With no such call in the transcript, it falls back to cutting before the (keep+1)-th
+ * prompt row; keep <= 0 keeps everything.
  */
 export declare function forkTranscriptText(text: string, fromId: string, toId: string, at: number | ForkPoint): string;
 export {};

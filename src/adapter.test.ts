@@ -3209,6 +3209,7 @@ console.log("ok");
   // plugin notice sent as a prompt ("[Oh My Claude] …") that dsh does not count, and dsh holds a
   // message sent mid-turn the transcript has no prompt row for: counting from the start drifts
   // both ways, the anchor does not. Shapes from this box's logs (2026-12-01).
+  /** One transcript turn: `prompt`, a call `call` and its result, then a text reply. */
   const turn = (prompt: string, call: string): Array<string> => [
     row({ type: "user", message: { role: "user", content: prompt } }),
     row({
@@ -3281,7 +3282,7 @@ console.log("ok");
           : [];
       });
 
-  assert.deepEqual(forkPoint(history(2)).anchors?.[0], { toolUseId: "toolu_3", promptsAfter: 0 });
+  assert.deepEqual(forkPoint(history(2)).anchors?.[0], { toolUseId: "toolu_3", after: [] });
   assert.deepEqual(
     keptPrompts(forkTranscriptText(transcript, "OLD", "NEW", forkPoint(history(2)))),
     ["one", "[Oh My Claude] dsh restarted and reattached", "two"],
@@ -3315,10 +3316,57 @@ console.log("ok");
     keptPrompts(
       forkTranscriptText(transcript, "OLD", "NEW", {
         keep: 1,
-        anchors: [{ toolUseId: "toolu_gone", promptsAfter: 0 }],
+        anchors: [{ toolUseId: "toolu_gone", after: [] }],
       }),
     ),
     ["one"],
+  );
+
+  // Past the anchor, prompt rows are matched by text, not counted. A message sent mid-turn after
+  // the last call is a kept prompt with no row of its own, and a turn with no tool call after it
+  // has a row: the cut keeps that turn and stops at the first prompt the branch did not keep.
+  const tail: Array<LooseMessage> = [
+    ...history(2).slice(0, -1),
+    { role: "user", source: { kind: "user" }, content: [{ type: "text", text: "sent mid-turn" }] },
+    { role: "assistant", content: [{ type: "text", text: "noted" }] },
+    { role: "user", source: { kind: "user" }, content: [{ type: "text", text: "three" }] },
+    { role: "assistant", content: [{ type: "text", text: "three done" }] },
+    { role: "user", source: { kind: "user" }, content: [{ type: "text", text: "fork prompt" }] },
+  ];
+
+  const textOnlyThree = [
+    ...turn("one", "toolu_1"),
+    ...turn("[Oh My Claude] dsh restarted and reattached", "toolu_2"),
+    ...turn("two", "toolu_3"),
+    row({ type: "user", message: { role: "user", content: "three" } }),
+    row({
+      type: "assistant",
+      message: { role: "assistant", content: [{ type: "text", text: "three done" }] },
+    }),
+    row({ type: "user", message: { role: "user", content: "four" } }),
+  ].join("\n");
+
+  assert.deepEqual(
+    keptPrompts(forkTranscriptText(textOnlyThree, "OLD", "NEW", forkPoint(tail))),
+    ["one", "[Oh My Claude] dsh restarted and reattached", "two", "three"],
+    "the mid-turn message does not push the cut a turn late",
+  );
+
+  // A message dsh logged before the branch point but Claude answered after it: its prompt row
+  // matches the kept history, its reply's Claude Code call does not. The cut stops at that prompt.
+  const lateAnswer: Array<LooseMessage> = history(2);
+
+  // logged after turn two's last call and before its closing reply
+  lateAnswer.splice(-2, 0, {
+    role: "user",
+    source: { kind: "user" },
+    content: [{ type: "text", text: "three" }],
+  });
+
+  assert.deepEqual(
+    keptPrompts(forkTranscriptText(transcript, "OLD", "NEW", forkPoint(lateAnswer))),
+    ["one", "[Oh My Claude] dsh restarted and reattached", "two"],
+    "the later turn's call is not kept",
   );
 
   // Counting also skips Claude Code's compaction summary, which no one typed.
