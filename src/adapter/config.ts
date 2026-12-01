@@ -245,6 +245,14 @@ export const Config = z.object({
     .description(
       "Kill the child when no stream event arrives for this long (a running tool emits nothing until it ends)",
     ),
+  imageCopyDays: z
+    .number()
+    .step(1)
+    .min(0)
+    .default(90)
+    .description(
+      "Delete the plugin's saved copies of pasted images that no turn has used for this many days, checked when dsh starts. dsh keeps its own copy; 0 keeps them forever",
+    ),
   toolTextLimit: z
     .number()
     .step(1)

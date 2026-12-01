@@ -3,7 +3,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { access, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, readdir, rename, rm, utimes, writeFile } from "node:fs/promises";
 import { existsSync, watch } from "node:fs";
 import { dirname } from "node:path";
 import { hostname, tmpdir } from "node:os";
@@ -109,6 +109,7 @@ import {
   ADAPTER_CURRENT,
   COMMAND_CATALOG,
   COMPACT_OWNED,
+  IMAGE_PRUNE,
   PERMISSION_MODE_OVERRIDES,
   PROCESS_REGISTRY,
   TEMPORARY_SESSIONS,
@@ -158,6 +159,7 @@ import {
   countsForWorkspaceMemory,
   writeJson,
 } from "../state.js";
+import { pruneImageCopies } from "../state-prune.js";
 import { suggestRule } from "../permissions.js";
 import { currentLogVersion } from "../rows-probe.js";
 import type { ToolMode, ToolModeInfo } from "../rows-probe.js";
@@ -668,6 +670,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       }
     });
     this.turnsLoaded = this.restoreTurns().catch(() => {}); // state is an optimization only
+    this.pruneImagesOnce();
     // `/btw` asides are memory-only per instance, so a restart or a hot reload would lose them;
     // reload the persisted ring so an answer survives to be re-read.
     restoreQuietly(async () => {
@@ -926,6 +929,31 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       if (sessionId) {
         this.publishAsides(sessionId);
       }
+    });
+  }
+
+  /** Once per process, from the default instance: delete the saved image copies unused for
+   *  `imageCopyDays`. Image copies live under the one shared state dir whichever route wrote
+   *  them, so a per-route instance leaves this to the default one. */
+  private pruneImagesOnce(): void {
+    const flag: typeof globalThis & { [IMAGE_PRUNE]?: true } = globalThis;
+
+    if (this.stateDir !== STATE_DIR || flag[IMAGE_PRUNE]) {
+      return;
+    }
+
+    flag[IMAGE_PRUNE] = true;
+    const dir = join(process.env.DSH_OMC_STATE_DIR ?? STATE_DIR, "attachments");
+
+    void pruneImageCopies(dir, this.config.imageCopyDays).then((n) => {
+      if (n > 0) {
+        this.log(
+          "info",
+          `deleted ${n} saved image copies unused for ${this.config.imageCopyDays} days`,
+        );
+      }
+
+      return n;
     });
   }
 
@@ -1782,6 +1810,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     try {
       await access(path);
+      // The file time is the copy's last use, which is what `pruneImageCopies` ages it by.
+      const now = new Date();
+      await utimes(path, now, now).catch(() => {});
 
       return path;
     } catch {

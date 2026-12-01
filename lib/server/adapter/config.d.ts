@@ -118,6 +118,7 @@ export declare const Config: z<Schemastery.ObjectS<{
     hookRows: z<boolean, boolean>;
     resume: z<boolean, boolean>;
     idleTimeoutMs: z<number, number>;
+    imageCopyDays: z<number, number>;
     toolTextLimit: z<number, number>;
     thinkingDisplay: z<"" | "highlights" | "omitted" | "summarized", "" | "highlights" | "omitted" | "summarized">;
     replayToolTextLimit: z<number, number>;
@@ -173,6 +174,7 @@ export declare const Config: z<Schemastery.ObjectS<{
     hookRows: z<boolean, boolean>;
     resume: z<boolean, boolean>;
     idleTimeoutMs: z<number, number>;
+    imageCopyDays: z<number, number>;
     toolTextLimit: z<number, number>;
     thinkingDisplay: z<"" | "highlights" | "omitted" | "summarized", "" | "highlights" | "omitted" | "summarized">;
     replayToolTextLimit: z<number, number>;

@@ -32,6 +32,7 @@ export declare function trace(fileOrLine: string, maybeLine?: string): Promise<v
 export declare function writeJson(file: string, value: unknown, opts?: {
     pretty?: boolean;
     mode?: number;
+    ours?: boolean;
 }): Promise<void>;
 /** Record (or clear) that a session's turn is running; serialized read-modify-write. */
 export declare function markBusy(id: string, on: boolean, path?: string): Promise<void>;
@@ -161,6 +162,20 @@ export declare function savePermissionMode(dir: string, sessionId: string, mode:
 export declare function loadTurnRecords(dir: string): Promise<Map<string, Array<TurnRecord>>>;
 /** Save a session's turn cost records (already capped at 50); serialized read-modify-write. */
 export declare function saveTurnRecords(dir: string, sessionId: string, records: Array<TurnRecord>): Promise<void>;
+/** How long a session missing from dsh's list keeps its turn rows. A session made after the list
+ *  was read writes its first row before the prune runs; this keeps that row. */
+export declare const TURNS_GRACE_MS = 3600000;
+/** The most sessions `turns.json` keeps, the newest by last turn. A backstop for when dsh's list
+ *  still names every session ever made: at about 1 KB a session, 3,000 is a 3 MB file. */
+export declare const TURNS_SESSIONS_MAX = 3000;
+/**
+ * Drop the turn rows of sessions dsh no longer has, then the oldest sessions past
+ * `TURNS_SESSIONS_MAX`. `live` is every session id dsh lists. An empty `live` prunes nothing: it is
+ * what a failed or not-yet-ready list looks like, and pruning on it would wipe every cost record.
+ * Rows newer than `TURNS_GRACE_MS` stay whatever the list says. Answers how many sessions were
+ * dropped; the file is rewritten only when that is more than none.
+ */
+export declare function pruneTurnRecords(dir: string, live: ReadonlySet<string>, now?: number): Promise<number>;
 /** Per-session `/btw` asides; keyed by dsh session id; value is the session's aside ring. */
 export declare const ASIDES_FILE: (d: string) => string;
 /**
