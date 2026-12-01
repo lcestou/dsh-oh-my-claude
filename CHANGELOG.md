@@ -8,6 +8,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Fixed
 
+- A Claude session restarted in place (a model switch, a retry) now survives the next dsh restart. The previous Claude's keeper lingers 3 seconds after its Claude ends, and on its way out it wrote its own exit over the new keeper's record and deleted the new keeper's socket. The next dsh start then read the session as ended and dropped the live Claude, or could not reach it. A busy box made the overlap more likely.
 - Branching a Claude session at an earlier turn now rewinds Claude to exactly that turn. The copy of Claude's history was cut by counting prompts, and the count drifted: on this box 21 of 23 test branches kept turns from after the branch point, so the branched Claude remembered work its conversation did not show. The cut now follows the branch point's last tool call.
 
 - A session rebuilt from its Claude transcript (restored after its dsh session was deleted, or reseeded) now shows the messages you sent while Claude was working, each opening the exchange Claude's answer to it belongs to. On this box a third of a session's prompts went missing that way. dsh's own notices, which reach Claude the same way, stay out. This works for messages sent from this version on; older transcripts do not record which messages were yours.
