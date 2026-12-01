@@ -21,9 +21,24 @@ export type Admission = {
     kind: "timeout";
     availableMb: number;
 };
-/** Reads MemAvailable from /proc/meminfo in MB, or undefined where there is no such file (macOS,
- *  Windows) or the line is missing: the gate then lets every spawn through. */
+/** Reads MemAvailable from /proc/meminfo in MB (Linux), or undefined when the file or the line is
+ *  missing. */
 export declare function readMemAvailableMb(path?: string): Promise<number | undefined>;
+/** Free memory in MB from macOS `vm_stat`: free, inactive, speculative and purgeable pages, which
+ *  the kernel hands out before it swaps. `os.freemem()` counts free pages only there, a fraction of
+ *  what is usable, and would hold every spawn on a Mac. Undefined when `vm_stat` fails or prints
+ *  nothing this parser knows. */
+export declare function parseVmStat(text: string): number | undefined;
+/** Memory a new process can get without swapping, in MB, on this platform: Linux MemAvailable,
+ *  macOS `vm_stat`, Windows `os.freemem()` (the available physical memory, standby list included).
+ *  Undefined elsewhere, which lets every spawn through. */
+export declare function readAvailableMb(): Promise<number | undefined>;
+/** The share of a box's memory the reserve never exceeds: `spawnReserveMb` suits a large box, and
+ *  on an 8 GB laptop 3 GB kept free would hold spawns that would run fine. */
+export declare const RESERVE_SHARE = 0.08;
+/** The reserve a spawn is checked against: the configured one, capped at RESERVE_SHARE of the
+ *  box's total memory. 0 (off) stays 0. */
+export declare function effectiveReserveMb(configuredMb: number, totalBytes: number): number;
 /**
  * One gate per adapter. Admissions run one at a time, so a burst of spawns cannot all pass on the
  * same reading: each one admitted counts against the next for GROW_MS. The memory reader, clock
@@ -37,7 +52,7 @@ export declare class MemoryGate {
     private tail;
     /** When recent spawns were admitted; entries older than GROW_MS are dropped on each check. */
     private admitted;
-    /** The defaults read this box's /proc/meminfo every POLL_MS on the real clock. */
+    /** The defaults read this platform's free memory every POLL_MS on the real clock. */
     constructor(read?: () => Promise<number | undefined>, pollMs?: number, now?: () => number);
     /**
      * Waits until a local spawn fits, then records it. `onWait(true)` fires once if the first check
