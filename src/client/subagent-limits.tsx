@@ -19,6 +19,7 @@ import {
 import { HINTS_EVENT, loadHints, writeHints } from "./hints.js";
 import { t, useLocale } from "./i18n.js";
 import type { OmcKey } from "./i18n.js";
+import { Chevron } from "./boxes.js";
 import { ACCENT, ROUTE, T, code, inputStyle, nested, readJson } from "./shared.js";
 
 /** The slice field's description and error ids, named together by its aria-describedby. */
@@ -425,8 +426,8 @@ export function limitsSummary(hints: Record<string, boolean | number>, withSlice
 }
 
 /**
- * The Subagents block, folded like the Models block: a `details` whose summary says what is set,
- * so it is one line until opened. Every control is off by default: no hints, no change to what a subagent
+ * The Subagents block, folded: a `details` whose summary looks like the switch rows around it (title,
+ * a quiet line with what is set, a chevron where their switch sits), so it is one row until opened. Every control is off by default: no hints, no change to what a subagent
  * loads. The slice field shows only where the server says a slice can take effect (Linux with a
  * systemd user manager and a keeper) and the keeper switch is on; elsewhere it is left out rather
  * than offered as a setting that would do nothing.
@@ -437,16 +438,37 @@ export function SubagentLimitsBlock() {
   const info = useInfo();
 
   const sliceShown = info?.slices === true && hints.keeperOff !== true;
+  const [open, setOpen] = useState(false);
 
   return (
-    <details data-omc-subagent-limits="" style={{ ...nested, marginBottom: 12, fontSize: 13 }}>
-      <summary style={{ cursor: "pointer" }}>
-        {t("subagents.title")}
-        <span style={{ color: T.faint, fontSize: 12 }} data-omc-subagent-limits-summary="">
-          {` · ${limitsSummary(hints, sliceShown)}`}
+    <details
+      data-omc-subagent-limits=""
+      style={{ fontSize: 13, marginBottom: 12 }}
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+    >
+      {/* display:flex drops the native marker, so the row reads like the switch rows around it, with
+          dsh's own chevron where their switch sits. */}
+      <summary
+        style={{
+          cursor: "pointer",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 12,
+        }}
+      >
+        <span>
+          <span style={{ display: "block" }}>{t("subagents.title")}</span>
+          <span
+            style={{ display: "block", color: T.faint, fontSize: 12 }}
+            data-omc-subagent-limits-summary=""
+          >
+            {`${t("subagents.lead")} · ${limitsSummary(hints, sliceShown)}`}
+          </span>
         </span>
+        <Chevron open={open} />
       </summary>
-      <div style={{ padding: "8px 0 0 16px" }}>
+      <div style={{ ...nested, marginTop: 8 }}>
         <p style={{ ...note, margin: "0 0 8px" }}>{t("subagents.desc")}</p>
         {info === null && (
           <p role="alert" style={{ ...note, color: T.err }} data-omc-subagent-limits-error="">

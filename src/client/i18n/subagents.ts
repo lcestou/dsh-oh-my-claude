@@ -34,6 +34,7 @@ export const en = {
   "subagents.listFailed":
     "Could not read the servers and plugins on this box. Reopen Settings to try again.",
   "subagents.applies": "Changes apply to subagents started from now on.",
+  "subagents.lead": "Which MCP servers and plugins each subagent's Claude loads",
   "subagents.summaryOff": "no limits",
   "subagents.summaryServers": "MCP: dsh + {count}",
   "subagents.summaryPlugins": "plugins off: {count}",
@@ -73,6 +74,7 @@ export const zh = {
   "subagents.sliceInvalid": "slice 名称以 .slice 结尾且不含空格，例如 agents.slice。",
   "subagents.listFailed": "无法读取这台机器上的服务器和插件。请重新打开设置再试。",
   "subagents.applies": "更改只对之后启动的子智能体生效。",
+  "subagents.lead": "每个子智能体的 Claude 加载哪些 MCP 服务器和插件",
   "subagents.summaryOff": "未限制",
   "subagents.summaryServers": "MCP：dsh + {count}",
   "subagents.summaryPlugins": "已关闭插件：{count}",
