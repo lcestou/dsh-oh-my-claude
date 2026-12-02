@@ -21,6 +21,7 @@ import { en as accountsEn, zh as accountsZh } from "./i18n/accounts.js";
 import { en as boxColoursEn, zh as boxColoursZh } from "./i18n/box-colours.js";
 import { en as testGateEn, zh as testGateZh } from "./i18n/test-gate.js";
 import { en as secondOpinionEn, zh as secondOpinionZh } from "./i18n/second-opinion.js";
+import { en as subagentsEn, zh as subagentsZh } from "./i18n/subagents.js";
 import { en as memoryEn, zh as memoryZh } from "./i18n/memory.js";
 
 /** The namespace this plugin registers under dsh's locale service. */
@@ -40,6 +41,7 @@ const OWN_EN = {
   ...boxColoursEn,
   ...testGateEn,
   ...secondOpinionEn,
+  ...subagentsEn,
   ...memoryEn,
 } as const;
 
@@ -65,6 +67,7 @@ export const ZH = {
   ...boxColoursZh,
   ...testGateZh,
   ...secondOpinionZh,
+  ...subagentsZh,
   ...memoryZh,
 } satisfies Record<keyof typeof OWN_EN, string>;
 
