@@ -220,6 +220,21 @@ assert.equal(top.allowedMcpServers, undefined, "a top-level session loads every 
 
 assert.equal(top.enabledPlugins, undefined, "and every plugin");
 
+// The switch off with every choice still stored: the next spawn is untouched.
+setHints({
+  [MCP_MODE_KEY]: MCP_DSH_ONLY,
+  [`${PLUGIN_OFF_KEY}svelte@svelte`]: true,
+  [`${SLICE_KEY}agents.slice`]: true,
+});
+
+const switchedOff = await settingsOf(sub);
+
+assert.equal(switchedOff.allowedMcpServers, undefined, "switch off: no MCP trim");
+
+assert.equal(switchedOff.enabledPlugins, undefined, "switch off: no plugin switched off");
+
+assert.equal(sub.keeperSlice("s1"), undefined, "switch off: no slice");
+
 // A change in Settings reaches the next spawn with no restart.
 setHints({});
 

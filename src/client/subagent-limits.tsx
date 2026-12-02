@@ -105,12 +105,20 @@ const row: CSSProperties = {
   alignItems: "flex-start",
   gap: 8,
   fontSize: 13,
-  padding: "3px 0",
+  minHeight: 26,
   cursor: "pointer",
   overflowWrap: "anywhere",
 };
 
-const box: CSSProperties = { accentColor: ACCENT, margin: "3px 0 0", flex: "0 0 auto" };
+/** 16 px in a 26 px row: with rows stacked, each checkbox keeps the 24 px spacing WCAG 2.5.8 asks
+ *  of a target smaller than 24 px. */
+const box: CSSProperties = {
+  accentColor: ACCENT,
+  width: 16,
+  height: 16,
+  margin: "2px 0 0",
+  flex: "0 0 auto",
+};
 const tag: CSSProperties = { color: T.faint, fontSize: 12, marginLeft: 6 };
 
 /** One checkbox with its label, an optional quiet second line and an optional tooltip. */
