@@ -3,6 +3,7 @@
 import { stringOf } from "../decode.js";
 import { LlmError } from "@deepseek-ai/dsh-llm";
 import type { GenerateOptions, Message } from "@deepseek-ai/dsh-llm";
+import type { StoppedTasks } from "./stopped-tasks.js";
 import type { Agent, JsonValue, SessionId } from "../dsh.js";
 import type {
   ClaudeEvent,
@@ -305,6 +306,8 @@ export interface AsidesReply {
   items: Array<AsideEntry>;
   loginNeeded: LoginNeed | null;
   fallback: FallbackRecord | null;
+  /** Background tasks the last process exit took with it, until the next prompt; null for none. */
+  stoppedTasks: StoppedTasks | null;
   steers: SteerCardState;
   /** The CLI's guess at the next prompt, or null: none yet, the process is gone, or a prompt went
    *  out since. */

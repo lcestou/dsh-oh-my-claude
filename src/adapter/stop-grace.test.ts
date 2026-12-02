@@ -37,13 +37,14 @@ const queue: Array<ClaudeEvent> = [
 
 let killed = 0;
 
-const proc = fakeClaudeProcess({
+/** The fake process each Stop below runs against: a turn under way that then goes silent. */
+const live = () => ({
   busy: false,
   parked: undefined,
   steerPending: false,
   forwarded: 0,
   interruptOwed: false,
-  spec: { child: "node" }, // no keeper: the one spawn mode with a kill after the grace
+  spec: { child: "node" as const }, // no keeper: the one spawn mode with a kill after the grace
   idleKilled: false,
   // The old fakes carried both: alive, with an exit code already set.
   alive: true,
@@ -57,6 +58,8 @@ const proc = fakeClaudeProcess({
     killed += 1;
   },
 });
+
+const proc = fakeClaudeProcess(live());
 
 // The step reads the session's log and nothing else of the context.
 const ctx = fakePluginContext({
@@ -98,6 +101,48 @@ proc.interruptOwed = false;
 await sleep(INTERRUPT_GRACE_MS + 300);
 
 assert.equal(killed, 0, "a process that answered the interrupt is kept");
+
+assert.equal(proc.stoppedByPerson, false, "a kept process is not marked as stopped by a person");
+
+// The same Stop on a process that never answers: killed after the grace, and marked as the
+// person's stop so its exit raises no stopped-tasks card.
+{
+  queue.push(
+    {
+      type: "stream_event",
+      event: { type: "content_block_start", index: 0, content_block: { type: "text" } },
+    },
+    { type: "stream_event", event: delta },
+  );
+  const deaf = fakeClaudeProcess(live());
+  deaf.interruptOwed = false;
+  deaf.stoppedByPerson = false;
+  a.acquire = async () => ({ prep, proc: deaf });
+  const stop2 = new AbortController();
+  const gen2 = a.stream(userTurn("s", "go", { signal: stop2.signal }));
+  await gen2.next();
+  stop2.abort();
+  await gen2.return(undefined);
+  await sleep(INTERRUPT_GRACE_MS + 300);
+  assert.equal(killed, 1, "a process that ignored the interrupt is killed");
+  assert.equal(deaf.stoppedByPerson, true, "and its exit is the person's stop");
+}
+
+// The card follows the flag: a person's stop marks the rows and stays quiet; any other exit
+// names them.
+a.noteTask("q", "t1", { description: "sleep 600", backgrounded: true, status: "running" });
+
+a.noteExitStopped("q", true);
+
+assert.equal(a.liveTasksFor("q")[0]?.status, "stopped", "the row is marked stopped");
+
+assert.equal(a.asidesReply("q", false).stoppedTasks, null, "no card for a person's stop");
+
+a.noteTask("c", "t1", { description: "sleep 600", backgrounded: true, status: "running" });
+
+a.noteExitStopped("c");
+
+assert.deepEqual(a.asidesReply("c", false).stoppedTasks?.tasks, ["sleep 600"], "a crash names it");
 
 rmSync(a.stateDir, { recursive: true, force: true });
 

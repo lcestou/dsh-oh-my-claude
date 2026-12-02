@@ -12,6 +12,10 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 - Settings → Oh My Claude has an optional "Wait for free memory before starting Claude" switch, off by default. Turned on, a new local Claude Code process waits while starting it would leave the machine with less free memory than a reserve you set (default 3 GB, capped at 8% of the machine's memory), so a burst of sessions or subagents cannot start more processes than the machine holds. The session's status line says it is waiting, Stop ends the wait, and after the longest wait (default 10 minutes) the turn stops with an error naming the free memory. The block shows the machine's free memory and lets you tune the reserve, the per-process estimate and the wait; changes apply to the next process with no restart. Works on Linux, macOS and Windows.
 
+- The Tasks tab lists running tasks first, each on two lines like the Claude processes list (state dot, title, tokens, Output and Stop, then "Running 2 min" or "Done 1 min ago"), and shows how many tokens each background task or subagent has used, and how many the session's background work has used in total, so a subagent swarm's cost is visible while it runs. The figures are the ones Claude Code reports with each task update; no extra requests are made.
+
+- When Claude Code ends while background work is still running (a crash, an eviction to make room for another session, a respawn after a model change), a card above the composer names the tasks that were stopped, until your next message. Your own Stop raises no card. Before, they vanished from the Tasks tab without a word.
+
 ### Changed
 
 - Each session's keeper, the small process that holds Claude across a dsh restart, now uses less memory: about 13 MB of its own instead of 14 MB when it starts, and 17 MB instead of 28 MB after relaying a long session's output. It starts Node in a memory-saving mode, at the cost of a little more CPU per line it passes on.

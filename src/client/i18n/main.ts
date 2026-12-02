@@ -620,6 +620,9 @@ export const en = {
   "main.loginCard.loggedOut": "Claude Code on {where} is logged out.",
   "main.loginCard.dismissAria": "Dismiss login card",
   "main.loginCard.dismiss": "Dismiss",
+  "main.stoppedTasks.title":
+    "Claude ended with background work running; it stopped {n} task(s). Ask again to rerun them:",
+  "main.stoppedTasks.more": "and {n} more",
   // Claude Code update card above the composer
   "main.update.cardDone":
     "Updated {where} to {to}. New sessions there use it; ones already running finish on {installed}.",
@@ -1268,6 +1271,9 @@ export const zh = {
   "main.loginCard.loggedOut": "{where} 上的 Claude Code 已退出登录。",
   "main.loginCard.dismissAria": "关闭登录卡片",
   "main.loginCard.dismiss": "关闭",
+  "main.stoppedTasks.title":
+    "Claude 结束时仍有后台任务在运行，已停止 {n} 个任务。如需重新运行，请再次让它执行：",
+  "main.stoppedTasks.more": "另外还有 {n} 个",
   "main.update.cardDone":
     "已把 {where} 更新到 {to}。那里的新会话会使用它；已在运行的会话仍以 {installed} 完成。",
   "main.update.cardDeclined": "Claude Code 拒绝了：{note}",

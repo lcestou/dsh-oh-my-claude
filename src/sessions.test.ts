@@ -2407,6 +2407,7 @@ console.log("sessions ok");
           items: [],
           loginNeeded: null,
           fallback: null,
+          stoppedTasks: null,
           steers: { waiting: [], held: [] },
           suggestion: null,
         }),

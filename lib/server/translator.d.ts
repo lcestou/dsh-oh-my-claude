@@ -126,8 +126,8 @@ export interface LiveTaskPatch {
  *  read by a process this adapter no longer has), and a start for a known id only moves its status.
  *  A terminal status on an already ended row changes nothing: the CLI sends `killed` then `stopped`
  *  for one Stop, and the first is the one that ended it. A `waiting` patch marks the row and any
- *  later status clears the mark. Returns how many tokens the row gained; 0 for a row the map does
- *  not hold. */
+ *  later status clears the mark. Returns how many tokens the row gained, so the caller can keep a
+ *  session total that outlives rows `ENDED_TASKS_KEPT` drops; 0 for a row the map does not hold. */
 export declare function applyTaskPatch(tasks: Map<string, LiveTask>, taskId: string, patch: LiveTaskPatch, now: number): number;
 /** The CLI's guess at the next prompt after a turn, as the composer card offers it. */
 export interface SuggestionRow {

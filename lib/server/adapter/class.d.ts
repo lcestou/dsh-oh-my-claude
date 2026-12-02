@@ -17,6 +17,7 @@ import { sshRunner } from "../hold.js";
 import type { HoldRecord } from "../hold.js";
 import type { HealHost } from "../session-heal.js";
 import { Translator } from "../translator.js";
+import type { StoppedTasks } from "./stopped-tasks.js";
 import type { FallbackRecord, SuggestionRow, LiveTask, LiveTaskPatch, HookRun } from "../translator.js";
 import type { FinishReason } from "@deepseek-ai/dsh-llm";
 import type { ClaudeProcessSpec, RelayResult, TurnPrep } from "../process.js";
@@ -621,6 +622,13 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  that ends while no turn is reading stays until the next turn drains the queue; Stop on it
      *  then shows the CLI's error. */
     readonly sessionTasks: Map<string, Map<string, LiveTask>>;
+    /** Per session, the running token total of its background work. Kept when the process goes
+     *  (reap, eviction, exit) so the total spans the session, not one process: one number per
+     *  session this dsh ran, and a dsh session id is never reused. */
+    readonly taskTokens: Map<string, number>;
+    /** Per session, the background tasks a process exit took with it, for the dock card. Kept past
+     *  `forgetSession` (an eviction is one such exit); cleared when the next prompt goes out. */
+    readonly exitStopped: Map<string, StoppedTasks>;
     /** The last `HOOK_RUNS_KEPT` hook results per session, newest last, for the Diagnostics tab. */
     readonly hookRuns: Map<string, HookRun[]>;
     /** dsh session id → the model switch its last turn reported (a safety refusal, a primary-model
@@ -918,6 +926,23 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** One task frame into the session's live list (`applyTaskPatch` holds the rules); the map is
      *  created on the first frame so a session with no tasks owns no entry. */
     noteTask(sessionId: string, taskId: string, patch: LiveTaskPatch): void;
+    /** Tokens the session's background tasks and subagents used while this dsh ran, ended rows the
+     *  list already dropped included. 0 for a session whose tasks never reported a count. */
+    taskTokensFor(sessionId: string): number;
+    /** A process for `sessionId` ended, or is about to: every task on its list that had not ended
+     *  is marked stopped and named on the session's card, since the CLI sends no frame for work its
+     *  own exit ends. Idempotent: a second call for the same exit finds nothing live. Publishes only
+     *  when something stopped. Never keeps a process alive; it runs after the decision to end it.
+     *  `byPerson` (their Stop killed the process) still marks the rows but raises no card: the person
+     *  asked for the stop and needs no notice of it (owner, 2026-12-02). Only rows started before
+     *  `before` are this exit's: a respawn's replacement owns the newer ones. */
+    noteExitStopped(sessionId: string, byPerson?: boolean, before?: number): void;
+    /** Every process's exit callback. Names the background tasks the exit took (none when the
+     *  person's own Stop killed it), and when the registry still holds this process, drops it and the
+     *  session's task list. On a respawn the replacement is registered before the old process ends
+     *  and may already have started tasks in the shared list, so only rows older than the
+     *  replacement are the old process's to stop. */
+    processExited(sessionId: string, key: string, p: ClaudeProcess): void;
     /** One finished hook into the session's log, dropping the oldest past `HOOK_RUNS_KEPT`. */
     noteHookRun(sessionId: string, run: HookRun): void;
     /** The session's kept hook runs, oldest first. Empty for a session this adapter never ran. */

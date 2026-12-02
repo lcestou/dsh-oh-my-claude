@@ -35,6 +35,7 @@ export function tasksRoutes(c: RouteCtx): RouteHandler {
       stopTask,
       targetOf,
       taskOutput,
+      taskTokens,
     } = c;
 
     if (req.method === "GET" && url.pathname === `${ROUTE_PREFIX}/live-tasks`) {
@@ -44,7 +45,11 @@ export function tasksRoutes(c: RouteCtx): RouteHandler {
         return json(res, 400, { error: "session param required" });
       }
 
-      return json(res, 200, { ok: true, tasks: liveTasks?.(sid) ?? [] });
+      return json(res, 200, {
+        ok: true,
+        tasks: liveTasks?.(sid) ?? [],
+        tokens: taskTokens?.(sid) ?? 0,
+      });
     }
 
     if (

@@ -3,6 +3,7 @@
 // the matching GET route answers. `streamUp()` lets each fallback timer slow to 30 s while the
 // stream is alive, and `pollEvery()` is the period they ask for.
 import type { FallbackRecord, LiveMode, LiveTask, SuggestionRow } from "../translator.js";
+import type { StoppedTasks } from "../adapter/stopped-tasks.js";
 import type { TestGateRun } from "../test-gate.js";
 
 export type { LiveTask, SuggestionRow };
@@ -199,6 +200,7 @@ export interface EventData {
     items: Array<AsideItem>;
     loginNeeded: LoginNeed | null;
     fallback: FallbackRecord | null;
+    stoppedTasks: StoppedTasks | null;
     steers: SteerCardData;
     suggestion: SuggestionRow | null;
   };
