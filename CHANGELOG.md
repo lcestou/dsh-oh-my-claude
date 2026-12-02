@@ -8,6 +8,8 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Added
 
+- Settings → Oh My Claude → Lighter subagents, a switch that is off by default: make each dsh subagent's Claude lighter by loading only dsh's tools or the MCP servers you tick, switching chosen Claude Code plugins off in subagents, and, on Linux with systemd, starting subagent keepers in a slice you set limits on. Your own sessions keep everything. Off by default.
+
 - A Claude processes section in the Diagnostics tab lists every live Claude process with its session, state, age, idle time and memory (its own and its child processes'), shows the box's free memory, and ends idle processes one at a time or all at once. A process mid-turn ends only after a second, confirming click.
 
 - Settings → Oh My Claude has an optional "Wait for free memory before starting Claude" switch, off by default. Turned on, a new local Claude Code process waits while starting it would leave the machine with less free memory than a reserve you set (default 3 GB, capped at 8% of the machine's memory), so a burst of sessions or subagents cannot start more processes than the machine holds. The session's status line says it is waiting, Stop ends the wait, and after the longest wait (default 10 minutes) the turn stops with an error naming the free memory. The block shows the machine's free memory and lets you tune the reserve, the per-process estimate and the wait; changes apply to the next process with no restart. Works on Linux, macOS and Windows.

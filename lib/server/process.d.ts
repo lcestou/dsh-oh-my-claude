@@ -845,6 +845,9 @@ export interface ClaudeProcessSpec {
     /** Spawned with the test gate's Stop hook in --settings. Present only when on, so every spec saved
      *  before the gate existed keys the same; a flip replaces the process on the next turn. */
     testGate?: true;
+    /** Hash of the Settings → Lighter subagents MCP and plugin settings a subagent was spawned with. Present
+     *  only when they trim anything, so every spec saved before it existed keys the same. */
+    mcpAllow?: string;
     /** The base URL a settings file gave the CLI at spawn, when it is not the one dsh itself was
      *  started with: a router switched on in settings.json. Absent otherwise, so every spec saved
      *  before the field existed keys the same. A process reads its environment once, so a router
@@ -965,9 +968,15 @@ export interface KeeperSpec {
 }
 /** The spawn arguments a keeper was started with, for adopting or respawning it after a restart. */
 export declare function readKeeperSpec(dir: string): KeeperSpec | undefined;
+/** The `systemd-run` arguments that start `argv` as scope `unit`, placed in `slice` when that is a
+ *  valid slice name. Any other slice value (empty, a typo) adds no flag rather than failing the
+ *  launch: systemd-run would refuse the whole scope and the keeper would fall back to detached. */
+export declare function scopeArgv(argv: Array<string>, unit: string, slice?: string): Array<string>;
 /** Launch the keeper in its own systemd user scope when possible (a service restart's cgroup kill
- *  then misses it), else as a detached process with its own group. */
-export declare function launchKeeper(argv: Array<string>, unit: string): void;
+ *  then misses it), else as a detached process with its own group. `slice` places the scope in that
+ *  user slice (Settings → Lighter subagents); the detached fallback (macOS, Windows, no user bus) has no
+ *  slices and ignores it. */
+export declare function launchKeeper(argv: Array<string>, unit: string, slice?: string): void;
 /** Whether a `systemd-run --scope` that exited with `code` after `elapsedMs` failed to start the
  *  keeper rather than outliving it. A keeper stays up at least three seconds after its Claude dies,
  *  so a non-zero exit inside two seconds is systemd-run refusing, not the keeper ending. */

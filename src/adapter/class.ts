@@ -438,6 +438,8 @@ import type {
   UltracodeState,
 } from "./turn.js";
 import { subagentLinkOf } from "./wake-subagent.js";
+import { mcpAllowSettings, mcpPluginIds, withPluginsOff } from "./mcp-allow.js";
+import { subagentLimitsFrom } from "../subagent-hints.js";
 import { loadState } from "./load.js";
 import type { LoadSource } from "./load.js";
 import { lastLine, maskedDetail, Notifier, questionOf } from "./notify.js";
@@ -601,6 +603,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   displayName: string;
   settingsNs: string;
   stateDir: string;
+  /** The box's hints as the last `prepare` read them: the keeper launch that follows a turn's
+   *  prepare takes the subagent slice from here (`keeperSlice`). Empty, so no slice, before then. */
+  boxHintsSeen: Record<string, boolean | number> = {};
   /** Attach the mounted context and config, then load every persisted store (permission modes, tool modes, terminal sync, turn records, asides, starters and limit waits) so a resumed adapter reads as it left off. */
   constructor(ctx: PluginContext, config: Schemastery.TypeT<typeof Config>) {
     super();
@@ -2444,6 +2449,40 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         ? undefined
         : await gateHookFor(STATE_DIR, cwd, options.sessionId, this.config.idleTimeoutMs);
 
+    // Settings → Lighter subagents, read from the box's hints at each spawn. The default instance's file is
+    // the one the Settings route writes, so a second instance (an SSH box, a second login) reads it
+    // too. Kept for the keeper this turn may start (`keeperSlice`).
+    const boxHints =
+      this.stateDir === STATE_DIR ? hints : await readHints(join(STATE_DIR, "hints.json"));
+
+    const limits = subagentLimitsFrom(boxHints);
+
+    this.boxHintsSeen = boxHints;
+
+    // The MCP choice trims a subagent's servers on this box: the plugin list it switches off is
+    // read from the local install, so a box or a remote workspace keeps what it loads, and under
+    // `isolate` only the bridge loads already.
+    const trimmedMcp =
+      subagent &&
+      !options.purpose &&
+      !engineConfig.isolate &&
+      !this.config.sshHost &&
+      !remoteWorkspaceFor(cwd)
+        ? mcpAllowSettings(
+            limits.mcp,
+            // shortcut: reads the default Claude home, not an account's own CLAUDE_CONFIG_DIR; pass the
+            // account dir here if accounts ever carry different plugin sets.
+            limits.mcp === "inherit" ? [] : mcpPluginIds(CLAUDE_HOME),
+          )
+        : undefined;
+
+    // The plugins switched off name themselves, so they need no local install to read and ride to
+    // a box or a remote workspace too; only a side call keeps the plugins its session has.
+    const mcpAllow = withPluginsOff(
+      trimmedMcp,
+      subagent && !options.purpose ? limits.pluginsOff : [],
+    );
+
     const args = buildArgs({
       ...options,
       model,
@@ -2457,6 +2496,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       mcp: mcpBridge,
       dshSystem,
       testGate,
+      mcpAllow,
     });
 
     // Spec = what a running process was spawned with. `resuming` is deliberately left out: it flips
@@ -2495,6 +2535,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // session's next turn, which resumes the conversation.
     if (testGate) {
       spec.testGate = true;
+    }
+
+    // The servers and plugins a process loads are fixed at spawn too: a changed list replaces it.
+    if (mcpAllow) {
+      spec.mcpAllow = createHash("sha256")
+        .update(JSON.stringify(mcpAllow))
+        .digest("hex")
+        .slice(0, 16);
     }
 
     // An environment is fixed at spawn, so the switch joins the spec: a session already running
@@ -2539,9 +2587,6 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // running process on its session's next turn, never during one. The switch lives in the
     // default instance's hints file, which the Settings route writes, so a second instance (an SSH
     // box, a second login) reads that file too; `readHints` caches by mtime.
-    const boxHints =
-      this.stateDir === STATE_DIR ? hints : await readHints(join(STATE_DIR, "hints.json"));
-
     const spawnMode = spawnModeFor(
       this.spawnSetting,
       boxHints[KEEPER_OFF] === true,
@@ -5713,6 +5758,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       const stamp = Date.now().toString(36);
       const dir = `${this.keeperDir(sessionId)}-${stamp}`;
       const unit = `omc-keeper-${basename(dir)}`;
+      const slice = this.keeperSlice(sessionId);
 
       return lazyHandle(
         spawnKeeper(
@@ -5732,7 +5778,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
             owner: this.keeperOwner,
             orphanMs: Math.max(this.config.processIdleMs, ORPHAN_FLOOR_MS),
           },
-          (argv) => launchKeeper(argv, unit),
+          (argv) => launchKeeper(argv, unit, slice),
         ),
       );
     };
@@ -9428,6 +9474,18 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     return undefined;
+  }
+
+  /** The systemd slice a new keeper for `sessionId` starts in: the Settings → Lighter subagents slice for a
+   *  dsh subagent's session, read from the hints the last `prepare` saw (the turn that spawns the
+   *  keeper), undefined for a top-level one or when no slice is set. Left out of
+   *  the process spec on purpose: a slice only places a keeper as it starts, and moving a running
+   *  Claude would mean killing its turn, so a changed slice applies from the next spawn. */
+  keeperSlice(sessionId: string): string | undefined {
+    return (
+      (this.isSubagentSession(sessionId) && subagentLimitsFrom(this.boxHintsSeen).slice) ||
+      undefined
+    );
   }
 
   /** A dsh child agent's session: a subagent or a team member. dsh settles and disposes it as soon
