@@ -105,7 +105,7 @@ export declare function buildArgs({ model, reasoningEffort, system, purpose, con
      *  into --settings for a session's own process; a side call never gets it. */
     testGate?: ReturnType<typeof stopHookSettings> | undefined;
 }): string[];
-/** One stream-json input line: the user turn with text and inline images. `uuid` goes on the line so a later `cancel_async_message` can name it. */
+/** One stream-json input line: the user turn with text and inline images. `uuid` goes on the line, and the CLI keeps it as the message's id. */
 export declare function buildInput(prompt: string, images: Array<{
     mediaType: string;
     data: string;

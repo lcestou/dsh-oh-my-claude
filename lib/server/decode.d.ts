@@ -13,9 +13,3 @@ export declare const isJsonValue: (v: unknown) => v is JsonValue;
 /** True for an image attachment ref with its id and media type, the two fields every reader of
  *  one needs; the optional size and name are not checked. */
 export declare const isImageRef: (v: unknown) => v is ImageAttachmentRef;
-/** True for a file attachment ref with the id, name and size dsh's file request text names. */
-export declare const isFileRef: (v: unknown) => v is {
-    attachmentId: string;
-    name: string;
-    bytes: number;
-};

@@ -51,6 +51,9 @@ export type LooseMessage = {
     form?: string;
     /** dsh's one-line summary of a `notice` context block. */
     summary?: string;
+    /** On a notice a pre-step listener wrote about one message (a sender line, recall cues): that
+     *  message's id. */
+    messageId?: string;
     /** dsh 0.2.3, on a system-prompt message: which sources it sets or retires. Absent on a
      *  message that holds a whole prompt, which is every one dsh wrote up to 0.2.2. */
     sections?: ReadonlyArray<SystemSection>;

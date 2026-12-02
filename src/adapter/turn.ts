@@ -706,6 +706,77 @@ export function typedStepContext(
   return stepContextParts(messages, drops, sent, copies).flatMap((p) => (p.typed ? [p.text] : []));
 }
 
+/** One stdin line for messages dsh delivered at a step boundary: `message` is what goes out, and
+ *  `keys` the steerKeys it delivers, its own first. */
+export interface SteerLine {
+  message: LooseMessage;
+  keys: Array<string>;
+}
+
+/** Whether `m` is a notice a pre-step listener wrote about the message `id` (dsh-message-context's
+ *  sender line, a recall plugin's cues): such a notice names that message in `source.messageId`. */
+const noticeAbout = (m: LooseMessage, id: string): boolean =>
+  m.source?.form === "notice" && m.source.messageId === id && m.id !== id;
+
+/**
+ * The messages dsh delivered after the last assistant message that Claude has not been sent yet,
+ * as stdin lines. A notice about another message of the batch is folded into that message's line
+ * where it stands, before or after it, so Claude reads who sent the message and what it recalls
+ * together with the words, in one line that keeps the message's own source (a person's line stays
+ * theirs, not `isSynthetic`). Written apart, the sender line arrived as a notice of its own after
+ * the message, and Claude took it for a second, empty message. Any other message is its own line.
+ * A notice cut by `drops` adds no text, but its key is still delivered.
+ */
+export function steerLines(
+  messages: Array<LooseMessage> | undefined,
+  sent: ReadonlySet<string>,
+  drops: ReadonlySet<ContextSource> = new Set(),
+  copies: NativeCopies = CLI_COPIES,
+): Array<SteerLine> {
+  const fresh = afterLastAssistant(messages).flatMap((m) => {
+    const key = steerKey(m);
+
+    return key !== undefined && !sent.has(key) ? [{ m, key }] : [];
+  });
+
+  const ids = fresh.flatMap(({ m }) => (m.id ? [m.id] : []));
+
+  return fresh.flatMap(({ m, key }, at): Array<SteerLine> => {
+    if (ids.some((id) => noticeAbout(m, id))) {
+      return []; // goes in the line of the message it is about
+    }
+
+    const id = m.id;
+
+    const about =
+      id === undefined
+        ? []
+        : fresh.flatMap((n, i) => (noticeAbout(n.m, id) ? [{ ...n, before: i < at }] : []));
+
+    if (about.length === 0) {
+      return [{ message: m, keys: [key] }];
+    }
+
+    const notes = (before: boolean) =>
+      about.flatMap((n) => {
+        const text = n.before === before ? promptTextOf(n.m, drops, copies) : "";
+
+        return text ? [{ type: "text" as const, text }] : [];
+      });
+
+    const own = isBlocks(m.content)
+      ? m.content
+      : [{ type: "text" as const, text: m.content ?? "" }];
+
+    return [
+      {
+        message: { ...m, content: [...notes(true), ...own, ...notes(false)] },
+        keys: [key, ...about.map((n) => n.key)],
+      },
+    ];
+  });
+}
+
 /** A fresh user message that is nothing but `/btw <question>`, and the question it carries. */
 export interface SideQuestion {
   message: LooseMessage;

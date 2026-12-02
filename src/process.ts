@@ -892,7 +892,7 @@ export const sshSpawner =
   };
 
 /** stdin line for one user turn. `session_id` empty and `parent_tool_use_id` null match what the SDK
- *  writes. `uuid` names the line for a later `cancel_async_message`; the CLI keeps it as the message's id.
+ *  writes. `uuid` names the line; the CLI keeps it as the message's id (`typed-steers.ts` reads its mark).
  *  `composed` marks it as the SDK's `verbatimPrompts` does (`client_composed`): the CLI then sends the
  *  text as written, with no `@path` expansion, no slash-command dispatch and none of the context it
  *  attaches at a turn's start (nested CLAUDE.md files, skill and tool listings, reminders).
@@ -972,12 +972,6 @@ export interface RewindResult {
   filesChanged?: Array<string>;
   insertions?: number;
   deletions?: number;
-}
-
-/** Whether a `cancel_async_message` reply says the CLI gave the message back. False for anything
- *  else, including a reply shape a newer CLI changed, so a doubt reads as "already sent". */
-export function decodeCancelled(v: JsonValue | undefined): boolean {
-  return isRecord(v) && v.cancelled === true;
 }
 
 /** A `rewind_conversation` answer, keeping only the fields the panel shows. */
@@ -2550,13 +2544,10 @@ export type Spawner = (
 /** What the steer card shows of a message's file or image: enough to name it, never its bytes. */
 export type SteerAttachment = { kind: "file" | "image"; name?: string; bytes: number };
 
-/** A typed steer Claude has not read yet, keyed by its dsh message id in `steers`. Three kinds:
- *  written to stdin during a native tool (has the line's `uuid`, and `cancel_async_message`
- *  takes it back); left in dsh's inbox during a dsh tool (`relayed`, never written, so there is
- *  nothing to cancel; dsh staples it to the relay result at the tool's end); or left in dsh's inbox
- *  during a native tool because it carries a file or image, which stdin cannot take (`boundary`:
- *  counted in `forwarded`, it parks the step at the next tool result, where dsh delivers it
- *  whole). */
+/** A typed steer Claude has not read yet, keyed by its dsh message id in `steers`. It waits in
+ *  dsh's inbox, in one of two ways: during a dsh tool (`relayed`), dsh staples it to the relay
+ *  result at the tool's end; during a native tool (`boundary`, counted in `forwarded`), it parks
+ *  the step at the next tool result, and dsh delivers it with what its pre-step adds. */
 export type WaitingSteer = {
   /** Its steerKey, the entry in the process's `sent` set (never added for a steer dsh holds). */
   key: string;
@@ -2568,22 +2559,14 @@ export type WaitingSteer = {
   attachments?: Array<SteerAttachment>;
 } & (
   | {
-      /** The stdin line's uuid, which `cancel_async_message` names. */
-      uuid: string;
-      relayed?: false;
-      boundary?: false;
-    }
-  | {
-      uuid?: undefined;
       /** Waiting in dsh's inbox while the CLI is inside a dsh tool. */
       relayed: true;
       boundary?: false;
     }
   | {
-      uuid?: undefined;
       relayed?: false;
-      /** Waiting in dsh's inbox for the next tool result, since its file or image cannot go over
-       *  stdin. Named apart from `ClaudeProcess.parked`, the step's own state. */
+      /** Waiting in dsh's inbox for the park at the next tool result. Named apart from
+       *  `ClaudeProcess.parked`, the step's own state. */
       boundary: true;
     }
 );
