@@ -455,7 +455,7 @@ for (const mode of ["relay", "steer", "prompt"] as const) {
     throw new Error("stop here");
   };
 
-  await assert.rejects(a.turn(options).next(), /stop here|no turn state/);
+  await assert.rejects(a.turn(options).next(), /stop here|lost its turn state/);
   const newTurn = mode === "prompt";
   assert.equal(a.compactedSinceRequest.has("s1"), false, mode);
   assert.equal(a.pendingCompactions.has("s1"), !newTurn, mode);
