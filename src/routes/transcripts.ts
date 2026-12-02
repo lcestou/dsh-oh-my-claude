@@ -11,16 +11,18 @@ import { serverText } from "../locale.js";
 import { errorText } from "../process.js";
 import { readAt } from "../remote-fs.js";
 import { queryWords, searchTranscript } from "../search.js";
-import { foldTranscript, listTranscripts, readTranscript, toMarkdown } from "../transcript.js";
+import { listTranscripts, readTranscript, toMarkdown } from "../transcript.js";
+import { memoizedList, sessionPromptTurns, transcriptPromptTurns } from "../prompt-fold-cache.js";
+import type { PromptTurn } from "../prompt-fold-cache.js";
 import { HISTORY_MAX_FILES, HISTORY_MAX_PROMPTS, foldHistory } from "../history.js";
 import type { HistoryEntry } from "../history.js";
 import { sessionPrompts, turnPrompt } from "../recall-prompts.js";
-import type { FoldedTranscript, TranscriptListItem } from "../transcript.js";
+import type { TranscriptListItem } from "../transcript.js";
 import { moveAside, restoreBak } from "../session-repair.js";
 import { STATE_DIR, loadSessionRepairs, recordRepair, trace } from "../state.js";
 
-/** A folded transcript's user turns as history entries, each as `turnPrompt` reads it. */
-const turnsOf = (folded: FoldedTranscript): Array<HistoryEntry> => folded.turns.map(turnPrompt);
+/** A transcript's user turns as history entries, each as `turnPrompt` reads it. */
+const turnsOf = (turns: ReadonlyArray<PromptTurn>): Array<HistoryEntry> => turns.map(turnPrompt);
 
 /**
  * The `n` most recently written transcript files across `dirs`, by mtime. A name and a stat per
@@ -70,6 +72,9 @@ let searching = false;
 /** The transcripts group of the session routes, built once per registration. Returns `UNHANDLED` when no
  *  block matched, so the dispatch tries the next group; any other return means a block answered. */
 export function transcriptsRoutes(c: RouteCtx): RouteHandler {
+  // One `list()` answer shared by a burst of history requests; see `memoizedList`.
+  const listSessions = memoizedList(() => c.sessionPersistence.list());
+
   return async (req: IncomingMessage, res: ServerResponse, url: URL) => {
     const {
       ROUTE_PREFIX,
@@ -99,7 +104,6 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
       routeHost,
       run,
       sessionPersistence,
-      sessionTranscript,
       startedIds,
       targetOf,
       transcriptDirs,
@@ -341,33 +345,28 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
         // A transcript a dsh session owns is read from that session's log instead, at every
         // scope: the log holds messages sent mid-turn that the transcript does not (see
         // `recall-prompts.ts`). A transcript no dsh session owns (a terminal run) is folded.
-        const owners = dshSessionsFor(
-          await sessionPersistence.list().catch(() => []),
-          null,
-          claudeIdOf,
-        );
+        const owners = dshSessionsFor(await listSessions().catch(() => []), null, claudeIdOf);
 
         /** The prompts of the dsh session `id` names (a dsh or transcript id), read from its
-         *  log with `folded`'s terminal-only turns; the fold's own when no log has any. A dsh id
+         *  log with the terminal-only ones of `turns` (its transcript's); those turns' own when
+         *  no log has any. A dsh id
          *  `list()` did not return is still tried as itself, as before owners were looked up. */
         const promptsOf = async (
           id: string,
-          folded: FoldedTranscript | undefined,
+          turns: ReadonlyArray<PromptTurn> | undefined,
         ): Promise<Array<HistoryEntry>> => {
           const owner = owners.get(id)?.id ?? (validDshId(id) ? id : undefined);
 
           const own =
-            owner === undefined
-              ? []
-              : await sessionPrompts(sessionPersistence, owner, folded?.turns);
+            owner === undefined ? [] : await sessionPrompts(sessionPersistence, owner, turns);
 
-          return own.length > 0 || folded === undefined ? own : turnsOf(folded);
+          return own.length > 0 || turns === undefined ? own : turnsOf(turns);
         };
 
         // A session whose transcript is gone (moved aside by a repair, never written) still has
         // its log; only a session with neither falls through to the workspace's newest below.
         if (scope === "session" && sid) {
-          const own = await sessionTranscript(box, await projectDirAt(box, at), sid, claudeIdOf);
+          const own = await sessionPromptTurns(box, await projectDirAt(box, at), sid, claudeIdOf);
 
           prompts = await promptsOf(sid, own);
           files = own !== undefined || prompts.length > 0 ? 1 : 0;
@@ -399,11 +398,9 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
           // `readTranscript` does for them is skipped here.
           const folds = await Promise.all(
             newest.map(async (f) => {
-              const file = await readAt(box, f.path);
+              const turns = await transcriptPromptTurns(box, f.path);
 
-              return file === null
-                ? undefined
-                : promptsOf(basename(f.path, ".jsonl"), foldTranscript(file.text));
+              return turns === undefined ? undefined : promptsOf(basename(f.path, ".jsonl"), turns);
             }),
           );
 

@@ -595,7 +595,7 @@ console.log("translator plugin-warnings ok");
 // task frames reach onTask: start inserts, updated carries the status, notification ends it
 {
   const seen: Array<[string, string]> = [];
-  const t = new Translator({ onTask: (id, patch) => seen.push([id, patch.status]) });
+  const t = new Translator({ onTask: (id, patch) => seen.push([id, patch.status ?? ""]) });
   t.translate({
     type: "system",
     subtype: "task_started",
@@ -624,7 +624,7 @@ console.log("translator plugin-warnings ok");
   // A background task outlives its turn: the next turn's translator has no block for it, and the
   // status still has to reach the list.
   const late: Array<[string, string]> = [];
-  const fresh = new Translator({ onTask: (id, patch) => late.push([id, patch.status]) });
+  const fresh = new Translator({ onTask: (id, patch) => late.push([id, patch.status ?? ""]) });
   fresh.translate({
     type: "system",
     subtype: "task_updated",
@@ -645,6 +645,64 @@ console.log("translator plugin-warnings ok");
     ],
     "no block, still reported",
   );
+}
+
+// waiting_on_agents: the subagent ended a turn and waits on agents it started; not a result. Frame
+// shape from the 2.1.333 binary's task_notification emit (`...r?.waitingOnAgents&&{waiting_on_agents:!0}`
+// beside `status`, `summary` and `usage:{total_tokens,tool_uses,duration_ms}`) and its schema text:
+// "Sent only as true, with status 'completed' ... The wait is over at the task's next task_started
+// or <task-notification> message, or at a task_updated with status 'killed'".
+{
+  const tasks = new Map<string, LiveTask>();
+  const t = new Translator({ onTask: (id, patch) => applyTaskPatch(tasks, id, patch, 1) });
+  t.translate({
+    type: "system",
+    subtype: "task_started",
+    task_id: "a1",
+    description: "swarm",
+    subagent_type: "general-purpose",
+    is_backgrounded: true,
+  });
+  t.translate({
+    type: "system",
+    subtype: "task_progress",
+    task_id: "a1",
+    description: "swarm",
+    last_tool_name: "Agent",
+    usage: { total_tokens: 1200, tool_uses: 3, duration_ms: 900 },
+  });
+  assert.equal(tasks.get("a1")?.tokens, 1200, "task_progress usage.total_tokens reaches the row");
+
+  const waitChunks = t.translate({
+    type: "system",
+    subtype: "task_notification",
+    task_id: "a1",
+    status: "completed",
+    summary: "Started 3 agents",
+    usage: { total_tokens: 1500, tool_uses: 4, duration_ms: 1200 },
+    waiting_on_agents: true,
+  });
+
+  const row = tasks.get("a1");
+  assert.equal(row?.endedAt, undefined, "a waiting subagent stays live");
+  assert.equal(row?.status, "running", "its status is not the notification's completed");
+  assert.equal(row?.waiting, true, "the row says it waits on its agents");
+  assert.equal(row?.tokens, 1500, "the notification's usage still counts");
+  assert.ok(
+    !waitChunks.some((c) => c.type === "block-end"),
+    "the task's block stays open for the real end",
+  );
+  t.translate({
+    type: "system",
+    subtype: "task_notification",
+    task_id: "a1",
+    status: "completed",
+    summary: "All three agents reported",
+    usage: { total_tokens: 4000, tool_uses: 9, duration_ms: 5000 },
+  });
+  assert.equal(tasks.get("a1")?.status, "completed", "the next notification ends it");
+  assert.equal(tasks.get("a1")?.waiting, undefined, "and clears the wait");
+  assert.equal(tasks.get("a1")?.tokens, 4000);
 }
 
 // applyTaskPatch: a start inserts, a status moves, a stop (killed, then stopped) removes, strays drop

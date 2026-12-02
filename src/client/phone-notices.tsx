@@ -1,7 +1,7 @@
 // Phone notices from the browser's side: the Settings block (switch, delay, this device's Web Push
 // subscription, the device list, the webhook) and the watcher that opens the session a tapped
 // notice names. The sending is the box's (src/adapter/notify.ts); this file only sets it up.
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { t, useLocale, activeLocale } from "./i18n.js";
 import {
   ROUTE,
@@ -19,6 +19,8 @@ import type { ClientCtx } from "./shared.js";
 import { subscribe } from "./events.js";
 import { useHintFlag, useHintValue } from "./hints.js";
 import { Switch } from "./switch.js";
+import { NoticeChoices } from "./phone-notice-choices.js";
+import { webhookInClear } from "../notify-events.js";
 
 /** The worker and its scope. The scope covers no dsh page on purpose: push needs no controlled page,
  *  and a worker over dsh's own pages would sit in front of every request dsh makes. */
@@ -31,6 +33,14 @@ const OPEN_PARAM = "omc-open";
 /** The delays the select offers, the server's NOTIFY_DELAY_CHOICES; 60 s is the default. */
 const DELAYS = [0, 30_000, 60_000, 300_000] as const;
 const DELAY_DEFAULT = 60_000;
+
+/** The http warning's id, for the webhook field's aria-describedby. */
+const CLEAR_ID = "omc-phone-webhook-clear";
+
+/** Warning text that reads in both themes: dsh's warn colour alone is amber at about 2:1 on white,
+ *  so it is mixed toward the label colour, which darkens it on a light page and lightens it on a
+ *  dark one (about 6:1 and 10:1 against dsh's backgrounds). */
+const WARN_TEXT = `color-mix(in srgb, ${T.warn} 55%, var(--dsw-alias-label-primary, CanvasText))`;
 
 /** ntfy's own inline-template form, a URL and not prose, so it is shown as written in both languages. */
 const NTFY_EXAMPLE = "https://ntfy.sh/<your-topic>?tpl=1&t={{.title}}&m={{.message}}";
@@ -333,7 +343,7 @@ export function PhoneNoticesBlock() {
       >
         <div>
           <div>{t("main.phone.title")}</div>
-          <div style={{ color: T.faint, fontSize: 12 }}>{t("main.phone.desc")}</div>
+          <div style={{ color: T.muted, fontSize: 12 }}>{t("main.phone.desc")}</div>
         </div>
         <Switch on={on} onChange={setOn} label={t("main.phone.title")} />
       </div>
@@ -360,9 +370,11 @@ export function PhoneNoticesBlock() {
               ))}
             </select>
           </label>
-          <div style={{ color: T.faint, fontSize: 12, marginTop: 2 }}>
+          <div style={{ color: T.muted, fontSize: 12, marginTop: 2 }}>
             {t("main.phone.delayHint")}
           </div>
+
+          <NoticeChoices />
 
           <div style={head}>{t("main.phone.deviceHead")}</div>
           {supported ? (
@@ -377,20 +389,20 @@ export function PhoneNoticesBlock() {
                 {mine ? t("main.phone.deviceOff") : t("main.phone.deviceOn")}
               </button>
               {blocked && (
-                <span style={{ color: T.faint, fontSize: 12 }}>
+                <span style={{ color: T.muted, fontSize: 12 }}>
                   {t("main.phone.deviceBlocked")}
                 </span>
               )}
             </div>
           ) : (
-            <div data-omc-phone-no-push="" style={{ color: T.faint, fontSize: 12 }}>
+            <div data-omc-phone-no-push="" style={{ color: T.muted, fontSize: 12 }}>
               {t("main.phone.deviceNoApi")}
             </div>
           )}
 
           <div style={head}>{t("main.phone.devicesHead")}</div>
           {state && state.devices.length === 0 && (
-            <div style={{ color: T.faint, fontSize: 12 }}>{t("main.phone.devicesEmpty")}</div>
+            <div style={{ color: T.muted, fontSize: 12 }}>{t("main.phone.devicesEmpty")}</div>
           )}
           {state && state.devices.length > 0 && (
             <ul data-omc-phone-devices="" style={{ listStyle: "none", margin: 0, padding: 0 }}>
@@ -429,6 +441,7 @@ export function PhoneNoticesBlock() {
               type="url"
               style={{ ...inputStyle, flex: "1 1 240px" }}
               aria-label={t("main.phone.webhookLabel")}
+              aria-describedby={CLEAR_ID}
               value={hook}
               onChange={(e) => setHook(e.target.value)}
             />
@@ -436,10 +449,46 @@ export function PhoneNoticesBlock() {
               {t("save")}
             </button>
           </div>
-          <div style={{ color: T.faint, fontSize: 12, marginTop: 2 }}>
+          <div style={{ color: T.muted, fontSize: 12, marginTop: 2 }}>
             {t("main.phone.webhookHint")}{" "}
-            <code style={{ wordBreak: "break-all" }}>{NTFY_EXAMPLE}</code>
+            {/* Breaks only before `?` and `&`, so a template like {{.message}} stays whole; a part too
+                long for the line still wraps rather than widening the page. */}
+            <code style={{ overflowWrap: "break-word" }}>
+              {NTFY_EXAMPLE.split(/(?=[?&])/).map((part, i) => (
+                <Fragment key={part}>
+                  {i > 0 && <wbr />}
+                  {part}
+                </Fragment>
+              ))}
+            </code>
           </div>
+          {/* Plain http is allowed (a Home Assistant or n8n on the LAN rarely has a certificate, and
+              refusing it would push people to expose it publicly instead), so a public http address
+              gets a warning rather than a refusal. The live region is always in the page so a screen
+              reader announces the warning when typing makes it appear. */}
+          <div
+            id={CLEAR_ID}
+            data-omc-phone-webhook-clear=""
+            aria-live="polite"
+            style={{ color: WARN_TEXT, fontSize: 12, marginTop: webhookInClear(hook) ? 4 : 0 }}
+          >
+            {webhookInClear(hook) ? t("main.phone.webhookClear") : ""}
+          </div>
+
+          <details data-omc-phone-sends="" style={{ marginTop: 10 }}>
+            <summary style={{ cursor: "pointer", color: T.muted, fontSize: 12 }}>
+              {t("main.phone.sendsHead")}
+            </summary>
+            <div style={{ color: T.muted, fontSize: 12, display: "grid", gap: 6, marginTop: 6 }}>
+              <p style={{ margin: 0 }}>{t("main.phone.sendsNotice")}</p>
+              <p data-omc-phone-push-sends="" style={{ margin: 0 }}>
+                {t("main.phone.pushSends")}
+              </p>
+              <p data-omc-phone-webhook-sends="" style={{ margin: 0 }}>
+                {t("main.phone.webhookSends")}
+              </p>
+            </div>
+          </details>
 
           <div style={{ ...row, marginTop: 10 }}>
             <button type="button" data-omc-phone-test="" style={btn} disabled={busy} onClick={test}>

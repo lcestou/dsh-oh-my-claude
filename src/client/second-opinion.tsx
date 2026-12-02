@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { t, useLocale } from "./i18n.js";
 import {
   ACCENT,
+  ACCENT_TEXT,
   DOCK_ATTR,
   DOCK_CARD,
   ROUTE,
@@ -197,13 +198,13 @@ export function SecondOpinionCard({
               onClick={() => setOpen((o) => !o)}
               style={{ ...HEADER_TOGGLE, flex: "0 0 auto", padding: "6px 0" }}
             >
-              <span style={{ color: ACCENT, fontWeight: 600, fontSize: 12 }}>
+              <span style={{ color: ACCENT_TEXT, fontWeight: 600, fontSize: 12 }}>
                 {t("secondOpinion.title")}
               </span>
               <Chevron open={open} />
             </button>
           ) : (
-            <span style={{ color: ACCENT, fontWeight: 600, fontSize: 12, padding: "6px 0" }}>
+            <span style={{ color: ACCENT_TEXT, fontWeight: 600, fontSize: 12, padding: "6px 0" }}>
               {t("secondOpinion.title")}
             </span>
           )}
@@ -260,6 +261,37 @@ export function SecondOpinionCard({
             </button>
           )}
         </div>
+        {card.withheld && card.withheld.length > 0 ? (
+          <div
+            data-omc-second-opinion-withheld=""
+            style={{
+              color: T.faint,
+              fontSize: 12,
+              padding: "0 10px 6px",
+              overflowWrap: "anywhere",
+            }}
+          >
+            <span id={`omc-so-withheld-${sessionId}`}>{t("secondOpinion.withheld")}</span>{" "}
+            <ul
+              aria-labelledby={`omc-so-withheld-${sessionId}`}
+              style={{ display: "inline", margin: 0, padding: 0, listStyle: "none" }}
+            >
+              {card.withheld.map((w, i) => (
+                <li
+                  key={w.path}
+                  data-omc-second-opinion-withheld-reason={w.reason}
+                  style={{ display: "inline" }}
+                >
+                  {i > 0 ? t("secondOpinion.withheldSep") : null}
+                  {t("secondOpinion.withheldItem", {
+                    path: w.path,
+                    reason: t(`secondOpinion.why.${w.reason}`),
+                  })}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
         {failed ? (
           <div role="alert" style={{ color: T.err, fontSize: 12, padding: "0 10px 6px" }}>
             {t("secondOpinion.actionFailed")}

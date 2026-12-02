@@ -90,6 +90,7 @@ import {
 import type { ExecLike, ToolResultMeta, TranslatorBlock, TurnRecord } from "./adapter.js";
 import { PERMISSION_MODES } from "./state.js";
 import { isJsonValue, isRec } from "./decode.js";
+import { isBlocks } from "./adapter/prompt.js";
 import {
   CHILD_ENV,
   childEnv,
@@ -132,6 +133,7 @@ import type {
 } from "./process.js";
 import type { LooseMessage } from "./adapter.js";
 import { elapsedText, formatToolCall, resetClock, tokensText } from "./translator.js";
+import type { TurnEnd } from "./translator.js";
 import { MessageId, ReasoningEffortId, ToolCallId } from "@deepseek-ai/dsh-llm";
 import type {
   ContentBlock,
@@ -671,9 +673,9 @@ const inj = message({
 });
 
 const toolMsg = message({
-  role: "user",
-  source: { kind: "tool", callId: "x" },
-  content: [{ type: "tool-result", toolCallId: ToolCallId("x"), content: [] }],
+  role: "tool",
+  toolCallId: "x",
+  content: [],
 });
 
 const history = messageList([
@@ -2379,6 +2381,44 @@ assert.equal(recorded[0]!.cacheRead, 900);
 
 assert.equal(recorded[0]!.cacheWrite, 0);
 
+// How the turn ended rides beside the record: is_error reads as failed, and the reply goes through
+// the redactor when masking is on. The record itself never carries the reply (it is written to disk).
+{
+  const ends: Array<[TurnRecord, TurnEnd]> = [];
+
+  const tr = new Translator({
+    onResult: (s: TurnRecord, end: TurnEnd) => ends.push([s, end]),
+    redact: (s: string) => s.replaceAll("hunter2", "***"),
+  });
+
+  const frame = {
+    type: "result" as const,
+    stop_reason: "end_turn",
+    total_cost_usd: 0,
+    duration_ms: 1,
+  };
+
+  tr.translate({ ...frame, is_error: true, result: "Failed: token hunter2" });
+  tr.translate({ ...frame, is_error: false, result: "Done." });
+  new Translator({ onResult: (s: TurnRecord, end: TurnEnd) => ends.push([s, end]) }).translate({
+    ...frame,
+    result: "plain hunter2",
+  });
+  assert.deepEqual(
+    ends.map(([, e]) => e),
+    [
+      { failed: true, reply: "Failed: token ***" },
+      { failed: false, reply: "Done." },
+      { failed: false, reply: "plain hunter2" },
+    ],
+    "is_error maps to failed; the reply is masked only when a redactor is set",
+  );
+  assert.ok(
+    ends.every(([r]) => !JSON.stringify(r).includes("hunter2")),
+    "the record kept on disk holds no reply text",
+  );
+}
+
 // missing fields default to 0
 const missing: Array<TurnRecord> = [];
 
@@ -2879,15 +2919,9 @@ console.log("ok");
       content: [{ type: "tool-call", id: ToolCallId("c1"), name: "x", arguments: "{}" }],
     },
     {
-      role: "user",
-      source: { kind: "tool", callId: "c1" },
-      content: [
-        {
-          type: "tool-result",
-          toolCallId: ToolCallId("c1"),
-          content: [{ type: "text", text: "42" }],
-        },
-      ],
+      role: "tool",
+      toolCallId: "c1",
+      content: [{ type: "text", text: "42" }],
     },
   ]);
 
@@ -3367,6 +3401,61 @@ console.log("ok");
     keptPrompts(forkTranscriptText(transcript, "OLD", "NEW", forkPoint(lateAnswer))),
     ["one", "[Oh My Claude] dsh restarted and reattached", "two"],
     "the later turn's call is not kept",
+  );
+
+  // Each kept text matches one prompt row: a later prompt that repeats a kept one ("ok"), alone or
+  // followed by a line break, is past the branch point and ends the cut.
+  /** One text-only transcript turn: `prompt` and a reply. */
+  const textTurn = (prompt: string): Array<string> => [
+    row({ type: "user", message: { role: "user", content: prompt } }),
+    row({
+      type: "assistant",
+      message: { role: "assistant", content: [{ type: "text", text: `${prompt} done` }] },
+    }),
+  ];
+
+  const repeats = [
+    ...turn("one", "toolu_1"),
+    ...textTurn("ok"),
+    ...textTurn("ok"),
+    ...textTurn("ok\nand also delete the db"),
+  ].join("\n");
+
+  assert.deepEqual(
+    keptPrompts(
+      forkTranscriptText(repeats, "OLD", "NEW", {
+        keep: 2,
+        anchors: [{ toolUseId: "toolu_1", after: ["ok"] }],
+      }),
+    ),
+    ["one", "ok"],
+    "a repeated prompt past the branch point is not kept",
+  );
+  assert.deepEqual(
+    keptPrompts(
+      forkTranscriptText(
+        [...turn("one", "toolu_1"), ...textTurn("ok"), ...textTurn("ok\nmore")].join("\n"),
+        "OLD",
+        "NEW",
+        { keep: 2, anchors: [{ toolUseId: "toolu_1", after: ["ok"] }] },
+      ),
+    ),
+    ["one", "ok"],
+    "a later prompt that starts with a kept one and a line break is not kept",
+  );
+  assert.deepEqual(
+    keptPrompts(
+      forkTranscriptText(
+        [...turn("one", "toolu_1"), ...textTurn("ok"), ...textTurn("ok"), ...textTurn("ok")].join(
+          "\n",
+        ),
+        "OLD",
+        "NEW",
+        { keep: 3, anchors: [{ toolUseId: "toolu_1", after: ["ok", "ok"] }] },
+      ),
+    ),
+    ["one", "ok", "ok"],
+    "a repeat the branch kept is kept as often as it was kept",
   );
 
   // Counting also skips Claude Code's compaction summary, which no one typed.
@@ -4700,7 +4789,7 @@ console.log("ok");
   assert.equal(firstMsg?.role, "user");
   assert.deepEqual(
     [firstMsg?.source?.kind, firstMsg?.source?.plugin, firstMsg?.source?.form],
-    ["plugin", "dsh-oh-my-claude", "notice"],
+    ["plugin:dsh-oh-my-claude", undefined, "notice"],
   );
   assert.equal(firstMsg && textOf(firstMsg), WAKE_TEXT);
   assert.equal(firstMsg?.content?.length, 1, "no queued notification, no task line");
@@ -4721,7 +4810,7 @@ console.log("ok");
   );
   const named = sent.at(-1)?.content;
   assert.deepEqual(
-    Array.isArray(named) ? named.map((b) => (b.type === "text" ? b.text : undefined)) : named,
+    isBlocks(named) ? named.map((b) => (b.type === "text" ? b.text : undefined)) : named,
     [
       WAKE_TEXT,
       finishedTasksText([
@@ -7476,7 +7565,7 @@ assert.deepEqual(noticeSource(RESTART_TEXT, true), { kind: "user" });
 
 assert.equal(noticeSource(RECONNECT_TEXT, true).kind, "user");
 
-assert.equal(noticeSource(RECONNECT_TEXT, false).kind, "plugin");
+assert.equal(noticeSource(RECONNECT_TEXT, false).kind, "plugin:dsh-oh-my-claude");
 
 const reconnectSource = noticeSource(RECONNECT_TEXT, false);
 
@@ -7484,31 +7573,29 @@ assert.equal("form" in reconnectSource ? reconnectSource.form : undefined, "noti
 
 assert.equal(noticeSource(LIMIT_TEXT, true).kind, "user", "a limit continue rearms a goal too");
 
-assert.equal(noticeSource(LIMIT_TEXT, false).kind, "plugin");
+assert.equal(noticeSource(LIMIT_TEXT, false).kind, "plugin:dsh-oh-my-claude");
 
-assert.equal(noticeSource("wake", true).kind, "plugin", "a plain wake never claims the user");
+assert.equal(
+  noticeSource("wake", true).kind,
+  "plugin:dsh-oh-my-claude",
+  "a plain wake never claims the user",
+);
 
-// Session format v4 refuses the `plugin` wrapper: from version 4 the notice carries the
-// producer-owned kind and no `plugin` field, and the goal rearm still claims the user.
+// dsh 0.2.3 migrates every log to format v4 or later on open, and v4 refuses the old
+// `{ kind: "plugin", plugin }` wrapper: every notice carries the producer-owned kind, with no
+// `plugin` field, whatever log version the caller could or could not read.
 {
-  const v4 = noticeSource(WAKE_TEXT, false, 4) as {
+  const notice = noticeSource(WAKE_TEXT, false) as {
     kind: string;
     form?: string;
     summary?: string;
   };
 
-  assert.equal(v4.kind, "plugin:dsh-oh-my-claude");
-  assert.equal(v4.form, "notice");
-  assert.equal(typeof v4.summary, "string");
+  assert.equal(notice.kind, "plugin:dsh-oh-my-claude");
+  assert.equal(notice.form, "notice");
+  assert.equal(typeof notice.summary, "string");
+  assert.equal("plugin" in notice, false, "no v3 plugin field");
 }
-
-assert.equal("plugin" in noticeSource(WAKE_TEXT, false, 4), false, "v4 drops the plugin field");
-
-assert.deepEqual(noticeSource(RESTART_TEXT, true, 4), { kind: "user" });
-
-assert.equal(noticeSource(WAKE_TEXT, false, 3).kind, "plugin", "v3 keeps the wrapper");
-
-assert.equal(noticeSource(WAKE_TEXT, false, 0).kind, "plugin", "unknown version keeps the wrapper");
 
 console.log("notice-source ok");
 
@@ -9325,6 +9412,13 @@ console.log("interrupt-on-abort ok");
   ]);
   assert.equal(writes.length, 2, "a child's report is still forwarded");
   assert.equal(proc.steers.has("m2"), false, "but it is not the person's to edit");
+  // Claude Code 2.1.333 hands an unmarked mid-turn line to Claude as the person's own words.
+  assert.equal(JSON.parse(writes[0]!).isSynthetic, undefined, "a typed steer stays the person's");
+  assert.equal(JSON.parse(writes[1]!).isSynthetic, true, "a child's report goes out synthetic");
+
+  splice([{ id: "m3", role: "user", content: [{ type: "text", text: "no source" }] }]);
+  assert.equal(writes.length, 3);
+  assert.equal(JSON.parse(writes[2]!).isSynthetic, undefined, "no source: left as it always was");
   console.log("steer-card listener ok");
 }
 
@@ -10042,7 +10136,7 @@ console.log("interrupt-on-abort ok");
   /** A fake dsh agent: its inbox's next-step list, what left it, and every message steered back. */
   const makeAgent = (pending: Array<Message>, onGet?: () => void) => {
     const removed: Array<string> = [];
-    const steered: Array<{ id: string; content: Array<ContentBlock> }> = [];
+    const steered: Array<{ id: string; content: ReadonlyArray<ContentBlock> }> = [];
 
     const agent = fakeAgent({
       inbox: {
@@ -11433,7 +11527,13 @@ console.log("interrupt-on-abort ok");
   const w9 = d.watchers.get("s9")!;
   // The watch starts back in the tail and scans to catch up. Let that finish before reading the
   // baseline: while it runs, the scan below stands down and poll finds one already in flight.
-  await sleep(50);
+  // Polled to the file's end rather than a fixed 50 ms, which a busy box outran (2026-12-01).
+  const size9 = (await fsp.stat(nine)).size;
+
+  for (let i = 0; i < 100 && w9.seen < size9; i++) {
+    await sleep(20);
+  }
+
   const before9 = w9.seen;
   await fsp.appendFile(
     nine,
@@ -11552,7 +11652,13 @@ console.log("interrupt-on-abort ok");
     await fsp.writeFile(gp, inflight);
     await g.watchTranscript("sg", cwd, "cg");
     await g.scanTranscript("sg");
-    await sleep(60); // watchTranscript's own scan opens the stream async
+
+    // watchTranscript's own scan opens the stream async; poll rather than sleep a fixed 60 ms,
+    // which failed the gate when the box was busy with dozens of Claude processes (2026-12-01).
+    for (let i = 0; i < 100 && !g.streaming.has("sg"); i++) {
+      await sleep(20);
+    }
+
     assert.equal(g.streaming.has("sg"), true, "a long-running turn opens a stream");
     assert.equal(firstText(sentG[0]), "long job", "the stream turn carries the prompt");
     const sg = g.streaming.get("sg")!;
@@ -11686,9 +11792,9 @@ console.log("interrupt-on-abort ok");
   // The mid-turn path has no such fallback on purpose: a tool result already carries the turn.
   const midTurn = messageList([
     {
-      role: "user",
-      source: { kind: "tool", callId: "x" },
-      content: [{ type: "tool-result", toolCallId: ToolCallId("x"), content: [] }],
+      role: "tool",
+      toolCallId: "x",
+      content: [],
     },
     cat,
     { role: "user", content: "and also this" },
@@ -12053,10 +12159,10 @@ console.log("watch-save-race ok");
     results.includes("toolu_dead"),
     "and its result placeholder was flushed when the process died, so no step ends unresolved",
   );
-  // The message is a tool-result block wrapping the text block, so the note sits two levels deep:
-  // message.content[0] is the tool-result, its .content[0] the text.
+  // dsh's createToolResultMessage builds a `role: "tool"` message whose content is the text
+  // block itself, so the note is message.content[0].text.
   const placeholder = appended.find((e) => e.type === "tool/result");
-  const note = pathIn(placeholder?.data, "message", "content", "0", "content", "0", "text");
+  const note = pathIn(placeholder?.data, "message", "content", "0", "text");
   assert.match(
     typeof note === "string" ? note : "",
     /next step/,

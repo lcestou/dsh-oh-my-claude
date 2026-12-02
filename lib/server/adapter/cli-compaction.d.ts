@@ -11,6 +11,7 @@ export type CompactionRoute = {
     kind: "refuse";
     why: string;
     owe: boolean;
+    say: "compactAlreadyDone" | "compactAfterTurn";
 } | {
     kind: "fallback";
     why: string;

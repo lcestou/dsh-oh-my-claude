@@ -1,20 +1,25 @@
 // Phone notices: when a Claude turn finishes or a session stops for an approval, a question or a
 // plan, wait the box's delay and, unless the person answered or started a new turn by then, send
-// one notice through the webhook and Web Push. Off until `notifyOn` is set in the hints store.
+// one notice through the webhook and Web Push. Off until `notifyOn` is set in the hints store;
+// each event can then be switched off on its own (`notify-events.ts`).
 import { serverText } from "../locale.js";
 import { hub } from "../events.js";
 import { errorText } from "../process.js";
+import { isRec, stringOf } from "../decode.js";
+import type { JsonValue } from "../dsh.js";
 import {
   deviceId,
   readDevices,
   readNotifyConfig,
   removeDevices,
+  serviceOf,
   vapidKeys,
 } from "../notify-store.js";
 import { encryptPayload, vapidAuthorization } from "./web-push.js";
+import { DETAIL_KEY, eventWanted } from "../notify-events.js";
 
 /** What a notice is about. `test` is the Settings button's, never scheduled. */
-export type NotifyEvent = "finished" | "approval" | "question" | "plan" | "test";
+export type NotifyEvent = "finished" | "failed" | "approval" | "question" | "plan" | "test";
 
 /** The delay used when the hints store holds none. */
 export const NOTIFY_DELAY_MS = 60_000;
@@ -27,13 +32,15 @@ export const NOTIFY_DELAY_CHOICES = [0, 30_000, 60_000, 300_000] as const;
 export const notifyDelayIn = (stored: boolean | number | undefined): number =>
   NOTIFY_DELAY_CHOICES.find((ms) => ms === stored) ?? NOTIFY_DELAY_MS;
 
-/** One notice, in the words the person reads. `session` is null for the test notice. */
+/** One notice, in the words the person reads. `session` is null for the test notice. `detail`
+ *  is the question or the last line of Claude's reply, present only when the person opted in. */
 export interface Note {
   event: NotifyEvent;
   session: string | null;
   title: string;
   message: string;
   tool?: string;
+  detail?: string;
 }
 
 /** What one delivery did: the webhook's outcome (`none` when no webhook is set, `ok`, or the
@@ -48,28 +55,39 @@ export interface DeliveryReport {
 /** The longest session title a notice carries; a push body must stay under 4 KB encrypted. */
 const TITLE_MAX = 120;
 
+/** The longest detail line a notice carries; with the title it keeps the push body far under 4 KB. */
+const DETAIL_MAX = 200;
+
+/** Webhook redirects taken before giving up; each must stay on the saved URL's host. */
+const WEBHOOK_HOPS = 3;
+
 /** No push or webhook call may hold a notice longer than this. */
 const SEND_TIMEOUT_MS = 10_000;
 
 /** The notice for `event`, in the server's stored language. The tool name is a code token and is
  *  never translated. What leaves the box is the session title (dsh often writes it from the
- *  first message) and this one event line; no message text or tool output is ever included. */
+ *  first message) and this one event line, plus `detail` when given: the caller passes it only
+ *  when the person opted in. Detail is folded to one line and cut at DETAIL_MAX characters; an
+ *  empty one is dropped. */
 export function noteFor(
   event: NotifyEvent,
   session: string | null,
   title: string | undefined,
   tool?: string,
+  detail?: string,
 ): Note {
   const message =
     event === "finished"
       ? serverText("notifyFinished")
-      : event === "approval"
-        ? serverText("notifyApproval", { tool: tool ?? "tool" })
-        : event === "question"
-          ? serverText("notifyQuestion")
-          : event === "plan"
-            ? serverText("notifyPlan")
-            : serverText("notifyTest");
+      : event === "failed"
+        ? serverText("notifyFailed")
+        : event === "approval"
+          ? serverText("notifyApproval", { tool: tool ?? "tool" })
+          : event === "question"
+            ? serverText("notifyQuestion")
+            : event === "plan"
+              ? serverText("notifyPlan")
+              : serverText("notifyTest");
 
   const named = title?.trim() || (event === "test" ? "Oh My Claude" : serverText("notifyUntitled"));
   const note: Note = { event, session, title: named.slice(0, TITLE_MAX), message };
@@ -78,7 +96,48 @@ export function noteFor(
     note.tool = tool;
   }
 
+  const line = detail?.replaceAll(/\s+/g, " ").trim().slice(0, DETAIL_MAX);
+
+  if (line) {
+    note.detail = line;
+  }
+
   return note;
+}
+
+/** The last non-blank line of a reply, Markdown list and heading marks stripped, or undefined
+ *  for no text. A reply that ends in a code block gives the block's last line (the fence marks are
+ *  skipped), which is still the last thing the person would have read. */
+export function lastLine(text: string | undefined): string | undefined {
+  const lines = (text ?? "").split("\n").map((l) => l.replace(/^\s*(?:[-*>#]+\s*)+/, "").trim());
+
+  return lines.findLast((l) => l !== "" && !/^(?:`{3,}|~{3,})/.test(l));
+}
+
+/** The first question of an AskUserQuestion input (`{ questions: [{ question }] }`), or undefined
+ *  for any other shape: the input comes straight off the CLI's wire. */
+export function questionOf(input: Readonly<Record<string, JsonValue>>): string | undefined {
+  const first: unknown = Array.isArray(input.questions) ? input.questions[0] : undefined;
+
+  return isRec(first) ? stringOf(first.question) : undefined;
+}
+
+/** `detail` read through the secret mask when masking is on, the question as much as the reply:
+ *  the line leaves the box for a push service, a webhook and a lock screen. Unchanged when masking
+ *  is off or there is no detail. */
+export function maskedDetail(
+  detail: (() => string | undefined) | undefined,
+  redact: ((s: string) => string) | undefined,
+): (() => string | undefined) | undefined {
+  if (!detail || !redact) {
+    return detail;
+  }
+
+  return () => {
+    const text = detail();
+
+    return text === undefined ? undefined : redact(text);
+  };
 }
 
 /** The link a notice opens: the saved origin with the session the plugin's client opens on load,
@@ -90,13 +149,20 @@ export const clickUrl = (openUrl: string | null, session: string | null): string
       ? `${openUrl}/`
       : `${openUrl}/?omc-open=${encodeURIComponent(session)}`;
 
+/** An endpoint's host for a log line, or "?" when it does not parse; never the path, which is the
+ *  subscription's secret. */
+const hostOf = (endpoint: string): string => URL.parse(endpoint)?.host ?? "?";
+
 /** The push `Topic` header: a later notice for the same session replaces one the phone has not
  *  fetched yet. RFC 8030 allows 32 base64url characters. */
 const topicOf = (session: string | null): string =>
   session === null ? "omc-test" : session.replaceAll(/[^A-Za-z0-9_-]/g, "").slice(0, 32) || "omc";
 
 /** POST `note` to the webhook as JSON; resolves `ok`, or the failure as text (after one `warn`
- *  line). Never rejects. */
+ *  line). Never rejects. Redirects are followed by hand, at most WEBHOOK_HOPS, and only to the
+ *  saved URL's own hostname (an `http:` to `https:` upgrade, a moved path), never from `https:`
+ *  down to `http:`: a redirect to another host would hand the session title and the dsh address to
+ *  a receiver the person never named, so it ends the send as `HTTP 3xx`. */
 async function sendWebhook(
   url: string,
   note: Note,
@@ -114,12 +180,39 @@ async function sendWebhook(
   let outcome: string;
 
   try {
-    const res = await fetchImpl(url, {
+    const body = JSON.stringify({ source: "dsh-oh-my-claude", ...note, click, at: Date.now() });
+    const signal = AbortSignal.timeout(SEND_TIMEOUT_MS);
+    const host = new URL(url).hostname;
+    let target = url;
+
+    let res = await fetchImpl(target, {
       method: "POST",
       headers,
-      body: JSON.stringify({ source: "dsh-oh-my-claude", ...note, click, at: Date.now() }),
-      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+      body,
+      signal,
+      redirect: "manual",
     });
+
+    for (let hop = 0; hop < WEBHOOK_HOPS && res.status >= 300 && res.status < 400; hop++) {
+      const location = res.headers.get("location");
+      const next = location === null ? null : new URL(location, target);
+
+      // Same host only, and never from https down to http: a webhook saved as https must not
+      // post the title and the detail in clear because its server answered with an http Location.
+      const downgrade = new URL(target).protocol === "https:" && next?.protocol !== "https:";
+
+      if (
+        next === null ||
+        next.hostname !== host ||
+        !/^https?:$/.test(next.protocol) ||
+        downgrade
+      ) {
+        break;
+      }
+
+      target = next.href;
+      res = await fetchImpl(target, { method: "POST", headers, body, signal, redirect: "manual" });
+    }
 
     outcome = res.ok ? "ok" : `HTTP ${res.status}`;
   } catch (error) {
@@ -167,12 +260,28 @@ export async function deliver(
   const keys = await vapidKeys(dir);
 
   const payload = Buffer.from(
-    JSON.stringify({ title: note.title, body: note.message, session: note.session }),
+    JSON.stringify({
+      title: note.title,
+      body: note.detail === undefined ? note.message : `${note.message}\n${note.detail}`,
+      session: note.session,
+    }),
   );
 
   const gone = new Set<string>();
   await Promise.all(
     devices.map(async (d) => {
+      // A row saved before the allowlist was tightened (any host under the old suffixes) is never
+      // posted to; it stays in the list, by its host, so Settings can still remove it.
+      if (serviceOf(d.endpoint) === null) {
+        report.failed++;
+        log(
+          "warn",
+          `phone notice: skipped a device off the push-service list: ${hostOf(d.endpoint)}`,
+        );
+
+        return;
+      }
+
       try {
         const res = await fetchImpl(d.endpoint, {
           method: "POST",
@@ -225,6 +334,9 @@ export interface NotifyRequest {
   event: Exclude<NotifyEvent, "test">;
   /** The tool an approval is for; undefined for every other event. */
   tool: string | undefined;
+  /** The question asked, or the last line of Claude's reply, read only when the person opted in
+   *  to detail; absent where the event has none (an approval, a plan). */
+  detail?: () => string | undefined;
   still: () => boolean;
   title: () => string | undefined;
   isChild: () => Promise<boolean>;
@@ -238,6 +350,10 @@ export interface NotifierDeps {
   hints: () => Promise<Record<string, boolean | number>>;
   send?: (dir: string, note: Note, log: NotifyRequest["log"]) => Promise<DeliveryReport>;
 }
+
+/** True when the master switch is on and this event is not switched off. */
+const sends = (h: Record<string, boolean | number>, event: NotifyRequest["event"]): boolean =>
+  h.notifyOn === true && eventWanted(h, event);
 
 /**
  * Holds at most one pending notice per session. A new event for the session replaces the pending
@@ -279,8 +395,9 @@ export class Notifier {
     }
   }
 
-  /** Arm a notice for `req` after the box's delay. Does nothing while `notifyOn` is not set; the
-   *  hints are read again at send time, so turning the switch off also stops a pending one. */
+  /** Arm a notice for `req` after the box's delay. Does nothing while `notifyOn` is not set or the
+   *  event is switched off; the hints are read again at send time, so turning either off also
+   *  stops a pending one. */
   schedule(req: NotifyRequest): void {
     const mine = this.bump(req.sessionId);
 
@@ -288,7 +405,7 @@ export class Notifier {
     void (async () => {
       const h = await this.deps.hints();
 
-      if (h.notifyOn !== true || this.gen.get(req.sessionId) !== mine) {
+      if (!sends(h, req.event) || this.gen.get(req.sessionId) !== mine) {
         return;
       }
 
@@ -320,7 +437,9 @@ export class Notifier {
       return;
     }
 
-    if ((await this.deps.hints()).notifyOn !== true || !current()) {
+    const h = await this.deps.hints();
+
+    if (!sends(h, req.event) || !current()) {
       return;
     }
 
@@ -329,6 +448,11 @@ export class Notifier {
     }
 
     const send = this.deps.send ?? deliver;
-    await send(this.deps.dir, noteFor(req.event, req.sessionId, req.title(), req.tool), req.log);
+    const detail = h[DETAIL_KEY] === true ? req.detail?.() : undefined;
+    await send(
+      this.deps.dir,
+      noteFor(req.event, req.sessionId, req.title(), req.tool, detail),
+      req.log,
+    );
   }
 }

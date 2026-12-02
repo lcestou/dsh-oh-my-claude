@@ -1,5 +1,6 @@
+import type { JsonValue } from "../dsh.js";
 /** What a notice is about. `test` is the Settings button's, never scheduled. */
-export type NotifyEvent = "finished" | "approval" | "question" | "plan" | "test";
+export type NotifyEvent = "finished" | "failed" | "approval" | "question" | "plan" | "test";
 /** The delay used when the hints store holds none. */
 export declare const NOTIFY_DELAY_MS = 60000;
 /** The delays Settings offers; anything else in the store reads as the default. */
@@ -7,13 +8,15 @@ export declare const NOTIFY_DELAY_CHOICES: readonly [0, 30000, 60000, 300000];
 /** The stored delay when it is one of the choices, else the default. A hand-edited 45000 reads as
  *  the default rather than as itself, so the select never shows a value it has no option for. */
 export declare const notifyDelayIn: (stored: boolean | number | undefined) => number;
-/** One notice, in the words the person reads. `session` is null for the test notice. */
+/** One notice, in the words the person reads. `session` is null for the test notice. `detail`
+ *  is the question or the last line of Claude's reply, present only when the person opted in. */
 export interface Note {
     event: NotifyEvent;
     session: string | null;
     title: string;
     message: string;
     tool?: string;
+    detail?: string;
 }
 /** What one delivery did: the webhook's outcome (`none` when no webhook is set, `ok`, or the
  *  failure as text), and per device how many pushes went out, failed, or were dropped as gone. */
@@ -25,8 +28,21 @@ export interface DeliveryReport {
 }
 /** The notice for `event`, in the server's stored language. The tool name is a code token and is
  *  never translated. What leaves the box is the session title (dsh often writes it from the
- *  first message) and this one event line; no message text or tool output is ever included. */
-export declare function noteFor(event: NotifyEvent, session: string | null, title: string | undefined, tool?: string): Note;
+ *  first message) and this one event line, plus `detail` when given: the caller passes it only
+ *  when the person opted in. Detail is folded to one line and cut at DETAIL_MAX characters; an
+ *  empty one is dropped. */
+export declare function noteFor(event: NotifyEvent, session: string | null, title: string | undefined, tool?: string, detail?: string): Note;
+/** The last non-blank line of a reply, Markdown list and heading marks stripped, or undefined
+ *  for no text. A reply that ends in a code block gives the block's last line (the fence marks are
+ *  skipped), which is still the last thing the person would have read. */
+export declare function lastLine(text: string | undefined): string | undefined;
+/** The first question of an AskUserQuestion input (`{ questions: [{ question }] }`), or undefined
+ *  for any other shape: the input comes straight off the CLI's wire. */
+export declare function questionOf(input: Readonly<Record<string, JsonValue>>): string | undefined;
+/** `detail` read through the secret mask when masking is on, the question as much as the reply:
+ *  the line leaves the box for a push service, a webhook and a lock screen. Unchanged when masking
+ *  is off or there is no detail. */
+export declare function maskedDetail(detail: (() => string | undefined) | undefined, redact: ((s: string) => string) | undefined): (() => string | undefined) | undefined;
 /** The link a notice opens: the saved origin with the session the plugin's client opens on load,
  *  or null when no form was ever saved (the box cannot know the address a phone reaches it by). */
 export declare const clickUrl: (openUrl: string | null, session: string | null) => string | null;
@@ -49,6 +65,9 @@ export interface NotifyRequest {
     event: Exclude<NotifyEvent, "test">;
     /** The tool an approval is for; undefined for every other event. */
     tool: string | undefined;
+    /** The question asked, or the last line of Claude's reply, read only when the person opted in
+     *  to detail; absent where the event has none (an approval, a plan). */
+    detail?: () => string | undefined;
     still: () => boolean;
     title: () => string | undefined;
     isChild: () => Promise<boolean>;
@@ -82,8 +101,9 @@ export declare class Notifier {
     private bump;
     /** Drop the session's pending notice, if any. Cheap enough to call on every prompt. */
     cancel(sessionId: string): void;
-    /** Arm a notice for `req` after the box's delay. Does nothing while `notifyOn` is not set; the
-     *  hints are read again at send time, so turning the switch off also stops a pending one. */
+    /** Arm a notice for `req` after the box's delay. Does nothing while `notifyOn` is not set or the
+     *  event is switched off; the hints are read again at send time, so turning either off also
+     *  stops a pending one. */
     schedule(req: NotifyRequest): void;
     /** Send `req`'s notice if nothing superseded it: same generation, still true, switch still on,
      *  and not a subagent's finished turn. */

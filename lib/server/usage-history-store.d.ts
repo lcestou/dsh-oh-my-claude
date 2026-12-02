@@ -12,6 +12,7 @@ export declare function parseUsageHistory(text: string): HistoryFile;
 export declare function createUsageHistory(read: () => Promise<string>, write: (value: HistoryFile) => Promise<void>): {
     /** Folds one fresh reply into `login`'s rows; writes only when a row changed. */
     record: (login: string, windows: ReadonlyArray<HistoryWindow>, fetchedAt: number) => Promise<void>;
-    /** `login`'s ended windows as of `now`; `{}` for a login never recorded. */
+    /** `login`'s ended windows as of `now`; `{}` for a login never recorded, and while the file
+     *  cannot be read. */
     view: (login: string, now: number) => Promise<import("./usage-history.js").UsageHistory>;
 };

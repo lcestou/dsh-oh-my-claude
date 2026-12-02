@@ -41,12 +41,17 @@ export declare function tokensText(tokens: number): string;
  *  within the week, `Sep 8, 1pm` beyond it, then the zone. Minutes only when they are not zero.
  *  No year: a plan window reopens within a week, so the nearest future date is the only reading. */
 export declare function resetClock(ms: number, zone?: string): string;
-/** Turns the CLI's stream-json events into the markdown and tool rows one dsh turn shows. */
-/** What the live translator tells the adapter about the running turn, for the status row. */
+/** How a turn ended, read off its result frame: whether the CLI flagged it an error, and the
+ *  final reply text (masked when secret masking is on), undefined when the frame carried none. */
+export interface TurnEnd {
+    failed: boolean;
+    reply: string | undefined;
+}
 /** The CLI's own spinner modes, from its stream reducer (2.1.280): what the working line's shimmer
  *  does depends on which one is current. The CLI's fifth, `tool-input` (a tool_use block streaming
  *  its input), is reported as `responding` here because the CLI draws both the same way. */
 export type LiveMode = "requesting" | "responding" | "thinking" | "tool-use";
+/** What the live translator tells the adapter about the running turn, for the status row. */
 export interface TurnProgress {
     /** The estimate for the thinking block in progress, cumulative for that block. */
     thinking?: number;
@@ -83,6 +88,11 @@ export interface LiveTask {
     at: number;
     /** When a terminal status landed; unset while the task runs. */
     endedAt?: number;
+    /** Tokens the task has used so far, from the CLI's `usage.total_tokens`; unset until a frame
+     *  carries one (a shell task never does). */
+    tokens?: number;
+    /** The subagent finished a turn and waits on agents of its own: still live, not done. */
+    waiting?: boolean;
 }
 /** How many ended tasks a session keeps on its list; the oldest ended one goes when a new one ends. */
 export declare const ENDED_TASKS_KEPT = 10;
@@ -102,20 +112,28 @@ export interface HookRun {
 export declare const HOOK_RUNS_KEPT = 100;
 /** The longest hook output a kept run carries. */
 export declare const HOOK_OUTPUT_LIMIT = 4000;
-/** What one task frame changes on a `LiveTask`; `task_started` sets everything, the rest a status. */
+/** What one task frame changes on a `LiveTask`; `task_started` sets everything, the rest a status.
+ *  A `task_progress` frame sends no status, only its token count. */
 export interface LiveTaskPatch {
     description?: string;
     backgrounded?: boolean;
     subagentType?: string;
-    status: string;
+    status?: string;
+    /** The CLI's `usage.total_tokens` for the task so far: a running count, not a delta. */
+    tokens?: number;
+    /** True on a `task_notification` with `waiting_on_agents`: the subagent ended a turn and waits
+     *  for agents it started, so the task is not over. Any later status clears it. */
+    waiting?: boolean;
 }
 /** Apply one task frame to a session's live list: a start inserts, a status updates, a terminal
  *  status keeps the row with `endedAt` set so its output can still be read, and the oldest ended
  *  rows go past `ENDED_TASKS_KEPT`. A status for a task the map never saw is dropped (its start was
  *  read by a process this adapter no longer has), and a start for a known id only moves its status.
  *  A terminal status on an already ended row changes nothing: the CLI sends `killed` then `stopped`
- *  for one Stop, and the first is the one that ended it. */
-export declare function applyTaskPatch(tasks: Map<string, LiveTask>, taskId: string, patch: LiveTaskPatch, now: number): void;
+ *  for one Stop, and the first is the one that ended it. A `waiting` patch marks the row and any
+ *  later status clears the mark. Returns how many tokens the row gained, so the caller can keep a
+ *  session total that outlives rows `ENDED_TASKS_KEPT` drops; 0 for a row the map does not hold. */
+export declare function applyTaskPatch(tasks: Map<string, LiveTask>, taskId: string, patch: LiveTaskPatch, now: number): number;
 /** The CLI's guess at the next prompt after a turn, as the composer card offers it. */
 export interface SuggestionRow {
     text: string;
@@ -234,8 +252,8 @@ export declare class Translator {
     onToolCall?: (callId: string, name: string, args: string) => number | undefined;
     /** Injected: append tool/result to the dsh session for a native Claude Code tool. */
     onToolResult?: (callId: string, text: string, isError: boolean, meta?: ToolResultMeta) => void;
-    /** Injected: fire per-turn accounting summary from the result frame. */
-    onResult?: (summary: TurnRecord) => void;
+    /** Injected: fire per-turn accounting summary from the result frame, with how the turn ended. */
+    onResult?: (summary: TurnRecord, end: TurnEnd) => void;
     /** Injected: mask secret values in tool results before they are shown or appended. */
     redact?: (s: string) => string;
     /** Injected: the CLI's slash-command catalog and tool names from its init frame. */
@@ -303,7 +321,7 @@ export declare class Translator {
         log?: (level: string, msg: string) => void;
         onToolCall?: (callId: string, name: string, args: string) => number | undefined;
         onToolResult?: (callId: string, text: string, isError: boolean, meta?: ToolResultMeta) => void;
-        onResult?: (summary: TurnRecord) => void;
+        onResult?: (summary: TurnRecord, end: TurnEnd) => void;
         redact?: (s: string) => string;
         onInit?: (commands: Array<string>, tools: Array<string>, pluginErrors?: Array<PluginLoadError>, pluginWarnings?: Array<PluginLoadError>) => void;
         onProgress?: (progress: TurnProgress) => void;

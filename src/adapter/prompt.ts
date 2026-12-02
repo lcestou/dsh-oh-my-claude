@@ -58,7 +58,7 @@ export type LooseMessage = {
      *  Without it the message changes only the sources it names. */
     reset?: boolean;
   };
-  content?: string | Array<ContentBlock>;
+  content?: string | ReadonlyArray<ContentBlock>;
   /** dsh 0.1.7 answers a tool result as its own `role: "tool"` message and carries the call id on
    *  the message; up to 0.1.6 it was a user message holding a `tool-result` block. */
   toolCallId?: string;
@@ -79,9 +79,16 @@ export function clientTimeZone(messages: ReadonlyArray<LooseMessage>): string | 
   return undefined;
 }
 
+/** Whether a message's content is a block list rather than a string. Array.isArray will not do
+ *  here: on dsh's `string | ReadonlyArray<ContentBlock>` it narrows to any[], so every block read
+ *  after it would go unchecked. */
+export const isBlocks = (
+  content: LooseMessage["content"],
+): content is ReadonlyArray<ContentBlock> => Array.isArray(content);
+
 /** Join a message's text blocks on newlines, or return a string content as-is; non-text blocks (images, tool calls) are dropped and undefined content becomes empty. */
 export const textOf = (content: LooseMessage["content"]): string => {
-  if (!Array.isArray(content)) {
+  if (!isBlocks(content)) {
     return content ?? "";
   }
 
@@ -92,7 +99,7 @@ export const textOf = (content: LooseMessage["content"]): string => {
  *  without its attachment reference (wire data from an older dsh) is skipped, as dsh's own queue
  *  dock does. Empty for a string content or a text-only message. */
 export const attachmentsOf = (content: LooseMessage["content"]): Array<SteerAttachment> =>
-  Array.isArray(content)
+  isBlocks(content)
     ? content.flatMap((b): Array<SteerAttachment> => {
         if ((b.type !== "file" && b.type !== "image") || !b.attachment) {
           return [];
@@ -230,7 +237,7 @@ function foldedSystemSections(all: ReadonlyArray<LooseMessage>): Array<string> {
         continue;
       }
 
-      const block = Array.isArray(m.content) ? m.content[section.contentIndex ?? -1] : undefined;
+      const block = isBlocks(m.content) ? m.content[section.contentIndex ?? -1] : undefined;
       live.set(section.name, {
         order: section.order ?? 0,
         text: block?.type === "text" ? block.text : "",
@@ -277,7 +284,7 @@ const resultCallId = (m: LooseMessage): string | undefined =>
 
 /** The tool calls an assistant message made, by id and name. */
 const toolCallsOf = (m: LooseMessage): Array<{ id: string; name: string; input: string }> =>
-  m.role === "assistant" && Array.isArray(m.content)
+  m.role === "assistant" && isBlocks(m.content)
     ? m.content.flatMap((b) =>
         b.type === "tool-call" ? [{ id: b.id, name: b.name, input: b.arguments }] : [],
       )
@@ -528,8 +535,7 @@ export function buildPrompt(
     // text. Images ride along separately via imageRefs, but Claude still needs a non-empty
     // prompt on stdin, so synthesize a minimal one rather than reject the whole turn.
     const hasUserAttachment = turns.some(
-      (m) =>
-        m.role === "user" && Array.isArray(m.content) && m.content.some((b) => b.type !== "text"),
+      (m) => m.role === "user" && isBlocks(m.content) && m.content.some((b) => b.type !== "text"),
     );
 
     if (hasUserAttachment) {
@@ -592,7 +598,7 @@ export function attachmentNotes(
   const notes: Array<string> = [];
 
   for (const m of turns) {
-    if (m.role !== "user" || !Array.isArray(m.content)) {
+    if (m.role !== "user" || !isBlocks(m.content)) {
       continue;
     }
 
@@ -681,7 +687,7 @@ export function imageRefs(turns: Array<LooseMessage>): Array<ImageAttachmentRef>
   const refs: Array<ImageAttachmentRef> = [];
 
   for (const m of turns) {
-    if (m.role !== "user" || !Array.isArray(m.content)) {
+    if (m.role !== "user" || !isBlocks(m.content)) {
       continue;
     }
 

@@ -45,15 +45,14 @@ export declare function readDevices(dir: string): Promise<Array<PushDevice>>;
 /** A device's id: the first 16 hex of the endpoint's SHA-256, so the list can name a device
  *  without handing the endpoint to every tab. */
 export declare const deviceId: (endpoint: string) => string;
-/** The push service's name for the list, from the endpoint's host; null for a host outside
- *  PUSH_SERVICES or an endpoint that is not a URL. */
-export declare function serviceOf(endpoint: string): string | null;
+/** The push service's name for the list; null for an endpoint outside PUSH_SERVICES (a row saved
+ *  before the list was tightened lists by its host instead, so it can still be removed). */
+export declare const serviceOf: (endpoint: string) => string | null;
 /** The list rows, oldest first. */
 export declare const deviceRows: (devices: Array<PushDevice>) => Array<DeviceRow>;
 /**
- * Check a subscription a browser sent: an `https:` endpoint on one of PUSH_SERVICES and the two
- * keys at the sizes the
- * encryption needs (a 65-byte P-256 point, a 16-byte secret). Returns null when any part is off,
+ * Check a subscription a browser sent: an `https:` endpoint on one of PUSH_SERVICES (exact host and
+ * path, default port, no userinfo) and the two keys at the sizes the encryption needs (a 65-byte P-256 point, a 16-byte secret). Returns null when any part is off,
  * which the route answers with a 400.
  */
 export declare function validateDevice(body: unknown, now?: number): PushDevice | null;

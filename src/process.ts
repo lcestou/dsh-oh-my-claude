@@ -299,13 +299,21 @@ export type ClaudeEvent =
       // subtype "task_progress": progress update for a running task, carries usage, last_tool_name, summary and workflow_progress.
       // subtype "task_notification": carries status.
       last_tool_name?: string;
+      // task_progress and task_notification send `{total_tokens, tool_uses, duration_ms}` (2.1.333);
+      // the token fields are the shape older frames were typed with and no task frame sends.
       usage?: {
         input_tokens?: number;
         output_tokens?: number;
         cache_read_input_tokens?: number;
         cache_creation_input_tokens?: number;
+        total_tokens?: number;
+        tool_uses?: number;
+        duration_ms?: number;
       };
       workflow_progress?: unknown;
+      /** task_notification only, sent only as true with status "completed": the subagent ended a
+       *  turn and waits on agents it started. Not its end, and its owner gets no message (2.1.333). */
+      waiting_on_agents?: boolean;
       // subtype "task_updated": the fields of a task that changed. `status` moves through pending,
       // running, completed, failed, killed and paused; the terminal ones are what a task that dies
       // without a notification reports.
@@ -888,8 +896,17 @@ export const sshSpawner =
  *  writes. `uuid` names the line for a later `cancel_async_message`; the CLI keeps it as the message's id.
  *  `composed` marks it as the SDK's `verbatimPrompts` does (`client_composed`): the CLI then sends the
  *  text as written, with no `@path` expansion, no slash-command dispatch and none of the context it
- *  attaches at a turn's start (nested CLAUDE.md files, skill and tool listings, reminders). */
-export function userTurnLine(content: unknown, uuid?: string, composed = false): string {
+ *  attaches at a turn's start (nested CLAUDE.md files, skill and tool listings, reminders).
+ *  `synthetic` marks text the person did not type (a child's report, a job line, a notice) as
+ *  `isSynthetic`: since 2.1.333 the CLI otherwise hands an unmarked mid-turn line to Claude as "The
+ *  user sent a new message", and a marked one as "[MESSAGE FROM NON-USER SOURCE - NOT USER INPUT]"
+ *  (probed 2026-12-01). */
+export function userTurnLine(
+  content: unknown,
+  uuid?: string,
+  composed = false,
+  synthetic = false,
+): string {
   // Built in order, not spread: the key order is the byte order of the line, and the line without a
   // uuid must stay what it was before the steer card.
   const line: { type: "user"; uuid?: string } & Record<string, unknown> = { type: "user" };
@@ -904,6 +921,10 @@ export function userTurnLine(content: unknown, uuid?: string, composed = false):
 
   if (composed) {
     line.client_composed = true;
+  }
+
+  if (synthetic) {
+    line.isSynthetic = true;
   }
 
   return `${JSON.stringify(line)}\n`;
@@ -2489,6 +2510,17 @@ export function scopeFailed(code: number | null, elapsedMs: number): boolean {
 }
 
 /**
+ * Runtime flags every keeper starts with. `--lite-mode` makes V8 trade speed for memory: a keeper
+ * only relays lines, and one runs per Claude process, so a swarm of sessions pays for each. Measured
+ * 2026-12-01 on Node 24 (private memory, RssAnon + swap): 14 MB at start and 28 MB after relaying
+ * 25 MB of output without it, 13 MB and 17 MB with it, for about 50% more CPU on that relay (under
+ * a second). A plain V8 flag, so it means the same on Linux, macOS and Windows; Bun ignores it.
+ * `--max-semi-space-size=1`, `--jitless`, `--single-threaded` and `--v8-pool-size=0` saved less
+ * or nothing, and a heap cap would risk the keeper's buffer while no dsh is attached.
+ */
+export const KEEPER_RUNTIME_FLAGS: ReadonlyArray<string> = ["--lite-mode"];
+
+/**
  * Start a keeper for one Claude process and attach to it. `launch` runs the keeper command line
  * (plain detached spawn, or a systemd user scope so a service restart's cgroup kill misses it).
  */
@@ -2516,7 +2548,7 @@ export async function spawnKeeper(
   // fileURLToPath, not `.pathname`: the pathname keeps %20 for a space and a leading slash before a
   // Windows drive letter, so the keeper script is not found under either.
   const keeperJs = fileURLToPath(new URL("./keeper.js", import.meta.url));
-  launch([process.execPath, keeperJs, dir]);
+  launch([process.execPath, ...KEEPER_RUNTIME_FLAGS, keeperJs, dir]);
 
   return attachKeeper(dir, 8000);
 }
@@ -2630,6 +2662,9 @@ export class ClaudeProcess {
    *  turn ended as "claude exited 143: no output" (2026-11-10, eleven subagents started at once
    *  against a cap of four). */
   claimed = false;
+  /** When this Claude started, in ms: construction time, or the keeper's own start for a process
+   *  adopted after a dsh restart, so the load view's age is the process's, not this object's. */
+  startedAt = Date.now();
   lastUsed: number;
   stderr: string;
   stray: string;
@@ -2654,6 +2689,9 @@ export class ClaudeProcess {
    *  lands in the few ms before it, that one is the one swallowed and the interrupt's answer wakes
    *  in its place: a wake is never lost, only credited to the other result. */
   interruptOwed: boolean = false;
+  /** Set just before a person's Stop kills this process (the interrupt was refused or ignored), so
+   *  its exit does not raise the stopped-tasks card: the person asked for the stop. */
+  stoppedByPerson: boolean = false;
   /** How many lines the queue held when the interrupt went out. Everything queued after it and
    *  up to the answer is the interrupted turn's tail (probed on 2.1.312: a status frame, a fresh
    *  init frame and an `assistant` frame saying "Compaction canceled."), which the next turn would
@@ -3096,10 +3134,12 @@ export class ClaudeProcess {
         }
 
         // SAFETY: a non-null object; each field is compared to a literal, never trusted as typed
-        const r = parsed as { type?: unknown; subtype?: unknown };
+        const r = parsed as { type?: unknown; subtype?: unknown; waiting_on_agents?: unknown };
 
+        // A subagent waiting on its own agents is not done, and its owner gets no message for it:
+        // nothing for a turn to read, so it wakes no one.
         if (r.type === "system") {
-          return r.subtype === "task_notification";
+          return r.subtype === "task_notification" && r.waiting_on_agents !== true;
         }
 
         return typeof r.type === "string" && TURN_FRAMES.has(r.type);
@@ -3124,7 +3164,12 @@ export class ClaudeProcess {
         const r: unknown = JSON.parse(line);
 
         // Each field is checked for its type before use.
-        if (!isRec(r) || r.type !== "system" || r.subtype !== "task_notification") {
+        if (
+          !isRec(r) ||
+          r.type !== "system" ||
+          r.subtype !== "task_notification" ||
+          r.waiting_on_agents === true
+        ) {
           continue;
         }
 

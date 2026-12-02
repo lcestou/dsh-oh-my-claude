@@ -1644,8 +1644,9 @@ export const storedHolds = (texts: ReadonlySet<string>, prompt: string): boolean
 
 /** Where a dsh fork cuts its Claude copy (`forkPoint` in `adapter/turn.ts`): after the transcript
  *  row that made the first of `anchors` the transcript has (the kept history's Claude Code tool
- *  calls, newest first), and after each prompt row past it whose text is one of that anchor's
- *  `after` (the kept history's user messages past the call, from every source); `keep`, the kept
+ *  calls, newest first), and after each prompt row past it whose text matches the next unused one of
+ *  that anchor's `after` (the kept history's user messages past the call, in order, from every
+ *  source; each matches one row at most); `keep`, the kept
  *  history's prompt count, is the fallback when the transcript has none of the calls. */
 export interface ForkPoint {
   keep: number;
@@ -1725,13 +1726,13 @@ export function forkTranscriptText(
   // Parsed once: every candidate anchor and both cut loops read the same rows.
   const rows = lines.map((line) => parseLine(line));
   let anchor = -1;
-  let after: ReadonlySet<string> = new Set();
+  let after: ReadonlyArray<string> = [];
 
   for (const candidate of point.anchors ?? []) {
     anchor = rows.findIndex((entry) => callsTool(entry, candidate.toolUseId));
 
     if (anchor >= 0) {
-      after = new Set(candidate.after.map(spaced));
+      after = candidate.after.map(spaced);
       break;
     }
   }
@@ -1744,18 +1745,25 @@ export function forkTranscriptText(
     // Claude Code call past the anchor is later work, the anchor being the newest kept one, so the
     // cut stops at the prompt that started it (a message dsh logged before the branch point but
     // Claude answered after it, seen 2026-12-01). dsh's own tools stay: the kept history names
-    // them by dsh's ids, which the transcript never holds.
+    // them by dsh's ids, which the transcript never holds. The kept texts are matched in order and
+    // each once, so a later prompt repeating one ("ok", "continue") is past the branch point; a kept
+    // text with no row (sent mid-turn) is skipped over, never reused.
     let lastPrompt = -1;
+    let next = 0;
 
     for (let i = anchor + 1; i < rows.length; i++) {
       const entry = rows[i];
 
       if (isHumanRow(entry)) {
-        if (!storedHolds(after, humanRowText(entry))) {
+        const prompt = humanRowText(entry);
+        const match = after.findIndex((t, j) => j >= next && storedHolds(new Set([t]), prompt));
+
+        if (match < 0) {
           end = i;
           break;
         }
 
+        next = match + 1;
         lastPrompt = i;
       } else if (callsClaudeCodeTool(entry)) {
         end = lastPrompt >= 0 ? lastPrompt : i;

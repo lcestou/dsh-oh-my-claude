@@ -3,6 +3,7 @@
 import { stringOf } from "../decode.js";
 import { LlmError } from "@deepseek-ai/dsh-llm";
 import type { GenerateOptions, Message } from "@deepseek-ai/dsh-llm";
+import type { StoppedTasks } from "./stopped-tasks.js";
 import type { Agent, JsonValue, SessionId } from "../dsh.js";
 import type {
   ClaudeEvent,
@@ -18,9 +19,10 @@ import type {
   WorkspaceDiff,
 } from "../process.js";
 import type { FallbackRecord, LiveMode, SuggestionRow } from "../translator.js";
+import { serverText } from "../locale.js";
 
 /** A dsh request that belongs to a session; everything on the persistent path has one. */
-export type SessionOptions = GenerateOptions & { sessionId: SessionId };
+export type SessionOptions = GenerateOptions<string> & { sessionId: SessionId };
 
 /** The CLI asking for a permission or a question. */
 export type ControlRequestEvent = Extract<ClaudeEvent, { type: "control_request" }>;
@@ -65,7 +67,10 @@ export const isSettled = (p: ClaudeProcess) => !p.busy && p.relays.size === 0 &&
 /** Throw rather than return a null prep: a process is assumed to carry the turn state acquire() set, so a missing one means it was used out of order. */
 export function requirePrep(proc: ClaudeProcess): TurnPrep {
   if (!proc.prep) {
-    throw new LlmError("claude process has no turn state", "PROVIDER_ERROR");
+    throw LlmError.fromFailure({
+      message: serverText("processNoTurnState"),
+      code: "PROVIDER_ERROR",
+    });
   }
 
   return proc.prep;
@@ -280,6 +285,8 @@ export interface LiveTurnReply {
   relayMs?: number;
   /** How long the CLI's compaction has run; absent when none is running. */
   compactingMs?: number;
+  /** How long the spawn has waited for free memory; absent when it is not waiting. */
+  memoryWaitMs?: number;
 }
 
 /** The sums over a session's turn records, with how many records were summed. */
@@ -300,6 +307,8 @@ export interface AsidesReply {
   items: Array<AsideEntry>;
   loginNeeded: LoginNeed | null;
   fallback: FallbackRecord | null;
+  /** Background tasks the last process exit took with it, until the next prompt; null for none. */
+  stoppedTasks: StoppedTasks | null;
   steers: SteerCardState;
   /** The CLI's guess at the next prompt, or null: none yet, the process is gone, or a prompt went
    *  out since. */

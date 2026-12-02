@@ -275,6 +275,7 @@ export const en = {
   "main.turn.tokens": "↓ {n} tokens",
   "main.turn.runningFor": "running {name} for {n}s",
   "main.turn.compacting": "compacting context",
+  "main.turn.memoryWait": "waiting for free memory to start Claude Code",
   // Session notices (OS notification bodies)
   "main.notice.waiting": "Claude is waiting.",
   "main.fallback.pickedModel": "the model you picked",
@@ -454,10 +455,29 @@ export const en = {
     "One line on what Claude did while you were on another session, asked when you come back to one that finished without you. Costs a model call each time.",
   "main.phone.title": "Phone notices",
   "main.phone.desc":
-    "Reach your phone or another computer when Claude finishes or waits for you, with no dsh tab open. A notice carries the session's title (often written from your first message), what Claude is waiting for and, for an approval, the tool's name. Nothing else from the chat.",
+    "Reach your phone or another computer when Claude finishes or waits for you, with no dsh tab open.",
+  "main.phone.sendsHead": "What gets sent",
+  "main.phone.sendsNotice":
+    "A notice carries the session's title (often written from your first message), what Claude is waiting for and, for an approval, the tool's name. Nothing else from the chat unless you turn on the detail.",
   "main.phone.delayLabel": "Wait before sending",
   "main.phone.delayAria": "How long to wait before a phone notice goes out",
   "main.phone.delayHint": "Answer or send a new message within this time and nothing goes out.",
+  "main.phone.eventsHead": "Send a notice when",
+  "main.phone.event.finished": "A turn finishes",
+  "main.phone.event.failed": "A turn ends with an error",
+  "main.phone.event.approval": "Claude waits for an approval",
+  "main.phone.event.question": "Claude asks a question",
+  "main.phone.event.plan": "Claude has a plan for you to review",
+  "main.phone.detailLabel": "Include the question, or the last line of Claude's reply",
+  "main.phone.detailHead": "Detail",
+  "main.phone.detailWarn":
+    "That text goes to the push service and the webhook, and shows on a lock screen.",
+  "main.phone.pushSends":
+    "A push goes through your browser's push service (Google, Mozilla, Apple or Microsoft, depending on the browser), encrypted so only your device can read it. It holds the session title, the event and, with detail on, that text.",
+  "main.phone.webhookSends":
+    "The webhook gets the session title, the event (and the tool's name for an approval), a link to this dsh at the address you saved from and, with detail on, that text. It is plain JSON to whoever runs that URL: a public ntfy topic can be read by anyone who knows its name.",
+  "main.phone.webhookClear":
+    "This is plain http to an address on the internet, so anyone on the way can read each notice. Use https if the receiver supports it.",
   "main.phone.delayNow": "Right away",
   "main.phone.delaySeconds": "{n} seconds",
   "main.phone.deviceHead": "This device",
@@ -500,7 +520,9 @@ export const en = {
   "main.history.title": "Search prompt history",
   "main.history.placeholder": "Type to filter…",
   "main.history.none": "No prompt matches",
-  "main.history.scopeLabel": "Search scope",
+  "main.history.countOne": "{n} prompt matches",
+  "main.history.countOther": "{n} prompts match",
+  "main.history.scopeLabel": "{scope}, search scope",
   "main.history.scopeTip": "Ctrl+S or Ctrl+Up/Down cycles the scope",
   "main.history.scope.session": "This session",
   "main.history.scope.workspace": "Workspace",
@@ -617,6 +639,9 @@ export const en = {
   "main.loginCard.loggedOut": "Claude Code on {where} is logged out.",
   "main.loginCard.dismissAria": "Dismiss login card",
   "main.loginCard.dismiss": "Dismiss",
+  "main.stoppedTasks.title":
+    "Claude ended with background work running; it stopped {n} task(s). Ask again to rerun them:",
+  "main.stoppedTasks.more": "and {n} more",
   // Claude Code update card above the composer
   "main.update.cardDone":
     "Updated {where} to {to}. New sessions there use it; ones already running finish on {installed}.",
@@ -655,6 +680,7 @@ export const en = {
   "main.selection.asking": "Asking…",
   "main.selection.noProcess":
     "Claude isn't running for this session. Send a message first, then ask again.",
+  "main.error.noLiveProcess": "Claude isn't running for this session. Send a message first.",
   "main.selection.askFailed": "Couldn't send the question. Try again.",
   // Cost dialog detail rows
   "main.cost.lastTurn": "Last turn",
@@ -945,6 +971,7 @@ export const zh = {
   "main.turn.tokens": "↓ {n} 个 token",
   "main.turn.runningFor": "正在运行 {name}，已 {n} 秒",
   "main.turn.compacting": "正在压缩上下文",
+  "main.turn.memoryWait": "正在等待空闲内存以启动 Claude Code",
   "main.notice.waiting": "Claude 正在等待。",
   "main.fallback.pickedModel": "你选择的模型",
   "main.fallback.anotherModel": "另一个模型",
@@ -1105,10 +1132,28 @@ export const zh = {
     "当你回到一个在你不在时完成的会话时，用一行说明 Claude 在你处理其他会话期间做了什么。每次都会消耗一次模型调用。",
   "main.phone.title": "手机通知",
   "main.phone.desc":
-    "Claude 完成或等你回应时，即使没有打开 dsh 标签页，也会通知你的手机或另一台电脑。通知包含会话标题（常由你的第一条消息生成）、Claude 在等什么，以及审批时的工具名称。不含对话中的其他内容。",
+    "Claude 完成或等你回应时，即使没有打开 dsh 标签页，也会通知你的手机或另一台电脑。",
+  "main.phone.sendsHead": "会发送什么",
+  "main.phone.sendsNotice":
+    "通知包含会话标题（常由你的第一条消息生成）、Claude 在等什么，以及审批时的工具名称。除非你开启详情，否则不含对话中的其他内容。",
   "main.phone.delayLabel": "发送前等待",
   "main.phone.delayAria": "手机通知发出前等待多久",
   "main.phone.delayHint": "在此时间内回应或发送新消息，就不会发出通知。",
+  "main.phone.eventsHead": "以下情况发送通知",
+  "main.phone.event.finished": "一轮完成",
+  "main.phone.event.failed": "一轮因出错而结束",
+  "main.phone.event.approval": "Claude 等待审批",
+  "main.phone.event.question": "Claude 提出问题",
+  "main.phone.event.plan": "Claude 有计划等你审阅",
+  "main.phone.detailLabel": "附上问题，或 Claude 回复的最后一行",
+  "main.phone.detailHead": "详情",
+  "main.phone.detailWarn": "这段文字会发送到推送服务和 webhook，并显示在锁屏上。",
+  "main.phone.pushSends":
+    "推送经由你浏览器的推送服务（Google、Mozilla、Apple 或 Microsoft，取决于浏览器）发送，并经过加密，只有你的设备能读取。内容为会话标题、事件，以及开启详情时的那段文字。",
+  "main.phone.webhookSends":
+    "Webhook 会收到会话标题、事件（审批时还有工具名称）、指向此 dsh 的链接（使用你保存时的地址），以及开启详情时的那段文字。它以明文 JSON 发给该地址的运营方：公开的 ntfy 主题，任何知道其名称的人都能读取。",
+  "main.phone.webhookClear":
+    "这是发往公网地址的明文 http，途经的任何人都能读取每条通知。如接收方支持，请改用 https。",
   "main.phone.delayNow": "立即",
   "main.phone.delaySeconds": "{n} 秒",
   "main.phone.deviceHead": "此设备",
@@ -1151,7 +1196,9 @@ export const zh = {
   "main.history.title": "搜索提示词历史",
   "main.history.placeholder": "输入以筛选…",
   "main.history.none": "没有匹配的提示词",
-  "main.history.scopeLabel": "搜索范围",
+  "main.history.countOne": "{n} 条提示词匹配",
+  "main.history.countOther": "{n} 条提示词匹配",
+  "main.history.scopeLabel": "{scope}，搜索范围",
   "main.history.scopeTip": "Ctrl+S 或 Ctrl+↑/↓ 切换范围",
   "main.history.scope.session": "本会话",
   "main.history.scope.workspace": "工作区",
@@ -1261,6 +1308,9 @@ export const zh = {
   "main.loginCard.loggedOut": "{where} 上的 Claude Code 已退出登录。",
   "main.loginCard.dismissAria": "关闭登录卡片",
   "main.loginCard.dismiss": "关闭",
+  "main.stoppedTasks.title":
+    "Claude 结束时仍有后台任务在运行，已停止 {n} 个任务。如需重新运行，请再次让它执行：",
+  "main.stoppedTasks.more": "另外还有 {n} 个",
   "main.update.cardDone":
     "已把 {where} 更新到 {to}。那里的新会话会使用它；已在运行的会话仍以 {installed} 完成。",
   "main.update.cardDeclined": "Claude Code 拒绝了：{note}",
@@ -1296,6 +1346,7 @@ export const zh = {
   "main.selection.ask": "提问",
   "main.selection.asking": "正在提问…",
   "main.selection.noProcess": "此会话的 Claude 未在运行。请先发送一条消息，再提问。",
+  "main.error.noLiveProcess": "此会话的 Claude 未在运行。请先发送一条消息。",
   "main.selection.askFailed": "问题未能发送，请重试。",
   "main.cost.lastTurn": "上一轮",
   "main.cost.turns": "轮数",
