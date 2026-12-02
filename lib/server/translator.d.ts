@@ -115,7 +115,7 @@ export interface LiveTaskPatch {
     subagentType?: string;
     status?: string;
     /** The CLI's `usage.total_tokens` for the task so far: a running count, not a delta. */
-    tokens?: number | undefined;
+    tokens?: number;
     /** True on a `task_notification` with `waiting_on_agents`: the subagent ended a turn and waits
      *  for agents it started, so the task is not over. Any later status clears it. */
     waiting?: boolean;

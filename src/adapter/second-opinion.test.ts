@@ -190,6 +190,92 @@ assert.deepEqual(parseFindings("The change looks fine to me.", seen), [
   assert.ok(failed?.state === "failed", "the throw shows as a failed card");
   assert.equal(failed.reason, "error");
   assert.equal(failed.detail, "provider down");
+
+  // What leaves the box: a secret-named new file is never read, a key block under an innocent name
+  // is read but not sent, a symlink the reader refused is named with its reason, and the allowed
+  // look-alikes (.env.example, a .pub key) go out as usual.
+  const files: Record<string, { text: string } | { withheld: "symlink" }> = {
+    ".env": { text: "API_TOKEN=hunter2" },
+    "notes.txt": {
+      text: "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk\n-----END OPENSSH PRIVATE KEY-----",
+    },
+    "link.txt": { withheld: "symlink" },
+    ".env.example": { text: "API_TOKEN=" },
+    "id_ed25519.pub": { text: "ssh-ed25519 AAAA me@box" },
+  };
+
+  const asked: Array<string> = [];
+  let sent = "";
+
+  const leakDeps: TurnDeps = {
+    diff: () =>
+      Promise.resolve({
+        ok: true as const,
+        filesCount: 5,
+        linesAdded: 0,
+        linesRemoved: 0,
+        files: Object.keys(files).map((path) => ({
+          path,
+          added: 0,
+          removed: 0,
+          binary: false,
+          untracked: true,
+          hunks: [],
+        })),
+      }),
+    read: (path) => {
+      asked.push(path);
+
+      return Promise.resolve(files[path] ?? null);
+    },
+    llm: fakePluginContext({
+      llm: {
+        listProviders: () => [{ id: "p" }],
+        listModels: async () => [{ id: "m" }],
+        prepareCall: async () => ({
+          config: { provider: "p", model: "m" },
+          /** Keeps the review text and answers nothing. */
+          // eslint-disable-next-line require-yield
+          async *stream(req) {
+            const first = req.messages[0]?.content[0];
+            sent = first?.type === "text" ? first.text : "";
+          },
+        }),
+      },
+    }).llm,
+  };
+
+  // The turn start's snapshot sees an empty tree, so every new file counts as this turn's.
+  const full = leakDeps.diff;
+  let snaps = 0;
+
+  leakDeps.diff = () =>
+    snaps++ === 0
+      ? Promise.resolve({
+          ok: true as const,
+          filesCount: 0,
+          linesAdded: 0,
+          linesRemoved: 0,
+          files: [],
+        })
+      : full();
+
+  opinions.turnStarting("s-leak", "add config", leakDeps);
+  await opinions.turnEnded("s-leak");
+  await opinions.run("s-leak");
+  assert.ok(!asked.includes(".env"), "a secret-named file is not even read");
+  assert.ok(sent.includes("--- .env.example (new file)\n+API_TOKEN="), ".env.example goes out");
+  assert.ok(sent.includes("+ssh-ed25519 AAAA"), "a public key goes out");
+  assert.ok(!sent.includes("hunter2"), ".env text stays home");
+  assert.ok(!sent.includes("b3BlbnNzaC1rZXk"), "a private key block stays home");
+  assert.ok(sent.includes("--- .env (new file, not sent: looks like a secret)"), sent);
+  assert.ok(sent.includes("--- notes.txt (new file, not sent: looks like a secret)"));
+  assert.ok(sent.includes("--- link.txt (new file, not sent: a symbolic link)"));
+  assert.deepEqual(opinions.reply("s-leak").card?.withheld, [
+    { path: ".env", reason: "secret" },
+    { path: "notes.txt", reason: "secret" },
+    { path: "link.txt", reason: "symlink" },
+  ]);
   rmSync(dir, { recursive: true, force: true });
 }
 

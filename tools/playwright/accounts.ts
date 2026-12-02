@@ -75,7 +75,7 @@ const openBoxes = async (p: Page) => {
     await gear.first().click({ force: true });
   } else {
     await p
-      .locator('button[aria-label="Account menu"], button[aria-label="账户菜单"]')
+      .locator('button[aria-label="Account menu"], button[aria-label="账号菜单"]')
       .first()
       .click();
     await p.waitForTimeout(500);

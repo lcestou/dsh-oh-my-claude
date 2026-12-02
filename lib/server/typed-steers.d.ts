@@ -4,3 +4,9 @@ export declare const TYPED_META = "dsh-oh-my-claude/typed";
 export declare const typedSteerUuid: () => string;
 /** Whether `v` is a uuid `typedSteerUuid` made. */
 export declare const isTypedSteerUuid: (v: string | undefined) => boolean;
+/** Whether a mid-turn message is text the person did not type (a subagent's report, a job line, a
+ *  producer's notice), so its stdin line goes out `isSynthetic`. A message with no source at all is
+ *  not marked: nothing says it is not theirs, and an unmarked line is how every message went before. */
+export declare const relayedNotTyped: (source: {
+    kind?: string;
+} | undefined) => boolean;

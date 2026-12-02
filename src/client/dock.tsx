@@ -9,6 +9,7 @@ import {
   ago,
   DOCK_ATTR,
   ACCENT,
+  ACCENT_TEXT,
   isClaudeSession,
   claudeProviderOf,
   DOCK_CARD,
@@ -654,7 +655,7 @@ export function AsideBubble({
                 <Spark size={12} />
                 <span
                   style={{
-                    color: ACCENT,
+                    color: ACCENT_TEXT,
                     fontWeight: 600,
                     fontSize: 12,
                     flex: "0 0 auto",
@@ -725,7 +726,7 @@ export function AsideBubble({
                   </blockquote>
                 ) : null}
                 {it.pending ? (
-                  <div style={{ color: ACCENT, fontSize: 12, fontStyle: "italic" }}>
+                  <div style={{ color: ACCENT_TEXT, fontSize: 12, fontStyle: "italic" }}>
                     {t("main.aside.thinking")}
                   </div>
                 ) : it.error ? (

@@ -1,5 +1,6 @@
 // The plan-window history on disk: the usage route's one store, read once and written back in the
 // background. Server only; the pure fold and view it calls are usage-history.ts's.
+import { isRec } from "./decode.js";
 import { fits, parsedWith } from "./schema-fits.js";
 import z from "@deepseek-ai/schemastery";
 import { historyView, pruneLogins, recordWindows } from "./usage-history.js";
@@ -63,19 +64,28 @@ export function createUsageHistory(
   write: (value: HistoryFile) => Promise<void>,
 ) {
   const logins = new Map<string, Array<HistoryRow>>();
-  let loaded: Promise<void> | undefined;
+  let loaded: Promise<boolean> | undefined;
 
-  /** Reads the file once per store; a missing or damaged file leaves the map empty, and a login
-   *  already in memory wins over the one on disk. */
-  const load = (): Promise<void> => (loaded ??= fill());
+  /** Reads the file until one read succeeds; a missing or damaged file leaves the map empty, and a
+   *  login already in memory wins over the one on disk. False when the read failed for another
+   *  reason (EMFILE, EACCES, EIO): nothing may be recorded or written then, or the next write would
+   *  replace the history on disk with only the new rows. */
+  const load = (): Promise<boolean> => (loaded ??= fill());
 
-  /** The one read behind `load`: an unreadable file reads as an empty one. */
-  async function fill(): Promise<void> {
+  /** The read behind `load`: a missing file reads as an empty one; any other failure clears `loaded`
+   *  so the next call reads again, and resolves false. */
+  async function fill(): Promise<boolean> {
     let file: HistoryFile;
 
     try {
       file = parseUsageHistory(await read());
-    } catch {
+    } catch (error) {
+      if (!isRec(error) || error.code !== "ENOENT") {
+        loaded = undefined;
+
+        return false;
+      }
+
       file = parseUsageHistory("");
     }
 
@@ -84,6 +94,8 @@ export function createUsageHistory(
         logins.set(key, rows);
       }
     }
+
+    return true;
   }
 
   let saving: Promise<void> = Promise.resolve();
@@ -98,7 +110,12 @@ export function createUsageHistory(
   return {
     /** Folds one fresh reply into `login`'s rows; writes only when a row changed. */
     record: async (login: string, windows: ReadonlyArray<HistoryWindow>, fetchedAt: number) => {
-      await load();
+      // shortcut: this reply's rows are dropped while the file cannot be read; the next reply
+      // after a good read records the same windows again.
+      if (!(await load())) {
+        return;
+      }
+
       const rows = logins.get(login) ?? [];
       const next = recordWindows(rows, windows, fetchedAt);
 
@@ -118,7 +135,8 @@ export function createUsageHistory(
 
       save();
     },
-    /** `login`'s ended windows as of `now`; `{}` for a login never recorded. */
+    /** `login`'s ended windows as of `now`; `{}` for a login never recorded, and while the file
+     *  cannot be read. */
     view: async (login: string, now: number) => {
       await load();
 

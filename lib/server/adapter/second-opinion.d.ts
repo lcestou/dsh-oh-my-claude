@@ -3,6 +3,7 @@ import type { PluginContext } from "../dsh.js";
 import type { WorkspaceDiff } from "../process.js";
 import type { WorkspaceDiffReply } from "./types.js";
 import type { OpinionFinding } from "../prompts.js";
+import type { Withheld } from "./opinion-secrets.js";
 /** The model that reviews, and whether it runs on its own after every turn that changed files.
  *  Without `auto` the card offers a button instead. No file, or one without a model, is off. */
 export interface SecondOpinionSetting {
@@ -17,9 +18,17 @@ export type Finding = OpinionFinding;
 /** Why a review did not finish: the picked model is no longer offered, it ran past the deadline,
  *  the provider failed (`detail` is its own message, shown as written), or it answered nothing. */
 export type FailReason = "gone" | "timeout" | "error" | "empty";
+/** A changed new file whose text the review leaves out, and why. */
+export interface WithheldFile {
+    path: string;
+    reason: Withheld;
+}
 /** What the card shows for a session's last turn. `files` are the paths the turn changed, in the
- *  CLI's diff order; `reviewed` is how many of them fit in the review. */
+ *  CLI's diff order; `reviewed` is how many of them fit in the review. `withheld` lists the ones
+ *  among `files` whose text never left the box, absent when there are none. */
 export type OpinionCard = {
+    withheld?: Array<WithheldFile>;
+} & ({
     state: "ready";
     at: number;
     files: Array<string>;
@@ -44,7 +53,7 @@ export type OpinionCard = {
     model: string;
     reason: FailReason;
     detail?: string;
-};
+});
 /** `GET /second-opinion` and the `second-opinion` event: the session's card, or null for none. */
 export interface OpinionReply {
     card: OpinionCard | null;
@@ -87,7 +96,7 @@ export declare function changedPaths(before: TreeMarks | undefined, after: TreeM
 /** The user message the reviewer reads: the request, then each changed file in diff order until
  *  the cap: a tracked file as its diff hunks, a new file whole. The first file always goes, cut at the cap if it alone is over, because a review
  *  with no diff in it is worthless. `reviewed` counts the files that went in. */
-export declare function reviewInput(request: string, diff: WorkspaceDiff, paths: ReadonlyArray<string>, texts: ReadonlyMap<string, string>): {
+export declare function reviewInput(request: string, diff: WorkspaceDiff, paths: ReadonlyArray<string>, texts: ReadonlyMap<string, string>, withheld?: ReadonlyMap<string, Withheld>): {
     text: string;
     reviewed: number;
 };
@@ -103,10 +112,15 @@ export declare function loadSecondOpinion(dir: string): Promise<SecondOpinionSet
  *  for a turn with none, and for options that carry no history at all, which the review says. */
 export declare const requestText: (messages: ReadonlyArray<LooseMessage> | undefined) => string;
 /** What the adapter that owns a session hands over at each turn start: the CLI's diff, a reader for
- *  a repo-relative path on the session's box (null when absent), and dsh's model service. */
+ *  a repo-relative path on the session's box (null when absent or not text, `withheld` when the
+ *  path is a link or leads out of the checkout), and dsh's model service. */
 export interface TurnDeps {
     diff: () => Promise<WorkspaceDiffReply>;
-    read: (path: string) => Promise<string | null>;
+    read: (path: string) => Promise<{
+        text: string;
+    } | {
+        withheld: Withheld;
+    } | null>;
     llm: PluginContext["llm"];
 }
 /** The runtime: every adapter instance shares it, keyed by session id, like the event hub. */

@@ -82,7 +82,7 @@ const WEB = "/home/u/.dsh/profiles/web";
 
   // A live keeper record (this test's own pid stands in for the keeper and for its Claude, so both
   // read as alive) in a directory of its own.
-  const keeper = (name: string, sessionId: string, owner?: string) => {
+  const keeper = (name: string, sessionId: string, owner?: string, startedAt = Date.now()) => {
     const dir = join(adapter.stateDir, "keepers", name);
     mkdirSync(dir, { recursive: true });
     writeFileSync(
@@ -91,7 +91,7 @@ const WEB = "/home/u/.dsh/profiles/web";
         pid: process.pid,
         claudePid: process.pid,
         sessionId,
-        startedAt: Date.now(),
+        startedAt,
         exit: null,
         endedBy: null,
       }),
@@ -113,7 +113,8 @@ const WEB = "/home/u/.dsh/profiles/web";
   };
 
   const foreign = keeper("0123456789abcdef-a", "s-foreign", "/home/u/.dsh/profiles/desktop");
-  const old = keeper("fedcba9876543210-b", "s-old");
+  const oldStart = Date.now() - 3_600_000;
+  const old = keeper("fedcba9876543210-b", "s-old", undefined, oldStart);
   // s-running had a turn going when the last dsh went down; its keeper only turns up for a later pass.
   await markBusy("s-running", true, join(adapter.stateDir, "busy.json"));
   await adapter.adoptKeepers();
@@ -124,6 +125,11 @@ const WEB = "/home/u/.dsh/profiles/web";
   );
   assert.ok(existsSync(foreign), "and its directory stays");
   assert.ok(adapter.processes.has(registryKey("claude-code", "s-old")), "an untagged one is");
+  assert.equal(
+    adapter.processes.get(registryKey("claude-code", "s-old"))?.startedAt,
+    oldStart,
+    "the load view's age is the keeper's, not the adoption's",
+  );
   assert.equal(
     JSON.parse(readFileSync(join(old, "spec.json"), "utf8")).owner,
     WEB,

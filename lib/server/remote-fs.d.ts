@@ -57,6 +57,10 @@ export declare const writeScript: (path: string) => string;
 export declare const removeScript: (path: string) => string;
 /** The file's size in bytes, GNU or BSD stat; a missing file exits with the absent code. */
 export declare const sizeScript: (path: string) => string;
+/** Like `sizeScript`, but prints `symlink` for a symbolic link and `outside` for a file whose real
+ *  directory is not under `root`'s, instead of a size. `pwd -P` is POSIX, so this runs on any box
+ *  with a Bourne shell, where `realpath` and `readlink -f` are not everywhere. */
+export declare const plainSizeScript: (root: string, path: string) => string;
 /** The bytes past `offset` (tail counts from 1); nothing when the file is shorter or missing. */
 export declare const tailScript: (path: string, offset: number) => string;
 /** The script's own output, or null when the marker never arrived and there is no answer to read. */
@@ -67,6 +71,12 @@ export declare function splitRead(out: string): FileRead;
 export declare function readAt(box: FsBox, path: string): Promise<FileRead | null>;
 /** The file's size, or null when it does not exist. Throws when the box cannot be reached. */
 export declare function sizeAt(box: FsBox, path: string): Promise<number | null>;
+/** A file's size when it is a plain file whose real location is under `root`; `"symlink"` for a
+ *  symbolic link (a Windows junction counts as one), `"outside"` when a linked parent directory
+ *  takes it out of `root`, null when it does not exist. Throws when the box cannot be reached.
+ *  shortcut: the check and a later read are two steps, so a file swapped for a link between them is
+ *  read; closing that needs an O_NOFOLLOW read, which Windows and the ssh path do not offer. */
+export declare function plainSizeAt(box: FsBox, root: string, path: string): Promise<number | "symlink" | "outside" | null>;
 /** The bytes a file gained past `offset`, or "" when it has not grown or is not there. Locally one
  *  positioned read; on a box one `tail`, over the shared connection. A file shorter than the offset
  *  was replaced under us and reads as nothing new. */

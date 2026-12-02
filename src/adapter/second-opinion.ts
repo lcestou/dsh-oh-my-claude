@@ -15,6 +15,8 @@ import type { PluginContext } from "../dsh.js";
 import type { WorkspaceDiff } from "../process.js";
 import type { WorkspaceDiffReply } from "./types.js";
 import type { OpinionFinding } from "../prompts.js";
+import { privateKeyText, secretName, WITHHELD_NOTE } from "./opinion-secrets.js";
+import type { Withheld } from "./opinion-secrets.js";
 
 /** The model that reviews, and whether it runs on its own after every turn that changed files.
  *  Without `auto` the card offers a button instead. No file, or one without a model, is off. */
@@ -33,9 +35,16 @@ export type Finding = OpinionFinding;
  *  the provider failed (`detail` is its own message, shown as written), or it answered nothing. */
 export type FailReason = "gone" | "timeout" | "error" | "empty";
 
+/** A changed new file whose text the review leaves out, and why. */
+export interface WithheldFile {
+  path: string;
+  reason: Withheld;
+}
+
 /** What the card shows for a session's last turn. `files` are the paths the turn changed, in the
- *  CLI's diff order; `reviewed` is how many of them fit in the review. */
-export type OpinionCard =
+ *  CLI's diff order; `reviewed` is how many of them fit in the review. `withheld` lists the ones
+ *  among `files` whose text never left the box, absent when there are none. */
+export type OpinionCard = { withheld?: Array<WithheldFile> } & (
   | { state: "ready"; at: number; files: Array<string> }
   | { state: "running"; at: number; files: Array<string>; model: string; startedAt: number }
   | {
@@ -54,7 +63,8 @@ export type OpinionCard =
       model: string;
       reason: FailReason;
       detail?: string;
-    };
+    }
+);
 
 /** `GET /second-opinion` and the `second-opinion` event: the session's card, or null for none. */
 export interface OpinionReply {
@@ -152,6 +162,7 @@ export function reviewInput(
   diff: WorkspaceDiff,
   paths: ReadonlyArray<string>,
   texts: ReadonlyMap<string, string>,
+  withheld: ReadonlyMap<string, Withheld> = new Map(),
 ) {
   const wanted = new Set(paths);
   const parts: Array<string> = [];
@@ -166,13 +177,16 @@ export function reviewInput(
 
     if (f.untracked) {
       const body = texts.get(f.path);
+      const kept = withheld.get(f.path);
       part =
-        body === undefined
-          ? `--- ${f.path} (new file, not read)`
-          : `--- ${f.path} (new file)\n${body
-              .split("\n")
-              .map((l) => `+${l}`)
-              .join("\n")}`;
+        kept !== undefined
+          ? `--- ${f.path} (new file, ${WITHHELD_NOTE[kept]})`
+          : body === undefined
+            ? `--- ${f.path} (new file, not read)`
+            : `--- ${f.path} (new file)\n${body
+                .split("\n")
+                .map((l) => `+${l}`)
+                .join("\n")}`;
     } else if (f.binary) {
       part = `--- ${f.path}\nbinary file`;
     } else {
@@ -283,10 +297,11 @@ export const requestText = (messages: ReadonlyArray<LooseMessage> | undefined): 
   textOf((messages ?? []).findLast((m) => m.role === "user")?.content);
 
 /** What the adapter that owns a session hands over at each turn start: the CLI's diff, a reader for
- *  a repo-relative path on the session's box (null when absent), and dsh's model service. */
+ *  a repo-relative path on the session's box (null when absent or not text, `withheld` when the
+ *  path is a link or leads out of the checkout), and dsh's model service. */
 export interface TurnDeps {
   diff: () => Promise<WorkspaceDiffReply>;
-  read: (path: string) => Promise<string | null>;
+  read: (path: string) => Promise<{ text: string } | { withheld: Withheld } | null>;
   llm: PluginContext["llm"];
 }
 
@@ -301,27 +316,64 @@ interface Row {
    *  waking Claude) has none, and its end shows no card. */
   base?: Promise<TreeMarks | undefined>;
   /** The diff and new-file texts at the last turn end: what a review reads. */
-  end?: { diff: WorkspaceDiff; texts: Map<string, string> };
+  end?: NewFiles & { diff: WorkspaceDiff };
   card: OpinionCard | null;
   abort?: AbortController;
 }
 
-/** Reads the text of up to `NEW_FILES_READ` new files in the diff, each cut to `NEW_FILE_CAP`. A
- *  read that fails or finds nothing leaves the file out, and the review names it unread. */
-async function readNewFiles(diff: WorkspaceDiff, read: TurnDeps["read"]) {
-  const texts = new Map<string, string>();
-  const fresh = diff.files.filter((f) => f.untracked && !f.binary).slice(0, NEW_FILES_READ);
-  await Promise.all(
-    fresh.map(async (f) => {
-      const text = await read(f.path).catch(() => null);
+/** New files' texts, and the new files kept off the review with the reason. */
+interface NewFiles {
+  texts: Map<string, string>;
+  withheld: Map<string, Withheld>;
+}
 
-      if (text !== null) {
-        texts.set(f.path, text.slice(0, NEW_FILE_CAP));
+/** Reads the text of up to `NEW_FILES_READ` new files in the diff, each cut to `NEW_FILE_CAP`. A
+ *  secret-looking name is never read (checked on every new file, binary or past the limit too, so
+ *  the card can say why); a link, a path out of the checkout or a private key block is withheld
+ *  after the read. A read that fails or finds nothing leaves the file out, named unread. */
+async function readNewFiles(diff: WorkspaceDiff, read: TurnDeps["read"]): Promise<NewFiles> {
+  const texts = new Map<string, string>();
+  const withheld = new Map<string, Withheld>();
+  const fresh = diff.files.filter((f) => f.untracked);
+
+  for (const f of fresh) {
+    if (secretName(f.path)) {
+      withheld.set(f.path, "secret");
+    }
+  }
+
+  const readable = fresh.filter((f) => !f.binary && !withheld.has(f.path));
+  await Promise.all(
+    readable.slice(0, NEW_FILES_READ).map(async (f) => {
+      const got = await read(f.path).catch(() => null);
+
+      if (got === null) {
+        return;
+      }
+
+      if ("withheld" in got) {
+        withheld.set(f.path, got.withheld);
+      } else if (privateKeyText(got.text)) {
+        withheld.set(f.path, "secret");
+      } else {
+        texts.set(f.path, got.text.slice(0, NEW_FILE_CAP));
       }
     }),
   );
 
-  return texts;
+  return { texts, withheld };
+}
+
+/** The withheld files among `files`, in their order; undefined when none, so the card stays as it
+ *  was for a turn with nothing kept back. */
+function withheldOf(files: ReadonlyArray<string>, withheld: ReadonlyMap<string, Withheld>) {
+  const list = files.flatMap((path) => {
+    const reason = withheld.get(path);
+
+    return reason === undefined ? [] : [{ path, reason }];
+  });
+
+  return list.length > 0 ? list : undefined;
 }
 
 /** The runtime: every adapter instance shares it, keyed by session id, like the event hub. */
@@ -372,7 +424,7 @@ class SecondOpinions {
     row.gen++;
     const snapshot = deps.diff();
     row.base = snapshot.then(async (d) =>
-      d.ok ? treeMarks(d, await readNewFiles(d, deps.read)) : undefined,
+      d.ok ? treeMarks(d, (await readNewFiles(d, deps.read)).texts) : undefined,
     );
     this.stop(sessionId, row);
     this.keep(sessionId, row);
@@ -402,20 +454,26 @@ class SecondOpinions {
         return;
       }
 
-      const texts = await readNewFiles(now, row.deps.read);
+      const read = await readNewFiles(now, row.deps.read);
 
       if (!current()) {
         return;
       }
 
-      row.end = { diff: now, texts };
-      const files = changedPaths(before, treeMarks(now, texts));
+      row.end = { diff: now, ...read };
+      const files = changedPaths(before, treeMarks(now, read.texts));
 
       if (files.length === 0) {
         return;
       }
 
       row.card = { state: "ready", at: Date.now(), files };
+      const withheld = withheldOf(files, read.withheld);
+
+      if (withheld) {
+        row.card.withheld = withheld;
+      }
+
       this.publish(sessionId);
 
       if (this.setting?.auto) {
@@ -439,6 +497,8 @@ class SecondOpinions {
     }
 
     const { files, at } = card;
+    // Carried onto every card this review puts up, so the reasons stay on screen.
+    const kept = card.withheld ? { withheld: card.withheld } : {};
     const model = setting.model;
     const end = row.end;
     // Claimed before the first await, so a second Run sees it.
@@ -452,6 +512,7 @@ class SecondOpinions {
       }
 
       const failed: Extract<OpinionCard, { state: "failed" }> = {
+        ...kept,
         state: "failed",
         at,
         files,
@@ -489,9 +550,9 @@ class SecondOpinions {
       }
 
       const startedAt = Date.now();
-      row.card = { state: "running", at, files, model, startedAt };
+      row.card = { ...kept, state: "running", at, files, model, startedAt };
       this.publish(sessionId);
-      const input = reviewInput(row.request, end.diff, files, end.texts);
+      const input = reviewInput(row.request, end.diff, files, end.texts, end.withheld);
 
       const call = await prepare(
         { provider: setting.provider, model, maxTokens: REVIEW_MAX_TOKENS },
@@ -534,6 +595,7 @@ class SecondOpinions {
           fail("empty", finish.kind);
         } else {
           row.card = {
+            ...kept,
             state: "done",
             at,
             files,
@@ -574,7 +636,13 @@ class SecondOpinions {
 
     row.abort.abort(new Error("cancelled"));
     row.abort = undefined;
-    row.card = { state: "ready", at: card.at, files: card.files };
+    const ready: OpinionCard = { state: "ready", at: card.at, files: card.files };
+
+    if (card.withheld) {
+      ready.withheld = card.withheld;
+    }
+
+    row.card = ready;
     this.publish(sessionId);
   }
 

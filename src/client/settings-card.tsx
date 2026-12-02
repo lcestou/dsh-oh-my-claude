@@ -13,7 +13,7 @@ import {
   select,
   inputStyle,
   DOCK_ATTR,
-  ACCENT,
+  ACCENT_TEXT,
   isClaudeSession,
   claudeProviderOf,
   openSessionId,
@@ -32,6 +32,7 @@ import { ClaudeUpdateDetails } from "./claude-updates.js";
 import { COMPACT_AT, COMPACT_AT_CHOICES, compactThreshold } from "./nudge.js";
 import { BOXES_EVENT, SETTINGS_EVENT } from "./picker.js";
 import { LiveNote } from "./live-note.js";
+import { useReducedMotion } from "./reduced-motion.js";
 import { useViewRead } from "./view-read.js";
 import { CustomModelsEditor, putCustomModels } from "./custom-models.js";
 import type { CustomModelEntry } from "./custom-models.js";
@@ -475,11 +476,13 @@ export function StarterCard({
  *  goes 0fr to 1fr, which is animatable, so a chip appearing or leaving slides its neighbours over
  *  instead of shoving them. Closed, a negative margin swallows the row gap the empty wrapper would
  *  still claim, and `visibility` drops it from the tab order, delayed on close so the slide is seen. */
-const SLIDE_MS = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 0 : 200;
+const SLIDE_MS = 200;
 
 /** Reveal a starter-row chip with a slide animation, collapsing its neighbour via a zero-width
  *  column and dropping it from the tab order when closed. */
 function Slide({ open, children }: { open: boolean; children: ReactNode }) {
+  const ms = useReducedMotion() ? 0 : SLIDE_MS;
+
   return (
     <span
       style={{
@@ -489,7 +492,7 @@ function Slide({ open, children }: { open: boolean; children: ReactNode }) {
         visibility: open ? "visible" : "hidden",
         marginLeft: open ? 0 : -6,
         flex: "none",
-        transition: `grid-template-columns ${SLIDE_MS}ms ease, opacity ${SLIDE_MS}ms ease, margin-left ${SLIDE_MS}ms ease, visibility 0s ${open ? 0 : SLIDE_MS}ms`,
+        transition: `grid-template-columns ${ms}ms ease, opacity ${ms}ms ease, margin-left ${ms}ms ease, visibility 0s ${open ? 0 : ms}ms`,
       }}
     >
       <span style={{ minWidth: 0, overflow: "hidden", display: "flex" }}>{children}</span>
@@ -1382,7 +1385,7 @@ export function ProxyFirstPartySwitch() {
               href="https://github.com/headroomlabs-ai/headroom"
               target="_blank"
               rel="noreferrer"
-              style={{ color: ACCENT }}
+              style={{ color: ACCENT_TEXT }}
             >
               Headroom
             </a>

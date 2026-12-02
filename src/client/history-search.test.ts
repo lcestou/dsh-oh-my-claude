@@ -1,7 +1,17 @@
 // Offline self-check: bun src/client/history-search.test.ts. The match rule and the scope cycle
 // without a DOM.
 import assert from "node:assert/strict";
-import { SCOPES, SCOPE_BUTTON, historyMatches, nextScope, prevScope } from "./history-search.js";
+import { t } from "./i18n.js";
+import {
+  SCOPES,
+  SCOPE_BUTTON,
+  historyCombo,
+  historyCountText,
+  historyMatches,
+  historyOptionId,
+  nextScope,
+  prevScope,
+} from "./history-search.js";
 
 const rows = [
   { text: "run the test then fix it", time: 3 },
@@ -47,3 +57,32 @@ console.log("history-search: ok");
 assert.equal(SCOPE_BUTTON.width, "auto");
 
 assert.equal(SCOPE_BUTTON.flex, "none");
+
+// The field is a combobox pointing at the picked row, so a screen reader hears the arrows move.
+{
+  const combo = historyCombo("list", 3, 1);
+  assert.equal(combo.role, "combobox");
+  assert.equal(combo["aria-controls"], "list");
+  assert.equal(combo["aria-expanded"], true);
+  assert.equal(combo["aria-activedescendant"], historyOptionId("list", 1));
+  // A stale index after the rows shrink still names a row that exists.
+  assert.equal(historyCombo("list", 2, 5)["aria-activedescendant"], "list-1");
+  // No rows: collapsed, nothing active.
+  const empty = historyCombo("list", 0, 0);
+  assert.equal(empty["aria-expanded"], false);
+  assert.equal(empty["aria-activedescendant"], undefined);
+}
+
+// The polite count line: silent while loading, the no-match line at zero, a count otherwise.
+{
+  assert.equal(historyCountText(false, 0), "");
+
+  assert.equal(historyCountText(true, 0), "No prompt matches");
+
+  assert.equal(historyCountText(true, 1), "1 prompt matches");
+
+  assert.equal(historyCountText(true, 4), "4 prompts match");
+}
+
+// The scope button's accessible name starts with the text it shows (WCAG 2.5.3).
+assert.ok(t("main.history.scopeLabel", { scope: "This session" }).startsWith("This session"));

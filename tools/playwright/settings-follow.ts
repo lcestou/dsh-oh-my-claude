@@ -23,14 +23,15 @@ await p.goto(dshUrl(token), { waitUntil: "load" });
 
 await p.waitForTimeout(2500);
 
-// Settings sits behind a gear on older dsh and in the account menu on newer; both languages.
+// Settings sits behind a gear on older dsh and in the account menu on newer; both languages,
+// as dsh's own dictionaries spell them (`menu`: Account menu / 账号菜单).
 const gear = p.locator('button[aria-label*="Settings" i], a[aria-label*="Settings" i]');
 
 if (await gear.count()) {
   await gear.first().click();
 } else {
   await p
-    .locator('button[aria-label="Account menu"], button[aria-label="账户菜单"]')
+    .locator('button[aria-label="Account menu"], button[aria-label="账号菜单"]')
     .first()
     .click();
   await p.waitForTimeout(500);

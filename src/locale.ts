@@ -4,9 +4,10 @@ import { isRec, stringOf } from "./decode.js";
 // plugin's own slash commands. Everything else the server writes is read by Claude (prompts,
 // notices) or matched by code, and stays English.
 //
-// The language is the one stored under dsh's Settings → General (`locale.preference`, read through
-// dsh's settings service). A browser that never picked one follows its own language, which the
-// server cannot see; those readers get English here while the client, which can, shows Chinese.
+// The language is the one the client last said it shows (`setClientLocale`, posted by
+// src/client/report-locale.ts on load and on every switch), so a browser that never picked one and
+// follows its own Chinese gets Chinese here too. Before any client has spoken, it is the one stored
+// under dsh's Settings → General (`locale.preference`, read through dsh's settings service).
 
 /**
  * The server's reach into dsh's settings: only the locale namespace, as dsh-client-locale stores
@@ -193,6 +194,8 @@ const EN = {
     "/{command} works in Claude Code sessions. This session runs on {provider}; pick a Claude model to use it.",
   btwSent: "Side question sent. The answer opens in the ✻ aside bubble.",
   idleStopped: "claude produced no output for {s}s and was stopped",
+  memoryWaitTimeout:
+    "Claude Code was not started: the box has {free} MB of free memory, and starting it (counted at {child} MB) would leave less than the {reserve} MB reserve. That did not change in {min} min. Close other sessions or programs and send the message again, or lower the numbers under Settings → Oh My Claude → Memory.",
   testGateFixing: "Tests failed, Claude is fixing them ({attempt}/{tries})",
   claudeExited: "claude exited {code}: {detail}",
   noOutput: "no output",
@@ -215,6 +218,8 @@ const EN = {
   notifyLongUrl: "A webhook address can be at most 2,000 characters.",
   notifyBadDevice: "This browser sent a subscription the box cannot use.",
   notifyTooManyDevices: "This box already sends to {max} devices. Delete one first.",
+  modeLooserThanShield:
+    "{mode} is looser than dsh's {access} access ({ceiling}); change the shield first",
 } as const;
 
 /** A key of the server's own strings. */
@@ -362,6 +367,8 @@ const ZH = {
     "/{command} 只能在 Claude Code 会话中使用。此会话使用的是 {provider}；请先选择一个 Claude 模型。",
   btwSent: "旁问已发送。回答会显示在 ✻ 旁问气泡中。",
   idleStopped: "claude 连续 {s} 秒没有输出，已停止",
+  memoryWaitTimeout:
+    "Claude Code 未启动：本机空闲内存为 {free} MB，启动它（按 {child} MB 计）后会低于 {reserve} MB 的预留值，{min} 分钟内也没有变化。请关闭其他会话或程序后重新发送消息，或在 设置 → Oh My Claude → 内存 中调低这些数值。",
   testGateFixing: "测试失败，Claude 正在修复（{attempt}/{tries}）",
   claudeExited: "claude 已退出（{code}）：{detail}",
   noOutput: "无输出",
@@ -383,9 +390,19 @@ const ZH = {
   notifyLongUrl: "Webhook 地址最多 2000 个字符。",
   notifyBadDevice: "此浏览器发送的订阅无法在本机使用。",
   notifyTooManyDevices: "本机已向 {max} 台设备发送通知。请先删除一台。",
+  modeLooserThanShield: "{mode} 比 dsh 当前的{access}权限（{ceiling}）更宽松；请先调整防护设置",
 } satisfies Record<ServerKey, string>;
 
 let reader: LocaleSettingsReader | undefined;
+
+/** The language tag a client last reported, box-wide; undefined until one has. */
+let clientTag: string | undefined;
+
+/** Record the language a client shows, or forget it with undefined. Two tabs in two languages
+ *  share one server, so the last tab to load or switch decides the server's text. */
+export function setClientLocale(tag: string | undefined): void {
+  clientTag = tag;
+}
 
 /** Point the server strings at dsh's settings service; without one (a test, an older dsh) they stay
  *  English. Returns the disposer that forgets it. */
@@ -399,9 +416,17 @@ export function bindServerLocale(settings: LocaleSettingsReader | undefined): ()
   };
 }
 
-/** Whether the stored preference is Chinese; any `zh…` tag counts. A read that throws (the
- *  namespace not registered yet) reads as English. */
-export function serverIsChinese(read: LocaleSettingsReader | undefined = reader): boolean {
+/** Whether the server's text should be Chinese: the language a client reported, else the stored
+ *  preference; any `zh…` tag counts. A read that throws (the namespace not registered yet) reads
+ *  as English. */
+export function serverIsChinese(
+  read: LocaleSettingsReader | undefined = reader,
+  client: string | undefined = clientTag,
+): boolean {
+  if (client !== undefined) {
+    return client.toLowerCase().startsWith("zh");
+  }
+
   try {
     if (read === undefined) {
       return false;
@@ -413,7 +438,7 @@ export function serverIsChinese(read: LocaleSettingsReader | undefined = reader)
   }
 }
 
-/** The server string for `key` in the stored language, `{name}` placeholders filled. */
+/** The server string for `key` in the language `serverIsChinese` picks, `{name}` placeholders filled. */
 export function serverText(key: ServerKey, params?: Record<string, string>): string {
   const text: string = serverIsChinese() ? ZH[key] : EN[key];
 

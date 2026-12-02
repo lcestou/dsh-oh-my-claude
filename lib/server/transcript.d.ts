@@ -254,8 +254,9 @@ export declare const spaced: (text: string) => string;
 export declare const storedHolds: (texts: ReadonlySet<string>, prompt: string) => boolean;
 /** Where a dsh fork cuts its Claude copy (`forkPoint` in `adapter/turn.ts`): after the transcript
  *  row that made the first of `anchors` the transcript has (the kept history's Claude Code tool
- *  calls, newest first), and after each prompt row past it whose text is one of that anchor's
- *  `after` (the kept history's user messages past the call, from every source); `keep`, the kept
+ *  calls, newest first), and after each prompt row past it whose text matches the next unused one of
+ *  that anchor's `after` (the kept history's user messages past the call, in order, from every
+ *  source; each matches one row at most); `keep`, the kept
  *  history's prompt count, is the fallback when the transcript has none of the calls. */
 export interface ForkPoint {
     keep: number;

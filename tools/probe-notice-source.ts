@@ -2,8 +2,8 @@
 // Ask the installed dsh whether it still accepts every message source this plugin appends to a
 // session log, by feeding a synthetic log through dsh's own restore, the way it loads a session.
 //
-// dsh moves its session format between prereleases, and the plugin builds against an older
-// dsh-llm's types, so the compiler cannot see a new rule. 0.1.7 (format v4) refused the plugin's
+// dsh moves its session format between prereleases, and a rule like this lives in dsh's runtime
+// checks, not its types, so the compiler cannot see a new one. 0.1.7 (format v4) refused the plugin's
 // wake and restart notices at runtime with "format v4 message requires a producer-owned source
 // kind" while `bun run validate` stayed green (2026-09-23). Run this after a dsh upgrade, before
 // trusting a green gate:
@@ -160,9 +160,9 @@ async function main(): Promise<number> {
   console.log(`dsh session format v${version}`);
 
   const sources: Array<[string, Source]> = [
-    ["wake notice", noticeSource(WAKE_TEXT, false, version)],
-    ["restart notice, goal active", noticeSource(RESTART_TEXT, true, version)],
-    ["restart notice, no goal", noticeSource(RESTART_TEXT, false, version)],
+    ["wake notice", noticeSource(WAKE_TEXT, false)],
+    ["restart notice, goal active", noticeSource(RESTART_TEXT, true)],
+    ["restart notice, no goal", noticeSource(RESTART_TEXT, false)],
     ["typed prompt", { kind: "user" }],
   ];
 

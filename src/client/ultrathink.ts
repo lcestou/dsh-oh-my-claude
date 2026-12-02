@@ -1,6 +1,7 @@
 // The ultrathink painter: the CLI's rainbow over a person's own words in the composer and the
 // sent messages, via the CSS Highlight API, plus the dimming of quoted lines in the composer.
 import { quoteSpans } from "./selection.js";
+import { prefersReducedMotion } from "./reduced-motion.js";
 import type { QuoteSeg } from "./selection.js";
 import { guard, whenContextGone, activeClaudeSession, keywordMatches, T } from "./shared.js";
 import type { ClientCtx } from "./shared.js";
@@ -266,7 +267,6 @@ export function watchUltrathink(ctx: ClientCtx) {
   // Every set and delete goes through here, so the sheet carries a rule for each name that is
   // painting (see `createHighlightRegistry`).
   const registry = createHighlightRegistry(CSS.highlights, writeHighlightSheet);
-  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const colours = RAINBOW.length + 1; // the seven, then ultracode's purple
   const names = Array.from({ length: colours }, (_, i) => `omc-rainbow-${i}`);
   const shimmerNames = Array.from({ length: colours }, (_, i) => `omc-rainbow-s${i}`);
@@ -461,7 +461,7 @@ export function watchUltrathink(ctx: ClientCtx) {
       }
     });
 
-    if (composer.length === 0 || reduced) {
+    if (composer.length === 0 || prefersReducedMotion()) {
       stopSweep();
 
       return;

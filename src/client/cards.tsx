@@ -10,6 +10,7 @@ import {
   btn,
   readJson,
   ACCENT,
+  ACCENT_TEXT,
   claudeProviderOf,
   errorText,
   isJsonObject,
@@ -26,6 +27,7 @@ import { takeDraft, subscribeDraft, noteDraft } from "./draft.js";
 import { useHintFlag } from "./hints.js";
 import { Chevron, LoginSteps, useLoginFlow } from "./boxes.js";
 import { ACCOUNT_LOGIN } from "./accounts.js";
+import { useReducedMotion } from "./reduced-motion.js";
 import { size } from "./sessions-tab.js";
 import { kTokens, loadUsage, resetText, sessionModelOf } from "./context-meter.js";
 import { StarterCard } from "./settings-card.js";
@@ -845,7 +847,7 @@ export function SuggestionCard({
           line, 2026-10-21). */}
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
         <Spark size={14} />
-        <span style={{ color: ACCENT, fontWeight: 600, fontSize: 12, flex: "none" }}>
+        <span style={{ color: ACCENT_TEXT, fontWeight: 600, fontSize: 12, flex: "none" }}>
           {t("main.suggestion.label")}
         </span>
         <span
@@ -1155,7 +1157,7 @@ export function ClaudeUpdateCard({
   }, [leaving]);
   // Under reduced motion the bar stands still, so it has no end event to close on: a timer of the
   // same length closes the card instead, and hover or focus pauses it just as it pauses the bar.
-  const reduced = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+  const reduced = useReducedMotion();
   const timerRef = useRef<HoldTimer | undefined>(undefined);
   // The pause state a timer made after it must start in.
   const heldRef = useRef(held);
@@ -1250,7 +1252,7 @@ export function ClaudeUpdateCard({
         >
           <Spark size={12} />
           {/* The label alone: the sentence lives in the body, where a phone shows it whole. */}
-          <span style={{ color: ACCENT, fontWeight: 600, fontSize: 12, flex: 1 }}>
+          <span style={{ color: ACCENT_TEXT, fontWeight: 600, fontSize: 12, flex: 1 }}>
             {t("main.update.cardTitle")}
           </span>
           <Chevron open={open} />
@@ -1294,7 +1296,7 @@ export function ClaudeUpdateCard({
                   target="_blank"
                   rel="noreferrer"
                   title={t("main.update.notesTitle")}
-                  style={{ color: ACCENT }}
+                  style={{ color: ACCENT_TEXT }}
                 >
                   {update.latest}
                 </a>
