@@ -10,20 +10,24 @@ export interface StoppedTasks {
   at: number;
   /** Task descriptions, oldest first, at most `STOPPED_TASKS_NAMED`. */
   tasks: Array<string>;
+  /** Every task the exits stopped, named or not: `tasks` is capped, this is not. */
+  count: number;
 }
 
 /** How many names one card keeps; a swarm of hundreds would otherwise fill the composer. */
 export const STOPPED_TASKS_NAMED = 20;
 
-/** Marks every row of `tasks` that has not ended as `stopped` at `now`, and returns their
- *  descriptions, oldest first. A row already ended is left alone, so a second call for the same
- *  exit returns nothing. Undefined (a session with no task frames) returns nothing. */
+/** Marks every row of `tasks` that has not ended and started before `before` as `stopped` at
+ *  `now`, and returns their descriptions, oldest first. A row already ended is left alone, so a
+ *  second call for the same exit returns nothing. Undefined (a session with no task frames)
+ *  returns nothing. */
 export function stopLiveTasks(
   tasks: Map<string, LiveTask> | undefined,
   now: number,
+  before = Infinity,
 ): Array<string> {
   const live = [...(tasks?.values() ?? [])]
-    .filter((row) => row.endedAt === undefined)
+    .filter((row) => row.endedAt === undefined && row.at < before)
     .toSorted((a, b) => a.at - b.at);
 
   for (const row of live) {
@@ -46,5 +50,9 @@ export function mergeStopped(
     return before;
   }
 
-  return { at: now, tasks: [...(before?.tasks ?? []), ...names].slice(-STOPPED_TASKS_NAMED) };
+  return {
+    at: now,
+    tasks: [...(before?.tasks ?? []), ...names].slice(-STOPPED_TASKS_NAMED),
+    count: (before?.count ?? 0) + names.length,
+  };
 }

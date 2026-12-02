@@ -934,8 +934,15 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  own exit ends. Idempotent: a second call for the same exit finds nothing live. Publishes only
      *  when something stopped. Never keeps a process alive; it runs after the decision to end it.
      *  `byPerson` (their Stop killed the process) still marks the rows but raises no card: the person
-     *  asked for the stop and needs no notice of it (owner, 2026-12-02). */
-    noteExitStopped(sessionId: string, byPerson?: boolean): void;
+     *  asked for the stop and needs no notice of it (owner, 2026-12-02). Only rows started before
+     *  `before` are this exit's: a respawn's replacement owns the newer ones. */
+    noteExitStopped(sessionId: string, byPerson?: boolean, before?: number): void;
+    /** Every process's exit callback. Names the background tasks the exit took (none when the
+     *  person's own Stop killed it), and when the registry still holds this process, drops it and the
+     *  session's task list. On a respawn the replacement is registered before the old process ends
+     *  and may already have started tasks in the shared list, so only rows older than the
+     *  replacement are the old process's to stop. */
+    processExited(sessionId: string, key: string, p: ClaudeProcess): void;
     /** One finished hook into the session's log, dropping the oldest past `HOOK_RUNS_KEPT`. */
     noteHookRun(sessionId: string, run: HookRun): void;
     /** The session's kept hook runs, oldest first. Empty for a session this adapter never ran. */

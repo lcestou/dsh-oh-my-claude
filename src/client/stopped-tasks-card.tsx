@@ -19,7 +19,7 @@ export function StoppedTasksCard({
 
   return (
     <div
-      data-omc-stopped-tasks={stopped.tasks.length}
+      data-omc-stopped-tasks={stopped.count}
       // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a live notice, not a form result, which is what <output> is for
       role="status"
       style={{
@@ -34,7 +34,7 @@ export function StoppedTasksCard({
     >
       <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
         <span style={{ flex: 1, minWidth: 0 }}>
-          {t("main.stoppedTasks.title", { n: stopped.tasks.length })}
+          {t("main.stoppedTasks.title", { n: stopped.count })}
         </span>
         <button
           type="button"
@@ -52,6 +52,11 @@ export function StoppedTasksCard({
           // Two tasks can share a description; the position keeps the keys apart.
           <li key={`${i}-${name}`}>{name}</li>
         ))}
+        {stopped.count > stopped.tasks.length && (
+          <li data-omc-stopped-tasks-more="">
+            {t("main.stoppedTasks.more", { n: stopped.count - stopped.tasks.length })}
+          </li>
+        )}
       </ul>
     </div>
   );

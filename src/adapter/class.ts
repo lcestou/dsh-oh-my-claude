@@ -1757,6 +1757,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
       p.kill();
       mount.processes.delete(key);
+      // No stopped-tasks card: End is the person's own action, like their Stop (decision B).
       mount.forgetSession(sessionId);
       mount.publishProcesses();
 
@@ -4158,10 +4159,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    *  own exit ends. Idempotent: a second call for the same exit finds nothing live. Publishes only
    *  when something stopped. Never keeps a process alive; it runs after the decision to end it.
    *  `byPerson` (their Stop killed the process) still marks the rows but raises no card: the person
-   *  asked for the stop and needs no notice of it (owner, 2026-12-02). */
-  noteExitStopped(sessionId: string, byPerson = false): void {
+   *  asked for the stop and needs no notice of it (owner, 2026-12-02). Only rows started before
+   *  `before` are this exit's: a respawn's replacement owns the newer ones. */
+  noteExitStopped(sessionId: string, byPerson = false, before = Infinity): void {
     const now = Date.now();
-    const names = stopLiveTasks(this.sessionTasks.get(sessionId), now);
+    const names = stopLiveTasks(this.sessionTasks.get(sessionId), now, before);
 
     if (names.length === 0 || byPerson) {
       return;
@@ -4176,6 +4178,25 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     this.log("info", `exit stopped ${names.length} background task(s) in session ${sessionId}`);
     this.publishAsides(sessionId);
+  }
+
+  /** Every process's exit callback. Names the background tasks the exit took (none when the
+   *  person's own Stop killed it), and when the registry still holds this process, drops it and the
+   *  session's task list. On a respawn the replacement is registered before the old process ends
+   *  and may already have started tasks in the shared list, so only rows older than the
+   *  replacement are the old process's to stop. */
+  processExited(sessionId: string, key: string, p: ClaudeProcess): void {
+    const current = this.processes.get(key);
+    const replaced = current !== undefined && current !== p;
+    this.noteExitStopped(sessionId, p.stoppedByPerson, replaced ? current.startedAt : Infinity);
+
+    if (current === p) {
+      this.processes.delete(key);
+      this.publishProcesses();
+      this.sessionTasks.delete(sessionId);
+      // A dead process has no waiting steers; the card clears now, not at the fallback.
+      this.publishAsides(sessionId);
+    }
   }
 
   /** One finished hook into the session's log, dropping the oldest past `HOOK_RUNS_KEPT`. */
@@ -5853,17 +5874,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         spec: record.procSpec,
         command: record.command,
         spawner: () => this.attachHold(run, record),
-        onExit: (p) => {
-          // Outside the gate: a respawn replaces the map entry before the old process ends,
-          // and the tasks it took with it still need naming.
-          this.noteExitStopped(sessionId, p.stoppedByPerson);
-
-          if (this.processes.get(key2) === p) {
-            this.processes.delete(key2);
-            this.publishProcesses();
-            this.sessionTasks.delete(sessionId);
-          }
-        },
+        onExit: (p) => this.processExited(sessionId, key2, p),
       });
 
       proc.key = specKey(record.procSpec);
@@ -6071,17 +6082,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         spec: procSpec,
         command: spec.command,
         spawner: () => lazyHandle(attachKeeper(dir, 5000)),
-        onExit: (p) => {
-          // Outside the gate: a respawn replaces the map entry before the old process ends,
-          // and the tasks it took with it still need naming.
-          this.noteExitStopped(spec.sessionId, p.stoppedByPerson);
-
-          if (this.processes.get(key2) === p) {
-            this.processes.delete(key2);
-            this.publishProcesses();
-            this.sessionTasks.delete(spec.sessionId);
-          }
-        },
+        onExit: (p) => this.processExited(spec.sessionId, key2, p),
       });
 
       proc.key = specKey(procSpec);
@@ -6797,19 +6798,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         spec: prep.spec,
         command: this.config.command,
         spawner: this.spawnerFor(options.sessionId, prep.spec),
-        onExit: (p) => {
-          // Outside the gate: a respawn replaces the map entry before the old process ends,
-          // and the tasks it took with it still need naming.
-          this.noteExitStopped(options.sessionId, p.stoppedByPerson);
-
-          if (this.processes.get(key2) === p) {
-            this.processes.delete(key2);
-            this.publishProcesses();
-            this.sessionTasks.delete(options.sessionId);
-            // A dead process has no waiting steers; the card clears now, not at the fallback.
-            this.publishAsides(options.sessionId);
-          }
-        },
+        onExit: (p) => this.processExited(options.sessionId, key2, p),
       });
       proc.key = key;
       proc.resuming = prep.session?.resuming ?? false;
