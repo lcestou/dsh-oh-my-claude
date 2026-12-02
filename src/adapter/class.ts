@@ -9477,10 +9477,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     if (this.compactQueued.has(sessionId)) {
       await note("refused: a typed /compact runs on the CLI in this turn");
-      throw LlmError.fromFailure({
-        message: "a typed /compact runs on the CLI in this turn",
-        code: "PROVIDER_ERROR",
-      });
+      throw LlmError.fromFailure({ message: serverText("compactTyped"), code: "PROVIDER_ERROR" });
     }
 
     if (route.kind === "fallback") {
@@ -9505,7 +9502,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         void this.syncCompaction(sessionId);
       }
 
-      throw LlmError.fromFailure({ message: route.why, code: "PROVIDER_ERROR" });
+      // `why` is the log's wording; the row dsh draws reads the person's language.
+      throw LlmError.fromFailure({ message: serverText(route.say), code: "PROVIDER_ERROR" });
     }
 
     const startedAt = Date.now();
