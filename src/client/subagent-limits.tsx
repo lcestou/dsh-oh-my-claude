@@ -426,8 +426,8 @@ export function limitsSummary(hints: Record<string, boolean | number>, withSlice
 }
 
 /**
- * The Subagents block, folded: a `details` whose summary looks like the switch rows around it (title,
- * a quiet line with what is set, a chevron where their switch sits), so it is one row until opened. Every control is off by default: no hints, no change to what a subagent
+ * The Subagents block, folded: a `details` whose summary has the fold chevron on the left like the
+ * Models fold, then the title and a quiet line with what is set, so it is one row until opened. Every control is off by default: no hints, no change to what a subagent
  * loads. The slice field shows only where the server says a slice can take effect (Linux with a
  * systemd user manager and a keeper) and the keeper switch is on; elsewhere it is left out rather
  * than offered as a setting that would do nothing.
@@ -446,17 +446,26 @@ export function SubagentLimitsBlock() {
       style={{ fontSize: 13, marginBottom: 12 }}
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
-      {/* display:flex drops the native marker, so the row reads like the switch rows around it, with
-          dsh's own chevron where their switch sits. */}
+      {/* display:flex drops the native marker, so the chevron stands in for it on the left, where the
+          Models fold and the other folds keep theirs: pointing right when shut, down when open. */}
       <summary
         style={{
           cursor: "pointer",
           display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 12,
+          alignItems: "flex-start",
+          gap: 6,
         }}
       >
+        <span
+          style={{
+            display: "inline-flex",
+            marginTop: 2,
+            transition: "transform .16s",
+            transform: open ? "none" : "rotate(-90deg)",
+          }}
+        >
+          <Chevron open={false} />
+        </span>
         <span>
           <span style={{ display: "block" }}>{t("subagents.title")}</span>
           <span
@@ -466,7 +475,6 @@ export function SubagentLimitsBlock() {
             {`${t("subagents.lead")} · ${limitsSummary(hints, sliceShown)}`}
           </span>
         </span>
-        <Chevron open={open} />
       </summary>
       <div style={{ ...nested, marginTop: 8 }}>
         <p style={{ ...note, margin: "0 0 8px" }}>{t("subagents.desc")}</p>
