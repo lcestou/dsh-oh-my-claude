@@ -1,3 +1,6 @@
+/** The Subagents switch. Off (absent) ignores every choice below, which stay stored so switching
+ *  back on finds them as they were. */
+export declare const LIMITS_ON_KEY = "subagentLimitsOn";
 /** The MCP mode: absent loads every server, `MCP_DSH_ONLY` only the plugin's own dsh server,
  *  `MCP_CHOSEN` the servers ticked under `MCP_SERVER_KEY` beside it. */
 export declare const MCP_MODE_KEY = "subagentMcpMode";
@@ -23,8 +26,8 @@ export interface SubagentLimits {
 }
 /** The names after `prefix` of every key set to `true`, sorted, empty names dropped. */
 export declare function hintNames(hints: Record<string, boolean | number>, prefix: string): Array<string>;
-/** The three limits as the hints store holds them. Every limit is off when its keys are absent, so
- *  an empty or unreadable store changes nothing. A plugin id or slice name that does not have the
+/** The three limits as the hints store holds them. Every limit is off while the Subagents switch
+ *  (`LIMITS_ON_KEY`) is off or its keys are absent, so an empty or unreadable store changes nothing. A plugin id or slice name that does not have the
  *  CLI's or systemd's shape (a hand edit) is dropped rather than passed on. When two slice keys are
  *  set, the first in sort order wins. */
 export declare function subagentLimitsFrom(hints: Record<string, boolean | number>): SubagentLimits;

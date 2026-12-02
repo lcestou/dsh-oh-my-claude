@@ -14,12 +14,12 @@ import {
   SLICE_KEY,
   SLICE_NAME,
   hintNames,
-  subagentLimitsFrom,
+  LIMITS_ON_KEY,
 } from "../subagent-hints.js";
 import { HINTS_EVENT, loadHints, writeHints } from "./hints.js";
 import { t, useLocale } from "./i18n.js";
 import type { OmcKey } from "./i18n.js";
-import { Chevron } from "./boxes.js";
+import { Switch } from "./switch.js";
 import { ACCENT, ROUTE, T, code, inputStyle, nested, readJson } from "./shared.js";
 
 /** The slice field's description and error ids, named together by its aria-describedby. */
@@ -401,95 +401,63 @@ function SliceField({
   );
 }
 
-/** The folded block's one-line state: what the MCP choice keeps, how many plugins are off and the
- *  slice, or "no limits" when nothing is set. `withSlice` is false where the slice field is hidden
- *  (no systemd user manager, keeper off), since a stored slice does nothing there. */
-export function limitsSummary(hints: Record<string, boolean | number>, withSlice: boolean): string {
-  const limits = subagentLimitsFrom(hints);
-  const parts: Array<string> = [];
-
-  if (limits.mcp === "bridge-only") {
-    parts.push(t("subagents.mcpDsh"));
-  } else if (Array.isArray(limits.mcp)) {
-    parts.push(t("subagents.summaryServers", { count: limits.mcp.length }));
-  }
-
-  if (limits.pluginsOff.length > 0) {
-    parts.push(t("subagents.summaryPlugins", { count: limits.pluginsOff.length }));
-  }
-
-  if (withSlice && limits.slice) {
-    parts.push(limits.slice);
-  }
-
-  return parts.length > 0 ? parts.join(" · ") : t("subagents.summaryOff");
-}
-
 /**
- * The Subagents block, folded: a `details` whose summary has the fold chevron on the left like the
- * Models fold, then the title and a quiet line with what is set, so it is one row until opened. Every control is off by default: no hints, no change to what a subagent
- * loads. The slice field shows only where the server says a slice can take effect (Linux with a
- * systemd user manager and a keeper) and the keeper switch is on; elsewhere it is left out rather
- * than offered as a setting that would do nothing.
+ * The Subagents row: a switch like the rows around it, and the three choices under it once it is on.
+ * Off (the default) stores nothing and changes nothing a subagent loads; switching it off later
+ * keeps the choices stored, and the server ignores them while it is off (`LIMITS_ON_KEY`). The slice
+ * field shows only where the server says a slice can take effect (Linux with a systemd user manager
+ * and a keeper) and the keeper switch is on; elsewhere it is left out rather than offered as a
+ * setting that would do nothing.
  */
 export function SubagentLimitsBlock() {
   useLocale();
   const [hints, patch] = useHints();
   const info = useInfo();
-
+  const on = hints[LIMITS_ON_KEY] === true;
   const sliceShown = info?.slices === true && hints.keeperOff !== true;
-  const [open, setOpen] = useState(false);
 
   return (
-    <details
-      data-omc-subagent-limits=""
-      style={{ fontSize: 13, marginBottom: 12 }}
-      onToggle={(e) => setOpen(e.currentTarget.open)}
-    >
-      {/* display:flex drops the native marker, so the chevron stands in for it on the left, where the
-          Models fold and the other folds keep theirs: pointing right when shut, down when open. */}
-      <summary
+    <>
+      <div
+        data-omc-subagent-limits=""
         style={{
-          cursor: "pointer",
           display: "flex",
-          alignItems: "flex-start",
-          gap: 6,
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 12,
+          fontSize: 13,
+          marginBottom: on ? 4 : 12,
         }}
       >
-        <span
-          style={{
-            display: "inline-flex",
-            marginTop: 2,
-            transition: "transform .16s",
-            transform: open ? "none" : "rotate(-90deg)",
-          }}
-        >
-          <Chevron open={false} />
-        </span>
-        <span>
-          <span style={{ display: "block" }}>{t("subagents.title")}</span>
-          <span
-            style={{ display: "block", color: T.faint, fontSize: 12 }}
-            data-omc-subagent-limits-summary=""
-          >
-            {`${t("subagents.lead")} · ${limitsSummary(hints, sliceShown)}`}
-          </span>
-        </span>
-      </summary>
-      <div style={{ ...nested, marginTop: 8 }}>
-        <p style={{ ...note, margin: "0 0 8px" }}>{t("subagents.desc")}</p>
-        {info === null && (
-          <p role="alert" style={{ ...note, color: T.err }} data-omc-subagent-limits-error="">
-            {t("subagents.listFailed")}
-          </p>
-        )}
-        <McpServers hints={hints} patch={patch} info={info} />
-        <PluginsOff hints={hints} patch={patch} info={info} />
-        {sliceShown && <SliceField hints={hints} patch={patch} />}
-        <p style={{ ...note, margin: 0 }} data-omc-subagent-limits-applies="">
-          {t("subagents.applies")}
-        </p>
+        <div>
+          <div>{t("subagents.title")}</div>
+          <div style={{ color: T.faint, fontSize: 12 }}>{t("subagents.desc")}</div>
+        </div>
+        <Switch
+          on={on}
+          onChange={(v) => patch({ [LIMITS_ON_KEY]: v ? true : null })}
+          label={t("subagents.title")}
+        />
       </div>
-    </details>
+      {/* Only with the switch on: choices that do nothing while it is off stay out of the way. */}
+      {on && (
+        <div
+          data-omc-subagent-limits-options=""
+          style={{ ...nested, marginBottom: 12, fontSize: 13 }}
+        >
+          {info === null && (
+            <p role="alert" style={{ ...note, color: T.err }} data-omc-subagent-limits-error="">
+              {t("subagents.listFailed")}
+            </p>
+          )}
+          <McpServers hints={hints} patch={patch} info={info} />
+          <PluginsOff hints={hints} patch={patch} info={info} />
+          {sliceShown && <SliceField hints={hints} patch={patch} />}
+          <p style={{ ...note, margin: 0 }} data-omc-subagent-limits-applies="">
+            {t("subagents.applies")}
+          </p>
+        </div>
+      )}
+    </>
   );
 }

@@ -2,7 +2,7 @@
 
 /** English. */
 export const en = {
-  "subagents.title": "Subagents",
+  "subagents.title": "Lighter subagents",
   "subagents.desc":
     "Make each subagent's Claude lighter. Every subagent starts its own copy of your MCP servers and plugins, so a session that fans out multiplies their memory. Your own sessions are not affected.",
   "subagents.mcpLegend": "MCP servers for subagents",
@@ -34,16 +34,12 @@ export const en = {
   "subagents.listFailed":
     "Could not read the servers and plugins on this box. Reopen Settings to try again.",
   "subagents.applies": "Changes apply to subagents started from now on.",
-  "subagents.lead": "Which MCP servers and plugins each subagent's Claude loads",
-  "subagents.summaryOff": "no limits",
-  "subagents.summaryServers": "MCP: dsh + {count}",
-  "subagents.summaryPlugins": "plugins off: {count}",
   "subagents.sliceExampleShow": "Example slice unit",
 } as const;
 
 /** Chinese. */
 export const zh = {
-  "subagents.title": "子智能体",
+  "subagents.title": "更轻的子智能体",
   "subagents.desc":
     "让每个子智能体的 Claude 更轻。每个子智能体都会启动一份你的 MCP 服务器和插件，所以会话一旦分出多个子智能体，内存也成倍增加。你自己的会话不受影响。",
   "subagents.mcpLegend": "子智能体的 MCP 服务器",
@@ -74,9 +70,5 @@ export const zh = {
   "subagents.sliceInvalid": "slice 名称以 .slice 结尾且不含空格，例如 agents.slice。",
   "subagents.listFailed": "无法读取这台机器上的服务器和插件。请重新打开设置再试。",
   "subagents.applies": "更改只对之后启动的子智能体生效。",
-  "subagents.lead": "每个子智能体的 Claude 加载哪些 MCP 服务器和插件",
-  "subagents.summaryOff": "未限制",
-  "subagents.summaryServers": "MCP：dsh + {count}",
-  "subagents.summaryPlugins": "已关闭插件：{count}",
   "subagents.sliceExampleShow": "slice 单元示例",
 } as const;

@@ -16,6 +16,7 @@ import {
   PLUGIN_OFF_KEY,
   SLICE_KEY,
   subagentLimitsFrom,
+  LIMITS_ON_KEY,
 } from "../subagent-hints.js";
 import { fakePluginContext, fakeSession, userTurn } from "../test-context.js";
 import { tempDir } from "../test-tmp.js";
@@ -33,10 +34,24 @@ assert.deepEqual(
   "an empty store changes nothing",
 );
 
-assert.equal(subagentLimitsFrom({ [MCP_MODE_KEY]: MCP_DSH_ONLY }).mcp, "bridge-only");
+/** `subagentLimitsFrom` with the Subagents switch on, so each case tests one choice. */
+const limitsOn = (h: Record<string, boolean | number>) =>
+  subagentLimitsFrom({ [LIMITS_ON_KEY]: true, ...h });
 
 assert.deepEqual(
   subagentLimitsFrom({
+    [MCP_MODE_KEY]: MCP_DSH_ONLY,
+    [`${PLUGIN_OFF_KEY}svelte@svelte`]: true,
+    [`${SLICE_KEY}agents.slice`]: true,
+  }),
+  { mcp: "inherit", pluginsOff: [], slice: "" },
+  "with the switch off, stored choices change nothing",
+);
+
+assert.equal(limitsOn({ [MCP_MODE_KEY]: MCP_DSH_ONLY }).mcp, "bridge-only");
+
+assert.deepEqual(
+  limitsOn({
     [MCP_MODE_KEY]: MCP_CHOSEN,
     [`${MCP_SERVER_KEY}zeta`]: true,
     [`${MCP_SERVER_KEY}alpha`]: true,
@@ -45,19 +60,19 @@ assert.deepEqual(
 );
 
 assert.deepEqual(
-  subagentLimitsFrom({ [MCP_MODE_KEY]: MCP_CHOSEN }).mcp,
+  limitsOn({ [MCP_MODE_KEY]: MCP_CHOSEN }).mcp,
   [],
   "Choose with nothing ticked keeps only the dsh server",
 );
 
 assert.equal(
-  subagentLimitsFrom({ [`${MCP_SERVER_KEY}alpha`]: true }).mcp,
+  limitsOn({ [`${MCP_SERVER_KEY}alpha`]: true }).mcp,
   "inherit",
   "ticks kept from an earlier Choose do nothing under All",
 );
 
 assert.deepEqual(
-  subagentLimitsFrom({
+  limitsOn({
     [`${PLUGIN_OFF_KEY}svelte@svelte`]: true,
     [`${PLUGIN_OFF_KEY}no-marketplace`]: true,
   }).pluginsOff,
@@ -65,10 +80,10 @@ assert.deepEqual(
   "an id without @marketplace is dropped",
 );
 
-assert.equal(subagentLimitsFrom({ [`${SLICE_KEY}agents.slice`]: true }).slice, "agents.slice");
+assert.equal(limitsOn({ [`${SLICE_KEY}agents.slice`]: true }).slice, "agents.slice");
 
 assert.equal(
-  subagentLimitsFrom({ [`${SLICE_KEY}agents`]: true }).slice,
+  limitsOn({ [`${SLICE_KEY}agents`]: true }).slice,
   "",
   "a name without .slice never reaches systemd-run",
 );
@@ -105,7 +120,7 @@ const adapterSeeing = (hints: Record<string, boolean | number>) => {
   return a;
 };
 
-const sliced = { [`${SLICE_KEY}agents.slice`]: true } as const;
+const sliced = { [LIMITS_ON_KEY]: true, [`${SLICE_KEY}agents.slice`]: true } as const;
 
 assert.equal(adapterSeeing(sliced).keeperSlice("sub"), "agents.slice");
 
@@ -182,6 +197,7 @@ const settingsOf = async (a: ClaudeCodeAdapter) => {
 };
 
 setHints({
+  [LIMITS_ON_KEY]: true,
   [MCP_MODE_KEY]: MCP_DSH_ONLY,
   [`${PLUGIN_OFF_KEY}svelte@svelte`]: true,
   [`${SLICE_KEY}agents.slice`]: true,
