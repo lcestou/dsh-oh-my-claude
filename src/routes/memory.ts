@@ -16,13 +16,13 @@ export interface MemoryRouteCtx {
 const MB = 1024 * 1024;
 
 /**
- * `GET /memory`: `{ availableMb, totalMb, capMb }`. `availableMb` is null on a platform the gate
+ * `GET /free-memory` (not `/memory`, which the Memory tab owns): `{ availableMb, totalMb, capMb }`. `availableMb` is null on a platform the gate
  * cannot read (anything but Linux, macOS and Windows), where the gate lets every spawn through;
  * `capMb` is the most the reserve can be on this machine.
  */
 export function memoryRoutes(c: MemoryRouteCtx): RouteHandler {
   return async (req, res, url) => {
-    if (req.method === "GET" && url.pathname === `${c.ROUTE_PREFIX}/memory`) {
+    if (req.method === "GET" && url.pathname === `${c.ROUTE_PREFIX}/free-memory`) {
       const totalMb = Math.floor(totalmem() / MB);
 
       return c.json(res, 200, {

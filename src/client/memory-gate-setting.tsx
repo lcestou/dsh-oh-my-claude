@@ -10,7 +10,7 @@ import { useHintFlag, useHintValue } from "./hints.js";
 import { Switch } from "./switch.js";
 import { MEMORY_DEFAULTS, MEMORY_HINTS } from "../memory-hints.js";
 
-/** What `GET /memory` answers; `availableMb` is null where the platform reports no free memory. */
+/** What `GET /free-memory` answers; `availableMb` is null where the platform reports no free memory. */
 type MemoryReading = { availableMb: number | null; totalMb: number; capMb: number };
 
 /** How often the free-memory line re-reads while the block is on screen. */
@@ -37,7 +37,7 @@ function useMemoryReading(): MemoryReading | "error" | null {
         return;
       }
 
-      void fetch(`${ROUTE}/memory`)
+      void fetch(`${ROUTE}/free-memory`)
         .then((r) => readJson<MemoryReading>(r))
         .then((d) => live && setReading(d))
         .catch(() => live && setReading("error"));

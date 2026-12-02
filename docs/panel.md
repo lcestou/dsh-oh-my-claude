@@ -310,7 +310,7 @@ Wait for free memory before starting Claude, in Settings → Oh My Claude, is of
 
 While a process waits, its session's status line says it is waiting for free memory, and Stop ends the wait. If no memory comes free within the longest wait, the turn stops with an error naming the free memory and the reserve.
 
-Under the switch: Keep free (MB, default 3072), Each new Claude (MB, default 1024) and Longest wait (minutes, default 10). The reserve is capped at 8% of the machine's memory, so a 16 GB laptop keeps about 1.3 GB rather than 3 GB; the line under the fields says what it keeps on this machine. The block also shows the machine's free memory, read every five seconds while Settings is open (`GET /dsh-oh-my-claude/memory`).
+Under the switch: Keep free (MB, default 3072), Each new Claude (MB, default 1024) and Longest wait (minutes, default 10). The reserve is capped at 8% of the machine's memory, so a 16 GB laptop keeps about 1.3 GB rather than 3 GB; the line under the fields says what it keeps on this machine. The block also shows the machine's free memory, read every five seconds while Settings is open (`GET /dsh-oh-my-claude/free-memory`).
 
 The settings live in the box's hints store and are read at each spawn, so a change applies to the next one with no restart. Free memory is `MemAvailable` on Linux, free, inactive, speculative and purgeable pages from `vm_stat` on macOS, and available physical memory on Windows; on any other system nothing waits and the block says so. Processes on an SSH box or a remote workspace are not held: that memory is the other machine's.
 

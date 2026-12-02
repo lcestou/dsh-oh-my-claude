@@ -264,6 +264,7 @@ function clock() {
     hints,
     JSON.stringify({ memoryGateOn: true, memoryGateReserveMb: 1000, memoryGateWaitMin: 1 }),
   );
+
   /** A reader that finds the box short once, then roomy. */
   const thenRoom = () => {
     let n = 0;
