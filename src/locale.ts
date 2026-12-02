@@ -1,8 +1,10 @@
 import { isRec, stringOf } from "./decode.js";
-// The few strings the server writes that a person reads: the plan review dialog, the "not logged
-// in" tag on the provider name, the login failure shown in the chat, and the descriptions of the
-// plugin's own slash commands. Everything else the server writes is read by Claude (prompts,
-// notices) or matched by code, and stays English.
+// The strings the server writes that a person reads: the plan review dialog, the "not logged in"
+// tag on the provider name, the login failure and the other turn and session errors shown in the
+// chat (a turn already running, a stopped process, a removed remote workspace, a compaction that
+// waits for the turn's end), and the descriptions of the plugin's own slash commands. Everything
+// else the server writes is read by Claude (prompts, notices) or matched by code, or goes to a log
+// (resume.log), and stays English.
 //
 // The language is the one the client last said it shows (`setClientLocale`, posted by
 // src/client/report-locale.ts on load and on every switch), so a browser that never picked one and

@@ -327,11 +327,15 @@ assert.match(await resumeLog(), /compaction s1: refused, owed until idle: Claude
 // The row dsh draws reads the person's language; the log keeps its English.
 {
   setClientLocale("zh");
-  const a = adapterWith();
-  const { proc } = cliAnswering([boundary], { busy: true });
-  a.processes.set(registryKey(a.providerId, "s1"), proc);
-  await assert.rejects(a.compactionFromCli("s1"), /这一轮结束后/);
-  setClientLocale(undefined);
+
+  try {
+    const a = adapterWith();
+    const { proc } = cliAnswering([boundary], { busy: true });
+    a.processes.set(registryKey(a.providerId, "s1"), proc);
+    await assert.rejects(a.compactionFromCli("s1"), /这一轮结束后/);
+  } finally {
+    setClientLocale(undefined);
+  }
 }
 
 // The refusal reaches dsh as a failed stream, so its compaction fails at once and the step goes on.
