@@ -205,7 +205,6 @@ function clock() {
   assert.ok(stateDir, "run with DSH_OMC_STATE_DIR set to a temp dir: this test writes hints.json");
   const hints = join(stateDir, "hints.json");
   const adapter = new ClaudeCodeAdapter(fakePluginContext({}), Config({}));
-  adapter.stateDir = tempDir("omc-gate-");
   let reads = 0;
 
   /** A reader that counts its calls and always finds the box short. */
@@ -258,6 +257,29 @@ function clock() {
     return true;
   });
   assert.equal(adapter.liveTurn.has("s1"), false);
+
+  // A wait that ends in room leaves no status row behind when no turn had one (an aside or a
+  // revive spawns outside a turn), and keeps the row a running turn owns, minus the wait.
+  writeFileSync(
+    hints,
+    JSON.stringify({ memoryGateOn: true, memoryGateReserveMb: 1000, memoryGateWaitMin: 1 }),
+  );
+  /** A reader that finds the box short once, then roomy. */
+  const thenRoom = () => {
+    let n = 0;
+
+    return async () => (n++ === 0 ? 100 : 5000);
+  };
+
+  adapter.memoryGate = new MemoryGate(thenRoom(), 1);
+  await adapter.admitSpawn("aside");
+  assert.equal(adapter.liveTurn.has("aside"), false, "no turn: no row left behind");
+
+  adapter.liveTurn.set("turn", { at: 1, frameAt: 1 });
+  adapter.memoryGate = new MemoryGate(thenRoom(), 1);
+  await adapter.admitSpawn("turn");
+  assert.equal(adapter.liveTurn.get("turn")?.memoryWaitAt, undefined, "the turn's row stays");
+  adapter.liveTurn.delete("turn");
 
   // A hint change applies to the next spawn, with no restart.
   writeFileSync(hints, JSON.stringify({ memoryGateReserveMb: 1000 }));

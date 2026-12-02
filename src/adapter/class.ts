@@ -6530,6 +6530,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * since no turn started to clear it.
    */
   async admitSpawn(id: string, signal?: AbortSignal): Promise<void> {
+    /** Push the session's status row to open tabs. */
     const publish = () =>
       hub.flush(`live-turn:${id}`, {
         kind: "live-turn",
@@ -6537,14 +6538,21 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         data: this.liveTurnReply(id),
       });
 
+    // Whether the wait made the status row itself: a spawn outside a turn (an aside, a revive) has
+    // none, and a row left behind after the wait would read as a turn running.
+    let created = false;
+
+    /** Mark the status row waiting or not, making it when no turn has one. */
     const show = (waiting: boolean) => {
       const now = Date.now();
+      created ||= !this.liveTurn.has(id);
       const cur = this.liveTurn.get(id) ?? { at: now, frameAt: now };
       cur.memoryWaitAt = waiting ? now : undefined;
       this.liveTurn.set(id, cur);
       publish();
     };
 
+    /** Drop the status row the wait used. */
     const clear = () => {
       this.liveTurn.delete(id);
       publish();
@@ -6579,6 +6587,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         }),
         code: "PROVIDER_ERROR",
       });
+    }
+
+    if (created) {
+      clear();
     }
   }
 
@@ -6708,12 +6720,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     if (!proc) {
+      // Evict first: idle processes past maxProcesses hold memory the gate would otherwise wait on.
+      this.evict();
+
       // Only a local spawn is held for memory: an SSH box's or remote workspace's is not ours.
       if (!this.config.sshHost && !remoteWorkspaceFor(prep.cwd)) {
         await this.admitSpawn(options.sessionId, options.signal);
       }
 
-      this.evict();
       this.rememberChild(options.sessionId);
       proc = new ClaudeProcess({
         args: prep.args,
