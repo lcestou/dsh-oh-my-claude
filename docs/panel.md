@@ -304,6 +304,16 @@ Only for a box that sets `ANTHROPIC_BASE_URL` to a proxy in front of api.anthrop
 
 Proxy reaches Anthropic, in Settings → Oh My Claude, starts each Claude process with `_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL=1`, Claude Code's own flag for this case. Sessions then run 1M models at 1M and compact against it. A process's environment is fixed when it starts, so a session already running is replaced on its next message and resumes the same conversation, the way a changed effort level does. It is off by default, and it changes nothing on a box with no base URL, where the CLI already treats the API as Anthropic. Leave it off for a gateway that routes somewhere else (Bedrock, Vertex), because the CLI would then send requests larger than that gateway takes. It reaches sessions that run on this box, not ones on a remote box, whose own environment decides.
 
+## Wait for free memory
+
+Wait for free memory before starting Claude, in Settings → Oh My Claude, is off by default. Each local Claude Code process takes about a gigabyte once its MCP servers are up, and a burst of sessions or subagent fan-outs can start more of them at once than the machine holds. Switched on, a new local process waits while starting it would leave less free memory than the reserve, counting itself and every process started in the last 20 seconds at the per-process estimate, since those have not loaded yet. Spawns are admitted one at a time, so a burst cannot all pass on one reading.
+
+While a process waits, its session's status line says it is waiting for free memory, and Stop ends the wait. If no memory comes free within the longest wait, the turn stops with an error naming the free memory and the reserve.
+
+Under the switch: Keep free (MB, default 3072), Each new Claude (MB, default 1024) and Longest wait (minutes, default 10). The reserve is capped at 8% of the machine's memory, so a 16 GB laptop keeps about 1.3 GB rather than 3 GB; the line under the fields says what it keeps on this machine. The block also shows the machine's free memory, read every five seconds while Settings is open (`GET /dsh-oh-my-claude/free-memory`).
+
+The settings live in the box's hints store and are read at each spawn, so a change applies to the next one with no restart. Free memory is `MemAvailable` on Linux, free, inactive, speculative and purgeable pages from `vm_stat` on macOS, and available physical memory on Windows; on any other system nothing waits and the block says so. Processes on an SSH box or a remote workspace are not held: that memory is the other machine's.
+
 ## Changelog
 
 Changelog, under Boxes in Settings → Oh My Claude, is a collapsed card listing what the last five versions added, changed and fixed, newest first, with the version this box runs marked. The rows come from the plugin's own `CHANGELOG.md`, read when the card opens, so an install shows the notes for the version it has and nothing is written into the bundle. A link at the bottom opens the whole file on GitHub.

@@ -275,6 +275,7 @@ export const en = {
   "main.turn.tokens": "↓ {n} tokens",
   "main.turn.runningFor": "running {name} for {n}s",
   "main.turn.compacting": "compacting context",
+  "main.turn.memoryWait": "waiting for free memory to start Claude Code",
   // Session notices (OS notification bodies)
   "main.notice.waiting": "Claude is waiting.",
   "main.fallback.pickedModel": "the model you picked",
@@ -945,6 +946,7 @@ export const zh = {
   "main.turn.tokens": "↓ {n} 个 token",
   "main.turn.runningFor": "正在运行 {name}，已 {n} 秒",
   "main.turn.compacting": "正在压缩上下文",
+  "main.turn.memoryWait": "正在等待空闲内存以启动 Claude Code",
   "main.notice.waiting": "Claude 正在等待。",
   "main.fallback.pickedModel": "你选择的模型",
   "main.fallback.anotherModel": "另一个模型",

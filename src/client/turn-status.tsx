@@ -573,6 +573,8 @@ const wireTurnStatus = (
   let relayMs = -1;
   /** How long the CLI's compaction has run, per the last poll; -1 when none is running. */
   let compactingMs = -1;
+  /** How long the spawn has waited for free memory, per the last poll; -1 when it is not. */
+  let memoryWaitMs = -1;
   /** How long the turn has run, per the last poll. Only read where dsh draws no clock of its own
    *  (0.1.7 and later); -1 until the first answer. */
   let elapsedMs = -1;
@@ -673,7 +675,7 @@ const wireTurnStatus = (
       elapsedMs: polled,
       tokens: Math.round(shownChars / 4),
       thinking: burst >= 0 || thoughtAgoMs >= 0,
-      relay: (relayName !== "" && relayMs >= 0) || compactingMs >= 0,
+      relay: (relayName !== "" && relayMs >= 0) || compactingMs >= 0 || memoryWaitMs >= 0,
     });
 
     // The CLI's compaction is a silent stretch of a minute or more, and its chat line sits in a
@@ -681,6 +683,12 @@ const wireTurnStatus = (
     // the same clock, so it is not repeated as "for Ns".
     if (compactingMs >= 0) {
       parts.push(t("main.turn.compacting"));
+    }
+
+    // A local spawn held until the box has room (memory-gate.ts): without the word the row would
+    // read as a turn that never started.
+    if (memoryWaitMs >= 0) {
+      parts.push(t("main.turn.memoryWait"));
     }
 
     if (time && open) {
@@ -848,6 +856,7 @@ const wireTurnStatus = (
     relayName = b.relayName ?? "";
     relayMs = b.relayMs ?? -1;
     compactingMs = b.compactingMs ?? -1;
+    memoryWaitMs = b.memoryWaitMs ?? -1;
     elapsedMs = b.elapsedMs ?? -1;
     polledAt = Date.now();
 

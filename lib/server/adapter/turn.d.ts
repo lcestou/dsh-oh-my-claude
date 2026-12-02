@@ -351,6 +351,8 @@ export interface LiveTurn {
     };
     /** When the CLI's compaction started; unset once the boundary or a failure lands. */
     compactingAt?: number;
+    /** When the spawn began waiting for free memory (memory-gate.ts); unset once it is admitted. */
+    memoryWaitAt?: number;
     /** The CLI's spinner mode for this turn; absent until the first frame names one, which the reply
      *  reads as `requesting` (the CLI's own state between the request and the first block). */
     mode?: LiveMode;

@@ -26,6 +26,8 @@ export interface LiveTurnBody {
   relayMs?: number;
   /** How long the CLI's compaction has run; absent when none is running. */
   compactingMs?: number;
+  /** How long the spawn has waited for free memory; absent when it is not waiting. */
+  memoryWaitMs?: number;
   elapsedMs?: number;
   /** The CLI's spinner mode, which sets the sweep's direction and speed; absent from the
    *  no-hub route fallback, which the row reads as no change. */

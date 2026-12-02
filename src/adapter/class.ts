@@ -6,7 +6,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { access, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { existsSync, watch } from "node:fs";
 import { dirname } from "node:path";
-import { hostname, tmpdir } from "node:os";
+import { hostname, tmpdir, totalmem } from "node:os";
 import { basename, join } from "node:path";
 import type { FarEnv, Spawner, SubprocessHandle, CliModel, WaitingSteer } from "../process.js";
 import { boxRouteKnown, boxRouteOf, boxRouteState } from "./box-route.js";
@@ -346,6 +346,8 @@ import {
 import type { LoadedImage, LooseMessage, NativeCopies } from "./prompt.js";
 import { pruneReplaced, seedTranscriptText } from "./seed.js";
 import { busyEnterOf, CommandRows, commandNameOf, leavesQueue, lineReceipt } from "./lane.js";
+import { gateSettingsOf, localSpawnGate } from "./memory-gate.js";
+import type { Admission, MemoryGate } from "./memory-gate.js";
 import {
   accessModeOf,
   approvalsDisabled,
@@ -538,6 +540,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    *  tokens for real. Set by the live translator, cleared when the turn ends; a session with no entry
    *  has no turn running. */
   readonly liveTurn = new Map<string, LiveTurn>();
+  /** Holds local spawns while the box is short of memory. Shared by every adapter in this dsh
+   *  (each account is one), since they all spawn into the same memory. */
+  memoryGate: MemoryGate = localSpawnGate;
   /** The model last written to workspace-models.json per cwd, so a turn on the same model writes nothing. */
   readonly workspaceModelWritten = new Map<string, string>();
   /** The sizes last written to context-sizes.json per cwd, as `key:value` pairs in a fixed order,
@@ -4266,6 +4271,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       r.relayMs = now - live.relay.at;
     }
 
+    if (live.memoryWaitAt !== undefined) {
+      r.memoryWaitMs = now - live.memoryWaitAt;
+    }
+
     if (live.compactingAt !== undefined) {
       r.compactingMs = now - live.compactingAt;
     }
@@ -6513,6 +6522,83 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
   // ── persistent path ──────────────────────────────────────────────────────
 
+  /**
+   * Hold a local spawn until the memory gate finds room (only while Settings → Memory is switched
+   * on; otherwise it returns at once without reading memory), naming the wait on the turn's status row
+   * meanwhile. Throws an LlmError naming free memory and the reserve when the longest wait passes,
+   * and an ABORTED one when the turn is stopped while held; either way the status row is cleared,
+   * since no turn started to clear it.
+   */
+  async admitSpawn(id: string, signal?: AbortSignal): Promise<void> {
+    /** Push the session's status row to open tabs. */
+    const publish = () =>
+      hub.flush(`live-turn:${id}`, {
+        kind: "live-turn",
+        session: id,
+        data: this.liveTurnReply(id),
+      });
+
+    // Whether the wait made the status row itself: a spawn outside a turn (an aside, a revive) has
+    // none, and a row left behind after the wait would read as a turn running.
+    let created = false;
+
+    /** Mark the status row waiting or not, making it when no turn has one. */
+    const show = (waiting: boolean) => {
+      const now = Date.now();
+      created ||= !this.liveTurn.has(id);
+      const cur = this.liveTurn.get(id) ?? { at: now, frameAt: now };
+      cur.memoryWaitAt = waiting ? now : undefined;
+      this.liveTurn.set(id, cur);
+      publish();
+    };
+
+    /** Drop the status row the wait used. */
+    const clear = () => {
+      this.liveTurn.delete(id);
+      publish();
+    };
+
+    // Read per spawn from the hints store Settings writes, so a flip applies to the next spawn.
+    // Off unless the switch is on; an unreadable store reads as off.
+    const settings = gateSettingsOf(
+      await readHints(join(STATE_DIR, "hints.json")).catch(() => ({})),
+      totalmem(),
+    );
+
+    let r: Admission;
+
+    try {
+      r = await this.memoryGate.admit(settings, signal, show);
+    } catch (error) {
+      clear();
+
+      // Only a Stop reads as one: a failure in the gate itself keeps its own error.
+      if (!signal?.aborted) {
+        throw error;
+      }
+
+      throw new LlmError("aborted", "ABORTED");
+    }
+
+    if (r.kind === "timeout") {
+      clear();
+      this.log("warn", `spawn held for memory gave up: ${r.availableMb} MB free`);
+      throw LlmError.fromFailure({
+        message: serverText("memoryWaitTimeout", {
+          free: String(r.availableMb),
+          reserve: String(settings.reserveMb),
+          child: String(settings.perChildMb),
+          min: String(Math.round(settings.maxWaitMs / 60_000)),
+        }),
+        code: "PROVIDER_ERROR",
+      });
+    }
+
+    if (created) {
+      clear();
+    }
+  }
+
   /** Reuse the session's process when its spec still matches; otherwise replace it. */
   async acquire(options: SessionOptions, forceFresh?: boolean) {
     // The turn's abort signal is dropped: a revive long after this turn must not inherit its abort.
@@ -6639,7 +6725,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     if (!proc) {
+      // Evict first: idle processes past maxProcesses hold memory the gate would otherwise wait on.
       this.evict();
+
+      // Only a local spawn is held for memory: an SSH box's or remote workspace's is not ours.
+      if (!this.config.sshHost && !remoteWorkspaceFor(prep.cwd)) {
+        await this.admitSpawn(options.sessionId, options.signal);
+      }
+
       this.rememberChild(options.sessionId);
       proc = new ClaudeProcess({
         args: prep.args,

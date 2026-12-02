@@ -283,6 +283,8 @@ export interface LiveTurnReply {
   relayMs?: number;
   /** How long the CLI's compaction has run; absent when none is running. */
   compactingMs?: number;
+  /** How long the spawn has waited for free memory; absent when it is not waiting. */
+  memoryWaitMs?: number;
 }
 
 /** The sums over a session's turn records, with how many records were summed. */
