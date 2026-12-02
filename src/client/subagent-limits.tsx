@@ -14,11 +14,12 @@ import {
   SLICE_KEY,
   SLICE_NAME,
   hintNames,
+  subagentLimitsFrom,
 } from "../subagent-hints.js";
 import { HINTS_EVENT, loadHints, writeHints } from "./hints.js";
 import { t, useLocale } from "./i18n.js";
 import type { OmcKey } from "./i18n.js";
-import { ACCENT, ROUTE, T, code, inputStyle, readJson } from "./shared.js";
+import { ACCENT, ROUTE, T, code, inputStyle, nested, readJson } from "./shared.js";
 
 /** The slice field's description and error ids, named together by its aria-describedby. */
 const SLICE_DESC_ID = "omc-subagent-slice-desc";
@@ -376,26 +377,56 @@ function SliceField({
       >
         {invalid ? t("subagents.sliceInvalid") : ""}
       </div>
-      <p style={{ ...note, margin: "6px 0 4px" }}>{t("subagents.sliceExample")}</p>
-      <pre
-        data-omc-subagent-slice-example=""
-        style={{
-          ...code,
-          margin: 0,
-          fontFamily: T.mono,
-          fontSize: 12,
-          whiteSpace: "pre-wrap",
-          overflowWrap: "anywhere",
-        }}
-      >
-        {SLICE_EXAMPLE}
-      </pre>
+      <details style={{ marginTop: 6 }}>
+        <summary style={{ cursor: "pointer", color: T.muted, fontSize: 12 }}>
+          {t("subagents.sliceExampleShow")}
+        </summary>
+        <p style={{ ...note, margin: "6px 0 4px" }}>{t("subagents.sliceExample")}</p>
+        <pre
+          data-omc-subagent-slice-example=""
+          style={{
+            ...code,
+            margin: 0,
+            fontFamily: T.mono,
+            fontSize: 12,
+            whiteSpace: "pre-wrap",
+            overflowWrap: "anywhere",
+          }}
+        >
+          {SLICE_EXAMPLE}
+        </pre>
+      </details>
     </div>
   );
 }
 
+/** The folded block's one-line state: what the MCP choice keeps, how many plugins are off and the
+ *  slice, or "no limits" when nothing is set. `withSlice` is false where the slice field is hidden
+ *  (no systemd user manager, keeper off), since a stored slice does nothing there. */
+export function limitsSummary(hints: Record<string, boolean | number>, withSlice: boolean): string {
+  const limits = subagentLimitsFrom(hints);
+  const parts: Array<string> = [];
+
+  if (limits.mcp === "bridge-only") {
+    parts.push(t("subagents.mcpDsh"));
+  } else if (Array.isArray(limits.mcp)) {
+    parts.push(t("subagents.summaryServers", { count: limits.mcp.length }));
+  }
+
+  if (limits.pluginsOff.length > 0) {
+    parts.push(t("subagents.summaryPlugins", { count: limits.pluginsOff.length }));
+  }
+
+  if (withSlice && limits.slice) {
+    parts.push(limits.slice);
+  }
+
+  return parts.length > 0 ? parts.join(" · ") : t("subagents.summaryOff");
+}
+
 /**
- * The Subagents block. Every control is off by default: no hints, no change to what a subagent
+ * The Subagents block, folded like the Models block: a `details` whose summary says what is set,
+ * so it is one line until opened. Every control is off by default: no hints, no change to what a subagent
  * loads. The slice field shows only where the server says a slice can take effect (Linux with a
  * systemd user manager and a keeper) and the keeper switch is on; elsewhere it is left out rather
  * than offered as a setting that would do nothing.
@@ -405,31 +436,30 @@ export function SubagentLimitsBlock() {
   const [hints, patch] = useHints();
   const info = useInfo();
 
+  const sliceShown = info?.slices === true && hints.keeperOff !== true;
+
   return (
-    <section
-      data-omc-subagent-limits=""
-      aria-labelledby="omc-subagent-limits-title"
-      style={{ fontSize: 13, marginBottom: 12 }}
-    >
-      <h3 id="omc-subagent-limits-title" style={{ margin: 0, fontSize: 13, fontWeight: 400 }}>
+    <details data-omc-subagent-limits="" style={{ ...nested, marginBottom: 12, fontSize: 13 }}>
+      <summary style={{ cursor: "pointer" }}>
         {t("subagents.title")}
-      </h3>
-      <p style={{ ...note, margin: "0 0 8px" }}>{t("subagents.desc")}</p>
-      {info === null && (
-        <p role="alert" style={{ ...note, color: T.err }} data-omc-subagent-limits-error="">
-          {t("subagents.listFailed")}
-        </p>
-      )}
-      <div style={{ paddingLeft: 16 }}>
+        <span style={{ color: T.faint, fontSize: 12 }} data-omc-subagent-limits-summary="">
+          {` · ${limitsSummary(hints, sliceShown)}`}
+        </span>
+      </summary>
+      <div style={{ padding: "8px 0 0 16px" }}>
+        <p style={{ ...note, margin: "0 0 8px" }}>{t("subagents.desc")}</p>
+        {info === null && (
+          <p role="alert" style={{ ...note, color: T.err }} data-omc-subagent-limits-error="">
+            {t("subagents.listFailed")}
+          </p>
+        )}
         <McpServers hints={hints} patch={patch} info={info} />
         <PluginsOff hints={hints} patch={patch} info={info} />
-        {info?.slices === true && hints.keeperOff !== true && (
-          <SliceField hints={hints} patch={patch} />
-        )}
+        {sliceShown && <SliceField hints={hints} patch={patch} />}
         <p style={{ ...note, margin: 0 }} data-omc-subagent-limits-applies="">
           {t("subagents.applies")}
         </p>
       </div>
-    </section>
+    </details>
   );
 }
