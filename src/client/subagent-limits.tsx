@@ -119,6 +119,7 @@ const box: CSSProperties = {
   margin: "2px 0 0",
   flex: "0 0 auto",
 };
+
 const tag: CSSProperties = { color: T.faint, fontSize: 12, marginLeft: 6 };
 
 /** One checkbox with its label, an optional quiet second line and an optional tooltip. */
