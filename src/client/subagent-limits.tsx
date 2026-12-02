@@ -421,7 +421,8 @@ function SliceField({
 }
 
 /**
- * The Subagents row: a switch like the rows around it, and the three choices under it once it is on.
+ * The Subagents row: a switch like the rows around it, and once it is on a Customize fold that holds
+ * the three choices, the way the dsh context row folds its own.
  * Off (the default) stores nothing and changes nothing a subagent loads; switching it off later
  * keeps the choices stored, and the server ignores them while it is off (`LIMITS_ON_KEY`). The slice
  * field shows only where the server says a slice can take effect (Linux with a systemd user manager
@@ -458,24 +459,30 @@ export function SubagentLimitsBlock() {
           label={t("subagents.title")}
         />
       </div>
-      {/* Only with the switch on: choices that do nothing while it is off stay out of the way. */}
+      {/* Only with the switch on, and folded like the dsh context row's Customize: choices that do
+          nothing while it is off stay out of the way, and on they take one line until opened. */}
       {on && (
-        <div
+        <details
           data-omc-subagent-limits-options=""
           style={{ ...nested, marginBottom: 12, fontSize: 13 }}
         >
-          {info === null && (
-            <p role="alert" style={{ ...note, color: T.err }} data-omc-subagent-limits-error="">
-              {t("subagents.listFailed")}
+          <summary style={{ cursor: "pointer", color: T.muted }}>
+            {t("main.settingsUi.customize")}
+          </summary>
+          <div style={{ padding: "8px 0 0 16px" }}>
+            {info === null && (
+              <p role="alert" style={{ ...note, color: T.err }} data-omc-subagent-limits-error="">
+                {t("subagents.listFailed")}
+              </p>
+            )}
+            <McpServers hints={hints} patch={patch} info={info} />
+            <PluginsOff hints={hints} patch={patch} info={info} />
+            {sliceShown && <SliceField hints={hints} patch={patch} />}
+            <p style={{ ...note, margin: 0 }} data-omc-subagent-limits-applies="">
+              {t("subagents.applies")}
             </p>
-          )}
-          <McpServers hints={hints} patch={patch} info={info} />
-          <PluginsOff hints={hints} patch={patch} info={info} />
-          {sliceShown && <SliceField hints={hints} patch={patch} />}
-          <p style={{ ...note, margin: 0 }} data-omc-subagent-limits-applies="">
-            {t("subagents.applies")}
-          </p>
-        </div>
+          </div>
+        </details>
       )}
     </>
   );
