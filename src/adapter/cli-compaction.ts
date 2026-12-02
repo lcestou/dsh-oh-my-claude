@@ -10,7 +10,7 @@
 export type CompactionRoute =
   | { kind: "reuse"; summary: string }
   | { kind: "cli" }
-  | { kind: "refuse"; why: string; owe: boolean }
+  | { kind: "refuse"; why: string; owe: boolean; say: "compactAlreadyDone" | "compactAfterTurn" }
   | { kind: "fallback"; why: string };
 
 export type CompactionFacts = {
@@ -74,6 +74,7 @@ export function compactionRoute(facts: CompactionFacts): CompactionRoute {
     return {
       kind: "refuse",
       why: "Claude Code compacted this session already; dsh's figure catches up after the next request",
+      say: "compactAlreadyDone",
       owe: false,
     };
   }
@@ -82,6 +83,7 @@ export function compactionRoute(facts: CompactionFacts): CompactionRoute {
     return {
       kind: "refuse",
       why: "Claude Code is mid-turn; this Claude session compacts with Claude Code's own /compact once the turn ends",
+      say: "compactAfterTurn",
       owe: true,
     };
   }

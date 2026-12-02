@@ -19,6 +19,7 @@ import type {
   WorkspaceDiff,
 } from "../process.js";
 import type { FallbackRecord, LiveMode, SuggestionRow } from "../translator.js";
+import { serverText } from "../locale.js";
 
 /** A dsh request that belongs to a session; everything on the persistent path has one. */
 export type SessionOptions = GenerateOptions<string> & { sessionId: SessionId };
@@ -67,7 +68,7 @@ export const isSettled = (p: ClaudeProcess) => !p.busy && p.relays.size === 0 &&
 export function requirePrep(proc: ClaudeProcess): TurnPrep {
   if (!proc.prep) {
     throw LlmError.fromFailure({
-      message: "claude process has no turn state",
+      message: serverText("processNoTurnState"),
       code: "PROVIDER_ERROR",
     });
   }

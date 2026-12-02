@@ -2233,7 +2233,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     if (!options.purpose && isOrphanedStandIn(cwd)) {
       throw LlmError.fromFailure({
-        message: `This session belongs to a remote workspace that was removed (${basename(cwd)}), so it has no box to run on. Add the same folder on the same box again from the sidebar's Add workspace, and the session continues there.`,
+        message: serverText("orphanedWorkspace", { folder: basename(cwd) }),
         code: "PROVIDER_ERROR",
       });
     }
@@ -6754,7 +6754,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // offer (dsh-api-session-controller CONTINUABLE_FAILURES) skips these too, so a second
       // prompt is never sent into a turn that is still running.
       throw LlmError.fromFailure({
-        message: "a turn is already running in this session",
+        message: serverText("turnAlreadyRunning"),
         code: "PROVIDER_BUSY",
       });
     }
@@ -7910,7 +7910,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     if (prep.input === null || !proc.write(prep.input)) {
       throw LlmError.fromFailure({
-        message: "claude process is not running",
+        message: serverText("processNotRunning"),
         code: "PROVIDER_ERROR",
       });
     }
@@ -9477,10 +9477,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     if (this.compactQueued.has(sessionId)) {
       await note("refused: a typed /compact runs on the CLI in this turn");
-      throw LlmError.fromFailure({
-        message: "a typed /compact runs on the CLI in this turn",
-        code: "PROVIDER_ERROR",
-      });
+      throw LlmError.fromFailure({ message: serverText("compactTyped"), code: "PROVIDER_ERROR" });
     }
 
     if (route.kind === "fallback") {
@@ -9505,7 +9502,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         void this.syncCompaction(sessionId);
       }
 
-      throw LlmError.fromFailure({ message: route.why, code: "PROVIDER_ERROR" });
+      // `why` is the log's wording; the row dsh draws reads the person's language.
+      throw LlmError.fromFailure({ message: serverText(route.say), code: "PROVIDER_ERROR" });
     }
 
     const startedAt = Date.now();

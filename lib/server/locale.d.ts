@@ -144,6 +144,13 @@ declare const EN: {
     readonly claudeOnly: "/{command} works in Claude Code sessions. This session runs on {provider}; pick a Claude model to use it.";
     readonly btwSent: "Side question sent. The answer opens in the ✻ aside bubble.";
     readonly idleStopped: "claude produced no output for {s}s and was stopped";
+    readonly orphanedWorkspace: "This session belongs to a remote workspace that was removed ({folder}), so it has no box to run on. Add the same folder on the same box again from the sidebar's Add workspace, and the session continues there.";
+    readonly turnAlreadyRunning: "A turn is already running in this session.";
+    readonly processNotRunning: "The Claude Code process for this session is not running. Send the message again to start a new one.";
+    readonly processNoTurnState: "The Claude Code process for this session lost its turn state. Send the message again.";
+    readonly compactAfterTurn: "Claude Code is mid-turn. It compacts this session with its own /compact as soon as the turn ends.";
+    readonly compactAlreadyDone: "Claude Code already compacted this session. dsh's figure updates after the next request.";
+    readonly compactTyped: "The /compact you typed runs in Claude Code this turn.";
     readonly memoryWaitTimeout: "Claude Code was not started: the box has {free} MB of free memory, and starting it (counted at {child} MB) would leave less than the {reserve} MB reserve. That did not change in {min} min. Close other sessions or programs and send the message again, or lower the numbers under Settings → Oh My Claude → Memory.";
     readonly testGateFixing: "Tests failed, Claude is fixing them ({attempt}/{tries})";
     readonly claudeExited: "claude exited {code}: {detail}";
