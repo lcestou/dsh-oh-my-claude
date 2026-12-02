@@ -8,9 +8,8 @@ const css = controlStatesCss("[data-omc-settings]");
 assert.match(css, /input[^{]*:focus-visible[^{]*\{border-color:[^;}]*!important/);
 
 // Faint text reaches 4.5:1 on white: dsh's tertiary (3.7:1) is mixed toward the primary label.
-assert.match(
-  T.faint,
-  /color-mix\(in srgb, var\(--dsw-alias-label-tertiary[^)]*\) 85%, var\(--dsw-alias-label-primary/,
-);
+assert.ok(T.faint.startsWith("color-mix(in srgb, var(--dsw-alias-label-tertiary"));
+
+assert.ok(T.faint.includes(" 85%, var(--dsw-alias-label-primary"));
 
 console.log("control-states ok");
