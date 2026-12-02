@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { SWATCH } from "./box-colour-swatch.js";
 import { SWITCH_FOCUS_CSS, SWITCH_HIT } from "./switch.js";
+import { SMALL_BTN } from "./panel/skills.js";
 
 // The switch pill is 20 px tall; its hit layer reaches 2 px past each edge.
 assert.equal(SWITCH_HIT.position, "absolute");
@@ -25,5 +26,8 @@ assert.equal(SWITCH_HIT.inset, "-2px 0");
 assert.ok(SWITCH_FOCUS_CSS.startsWith("[data-omc-switch]:focus-visible{"));
 
 assert.ok(SWITCH_FOCUS_CSS.includes("var(--dsw-focus-ring-color"));
+
+// The panel's small row buttons (skill and plugin on/off, Remove) are at least 24 px tall.
+assert.ok(Number(SMALL_BTN.minHeight) >= 24);
 
 console.log("target-size: ok");
