@@ -21,13 +21,17 @@ const { send } = await serveRoutes(() => async (req, res) => {
 });
 
 const free = await send("GET", "/dsh-oh-my-claude/free-memory");
+
 assert.equal(free.status, 200);
 
 const body = objectOf(parseJson(free.text));
+
 assert.equal(typeof body.totalMb, "number");
+
 assert.equal(typeof body.capMb, "number");
 
 const tab = await send("GET", "/dsh-oh-my-claude/memory");
+
 assert.equal(tab.status, 404, "/memory stays the Memory tab's");
 
 console.log("memory-route ok");
