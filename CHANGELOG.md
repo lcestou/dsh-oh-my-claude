@@ -22,7 +22,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Changed
 
-- When dsh asks to compact a Claude session while Claude Code is mid-turn, the row now says plainly that Claude Code compacts with its own /compact once the turn ends, and the compaction notes read in Chinese when dsh shows Chinese.
+- When dsh asks to compact a Claude session while Claude Code is mid-turn, the row now says plainly that Claude Code compacts with its own /compact once the turn ends, and the compaction notes, and the errors for a turn already running, a stopped Claude Code process and a removed remote workspace, read in Chinese when dsh shows Chinese.
 
 - Each session's keeper, the small process that holds Claude across a dsh restart, now uses less memory: about 13 MB of its own instead of 14 MB when it starts, and 17 MB instead of 28 MB after relaying a long session's output. It starts Node in a memory-saving mode, at the cost of a little more CPU per line it passes on.
 

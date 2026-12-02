@@ -2233,7 +2233,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     if (!options.purpose && isOrphanedStandIn(cwd)) {
       throw LlmError.fromFailure({
-        message: `This session belongs to a remote workspace that was removed (${basename(cwd)}), so it has no box to run on. Add the same folder on the same box again from the sidebar's Add workspace, and the session continues there.`,
+        message: serverText("orphanedWorkspace", { folder: basename(cwd) }),
         code: "PROVIDER_ERROR",
       });
     }
@@ -6754,7 +6754,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // offer (dsh-api-session-controller CONTINUABLE_FAILURES) skips these too, so a second
       // prompt is never sent into a turn that is still running.
       throw LlmError.fromFailure({
-        message: "a turn is already running in this session",
+        message: serverText("turnAlreadyRunning"),
         code: "PROVIDER_BUSY",
       });
     }
@@ -7910,7 +7910,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     if (prep.input === null || !proc.write(prep.input)) {
       throw LlmError.fromFailure({
-        message: "claude process is not running",
+        message: serverText("processNotRunning"),
         code: "PROVIDER_ERROR",
       });
     }
