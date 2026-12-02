@@ -20,7 +20,7 @@ import { HINTS_EVENT, loadHints, writeHints } from "./hints.js";
 import { t, useLocale } from "./i18n.js";
 import type { OmcKey } from "./i18n.js";
 import { Switch } from "./switch.js";
-import { ACCENT, ROUTE, T, code, inputStyle, nested, readJson } from "./shared.js";
+import { ACCENT, ROUTE, T, code, inputStyle, nested, readJson, select } from "./shared.js";
 
 /** The slice field's description and error ids, named together by its aria-describedby. */
 const SLICE_DESC_ID = "omc-subagent-slice-desc";
@@ -113,7 +113,7 @@ const row: CSSProperties = {
 const box: CSSProperties = { accentColor: ACCENT, margin: "3px 0 0", flex: "0 0 auto" };
 const tag: CSSProperties = { color: T.faint, fontSize: 12, marginLeft: 6 };
 
-/** One radio or checkbox with its label and an optional quiet second line. */
+/** One checkbox with its label, an optional quiet second line and an optional tooltip. */
 function Choice(props: {
   type: "radio" | "checkbox";
   name?: string;
@@ -122,9 +122,10 @@ function Choice(props: {
   hook: string;
   children: ReactNode;
   desc?: string;
+  title?: string;
 }) {
   return (
-    <label style={row} data-omc-subagent-choice={props.hook}>
+    <label style={row} data-omc-subagent-choice={props.hook} title={props.title}>
       <input
         type={props.type}
         name={props.name}
@@ -146,8 +147,25 @@ const SCOPE_KEY: Record<SubagentServer["scopes"][number], OmcKey> = {
   project: "subagents.scopeProject",
 };
 
-/** The MCP mode radios and, under Choose, the server checkboxes. A server ticked earlier that this
- *  box no longer lists stays on screen, marked, so it can be unticked. */
+/** Lays checkboxes out in as many columns as fit, so a list of servers or plugins takes a few lines
+ *  instead of one per item; one column at phone width. */
+const grid: CSSProperties = {
+  display: "grid",
+  gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))",
+  columnGap: 12,
+};
+
+/** The quiet line that says what MCP mode `mode` does (0 is All). */
+const modeDesc = (mode: number): OmcKey =>
+  mode === MCP_DSH_ONLY
+    ? "subagents.mcpDshDesc"
+    : mode === MCP_CHOSEN
+      ? "subagents.mcpChooseDesc"
+      : "subagents.mcpAllDesc";
+
+/** The MCP mode as one dropdown, the way Second opinion picks its model, with one quiet line for
+ *  what the chosen mode does; under Choose, the server checkboxes in columns. A server ticked
+ *  earlier that this box no longer lists stays on screen, marked, so it can be unticked. */
 function McpServers({
   hints,
   patch,
@@ -157,49 +175,37 @@ function McpServers({
   patch: (p: Record<string, true | number | null>) => void;
   info: SubagentLimitsInfo | null | undefined;
 }) {
-  const mode = hints[MCP_MODE_KEY];
+  const stored = hints[MCP_MODE_KEY];
+  const mode = stored === MCP_DSH_ONLY || stored === MCP_CHOSEN ? stored : 0;
   const ticked = new Set(hintNames(hints, MCP_SERVER_KEY));
   const listed = info?.servers ?? [];
   const missing = [...ticked].filter((n) => !listed.some((s) => s.name === n));
 
   return (
-    <fieldset style={fieldset} data-omc-subagent-mcp="">
-      <legend style={legend}>{t("subagents.mcpLegend")}</legend>
-      <Choice
-        type="radio"
-        name="omc-subagent-mcp"
-        hook="mcp-all"
-        checked={mode !== MCP_DSH_ONLY && mode !== MCP_CHOSEN}
-        onChange={() => patch({ [MCP_MODE_KEY]: null })}
-        desc={t("subagents.mcpAllDesc")}
-      >
-        {t("subagents.mcpAll")}
-      </Choice>
-      <Choice
-        type="radio"
-        name="omc-subagent-mcp"
-        hook="mcp-dsh"
-        checked={mode === MCP_DSH_ONLY}
-        onChange={() => patch({ [MCP_MODE_KEY]: MCP_DSH_ONLY })}
-        desc={t("subagents.mcpDshDesc")}
-      >
-        {t("subagents.mcpDsh")}
-      </Choice>
-      <Choice
-        type="radio"
-        name="omc-subagent-mcp"
-        hook="mcp-choose"
-        checked={mode === MCP_CHOSEN}
-        onChange={() => patch({ [MCP_MODE_KEY]: MCP_CHOSEN })}
-        desc={t("subagents.mcpChooseDesc")}
-      >
-        {t("subagents.mcpChoose")}
-      </Choice>
-      {mode === MCP_CHOSEN && (
-        <fieldset
-          style={{ ...fieldset, margin: "4px 0 0", paddingLeft: 24 }}
-          data-omc-subagent-servers=""
+    <div data-omc-subagent-mcp="" style={{ marginBottom: 10 }}>
+      <label style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <span>{t("subagents.mcpLegend")}</span>
+        <select
+          data-omc-subagent-mcp-mode=""
+          style={select}
+          value={mode}
+          onChange={(e) => {
+            const v = Number(e.target.value);
+
+            patch({ [MCP_MODE_KEY]: v === 0 ? null : v });
+          }}
         >
+          <option value={0}>{t("subagents.mcpAll")}</option>
+          <option value={MCP_DSH_ONLY}>{t("subagents.mcpDsh")}</option>
+          <option value={MCP_CHOSEN}>{t("subagents.mcpChoose")}</option>
+        </select>
+      </label>
+      <p style={{ ...note, margin: "4px 0 0" }} data-omc-subagent-mcp-desc="">
+        {t(modeDesc(mode))}
+        {mode !== 0 && ` ${t("subagents.mcpPluginNote")}`}
+      </p>
+      {mode === MCP_CHOSEN && (
+        <fieldset style={{ ...fieldset, margin: "6px 0 0" }} data-omc-subagent-servers="">
           <legend style={{ ...legend, fontSize: 12, color: T.muted }}>
             {t("subagents.serversLegend")}
           </legend>
@@ -209,44 +215,50 @@ function McpServers({
               {t("subagents.serversEmpty")}
             </p>
           )}
-          {listed.map((s) => (
-            <Choice
-              key={s.name}
-              type="checkbox"
-              hook={`server:${s.name}`}
-              checked={ticked.has(s.name)}
-              onChange={() =>
-                patch({ [MCP_SERVER_KEY + s.name]: ticked.has(s.name) ? null : true })
-              }
-            >
-              {s.name}
-              <span style={tag}>{s.scopes.map((sc) => t(SCOPE_KEY[sc])).join(", ")}</span>
-            </Choice>
-          ))}
-          {missing.map((name) => (
-            <Choice
-              key={name}
-              type="checkbox"
-              hook={`server:${name}`}
-              checked
-              onChange={() => patch({ [MCP_SERVER_KEY + name]: null })}
-            >
-              {name}
-              <span style={tag}>{t("subagents.serverMissing")}</span>
-            </Choice>
-          ))}
+          <div style={grid}>
+            {listed.map((s) => (
+              <Choice
+                key={s.name}
+                type="checkbox"
+                hook={`server:${s.name}`}
+                checked={ticked.has(s.name)}
+                onChange={() =>
+                  patch({ [MCP_SERVER_KEY + s.name]: ticked.has(s.name) ? null : true })
+                }
+              >
+                {s.name}
+                <span style={tag}>{s.scopes.map((sc) => t(SCOPE_KEY[sc])).join(", ")}</span>
+              </Choice>
+            ))}
+            {missing.map((name) => (
+              <Choice
+                key={name}
+                type="checkbox"
+                hook={`server:${name}`}
+                checked
+                onChange={() => patch({ [MCP_SERVER_KEY + name]: null })}
+              >
+                {name}
+                <span style={tag}>{t("subagents.serverMissing")}</span>
+              </Choice>
+            ))}
+          </div>
         </fieldset>
       )}
-      {(mode === MCP_DSH_ONLY || mode === MCP_CHOSEN) && (
-        <p style={note} data-omc-subagent-mcp-plugins="">
-          {t("subagents.mcpPluginNote")}
-        </p>
-      )}
-    </fieldset>
+    </div>
   );
 }
 
-/** The plugin checkboxes: ticked means switched off in subagents. */
+/** A plugin's label: its name without the marketplace, unless another listed plugin has the same
+ *  name, where the full `name@marketplace` tells them apart. */
+export function pluginLabel(id: string, all: Array<string>): string {
+  const name = id.split("@")[0] ?? id;
+
+  return all.filter((o) => (o.split("@")[0] ?? o) === name).length > 1 ? id : name;
+}
+
+/** The plugin checkboxes in columns: ticked means switched off in subagents. Each shows its name
+ *  only, with the full id as its tooltip; the tag marks the ones that ship an MCP server. */
 function PluginsOff({
   hints,
   patch,
@@ -259,6 +271,7 @@ function PluginsOff({
   const off = new Set(hintNames(hints, PLUGIN_OFF_KEY));
   const plugins = info?.plugins ?? [];
   const missing = [...off].filter((id) => !plugins.some((p) => p.id === id));
+  const ids = [...plugins.map((p) => p.id), ...missing];
 
   return (
     <fieldset style={fieldset} data-omc-subagent-plugins="">
@@ -270,30 +283,34 @@ function PluginsOff({
           {t("subagents.pluginsEmpty")}
         </p>
       )}
-      {plugins.map((p) => (
-        <Choice
-          key={p.id}
-          type="checkbox"
-          hook={`plugin:${p.id}`}
-          checked={off.has(p.id)}
-          onChange={() => patch({ [PLUGIN_OFF_KEY + p.id]: off.has(p.id) ? null : true })}
-        >
-          {p.id}
-          {p.mcp && <span style={tag}>{t("subagents.pluginMcp")}</span>}
-        </Choice>
-      ))}
-      {missing.map((id) => (
-        <Choice
-          key={id}
-          type="checkbox"
-          hook={`plugin:${id}`}
-          checked
-          onChange={() => patch({ [PLUGIN_OFF_KEY + id]: null })}
-        >
-          {id}
-          <span style={tag}>{t("subagents.serverMissing")}</span>
-        </Choice>
-      ))}
+      <div style={grid}>
+        {plugins.map((p) => (
+          <Choice
+            key={p.id}
+            type="checkbox"
+            hook={`plugin:${p.id}`}
+            title={p.id}
+            checked={off.has(p.id)}
+            onChange={() => patch({ [PLUGIN_OFF_KEY + p.id]: off.has(p.id) ? null : true })}
+          >
+            {pluginLabel(p.id, ids)}
+            {p.mcp && <span style={tag}>{t("subagents.pluginMcp")}</span>}
+          </Choice>
+        ))}
+        {missing.map((id) => (
+          <Choice
+            key={id}
+            type="checkbox"
+            hook={`plugin:${id}`}
+            title={id}
+            checked
+            onChange={() => patch({ [PLUGIN_OFF_KEY + id]: null })}
+          >
+            {pluginLabel(id, ids)}
+            <span style={tag}>{t("subagents.serverMissing")}</span>
+          </Choice>
+        ))}
+      </div>
     </fieldset>
   );
 }
@@ -342,34 +359,36 @@ function SliceField({
 
   return (
     <div data-omc-subagent-slice="" style={{ marginBottom: 12 }}>
-      <label htmlFor="omc-subagent-slice" style={{ display: "block", fontSize: 13 }}>
-        {t("subagents.sliceLabel")}
-      </label>
-      <p id={SLICE_DESC_ID} style={{ ...note, margin: "2px 0 6px" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <label htmlFor="omc-subagent-slice" style={{ fontSize: 13 }}>
+          {t("subagents.sliceLabel")}
+        </label>
+        <input
+          id="omc-subagent-slice"
+          type="text"
+          spellCheck={false}
+          autoCapitalize="off"
+          autoComplete="off"
+          data-omc-subagent-slice-input=""
+          aria-invalid={invalid}
+          aria-describedby={invalid ? `${SLICE_DESC_ID} ${SLICE_ERROR_ID}` : SLICE_DESC_ID}
+          style={{ ...inputStyle, width: 180, maxWidth: "100%", fontFamily: T.mono }}
+          value={draft}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            setInvalid(false);
+          }}
+          onBlur={save}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              save();
+            }
+          }}
+        />
+      </div>
+      <p id={SLICE_DESC_ID} style={{ ...note, margin: "4px 0 0" }}>
         {t("subagents.sliceDesc")}
       </p>
-      <input
-        id="omc-subagent-slice"
-        type="text"
-        spellCheck={false}
-        autoCapitalize="off"
-        autoComplete="off"
-        data-omc-subagent-slice-input=""
-        aria-invalid={invalid}
-        aria-describedby={invalid ? `${SLICE_DESC_ID} ${SLICE_ERROR_ID}` : SLICE_DESC_ID}
-        style={{ ...inputStyle, width: "100%", maxWidth: 260, fontFamily: T.mono }}
-        value={draft}
-        onChange={(e) => {
-          setDraft(e.target.value);
-          setInvalid(false);
-        }}
-        onBlur={save}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            save();
-          }
-        }}
-      />
       <div
         id={SLICE_ERROR_ID}
         aria-live="polite"
