@@ -57,7 +57,7 @@ function shipsMcpServer(dir: string): boolean {
   const text = readText(join(dir, ".claude-plugin", "plugin.json"));
   const manifest = text === undefined ? undefined : parsedWith(Manifest, text);
 
-  return manifest?.mcpServers != null;
+  return manifest?.mcpServers !== undefined && manifest.mcpServers !== null;
 }
 
 /** The `enabledPlugins` ids (`name@marketplace`) of every installed plugin that ships an MCP
