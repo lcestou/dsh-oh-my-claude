@@ -36,6 +36,7 @@ import { subscribe } from "../events.js";
 import type { McpReply } from "./mcp.js";
 import { NOT_RUNNING, mcpStatusLabel } from "./mcp.js";
 import { SessionRepairsNotice, useFeatureSwitches } from "./restore.js";
+import { ClaudeProcesses } from "./processes.js";
 
 /** Runtime status, config files, and doctor output. */
 interface DiagnosticsReply {
@@ -628,6 +629,7 @@ export function DiagnosticsBody({
           </div>
         ))}
       </div>
+      <ClaudeProcesses />
       {data === null ? (
         <span style={stateText}>{t("loading")}</span>
       ) : !data.ok ? (

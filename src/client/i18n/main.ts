@@ -275,6 +275,7 @@ export const en = {
   "main.turn.tokens": "↓ {n} tokens",
   "main.turn.runningFor": "running {name} for {n}s",
   "main.turn.compacting": "compacting context",
+  "main.turn.memoryWait": "waiting for free memory to start Claude Code",
   // Session notices (OS notification bodies)
   "main.notice.waiting": "Claude is waiting.",
   "main.fallback.pickedModel": "the model you picked",
@@ -519,7 +520,9 @@ export const en = {
   "main.history.title": "Search prompt history",
   "main.history.placeholder": "Type to filter…",
   "main.history.none": "No prompt matches",
-  "main.history.scopeLabel": "Search scope",
+  "main.history.countOne": "{n} prompt matches",
+  "main.history.countOther": "{n} prompts match",
+  "main.history.scopeLabel": "{scope}, search scope",
   "main.history.scopeTip": "Ctrl+S or Ctrl+Up/Down cycles the scope",
   "main.history.scope.session": "This session",
   "main.history.scope.workspace": "Workspace",
@@ -636,6 +639,9 @@ export const en = {
   "main.loginCard.loggedOut": "Claude Code on {where} is logged out.",
   "main.loginCard.dismissAria": "Dismiss login card",
   "main.loginCard.dismiss": "Dismiss",
+  "main.stoppedTasks.title":
+    "Claude ended with background work running; it stopped {n} task(s). Ask again to rerun them:",
+  "main.stoppedTasks.more": "and {n} more",
   // Claude Code update card above the composer
   "main.update.cardDone":
     "Updated {where} to {to}. New sessions there use it; ones already running finish on {installed}.",
@@ -674,6 +680,7 @@ export const en = {
   "main.selection.asking": "Asking…",
   "main.selection.noProcess":
     "Claude isn't running for this session. Send a message first, then ask again.",
+  "main.error.noLiveProcess": "Claude isn't running for this session. Send a message first.",
   "main.selection.askFailed": "Couldn't send the question. Try again.",
   // Cost dialog detail rows
   "main.cost.lastTurn": "Last turn",
@@ -964,6 +971,7 @@ export const zh = {
   "main.turn.tokens": "↓ {n} 个 token",
   "main.turn.runningFor": "正在运行 {name}，已 {n} 秒",
   "main.turn.compacting": "正在压缩上下文",
+  "main.turn.memoryWait": "正在等待空闲内存以启动 Claude Code",
   "main.notice.waiting": "Claude 正在等待。",
   "main.fallback.pickedModel": "你选择的模型",
   "main.fallback.anotherModel": "另一个模型",
@@ -1188,7 +1196,9 @@ export const zh = {
   "main.history.title": "搜索提示词历史",
   "main.history.placeholder": "输入以筛选…",
   "main.history.none": "没有匹配的提示词",
-  "main.history.scopeLabel": "搜索范围",
+  "main.history.countOne": "{n} 条提示词匹配",
+  "main.history.countOther": "{n} 条提示词匹配",
+  "main.history.scopeLabel": "{scope}，搜索范围",
   "main.history.scopeTip": "Ctrl+S 或 Ctrl+↑/↓ 切换范围",
   "main.history.scope.session": "本会话",
   "main.history.scope.workspace": "工作区",
@@ -1298,6 +1308,9 @@ export const zh = {
   "main.loginCard.loggedOut": "{where} 上的 Claude Code 已退出登录。",
   "main.loginCard.dismissAria": "关闭登录卡片",
   "main.loginCard.dismiss": "关闭",
+  "main.stoppedTasks.title":
+    "Claude 结束时仍有后台任务在运行，已停止 {n} 个任务。如需重新运行，请再次让它执行：",
+  "main.stoppedTasks.more": "另外还有 {n} 个",
   "main.update.cardDone":
     "已把 {where} 更新到 {to}。那里的新会话会使用它；已在运行的会话仍以 {installed} 完成。",
   "main.update.cardDeclined": "Claude Code 拒绝了：{note}",
@@ -1333,6 +1346,7 @@ export const zh = {
   "main.selection.ask": "提问",
   "main.selection.asking": "正在提问…",
   "main.selection.noProcess": "此会话的 Claude 未在运行。请先发送一条消息，再提问。",
+  "main.error.noLiveProcess": "此会话的 Claude 未在运行。请先发送一条消息。",
   "main.selection.askFailed": "问题未能发送，请重试。",
   "main.cost.lastTurn": "上一轮",
   "main.cost.turns": "轮数",

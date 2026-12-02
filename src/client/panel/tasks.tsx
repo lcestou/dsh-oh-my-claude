@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { LiveTask } from "../events.js";
 import {
-  btn,
   errText,
   stateText,
   sectionHead,
@@ -18,6 +17,11 @@ import {
   errorText,
 } from "../shared.js";
 import type { ClientCtx } from "../shared.js";
+// The cost readout's token format (`48K`, `1.3M`), so every count in the panel reads alike.
+import { formatCacheRead } from "../cost.js";
+import { compactBtn, ghostBtn, MetaLine, rowStyle, span, StateDot } from "./row-parts.js";
+import { sortTasks, taskTone } from "./tasks-rows.js";
+import type { TaskTone } from "./tasks-rows.js";
 import { t, useLocale, activeLocale } from "../i18n.js";
 import type { OmcKey } from "../i18n.js";
 
@@ -193,21 +197,41 @@ function PastGoalRow({ goal }: { goal: DshGoal }) {
   );
 }
 
-/** The two words the CLI sends for a live task, in the reader's language; a status the CLI adds
- *  later shows as its own word, which is still true. Read at render, so a language switch that
- *  re-renders the section re-reads it. */
-const statusWord = (status: string) =>
-  status === "running"
-    ? t("panel.tasks.status.running")
-    : status === "paused"
-      ? t("panel.tasks.status.paused")
-      : status === "completed"
-        ? t("panel.tasks.status.completed")
-        : status === "failed"
-          ? t("panel.tasks.status.failed")
-          : status === "killed" || status === "stopped"
-            ? t("panel.tasks.status.stopped")
-            : status;
+/** The dot colour per tone: working the brand colour, as a busy Claude process; paused the
+ *  warning colour; a clean end and an unknown status the quiet one; a failure or a stop the error
+ *  colour. */
+const TONE_COLOR: Record<TaskTone, string> = {
+  working: T.brand,
+  paused: T.warn,
+  done: T.faint,
+  stopped: T.err,
+  error: T.err,
+  other: T.faint,
+};
+
+/** A row's state merged with its time: "Running 2 min", "Done 1 min ago", "Waiting on its agents".
+ *  A status a later CLI adds shows as its own word, which is still true. Read at render, so a
+ *  language switch re-reads it. */
+const stateLine = (task: LiveTask, now: number): string => {
+  const ended = task.endedAt === undefined ? "" : ago(task.endedAt);
+
+  switch (taskTone(task)) {
+    case "working":
+      return task.waiting
+        ? t("panel.tasks.state.waiting")
+        : t("panel.tasks.state.running", { time: span(now - task.at) });
+    case "paused":
+      return t("panel.tasks.state.paused");
+    case "done":
+      return t("panel.tasks.state.done", { ago: ended });
+    case "error":
+      return t("panel.tasks.state.failed", { ago: ended });
+    case "stopped":
+      return t("panel.tasks.state.stopped", { ago: ended });
+    default:
+      return [task.status, ended].filter(Boolean).join(" ");
+  }
+};
 
 /**
  * Claude's own background tasks and subagents, polled every 3 s while the tab is open, each with
@@ -218,6 +242,8 @@ const statusWord = (status: string) =>
 function LiveTasksSection({ sessionId }: { sessionId: string }) {
   useLocale();
   const [tasks, setTasks] = useState<Array<LiveTask>>([]);
+  // The session's running total, rows the list already dropped included; 0 until a task reports.
+  const [spent, setSpent] = useState(0);
   const [output, setOutput] = useState<Record<string, string>>({});
   const [note, setNote] = useState<Record<string, string>>({});
   // A Stop or Output click outlives the tab when the panel closes before the route answers; the
@@ -235,8 +261,17 @@ function LiveTasksSection({ sessionId }: { sessionId: string }) {
 
     const load = () =>
       fetch(`${ROUTE}/live-tasks?session=${encodeURIComponent(sessionId)}`)
-        .then((r) => readJson<{ ok: true; tasks: Array<LiveTask> } | { ok: false }>(r))
-        .then((b) => live && b.ok && setTasks(b.tasks))
+        .then((r) =>
+          readJson<{ ok: true; tasks: Array<LiveTask>; tokens?: number } | { ok: false }>(r),
+        )
+        .then((b) => {
+          if (live && b.ok) {
+            setTasks(b.tasks);
+            setSpent(b.tokens ?? 0);
+          }
+
+          return undefined;
+        })
         .catch(() => {});
 
     void load();
@@ -295,23 +330,32 @@ function LiveTasksSection({ sessionId }: { sessionId: string }) {
 
   // An ended subagent has nothing left to offer here (no Stop, no Output); the Earlier subagents
   // section lists it with Open. Ended shell tasks stay for their Output.
-  const shown = tasks.filter((task) => task.endedAt === undefined || !task.subagentType);
+  const shown = sortTasks(tasks.filter((task) => task.endedAt === undefined || !task.subagentType));
 
-  if (shown.length === 0) {
+  if (shown.length === 0 && spent === 0) {
     return null;
   }
 
   // Stop all, the terminal's Ctrl+X Ctrl+K, only once there are two to stop: one row has its own.
   const live = shown.filter((task) => task.endedAt === undefined);
+  const now = Date.now();
+
+  // "3 running · 51.7K tokens in background work"; each part only when it has something to say.
+  const summary = [
+    live.length > 0 ? t("panel.tasks.running", { n: live.length }) : "",
+    spent > 0 ? t("panel.tasks.spentLine", { n: formatCacheRead(spent) }) : "",
+  ].filter(Boolean);
 
   return (
-    <div data-omc-live-tasks="">
-      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <span style={{ ...sectionHead, flex: 1 }}>{t("panel.tasks.live")}</span>
+    <section data-omc-live-tasks="" aria-labelledby="omc-live-tasks-head">
+      <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+        <h3 id="omc-live-tasks-head" style={{ ...sectionHead, flex: 1 }}>
+          {t("panel.tasks.live")}
+        </h3>
         {live.length > 1 && (
           <button
             type="button"
-            style={btn}
+            style={ghostBtn}
             data-omc-live-tasks-stop-all=""
             onClick={() => {
               for (const task of live) {
@@ -323,70 +367,106 @@ function LiveTasksSection({ sessionId }: { sessionId: string }) {
           </button>
         )}
       </div>
-      {shown.map((task) => (
-        <div
-          key={task.id}
-          data-omc-live-task={task.id}
-          style={{ ...nested, padding: "4px 0 4px 12px", fontSize: 12, lineHeight: "1.5" }}
-        >
-          {/* Wraps on a phone, the way the suggestion card does: the buttons drop under a long
-              description instead of squeezing it. */}
-          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-            <span style={{ flex: "1 1 14em", minWidth: 0, overflowWrap: "break-word" }}>
-              {task.description}
-            </span>
-            {/* Output reads a shell or Monitor task's tail; the CLI refuses it for a subagent,
-                so a subagent row does not offer it. */}
-            {task.subagentType ? null : (
-              <button
-                type="button"
-                style={btn}
-                data-omc-live-task-output=""
-                onClick={() => void act(task, "output")}
+      <output
+        aria-live="polite"
+        data-omc-live-tasks-summary=""
+        data-omc-live-tasks-spent={spent}
+        style={{ ...meta, display: "block", padding: "0 0 4px", whiteSpace: "normal" }}
+      >
+        {summary.join(" · ")}
+      </output>
+      <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+        {shown.map((task, i) => (
+          <li
+            key={task.id}
+            data-omc-live-task={task.id}
+            data-omc-live-task-state={taskTone(task)}
+            data-omc-live-task-waiting={task.waiting ? "" : undefined}
+            style={rowStyle(i)}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <StateDot color={TONE_COLOR[taskTone(task)]} />
+              <span
+                title={task.description}
+                data-omc-live-task-title=""
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                  color: T.text,
+                }}
               >
-                {t("panel.tasks.output")}
-              </button>
-            )}
-            {/* An ended row has nothing to stop; it stays for its output, with when it ended. */}
-            {task.endedAt === undefined ? (
-              <button
-                type="button"
-                style={btn}
-                data-omc-live-task-stop=""
-                onClick={() => void act(task, "stop")}
+                {task.description}
+              </span>
+              {task.tokens ? (
+                <span
+                  data-omc-live-task-tokens={task.tokens}
+                  title={t("panel.tasks.tokensUsed", { n: formatCacheRead(task.tokens) })}
+                  style={{
+                    flex: "0 0 auto",
+                    fontVariantNumeric: "tabular-nums",
+                    whiteSpace: "nowrap",
+                    color: T.text,
+                  }}
+                >
+                  {t("panel.tasks.tokens", { n: formatCacheRead(task.tokens) })}
+                </span>
+              ) : null}
+              {/* Output reads a shell or Monitor task's tail; the CLI refuses it for a subagent,
+                  so a subagent row does not offer it. */}
+              {task.subagentType ? null : (
+                <button
+                  type="button"
+                  style={compactBtn}
+                  data-omc-live-task-output=""
+                  aria-label={`${t("panel.tasks.output")}: ${task.description}`}
+                  onClick={() => void act(task, "output")}
+                >
+                  {t("panel.tasks.output")}
+                </button>
+              )}
+              {/* An ended row has nothing to stop; it stays for its output, with when it ended. */}
+              {task.endedAt === undefined ? (
+                <button
+                  type="button"
+                  style={compactBtn}
+                  data-omc-live-task-stop=""
+                  aria-label={`${t("panel.tasks.stop")}: ${task.description}`}
+                  onClick={() => void act(task, "stop")}
+                >
+                  {t("panel.tasks.stop")}
+                </button>
+              ) : null}
+            </div>
+            {/* "background" is every task's normal case and goes unsaid; only a foreground one is named. */}
+            <MetaLine
+              parts={[
+                stateLine(task, now),
+                task.backgrounded ? "" : t("panel.tasks.foreground"),
+                task.subagentType ?? "",
+                note[task.id] ?? "",
+              ].filter(Boolean)}
+            />
+            {output[task.id] !== undefined ? (
+              <pre
+                data-omc-live-task-output-text=""
+                style={{
+                  ...meta,
+                  fontFamily: T.mono,
+                  fontSize: 11,
+                  whiteSpace: "pre-wrap",
+                  margin: "4px 0 0",
+                }}
               >
-                {t("panel.tasks.stop")}
-              </button>
+                {output[task.id] || t("panel.tasks.outputEmpty")}
+              </pre>
             ) : null}
-          </div>
-          <div style={{ ...meta, fontSize: 11 }}>
-            {[
-              statusWord(task.status),
-              task.endedAt === undefined ? "" : ago(task.endedAt),
-              task.backgrounded ? t("panel.tasks.background") : "",
-              task.subagentType ?? "",
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-            {note[task.id] ? ` · ${note[task.id]}` : ""}
-          </div>
-          {output[task.id] !== undefined ? (
-            <pre
-              data-omc-live-task-output-text=""
-              style={{
-                ...meta,
-                fontFamily: T.mono,
-                fontSize: 11,
-                whiteSpace: "pre-wrap",
-                margin: "4px 0 0",
-              }}
-            >
-              {output[task.id] || t("panel.tasks.outputEmpty")}
-            </pre>
-          ) : null}
-        </div>
-      ))}
-    </div>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -439,52 +519,66 @@ function EarlierSubagentsSection({ sessionId, ctx }: { sessionId: string; ctx: C
   }
 
   return (
-    <div data-omc-earlier-subagents="">
-      <span style={sectionHead}>{t("panel.tasks.earlier")}</span>
-      {runs.map((run) => (
-        <div
-          key={run.agentId}
-          data-omc-earlier-subagent={run.agentId}
-          style={{ ...nested, padding: "4px 0 4px 12px", fontSize: 12, lineHeight: "1.5" }}
-        >
-          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-            <span style={{ flex: "1 1 14em", minWidth: 0, overflowWrap: "break-word" }}>
-              {run.description}
-            </span>
-            <button
-              type="button"
-              style={btn}
-              aria-expanded={open[run.agentId] !== undefined}
-              data-omc-earlier-subagent-open=""
-              onClick={() => toggle(run)}
-            >
-              {open[run.agentId] === undefined ? t("panel.tasks.open") : t("panel.tasks.hide")}
-            </button>
-          </div>
-          <div style={{ ...meta, fontSize: 11 }}>
-            {[run.subagentType ?? "", run.time > 0 ? ago(run.time) : ""]
-              .filter(Boolean)
-              .join(" · ")}
-          </div>
-          {open[run.agentId] !== undefined ? (
-            <pre
-              data-omc-earlier-subagent-text=""
-              style={{
-                ...meta,
-                fontFamily: T.mono,
-                fontSize: 11,
-                whiteSpace: "pre-wrap",
-                margin: "4px 0 0",
-                maxHeight: "50vh",
-                overflow: "auto",
-              }}
-            >
-              {open[run.agentId]}
-            </pre>
-          ) : null}
-        </div>
-      ))}
-    </div>
+    <section data-omc-earlier-subagents="" aria-labelledby="omc-earlier-subagents-head">
+      <h3 id="omc-earlier-subagents-head" style={sectionHead}>
+        {t("panel.tasks.earlier")}
+      </h3>
+      <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+        {runs.map((run, i) => (
+          <li key={run.agentId} data-omc-earlier-subagent={run.agentId} style={rowStyle(i)}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <StateDot color={T.faint} />
+              <span
+                title={run.description}
+                data-omc-earlier-subagent-title=""
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                  color: T.text,
+                }}
+              >
+                {run.description}
+              </span>
+              <button
+                type="button"
+                style={compactBtn}
+                aria-expanded={open[run.agentId] !== undefined}
+                aria-label={`${open[run.agentId] === undefined ? t("panel.tasks.open") : t("panel.tasks.hide")}: ${run.description}`}
+                data-omc-earlier-subagent-open=""
+                onClick={() => toggle(run)}
+              >
+                {open[run.agentId] === undefined ? t("panel.tasks.open") : t("panel.tasks.hide")}
+              </button>
+            </div>
+            <MetaLine
+              parts={[
+                run.time > 0 ? t("panel.tasks.state.done", { ago: ago(run.time) }) : "",
+                run.subagentType ?? "",
+              ].filter(Boolean)}
+            />
+            {open[run.agentId] !== undefined ? (
+              <pre
+                data-omc-earlier-subagent-text=""
+                style={{
+                  ...meta,
+                  fontFamily: T.mono,
+                  fontSize: 11,
+                  whiteSpace: "pre-wrap",
+                  margin: "4px 0 0",
+                  maxHeight: "50vh",
+                  overflow: "auto",
+                }}
+              >
+                {open[run.agentId]}
+              </pre>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

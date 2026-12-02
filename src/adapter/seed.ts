@@ -13,7 +13,7 @@ import { basename, dirname, join } from "node:path";
 import type { ContextSource } from "../context-sources.js";
 import type { JsonValue } from "../dsh.js";
 import { NATIVE_TOOL_MAP, nativeToolName } from "./cli.js";
-import { promptTextOf, textOf } from "./prompt.js";
+import { isBlocks, promptTextOf, textOf } from "./prompt.js";
 import type { LooseMessage, NativeCopies } from "./prompt.js";
 
 /** One transcript row the CLI's `--resume` loads. */
@@ -154,7 +154,7 @@ const resultCallId = (m: LooseMessage): string | undefined =>
 
 /** Text of a message's non-text blocks, named so the turn still says something was there. */
 const attachmentLines = (content: LooseMessage["content"]): Array<string> =>
-  Array.isArray(content)
+  isBlocks(content)
     ? content.flatMap((b) => {
         if (b.type !== "image" && b.type !== "file") {
           return [];
@@ -215,7 +215,7 @@ export function historyEnd(messages: ReadonlyArray<LooseMessage>): number {
 
 /** The ids of the tool calls a message made. */
 const callIdsOf = (m: LooseMessage): Array<string> =>
-  Array.isArray(m.content) ? m.content.flatMap((b) => (b.type === "tool-call" ? [b.id] : [])) : [];
+  isBlocks(m.content) ? m.content.flatMap((b) => (b.type === "tool-call" ? [b.id] : [])) : [];
 
 export interface SeedOptions {
   sessionId: string;
@@ -359,7 +359,7 @@ export function seedTranscriptText(messages: ReadonlyArray<LooseMessage>, o: See
 
       const content: Array<Block> = together && last ? last.message.content : [];
 
-      if (Array.isArray(m.content)) {
+      if (isBlocks(m.content)) {
         for (const b of m.content) {
           if (b.type === "text" && b.text.trim() !== "") {
             content.push({ type: "text", text: b.text });

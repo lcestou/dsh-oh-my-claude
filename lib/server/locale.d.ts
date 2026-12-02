@@ -82,6 +82,7 @@ declare const EN: {
     readonly taskLine: "Task {status}: {detail}";
     readonly taskEnded: "Task {status}";
     readonly taskPaused: "… paused";
+    readonly taskWaiting: "… waiting on its agents";
     readonly apiKeyBilling: "⚠ Claude Code is using the ANTHROPIC_API_KEY from dsh's environment, so this session bills that key, not your Claude subscription. Unset it where dsh starts (its .env or service file) to use the login.";
     readonly taskCompleted: "completed";
     readonly modelNeedsCliUpdate: "Newer than the installed Claude Code; update the CLI to unlock it.";
@@ -143,6 +144,7 @@ declare const EN: {
     readonly claudeOnly: "/{command} works in Claude Code sessions. This session runs on {provider}; pick a Claude model to use it.";
     readonly btwSent: "Side question sent. The answer opens in the ✻ aside bubble.";
     readonly idleStopped: "claude produced no output for {s}s and was stopped";
+    readonly memoryWaitTimeout: "Claude Code was not started: the box has {free} MB of free memory, and starting it (counted at {child} MB) would leave less than the {reserve} MB reserve. That did not change in {min} min. Close other sessions or programs and send the message again, or lower the numbers under Settings → Oh My Claude → Memory.";
     readonly testGateFixing: "Tests failed, Claude is fixing them ({attempt}/{tries})";
     readonly claudeExited: "claude exited {code}: {detail}";
     readonly noOutput: "no output";
@@ -165,15 +167,20 @@ declare const EN: {
     readonly notifyLongUrl: "A webhook address can be at most 2,000 characters.";
     readonly notifyBadDevice: "This browser sent a subscription the box cannot use.";
     readonly notifyTooManyDevices: "This box already sends to {max} devices. Delete one first.";
+    readonly modeLooserThanShield: "{mode} is looser than dsh's {access} access ({ceiling}); change the shield first";
 };
 /** A key of the server's own strings. */
 export type ServerKey = keyof typeof EN;
+/** Record the language a client shows, or forget it with undefined. Two tabs in two languages
+ *  share one server, so the last tab to load or switch decides the server's text. */
+export declare function setClientLocale(tag: string | undefined): void;
 /** Point the server strings at dsh's settings service; without one (a test, an older dsh) they stay
  *  English. Returns the disposer that forgets it. */
 export declare function bindServerLocale(settings: LocaleSettingsReader | undefined): () => void;
-/** Whether the stored preference is Chinese; any `zh…` tag counts. A read that throws (the
- *  namespace not registered yet) reads as English. */
-export declare function serverIsChinese(read?: LocaleSettingsReader | undefined): boolean;
-/** The server string for `key` in the stored language, `{name}` placeholders filled. */
+/** Whether the server's text should be Chinese: the language a client reported, else the stored
+ *  preference; any `zh…` tag counts. A read that throws (the namespace not registered yet) reads
+ *  as English. */
+export declare function serverIsChinese(read?: LocaleSettingsReader | undefined, client?: string | undefined): boolean;
+/** The server string for `key` in the language `serverIsChinese` picks, `{name}` placeholders filled. */
 export declare function serverText(key: ServerKey, params?: Record<string, string>): string;
 export {};

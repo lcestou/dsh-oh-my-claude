@@ -25,13 +25,19 @@ import { EFFORTS_ALL } from "../adapter/catalog.js";
 import type { CustomModel } from "../adapter/config.js";
 import { parseCustomModels } from "../adapter/custom-models.js";
 import { serverText } from "../locale.js";
+import { stringOf } from "../decode.js";
+import { parseLocaleTag, saveClientLocale } from "../client-locale.js";
 import { typedPrompt } from "../transcript.js";
 import { sessionPrompts, withoutImageNote, withoutImageNotes } from "../recall-prompts.js";
+import { memoizedList, sessionPromptTurns } from "../prompt-fold-cache.js";
 import type { AsideEntry, RewindPrompt } from "../adapter/types.js";
 
 /** The controls group of the session routes, built once per registration. Returns `UNHANDLED` when no
  *  block matched, so the dispatch tries the next group; any other return means a block answered. */
 export function controlsRoutes(ctx: RouteCtx): RouteHandler {
+  // One `list()` answer shared by a burst of recalls; see `memoizedList`.
+  const listSessions = memoizedList(() => ctx.sessionPersistence.list());
+
   return async (req: IncomingMessage, res: ServerResponse, url: URL) => {
     const {
       ROUTE_PREFIX,
@@ -93,6 +99,20 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
       validId,
       workspaceDiff,
     } = ctx;
+
+    // The language the browser shows, posted on load and on each switch, so the server's own
+    // on-screen text matches it (src/client-locale.ts). Box-wide: the last tab to speak decides.
+    if (req.method === "POST" && url.pathname === `${ROUTE_PREFIX}/client-locale`) {
+      const tag = parseLocaleTag(stringOf((await readBody(req)).locale));
+
+      if (!tag) {
+        return json(res, 400, { error: "locale must be a language tag" });
+      }
+
+      await saveClientLocale(STATE_DIR, tag);
+
+      return json(res, 200, { locale: tag });
+    }
 
     // The starter card's store: a session's own opening prompt and the `default` one it
     // falls back to. A POST with blank text clears the key, which is how the card's
@@ -921,31 +941,37 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
       // this path.
       const recall = full && url.searchParams.get("recall") === "1";
       const { box, cwd: at } = targetOf(url, cwd);
-      const folded = await sessionTranscript(box, await projectDirAt(box, at), sid, claudeIdOf);
+      const dir = await projectDirAt(box, at);
 
       // The owner, looked up by either id: a fresh session's recall passes the workspace's newest
       // transcript id, and the session behind that transcript has a log too.
       // A dsh id `list()` did not return is still tried as itself.
       const owner = recall
-        ? (dshSessionsFor(await sessionPersistence.list().catch(() => []), null, claudeIdOf).get(
-            sid,
-          )?.id ?? (validDshId(sid) ? sid : undefined))
+        ? (dshSessionsFor(await listSessions().catch(() => []), null, claudeIdOf).get(sid)?.id ??
+          (validDshId(sid) ? sid : undefined))
         : undefined;
 
+      // Recall reads the prompt turns through the cache (`prompt-fold-cache.ts`): it runs after
+      // every turn on a session whose transcript can be tens of MB. The Rewind tab needs each
+      // turn's whole fold and still reads it fresh.
+      const turns = recall ? await sessionPromptTurns(box, dir, sid, claudeIdOf) : undefined;
+
       if (owner !== undefined) {
-        const typed = await sessionPrompts(sessionPersistence, owner, folded?.turns);
+        const typed = await sessionPrompts(sessionPersistence, owner, turns);
 
         if (typed.length > 0) {
           return json(res, 200, { prompts: typed.slice(0, 50).map(({ text }) => ({ text })) });
         }
       }
 
+      const folded = recall ? turns : (await sessionTranscript(box, dir, sid, claudeIdOf))?.turns;
+
       if (folded === undefined) {
         return json(res, 200, { prompts: [] });
       }
 
       // A message sent mid-turn is no point the CLI can rewind to; recall still walks it.
-      const prompts: Array<RewindPrompt> = folded.turns
+      const prompts: Array<RewindPrompt> = folded
         .filter((t) => recall || t.steer !== true)
         .map((t) => {
           // The plugin's image note goes in every case; recall also drops the `[image]` line,

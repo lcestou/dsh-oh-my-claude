@@ -33,6 +33,16 @@ import { SearchField } from "../search-field.js";
 import type { PluginRoster, PluginLoadError } from "../../plugins.js";
 import { FOLD_BODY, FOLD_HEAD } from "./shared.js";
 
+/** The panel's small row button (a skill's or plugin's on/off, Remove), at least 24 px tall: the
+ *  WCAG 2.2 target size (2.5.8). They were 17 px. */
+export const SMALL_BTN: CSSProperties = {
+  ...btn,
+  flex: "none",
+  padding: "0 6px",
+  fontSize: 11,
+  minHeight: 24,
+};
+
 /** The one plugin scope not `user`-global reads and writes into a directory. Labels come from
  *  `panel.scope.<value>` at render so a language switch reaches them. */
 const PLUGIN_SCOPE_OPTS = ["user", "project", "local"] as const;
@@ -173,7 +183,7 @@ export function PluginManagerBlock({
     whiteSpace: "nowrap",
   };
 
-  const small: CSSProperties = { ...btn, flex: "none", padding: "0 6px", fontSize: 11 };
+  const small = SMALL_BTN;
 
   return (
     <>
@@ -595,7 +605,7 @@ export function SkillsBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
   ];
 
   const anyMatch = skills.some(match);
-  const small: CSSProperties = { ...btn, flex: "none", padding: "0 6px", fontSize: 11 };
+  const small = SMALL_BTN;
 
   const rowNode = (s: SkillRow) => (
     <div

@@ -59,4 +59,54 @@ assert.deepEqual(await store.view("c@x", t0), {
 
 assert.deepEqual(await store.view("nobody", t0), {});
 
+// A file that could not be read (EMFILE, EACCES, EIO) is not an empty one: nothing is written over
+// it, and the next call reads again. Only a missing file starts empty.
+const onDisk = JSON.stringify({ version: 1, logins: { "c@x": [young] } });
+const flakyWrites: Array<HistoryFile> = [];
+let failReads = 1;
+
+const flaky = createUsageHistory(
+  async () => {
+    if (failReads-- > 0) {
+      throw Object.assign(new Error("too many open files"), { code: "EMFILE" });
+    }
+
+    return onDisk;
+  },
+  async (v) => {
+    flakyWrites.push(structuredClone(v));
+  },
+);
+
+await flaky.record("a@x", [s1], t0);
+
+await sleep(0);
+
+assert.equal(flakyWrites.length, 0, "a failed read is not written over");
+
+await flaky.record("a@x", [s1], t0);
+
+await sleep(0);
+
+assert.equal(flakyWrites.length, 1);
+
+assert.deepEqual(Object.keys(flakyWrites[0]!.logins).toSorted(), ["a@x", "c@x"]);
+
+const freshWrites: Array<HistoryFile> = [];
+
+const fresh = createUsageHistory(
+  async () => {
+    throw Object.assign(new Error("no such file"), { code: "ENOENT" });
+  },
+  async (v) => {
+    freshWrites.push(structuredClone(v));
+  },
+);
+
+await fresh.record("a@x", [s1], t0);
+
+await sleep(0);
+
+assert.deepEqual(Object.keys(freshWrites[0]!.logins), ["a@x"], "a missing file starts empty");
+
 console.log("usage-history-store ok");

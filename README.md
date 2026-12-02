@@ -184,6 +184,8 @@ dsh ships prereleases only and moves client APIs between them, so every release 
 42. A second opinion, off until you pick a model in Settings: after a Claude turn that changes files, another model from dsh's providers reviews that turn's changes, and a card above the composer lists what it found, each finding with Send to Claude.
 43. A test gate, off by default and set per workspace in Settings: before Claude ends a turn, the plugin runs the workspace's test command, and while it fails Claude keeps fixing, up to the tries you set. [Test gate](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#test-gate)
 44. A notice on your phone when a Claude turn finishes or waits for you, with no dsh tab open, through Web Push or a webhook (ntfy, Home Assistant, n8n). Off until you turn it on. [Phone notices](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#phone-notices)
+45. Every Claude process this dsh runs, in the Diagnostics tab: its session, state, age, idle time and memory with its child processes, the box's free memory, and an End for the idle ones. [Claude processes](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#claude-processes)
+46. A wait for free memory, off by default: turned on in Settings, a new Claude Code process waits while the machine is short of memory, so a burst of sessions or subagents cannot start more than it holds. [Wait for free memory](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#wait-for-free-memory)
 
 Defaults you never have to touch, such as secret redaction in tool results and surviving the CLI's own updates, are on [How it works](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/how-it-works.md).
 

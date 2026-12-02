@@ -58,7 +58,9 @@ interface Hit {
 }
 
 const LITERAL = /"((?:[^"\\]|\\.)*)"|`((?:[^`\\]|\\.)*)`/g;
-const PROP = /^\s*(?:"aria-label"|"aria-description"|title|placeholder|alt|label):\s*(.*?),?$/;
+
+const PROP =
+  /^\s*(?:"aria-label"|"aria-description"|"aria-roledescription"|"aria-valuetext"|"aria-placeholder"|title|placeholder|alt|label):\s*(.*?),?$/;
 
 /** Whether a literal reads as words a person sees: two letters in a row, and not a code token such
  *  as a data hook, CSS, a path or a URL. */
@@ -181,11 +183,15 @@ function scanDom(file: string): Array<Hit> {
   readFileSync(join(DIR, file), "utf8")
     .split("\n")
     .forEach((line, i) => {
-      const assign = /\.(?:textContent|innerText|title|placeholder)\s*=\s*(["`].*)$/.exec(line);
+      const assign =
+        /\.(?:textContent|innerText|title|placeholder|ariaLabel|ariaDescription|ariaRoleDescription|ariaValueText)\s*=\s*(["`].*)$/.exec(
+          line,
+        );
 
-      const attr = /setAttribute\(\s*"(?:aria-label|title|placeholder|alt)",\s*(["`].*)$/.exec(
-        line,
-      );
+      const attr =
+        /setAttribute\(\s*"(?:aria-label|aria-description|aria-roledescription|aria-valuetext|aria-placeholder|title|placeholder|alt)",\s*(["`].*)$/.exec(
+          line,
+        );
 
       for (const m of [assign, attr]) {
         if (!m) {
@@ -316,6 +322,13 @@ const hits = [
   assert.ok(found.has("two items"), "a literal in a ternary is caught");
   assert.ok(!found.has("a.b") && !found.has("x"), "t() keys and hooks are not");
   assert.ok(!found.has("Memory"), "a comparison operand is not");
+}
+
+// A role description and a value text are read aloud, so their props are scanned too.
+{
+  assert.ok(PROP.test('  "aria-roledescription": "Usage bar",'), "aria-roledescription prop");
+
+  assert.ok(PROP.test('  "aria-valuetext": "Half full",'), "aria-valuetext prop");
 }
 
 assert.deepEqual(

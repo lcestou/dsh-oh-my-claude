@@ -9,6 +9,7 @@ import {
   ago,
   DOCK_ATTR,
   ACCENT,
+  ACCENT_TEXT,
   isClaudeSession,
   claudeProviderOf,
   DOCK_CARD,
@@ -49,6 +50,13 @@ import {
   ClaudeUpdateCard,
 } from "./cards.js";
 import type { ClaudeUpdateCardData } from "./cards.js";
+import { StoppedTasksCard } from "./stopped-tasks-card.js";
+import type { StoppedTasks } from "../adapter/stopped-tasks.js";
+
+/** Keeps the current record when the next read brings the same one (same `at`), so a poll that
+ *  changed nothing does not re-render the dock. */
+const keepStopped = (next: StoppedTasks | null | undefined) => (cur: StoppedTasks | null) =>
+  (cur?.at ?? null) === (next?.at ?? null) ? cur : (next ?? null);
 
 /** The composer actions of the aside dock entry on screen, for the Run button, which is drawn
  *  outside any React tree. Null without a composer, so no button is offered. */
@@ -166,6 +174,9 @@ export function AsideBubble({
    *  clears it on the server. Dismissal is this tab's alone. */
   const [need, setNeed] = useState<LoginNeed | null>(null);
   const [needDismissed, setNeedDismissed] = useState<string | null>(null);
+  const [stopped, setStopped] = useState<StoppedTasks | null>(null);
+  // The `at` of the record × hid; a later exit has a new one and shows again.
+  const [stoppedDismissed, setStoppedDismissed] = useState<number | null>(null);
   /** A newer Claude Code for the box this session runs on, from the same poll; null once it is
    *  installed, skipped or set to install on its own. */
   const [claudeUpdate, setClaudeUpdate] = useState<ClaudeUpdateCardData | null>(null);
@@ -207,6 +218,7 @@ export function AsideBubble({
           | {
               items: Array<AsideItem>;
               loginNeeded?: LoginNeed | null;
+              stoppedTasks?: StoppedTasks | null;
               claudeUpdate?: ClaudeUpdateCardData | null;
               steers?: SteerCardData;
               suggestion?: { text: string } | null;
@@ -231,6 +243,7 @@ export function AsideBubble({
         if (current) {
           const nextNeed = body.loginNeeded ?? null;
           setNeed((cur) => (sameNeed(cur, nextNeed) ? cur : nextNeed));
+          setStopped(keepStopped(body.stoppedTasks));
           // The text alone: a fresh object on every poll would re-render the dock each time.
           setSuggestion(body.suggestion?.text ?? null);
         }
@@ -288,6 +301,7 @@ export function AsideBubble({
 
       order.pushed();
       setNeed((cur) => (sameNeed(cur, data.loginNeeded) ? cur : data.loginNeeded));
+      setStopped(keepStopped(data.stoppedTasks));
       setSuggestion(data.suggestion?.text ?? null);
 
       if (JSON.stringify(data.items) !== JSON.stringify(itemsRef.current)) {
@@ -560,6 +574,9 @@ export function AsideBubble({
       {loginCard && (
         <LoginCard need={loginCard} onDismiss={() => setNeedDismissed(loginCard.host)} />
       )}
+      {stopped && stoppedDismissed !== stopped.at && (
+        <StoppedTasksCard stopped={stopped} onDismiss={() => setStoppedDismissed(stopped.at)} />
+      )}
       {suggestionCard !== null && inputActions && (
         <SuggestionCard
           text={suggestionCard}
@@ -638,7 +655,7 @@ export function AsideBubble({
                 <Spark size={12} />
                 <span
                   style={{
-                    color: ACCENT,
+                    color: ACCENT_TEXT,
                     fontWeight: 600,
                     fontSize: 12,
                     flex: "0 0 auto",
@@ -709,7 +726,7 @@ export function AsideBubble({
                   </blockquote>
                 ) : null}
                 {it.pending ? (
-                  <div style={{ color: ACCENT, fontSize: 12, fontStyle: "italic" }}>
+                  <div style={{ color: ACCENT_TEXT, fontSize: 12, fontStyle: "italic" }}>
                     {t("main.aside.thinking")}
                   </div>
                 ) : it.error ? (

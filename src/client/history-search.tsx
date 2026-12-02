@@ -4,11 +4,12 @@
 // workspace, everywhere on the box); Enter sends the row, Tab writes it into the composer and
 // Escape closes. The match rule is a pure function (`historyMatches`) so it is testable without
 // a DOM; the component owns the key listener, the list and the fetch.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent } from "react";
 import { t, useLocale } from "./i18n.js";
 import type { OmcKey } from "./i18n.js";
 import { useHintFlag } from "./hints.js";
+import { LiveNote } from "./live-note.js";
 import { SearchField } from "./search-field.js";
 import {
   ROUTE,
@@ -172,6 +173,44 @@ export function useHistoryOpen({
 }
 
 /**
+ * The ARIA a combobox field carries for the history rows: the field keeps the keyboard and points
+ * at the picked row with `aria-activedescendant`, so a screen reader reads each row the arrows
+ * reach. With no rows the list is collapsed and nothing is active. `picked` is clamped the way the
+ * card clamps it, so a stale index after the rows shrink still names a row that exists.
+ */
+export function historyCombo(listId: string, count: number, picked: number) {
+  return {
+    role: "combobox",
+    "aria-autocomplete": "list",
+    "aria-controls": listId,
+    "aria-expanded": count > 0,
+    "aria-activedescendant":
+      count > 0 ? historyOptionId(listId, Math.min(Math.max(0, picked), count - 1)) : undefined,
+  } as const;
+}
+
+/** The id of row `i` in the list `listId`; the field's `aria-activedescendant` points at it. */
+export function historyOptionId(listId: string, i: number): string {
+  return `${listId}-${i}`;
+}
+
+/**
+ * The polite line a screen reader hears when the matches change: the count, or that nothing
+ * matches. Empty while the list is still loading, so the wait is not announced as "no match".
+ */
+export function historyCountText(loaded: boolean, count: number): string {
+  if (!loaded) {
+    return "";
+  }
+
+  if (count === 0) {
+    return t("main.history.none");
+  }
+
+  return t(count === 1 ? "main.history.countOne" : "main.history.countOther", { n: count });
+}
+
+/**
  * The history card for one Claude session's composer, drawn while `open`. The list for a scope
  * is read when the card first opens on it and kept until a turn ends (or the session changes),
  * so typing in the field costs no request. Enter needs the composer's `submit`; without it Enter
@@ -196,6 +235,7 @@ export function HistorySearch({
   running: boolean;
 }) {
   useLocale();
+  const listId = `omc-history-${useId().replaceAll(/[^\w-]/g, "")}`;
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<HistoryScope>("session");
   const [at, setAt] = useState(0);
@@ -416,12 +456,15 @@ export function HistorySearch({
           placeholder={t("main.history.placeholder")}
           label={t("main.history.title")}
           hook="data-omc-history-query"
+          inputProps={historyCombo(listId, rows.length, at)}
           style={{ flex: 1 }}
         />
         <button
           type="button"
           data-omc-history-scope={scope}
-          aria-label={t("main.history.scopeLabel")}
+          // The name starts with the visible scope (WCAG 2.5.3), so a voice command that says what
+          // the button shows reaches it.
+          aria-label={t("main.history.scopeLabel", { scope: t(SCOPE_KEY[scope]) })}
           title={t("main.history.scopeTip")}
           onClick={() => {
             setScope(nextScope(scope));
@@ -434,7 +477,11 @@ export function HistorySearch({
       </div>
       <div
         ref={listRef}
+        id={listId}
         data-omc-history-rows=""
+        // The loading and no-match lines are not options, so the role comes with the rows.
+        role={rows.length > 0 ? "listbox" : undefined}
+        aria-label={rows.length > 0 ? t("main.history.title") : undefined}
         style={{ maxHeight: SHOWN * 28, overflowY: "auto" }}
       >
         {entries === undefined ? (
@@ -446,7 +493,10 @@ export function HistorySearch({
             <button
               key={`${row.time}:${row.text}`}
               type="button"
-              aria-current={row === picked ? "true" : undefined}
+              id={historyOptionId(listId, i)}
+              // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a native <option> lives only in a <select>, which cannot hold the field's keys or draw a styled row
+              role="option"
+              aria-selected={row === picked}
               data-omc-history-row={i}
               tabIndex={-1}
               onMouseEnter={() => setAt(i)}
@@ -480,21 +530,8 @@ export function HistorySearch({
           ))
         )}
       </div>
-      {/* The rows never take focus (the field keeps it), so a screen reader is told which prompt
-          the arrows picked here, the way a listbox would announce its active option. */}
-      <span
-        data-omc-history-picked=""
-        aria-live="polite"
-        style={{
-          position: "absolute",
-          width: 1,
-          height: 1,
-          overflow: "hidden",
-          clip: "rect(0 0 0 0)",
-        }}
-      >
-        {picked?.text ?? ""}
-      </span>
+      {/* The field's aria-activedescendant reads each picked row; this line says how many match. */}
+      <LiveNote text={historyCountText(entries !== undefined, rows.length)} />
       {/* Keyboard keys only: phone-style.ts hides the line on a touch screen. */}
       <div data-omc-history-keys="" style={{ ...meta, whiteSpace: "normal" }} aria-hidden="true">
         {t("main.history.keys")}

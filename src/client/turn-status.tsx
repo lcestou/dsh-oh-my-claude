@@ -1,6 +1,7 @@
 // The turn-status line: the spinner frames, the verb and word painters, the closing clock and
 // the dock strip they draw into. The entry keeps one import line for what it still uses.
 import { activeLocale, onLocaleSwitch, t } from "./i18n.js";
+import { prefersReducedMotion } from "./reduced-motion.js";
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import {
@@ -418,7 +419,6 @@ const wireTurnStatus = (
     (n): n is Text => n.nodeType === Node.TEXT_NODE && !!n.textContent?.trim().length,
   );
 
-  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   /** The figure and colour beat, assigned once the row's state exists below. */
   let onTick: () => void = noBeat;
   /** When the spinner started, for the CLI's eased ping-pong. */
@@ -431,7 +431,7 @@ const wireTurnStatus = (
       kept.seen = Date.now();
     } // still running: keep this verb for the next remount
 
-    if (reduced) {
+    if (prefersReducedMotion()) {
       spinner.textContent = "✻";
 
       return;
@@ -479,8 +479,9 @@ const wireTurnStatus = (
       onTick();
     },
     // A reduced-motion spinner is one glyph that never changes, so its beat is the teardown check
-    // and nothing else; 1s notices an unmounted row soon enough at an eighth of the wakeups.
-    reduced ? 1000 : 120,
+    // and nothing else; 1s notices an unmounted row soon enough at an eighth of the wakeups. The
+    // pace is set when the row is made; the glyph itself follows the setting on every beat.
+    prefersReducedMotion() ? 1000 : 120,
   );
 
   // The row can outlive the bundle that wired it, since a rebuild disposes the context while the
@@ -573,6 +574,8 @@ const wireTurnStatus = (
   let relayMs = -1;
   /** How long the CLI's compaction has run, per the last poll; -1 when none is running. */
   let compactingMs = -1;
+  /** How long the spawn has waited for free memory, per the last poll; -1 when it is not. */
+  let memoryWaitMs = -1;
   /** How long the turn has run, per the last poll. Only read where dsh draws no clock of its own
    *  (0.1.7 and later); -1 until the first answer. */
   let elapsedMs = -1;
@@ -612,7 +615,7 @@ const wireTurnStatus = (
     const thinkTarget = burst >= 0 && !tool ? rampAfter10s(burst) : 0;
     const stallTarget = burst < 0 && !tool && idle >= 0 ? rampAfter10s(idle) : 0;
 
-    if (reduced) {
+    if (prefersReducedMotion()) {
       thinkIntensity = thinkTarget;
       stallIntensity = stallTarget;
       shownChars = targetChars;
@@ -673,7 +676,7 @@ const wireTurnStatus = (
       elapsedMs: polled,
       tokens: Math.round(shownChars / 4),
       thinking: burst >= 0 || thoughtAgoMs >= 0,
-      relay: (relayName !== "" && relayMs >= 0) || compactingMs >= 0,
+      relay: (relayName !== "" && relayMs >= 0) || compactingMs >= 0 || memoryWaitMs >= 0,
     });
 
     // The CLI's compaction is a silent stretch of a minute or more, and its chat line sits in a
@@ -681,6 +684,12 @@ const wireTurnStatus = (
     // the same clock, so it is not repeated as "for Ns".
     if (compactingMs >= 0) {
       parts.push(t("main.turn.compacting"));
+    }
+
+    // A local spawn held until the box has room (memory-gate.ts): without the word the row would
+    // read as a turn that never started.
+    if (memoryWaitMs >= 0) {
+      parts.push(t("main.turn.memoryWait"));
     }
 
     if (time && open) {
@@ -848,6 +857,7 @@ const wireTurnStatus = (
     relayName = b.relayName ?? "";
     relayMs = b.relayMs ?? -1;
     compactingMs = b.compactingMs ?? -1;
+    memoryWaitMs = b.memoryWaitMs ?? -1;
     elapsedMs = b.elapsedMs ?? -1;
     polledAt = Date.now();
 

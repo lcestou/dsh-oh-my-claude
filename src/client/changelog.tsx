@@ -2,7 +2,17 @@
 // component draws the releases it answers and marks the one this box runs. The items carry
 // backticks and nothing else, so the inline renderer is a split on backticks.
 import { useEffect, useState } from "react";
-import { ACCENT, errText, meta, pill, readJson, ROUTE, stateText, T, errorText } from "./shared.js";
+import {
+  ACCENT_TEXT,
+  errText,
+  meta,
+  pill,
+  readJson,
+  ROUTE,
+  stateText,
+  T,
+  errorText,
+} from "./shared.js";
 import { t, useLocale } from "./i18n.js";
 import type { OmcKey } from "./i18n.js";
 
@@ -85,7 +95,7 @@ export function ChangelogBlock() {
       href={FULL_URL}
       target="_blank"
       rel="noreferrer"
-      style={{ color: ACCENT, fontSize: 13 }}
+      style={{ color: ACCENT_TEXT, fontSize: 13 }}
     >
       {t("changelog.full")}
     </a>

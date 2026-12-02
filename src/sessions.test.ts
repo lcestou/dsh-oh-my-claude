@@ -49,6 +49,7 @@ import {
 } from "./test-context.js";
 import type { RouteHandler } from "./test-context.js";
 import { asSessionId } from "./dsh.js";
+import { setClientLocale } from "./locale.js";
 import type {
   JsonValue,
   SessionEvent,
@@ -2406,6 +2407,7 @@ console.log("sessions ok");
           items: [],
           loginNeeded: null,
           fallback: null,
+          stoppedTasks: null,
           steers: { waiting: [], held: [] },
           suggestion: null,
         }),
@@ -3096,6 +3098,22 @@ console.log("sessions ok");
   r = await legacy.respond("POST", "/dsh-oh-my-claude/hints", JSON.stringify({ costOff: true }));
   assert.equal(r.status, 401, "an older dsh's refusal still stops the request");
   await assert.rejects(access(join(legacyDir, "hints.json")), "and nothing is written");
+
+  // The client's language report: a tag is kept and answered back, anything else is a 400.
+  r = await unified.respond(
+    "POST",
+    "/dsh-oh-my-claude/client-locale",
+    JSON.stringify({ locale: "zh-CN" }),
+  );
+  assert.equal(r.status, 200);
+  assert.equal(r.body.locale, "zh-cn");
+  r = await unified.respond(
+    "POST",
+    "/dsh-oh-my-claude/client-locale",
+    JSON.stringify({ locale: "../x" }),
+  );
+  assert.equal(r.status, 400, "a value that is not a language tag never reaches the file");
+  setClientLocale(undefined);
   f.dispose();
   console.log("route auth on old and new dsh ok");
 }
