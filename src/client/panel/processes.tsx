@@ -1,7 +1,8 @@
 // The Claude processes section of the Diagnostics tab: every live Claude this dsh runs, what each
 // holds in memory, and an End for the idle ones, so a box under a subagent swarm is not a black box.
 import { useEffect, useRef, useState } from "react";
-import { btn, errText, errorText, meta, readJson, ROUTE, sectionHead, T } from "../shared.js";
+import { errText, errorText, meta, readJson, ROUTE, sectionHead, T } from "../shared.js";
+import { compactBtn, ghostBtn, MetaLine, rowStyle, span, StateDot } from "./row-parts.js";
 import { t, useLocale } from "../i18n.js";
 import { subscribe } from "../events.js";
 import { confirmKey, confirmShown, rowMem, shortId, sortRows } from "./processes-rows.js";
@@ -18,23 +19,6 @@ const size = (bytes: number): string =>
   bytes < 2 ** 30
     ? `${Math.round(bytes / 2 ** 20)}\u00A0MiB`
     : `${(bytes / 2 ** 30).toFixed(1)}\u00A0GiB`;
-
-/** A duration in the largest whole unit that fits: minutes, hours, then days; under a minute reads as such. */
-const span = (ms: number): string => {
-  const min = Math.floor(ms / 60_000);
-
-  if (min < 1) {
-    return t("panel.load.dur.lt");
-  }
-
-  if (min < 60) {
-    return t("panel.load.dur.min", { n: min });
-  }
-
-  return min < 1440
-    ? t("panel.load.dur.h", { n: Math.floor(min / 60) })
-    : t("panel.load.dur.d", { n: Math.floor(min / 1440) });
-};
 
 /** The colour token each state's dot takes: idle the quiet one, a turn the brand colour, a park
  *  (waiting on a relayed tool or a steer, which needs someone) the warning colour, and a background
@@ -270,14 +254,7 @@ export function ClaudeProcesses() {
         {idle > 1 && (
           <button
             type="button"
-            style={{
-              ...btn,
-              fontSize: 12,
-              padding: "2px 6px",
-              border: "none",
-              background: "transparent",
-              color: T.brand,
-            }}
+            style={ghostBtn}
             data-omc-claude-processes-end-idle=""
             onClick={() => void endIdle()}
           >
@@ -318,24 +295,10 @@ export function ClaudeProcesses() {
                 key={row.sessionId}
                 data-omc-claude-process={row.sessionId}
                 data-omc-claude-process-state={row.state}
-                style={{
-                  padding: "6px 0",
-                  borderTop: i === 0 ? undefined : `1px solid ${T.border}`,
-                  fontSize: 12,
-                  lineHeight: "1.5",
-                }}
+                style={rowStyle(i)}
               >
                 <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <span
-                    aria-hidden="true"
-                    style={{
-                      flex: "0 0 auto",
-                      width: 8,
-                      height: 8,
-                      borderRadius: "50%",
-                      background: STATE_COLOR[row.state],
-                    }}
-                  />
+                  <StateDot color={STATE_COLOR[row.state]} />
                   <span
                     title={row.title}
                     style={{
@@ -367,14 +330,7 @@ export function ClaudeProcesses() {
                   )}
                   <button
                     type="button"
-                    style={{
-                      ...btn,
-                      flex: "0 0 auto",
-                      fontSize: 12,
-                      lineHeight: "18px",
-                      padding: "2px 8px",
-                      color: asking ? T.err : undefined,
-                    }}
+                    style={{ ...compactBtn, color: asking ? T.err : undefined }}
                     data-omc-claude-process-end={row.sessionId}
                     data-omc-confirming={asking ? "" : undefined}
                     aria-label={t(asking ? "panel.load.endConfirmLabel" : "panel.load.endLabel", {
@@ -386,17 +342,7 @@ export function ClaudeProcesses() {
                     <EndLabel asking={asking} />
                   </button>
                 </div>
-                <div style={{ ...meta, paddingLeft: 16, whiteSpace: "normal" }}>
-                  {/* Each part whole on one line, so a narrow row wraps only between parts: in Chinese
-                      a bare string broke "随 dsh 结束" before its last character. */}
-                  {metaParts(row).map((part, n) => (
-                    // By position: parts can repeat (an SSH box named "subagent" beside the tag).
-                    <span key={n}>
-                      {n > 0 ? " · " : ""}
-                      <span style={{ whiteSpace: "nowrap" }}>{part}</span>
-                    </span>
-                  ))}
-                </div>
+                <MetaLine parts={metaParts(row)} />
               </li>
             );
           })}
