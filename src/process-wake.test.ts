@@ -66,6 +66,19 @@ for (const frame of unasked) {
 
 assert.equal(proc.hasTurnOutput(), false, "notices and unknown frames wake nobody");
 
+// The 2.1.333 shape: a subagent that ended a turn and waits on agents it started. Not its end.
+await feed({
+  type: "system",
+  subtype: "task_notification",
+  task_id: "w1",
+  status: "completed",
+  summary: "Started 3 agents",
+  usage: { total_tokens: 1500, tool_uses: 4, duration_ms: 1200 },
+  waiting_on_agents: true,
+});
+
+assert.equal(proc.hasTurnOutput(), false, "a subagent waiting on its agents wakes nobody");
+
 proc.lastUsed = 0;
 
 await feed({ type: "keep_alive" });

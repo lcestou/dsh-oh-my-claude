@@ -5,6 +5,7 @@
 // `bun run build`.
 import { NewSessionDefaultRow } from "./new-session-default.js";
 import { SecondOpinionCard, SecondOpinionRow } from "./second-opinion.js";
+import { MemoryGateBlock } from "./memory-gate-setting.js";
 import { installLocale, t, useLocale } from "./i18n.js";
 import { reportLocale } from "./report-locale.js";
 import { useEffect, useState } from "react";
@@ -388,6 +389,7 @@ export function apply(ctx: ClientCtx) {
         <TestGateRow ctx={ctx} />
         <PhoneNoticesBlock />
         <SpendGuardField />
+        <MemoryGateBlock />
         <ProxyFirstPartySwitch />
         <TerminalSyncSwitch />
         {error && <p style={{ color: T.err, fontSize: 13 }}>{error}</p>}

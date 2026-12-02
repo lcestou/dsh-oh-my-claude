@@ -43,7 +43,7 @@ export type LooseMessage = {
          *  Without it the message changes only the sources it names. */
         reset?: boolean;
     };
-    content?: string | Array<ContentBlock>;
+    content?: string | ReadonlyArray<ContentBlock>;
     /** dsh 0.1.7 answers a tool result as its own `role: "tool"` message and carries the call id on
      *  the message; up to 0.1.6 it was a user message holding a `tool-result` block. */
     toolCallId?: string;
@@ -52,6 +52,10 @@ export type LooseMessage = {
 /** The browser's IANA zone as dsh stamped it on the latest user prompt; undefined when no
  *  prompt carried one (an API caller, an old log), so clocks fall back to the box's zone. */
 export declare function clientTimeZone(messages: ReadonlyArray<LooseMessage>): string | undefined;
+/** Whether a message's content is a block list rather than a string. Array.isArray will not do
+ *  here: on dsh's `string | ReadonlyArray<ContentBlock>` it narrows to any[], so every block read
+ *  after it would go unchecked. */
+export declare const isBlocks: (content: LooseMessage["content"]) => content is ReadonlyArray<ContentBlock>;
 /** Join a message's text blocks on newlines, or return a string content as-is; non-text blocks (images, tool calls) are dropped and undefined content becomes empty. */
 export declare const textOf: (content: LooseMessage["content"]) => string;
 /** The file and image blocks of a message as the steer card names them, in block order. A block

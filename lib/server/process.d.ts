@@ -136,8 +136,14 @@ export type ClaudeEvent = {
         output_tokens?: number;
         cache_read_input_tokens?: number;
         cache_creation_input_tokens?: number;
+        total_tokens?: number;
+        tool_uses?: number;
+        duration_ms?: number;
     };
     workflow_progress?: unknown;
+    /** task_notification only, sent only as true with status "completed": the subagent ended a
+     *  turn and waits on agents it started. Not its end, and its owner gets no message (2.1.333). */
+    waiting_on_agents?: boolean;
     patch?: {
         status?: string;
         error?: string;
@@ -508,8 +514,12 @@ export declare const sshSpawner: (host: string, resolveCwd?: (cwd: string) => st
  *  writes. `uuid` names the line for a later `cancel_async_message`; the CLI keeps it as the message's id.
  *  `composed` marks it as the SDK's `verbatimPrompts` does (`client_composed`): the CLI then sends the
  *  text as written, with no `@path` expansion, no slash-command dispatch and none of the context it
- *  attaches at a turn's start (nested CLAUDE.md files, skill and tool listings, reminders). */
-export declare function userTurnLine(content: unknown, uuid?: string, composed?: boolean): string;
+ *  attaches at a turn's start (nested CLAUDE.md files, skill and tool listings, reminders).
+ *  `synthetic` marks text the person did not type (a child's report, a job line, a notice) as
+ *  `isSynthetic`: since 2.1.333 the CLI otherwise hands an unmarked mid-turn line to Claude as "The
+ *  user sent a new message", and a marked one as "[MESSAGE FROM NON-USER SOURCE - NOT USER INPUT]"
+ *  (probed 2026-12-01). */
+export declare function userTurnLine(content: unknown, uuid?: string, composed?: boolean, synthetic?: boolean): string;
 /** stdin line answering one of the CLI's control requests with a result. */
 export declare function controlResponseLine(requestId: string, response: unknown): string;
 /** stdin line asking the CLI to stop the current turn; it answers with a result and stays alive. */
@@ -963,6 +973,16 @@ export declare function launchKeeper(argv: Array<string>, unit: string): void;
  *  so a non-zero exit inside two seconds is systemd-run refusing, not the keeper ending. */
 export declare function scopeFailed(code: number | null, elapsedMs: number): boolean;
 /**
+ * Runtime flags every keeper starts with. `--lite-mode` makes V8 trade speed for memory: a keeper
+ * only relays lines, and one runs per Claude process, so a swarm of sessions pays for each. Measured
+ * 2026-12-01 on Node 24 (private memory, RssAnon + swap): 14 MB at start and 28 MB after relaying
+ * 25 MB of output without it, 13 MB and 17 MB with it, for about 50% more CPU on that relay (under
+ * a second). A plain V8 flag, so it means the same on Linux, macOS and Windows; Bun ignores it.
+ * `--max-semi-space-size=1`, `--jitless`, `--single-threaded` and `--v8-pool-size=0` saved less
+ * or nothing, and a heap cap would risk the keeper's buffer while no dsh is attached.
+ */
+export declare const KEEPER_RUNTIME_FLAGS: ReadonlyArray<string>;
+/**
  * Start a keeper for one Claude process and attach to it. `launch` runs the keeper command line
  * (plain detached spawn, or a systemd user scope so a service restart's cgroup kill misses it).
  */
@@ -1038,6 +1058,9 @@ export declare class ClaudeProcess {
      *  turn ended as "claude exited 143: no output" (2026-11-10, eleven subagents started at once
      *  against a cap of four). */
     claimed: boolean;
+    /** When this Claude started, in ms: construction time, or the keeper's own start for a process
+     *  adopted after a dsh restart, so the load view's age is the process's, not this object's. */
+    startedAt: number;
     lastUsed: number;
     stderr: string;
     stray: string;

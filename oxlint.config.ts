@@ -122,6 +122,7 @@ export default defineConfig({
         "src/routes/status.ts",
         "src/routes/controls.ts",
         "src/routes/tasks.ts",
+        "src/routes/load.ts",
       ],
       rules: {
         "anti-slop/no-runtime-typeof": "off",

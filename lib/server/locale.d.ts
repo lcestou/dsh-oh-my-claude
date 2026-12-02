@@ -82,6 +82,7 @@ declare const EN: {
     readonly taskLine: "Task {status}: {detail}";
     readonly taskEnded: "Task {status}";
     readonly taskPaused: "… paused";
+    readonly taskWaiting: "… waiting on its agents";
     readonly apiKeyBilling: "⚠ Claude Code is using the ANTHROPIC_API_KEY from dsh's environment, so this session bills that key, not your Claude subscription. Unset it where dsh starts (its .env or service file) to use the login.";
     readonly taskCompleted: "completed";
     readonly modelNeedsCliUpdate: "Newer than the installed Claude Code; update the CLI to unlock it.";
@@ -143,6 +144,7 @@ declare const EN: {
     readonly claudeOnly: "/{command} works in Claude Code sessions. This session runs on {provider}; pick a Claude model to use it.";
     readonly btwSent: "Side question sent. The answer opens in the ✻ aside bubble.";
     readonly idleStopped: "claude produced no output for {s}s and was stopped";
+    readonly memoryWaitTimeout: "Claude Code was not started: the box has {free} MB of free memory, and starting it (counted at {child} MB) would leave less than the {reserve} MB reserve. That did not change in {min} min. Close other sessions or programs and send the message again, or lower the numbers under Settings → Oh My Claude → Memory.";
     readonly testGateFixing: "Tests failed, Claude is fixing them ({attempt}/{tries})";
     readonly claudeExited: "claude exited {code}: {detail}";
     readonly noOutput: "no output";

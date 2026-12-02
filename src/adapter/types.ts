@@ -20,7 +20,7 @@ import type {
 import type { FallbackRecord, LiveMode, SuggestionRow } from "../translator.js";
 
 /** A dsh request that belongs to a session; everything on the persistent path has one. */
-export type SessionOptions = GenerateOptions & { sessionId: SessionId };
+export type SessionOptions = GenerateOptions<string> & { sessionId: SessionId };
 
 /** The CLI asking for a permission or a question. */
 export type ControlRequestEvent = Extract<ClaudeEvent, { type: "control_request" }>;
@@ -65,7 +65,10 @@ export const isSettled = (p: ClaudeProcess) => !p.busy && p.relays.size === 0 &&
 /** Throw rather than return a null prep: a process is assumed to carry the turn state acquire() set, so a missing one means it was used out of order. */
 export function requirePrep(proc: ClaudeProcess): TurnPrep {
   if (!proc.prep) {
-    throw new LlmError("claude process has no turn state", "PROVIDER_ERROR");
+    throw LlmError.fromFailure({
+      message: "claude process has no turn state",
+      code: "PROVIDER_ERROR",
+    });
   }
 
   return proc.prep;
@@ -280,6 +283,8 @@ export interface LiveTurnReply {
   relayMs?: number;
   /** How long the CLI's compaction has run; absent when none is running. */
   compactingMs?: number;
+  /** How long the spawn has waited for free memory; absent when it is not waiting. */
+  memoryWaitMs?: number;
 }
 
 /** The sums over a session's turn records, with how many records were summed. */

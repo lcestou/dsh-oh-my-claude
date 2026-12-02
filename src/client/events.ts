@@ -26,6 +26,8 @@ export interface LiveTurnBody {
   relayMs?: number;
   /** How long the CLI's compaction has run; absent when none is running. */
   compactingMs?: number;
+  /** How long the spawn has waited for free memory; absent when it is not waiting. */
+  memoryWaitMs?: number;
   elapsedMs?: number;
   /** The CLI's spinner mode, which sets the sweep's direction and speed; absent from the
    *  no-hub route fallback, which the row reads as no change. */
@@ -146,25 +148,39 @@ export interface PermissionModeState {
  *  `OpinionReply` in src/adapter/second-opinion.ts, mirrored here as every other event body is). */
 export interface OpinionCardData {
   card:
-    | { state: "ready"; at: number; files: Array<string> }
-    | { state: "running"; at: number; files: Array<string>; model: string; startedAt: number }
-    | {
-        state: "done";
-        at: number;
-        files: Array<string>;
-        model: string;
-        findings: Array<OpinionFinding>;
-        reviewed: number;
-        ms: number;
-      }
-    | {
-        state: "failed";
-        at: number;
-        files: Array<string>;
-        model: string;
-        reason: "gone" | "timeout" | "error" | "empty";
-        detail?: string;
-      }
+    | ({
+        /** New files whose text stayed on the box, and why; absent when none. */
+        withheld?: Array<{
+          path: string;
+          reason: "secret" | "symlink" | "outside";
+        }>;
+      } & (
+        | { state: "ready"; at: number; files: Array<string> }
+        | {
+            state: "running";
+            at: number;
+            files: Array<string>;
+            model: string;
+            startedAt: number;
+          }
+        | {
+            state: "done";
+            at: number;
+            files: Array<string>;
+            model: string;
+            findings: Array<OpinionFinding>;
+            reviewed: number;
+            ms: number;
+          }
+        | {
+            state: "failed";
+            at: number;
+            files: Array<string>;
+            model: string;
+            reason: "gone" | "timeout" | "error" | "empty";
+            detail?: string;
+          }
+      ))
     | null;
 }
 
@@ -190,7 +206,12 @@ export interface EventData {
   turns: TurnsReply;
   hints: Record<string, boolean | number>;
   /** The new-session default after a write from any tab; `{}` when it was cleared. */
-  "new-session-default": { provider?: string; model?: string; effort?: string; all?: boolean };
+  "new-session-default": {
+    provider?: string;
+    model?: string;
+    effort?: string;
+    all?: boolean;
+  };
   "permission-mode": PermissionModeState;
   /** A session's latest test gate run, as the hook script wrote it. */
   "test-gate": TestGateRun;
@@ -204,6 +225,9 @@ export interface EventData {
   boxes: Record<string, never>;
   /** A phone-notice device or the webhook was added, removed or changed; readers fetch again. */
   notify: Record<string, never>;
+  /** A Claude process spawned, exited, was ended, or started or finished a turn, on any session;
+   *  the Claude processes section reads its route again. */
+  processes: Record<string, never>;
   ping: Record<string, never>;
 }
 
@@ -223,6 +247,7 @@ export const KINDS = [
   "second-opinion-setting",
   "boxes",
   "notify",
+  "processes",
   "ping",
 ] as const;
 
@@ -247,6 +272,7 @@ const subscribers = {
   "second-opinion-setting": new Set(),
   boxes: new Set(),
   notify: new Set(),
+  processes: new Set(),
   ping: new Set(),
 } satisfies Registry;
 
