@@ -26,7 +26,8 @@ assert.deepEqual(
   "the bridge stays once, names the CLI would reject are dropped, MCP plugins go whole",
 );
 
-// Plugins on disk: one with .mcp.json, one with manifest mcpServers, one with neither.
+// Plugins on disk: one with .mcp.json, one with manifest mcpServers, one with neither, and one whose
+// manifest says `mcpServers: null`, which declares no server.
 const home = mkdtempSync(join(tmpdir(), "omc-mcp-allow-"));
 
 assert.deepEqual(mcpPluginIds(home), [], "no installed_plugins.json, nothing to switch off");
@@ -54,6 +55,9 @@ writeFileSync(
         ".claude-plugin/plugin.json": JSON.stringify({ mcpServers: { "context-mode": {} } }),
       }),
       "caveman@caveman": plugin("caveman", { ".claude-plugin/plugin.json": "{}" }),
+      "nulled@m": plugin("nulled", {
+        ".claude-plugin/plugin.json": JSON.stringify({ mcpServers: null }),
+      }),
     },
   }),
 );
@@ -65,6 +69,7 @@ assert.deepEqual(
   [
     { id: "caveman@caveman", mcp: false },
     { id: "context-mode@context-mode", mcp: true },
+    { id: "nulled@m", mcp: false },
     { id: "svelte@svelte", mcp: true },
   ],
   "Settings lists every plugin, sorted, with whether it ships a server",

@@ -48,7 +48,7 @@ function readText(path: string): string | undefined {
 }
 
 /** True when `dir` (a plugin's install path) declares an MCP server, in `.mcp.json` or in its
- *  manifest's `mcpServers`. A manifest that cannot be read counts as none. */
+ *  manifest's `mcpServers`. A manifest that cannot be read, or whose `mcpServers` is null, counts as none. */
 function shipsMcpServer(dir: string): boolean {
   if (existsSync(join(dir, ".mcp.json"))) {
     return true;
@@ -57,7 +57,7 @@ function shipsMcpServer(dir: string): boolean {
   const text = readText(join(dir, ".claude-plugin", "plugin.json"));
   const manifest = text === undefined ? undefined : parsedWith(Manifest, text);
 
-  return manifest?.mcpServers !== undefined;
+  return manifest?.mcpServers != null;
 }
 
 /** The `enabledPlugins` ids (`name@marketplace`) of every installed plugin that ships an MCP
