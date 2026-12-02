@@ -179,7 +179,11 @@ export const keywordMatches = (
 export const T = {
   text: "var(--dsw-alias-label-primary, inherit)",
   muted: "var(--dsw-alias-label-secondary, rgba(128,128,128,.9))",
-  faint: "var(--dsw-alias-label-tertiary, rgba(128,128,128,.7))",
+  /** dsh's tertiary label nudged 15% toward the primary one: on white tertiary is 3.7:1, under the
+   *  4.5:1 small text needs, and the mix reads 4.7:1 there; in dark mode it moves from 6.5:1 to
+   *  7.4:1, a barely visible shift. Still lighter than `muted`, so the hierarchy holds. */
+  faint:
+    "color-mix(in srgb, var(--dsw-alias-label-tertiary, rgba(128,128,128,.7)) 85%, var(--dsw-alias-label-primary, currentColor))",
   /** Quiet text that must still read at 4.5:1: dsh's tertiary label in dark mode, its secondary in
    *  light, where tertiary on the menu surface is 3.5:1. Set per theme in COST_DIALOG_CSS. */
   quiet: "var(--omc-label-quiet, var(--dsw-alias-label-secondary, rgba(128,128,128,.9)))",
