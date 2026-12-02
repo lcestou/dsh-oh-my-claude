@@ -404,12 +404,14 @@ export const btnPrimary: CSSProperties = {
   border: "1px solid transparent",
 };
 
-/** The states those two need, plus the fields', as one stylesheet rule set under `scope`. */
+/** The states those two need, plus the fields', as one stylesheet rule set under `scope`. The field
+ *  focus border is `!important` because every field sets its border inline, which beats a plain
+ *  stylesheet rule: without it no plugin field showed keyboard focus (WCAG 2.4.7, 2026-12-02). */
 export const controlStatesCss = (scope: string): string =>
   `${scope} button:not([role="switch"]):not([aria-expanded]):disabled{opacity:.4;cursor:default}` +
   `${scope} button:not([role="switch"]):not([aria-expanded]):not(:disabled):hover{color:var(--dsw-alias-label-primary,inherit);background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.1))}` +
   `${scope} button:not([role="switch"]):focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#3b82f6);outline-offset:1px}` +
-  `${scope} input:not([type="checkbox"]):not([type="file"]):focus-visible,${scope} select:focus-visible,${scope} textarea:focus-visible{border-color:var(--dsw-alias-brand-primary,#3b82f6);outline:none}` +
+  `${scope} input:not([type="checkbox"]):not([type="file"]):focus-visible,${scope} select:focus-visible,${scope} textarea:focus-visible{border-color:var(--dsw-alias-brand-primary,#3b82f6)!important;outline:none}` +
   `${scope} input:disabled,${scope} select:disabled{color:var(--dsw-alias-label-tertiary,rgba(128,128,128,.7));cursor:default}`;
 
 /** Shared capsule styling for a labelled chip: a small rounded pill whose border and text take

@@ -165,7 +165,7 @@ export function MemoryGateBlock() {
       >
         <div>
           <div>{t("memory.title")}</div>
-          <div style={{ color: T.faint, fontSize: 12 }}>{t("memory.desc")}</div>
+          <div style={{ color: T.muted, fontSize: 12 }}>{t("memory.desc")}</div>
           {/* Not a live region: the figure re-reads every few seconds while Settings is open, and
               announcing each tick would bury everything else a screen reader says. */}
           {freeLine && (
@@ -201,7 +201,7 @@ export function MemoryGateBlock() {
               field="wait"
             />
           </div>
-          <div data-omc-memory-keeps="" style={{ color: T.faint, fontSize: 12, marginTop: 6 }}>
+          <div data-omc-memory-keeps="" style={{ color: T.muted, fontSize: 12, marginTop: 6 }}>
             {t(capped ? "memory.reserveCapped" : "memory.reserveNote", {
               amount: sizeText(keeps),
             })}

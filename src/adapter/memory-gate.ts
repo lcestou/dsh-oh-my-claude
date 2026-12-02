@@ -53,8 +53,8 @@ const MB = 1024 * 1024;
 
 /** Free memory in MB from macOS `vm_stat`: free, inactive, speculative and purgeable pages, which
  *  the kernel hands out before it swaps. `os.freemem()` counts free pages only there, a fraction of
- *  what is usable, and would hold every spawn on a Mac. Undefined when `vm_stat` fails or prints
- *  nothing this parser knows. */
+ *  what is usable, and would hold every spawn on a Mac. Undefined when the output has no page
+ *  size; zero usable pages reads as 0 MB, a box under pressure, not as no reading. */
 export function parseVmStat(text: string): number | undefined {
   const size = /page size of (\d+) bytes/.exec(text);
 
@@ -67,7 +67,8 @@ export function parseVmStat(text: string): number | undefined {
     pages("Pages speculative") +
     pages("Pages purgeable");
 
-  return size && usable > 0 ? Math.floor((usable * Number(size[1])) / MB) : undefined;
+  // Zero usable pages is a reading (a box under pressure), not a parse failure.
+  return size ? Math.floor((usable * Number(size[1])) / MB) : undefined;
 }
 
 /** Runs `vm_stat` (2 s limit) and parses it; undefined on any failure, which turns the gate off. */
@@ -258,6 +259,11 @@ export class MemoryGate {
     try {
       for (;;) {
         const free = await this.read();
+
+        // A Stop during the read (vm_stat can take seconds) still ends the admission.
+        if (signal?.aborted) {
+          throw signal.reason;
+        }
 
         // No reading on this platform: no gate.
         if (free === undefined) {

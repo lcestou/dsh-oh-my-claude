@@ -26,8 +26,8 @@ export type Admission = {
 export declare function readMemAvailableMb(path?: string): Promise<number | undefined>;
 /** Free memory in MB from macOS `vm_stat`: free, inactive, speculative and purgeable pages, which
  *  the kernel hands out before it swaps. `os.freemem()` counts free pages only there, a fraction of
- *  what is usable, and would hold every spawn on a Mac. Undefined when `vm_stat` fails or prints
- *  nothing this parser knows. */
+ *  what is usable, and would hold every spawn on a Mac. Undefined when the output has no page
+ *  size; zero usable pages reads as 0 MB, a box under pressure, not as no reading. */
 export declare function parseVmStat(text: string): number | undefined;
 /** Memory a new process can get without swapping, in MB, on this platform: Linux MemAvailable,
  *  macOS `vm_stat`, Windows `os.freemem()` (the available physical memory, standby list included).

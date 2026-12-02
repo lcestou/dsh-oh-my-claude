@@ -220,7 +220,7 @@ function clock() {
 
   writeFileSync(
     hints,
-    JSON.stringify({ memoryGateOn: true, memoryGateReserveMb: 1000, memoryGateWaitMin: 1 }),
+    JSON.stringify({ memoryGateOn: true, memoryGateReserveMb: 300, memoryGateWaitMin: 1 }),
   );
   const c = clock();
   adapter.memoryGate = new MemoryGate(
@@ -235,7 +235,7 @@ function clock() {
 
   await assert.rejects(adapter.admitSpawn("s1"), (e: Error) => {
     assert.match(e.message, /1200 MB/);
-    assert.match(e.message, /1000 MB reserve/);
+    assert.match(e.message, /300 MB reserve/);
     // The reason is the estimate: 1200 MB free is above the reserve, so the message must say the
     // new process is what would not fit (seen live 2026-12-02: "10486 MB ... under the 3072 MB").
     assert.match(e.message, /counted at 1024 MB/);
@@ -329,6 +329,11 @@ function clock() {
   // (10000 + 50000 + 4000 + 1536) * 16384 bytes = 1024 MB
   assert.equal(parseVmStat(out), 1024);
   assert.equal(parseVmStat("garbage"), undefined);
+  // Under pressure every usable category can read zero: that is 0 MB free, not "no reading".
+  assert.equal(
+    parseVmStat("Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 0."),
+    0,
+  );
 }
 
 // The reserve is capped at 8% of total memory, so a small box is not held at a large box's number.
@@ -339,6 +344,38 @@ function clock() {
   assert.equal(effectiveReserveMb(3072, 8 * gb), 655);
   assert.equal(effectiveReserveMb(0, 8 * gb), 0);
   assert.equal(effectiveReserveMb(500, 16 * gb), 500);
+}
+
+// Stop during a memory read still rejects: the read can take seconds (vm_stat on macOS).
+{
+  const ctl = new AbortController();
+
+  const gate = new MemoryGate(async () => {
+    ctl.abort(new Error("stopped"));
+
+    return 100_000;
+  }, 1);
+
+  await assert.rejects(
+    gate.admit({ reserveMb: 100, perChildMb: 10, maxWaitMs: 60_000 }, ctl.signal),
+    /stopped/,
+  );
+}
+
+// Only a Stop reads as a Stop: any other failure in the gate keeps its own error.
+{
+  const adapter = new ClaudeCodeAdapter(fakePluginContext({}), Config({}));
+  const stateDir = process.env.DSH_OMC_STATE_DIR;
+  assert.ok(stateDir);
+  writeFileSync(join(stateDir, "hints.json"), JSON.stringify({ memoryGateOn: true }));
+
+  adapter.memoryGate = new MemoryGate(async () => {
+    throw new Error("reader broke");
+  }, 1);
+
+  await assert.rejects(adapter.admitSpawn("s9"), /reader broke/);
+  assert.equal(adapter.liveTurn.has("s9"), false);
+  writeFileSync(join(stateDir, "hints.json"), "{}");
 }
 
 console.log("memory-gate: ok");
