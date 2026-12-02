@@ -89,6 +89,7 @@ import { currentLogVersion, loadSessionCatalog } from "./rows-probe.js";
 import { serverText } from "./locale.js";
 import { knownRefusal } from "./session-repair.js";
 import { healLog, probeLoad, rawLogPath, sweepRefusedLogs } from "./session-heal.js";
+import { pruneDeletedSessions } from "./state-prune.js";
 import type { HealHost, RepairsSummary } from "./session-heal.js";
 import type { ToolMode, ToolModeInfo } from "./rows-probe.js";
 import { isPluginScope, pluginScopeNeedsCwd } from "./plugins.js";
@@ -138,6 +139,8 @@ import { memoryRoutes } from "./routes/memory.js";
 import { statusRoutes } from "./routes/status.js";
 import { controlsRoutes } from "./routes/controls.js";
 import { tasksRoutes } from "./routes/tasks.js";
+import { loadRoutes } from "./routes/load.js";
+import type { LoadSource } from "./adapter/load.js";
 import { notifyRoutes, PUSH_SW_PATH, servePushSw } from "./routes/notify.js";
 import { secondOpinionRoutes } from "./routes/second-opinion.js";
 
@@ -1925,6 +1928,7 @@ export interface RouteCtx {
   listAllTranscripts: typeof listAllTranscripts;
   liveCount: SessionRouteOptions["liveCount"];
   liveTasks: SessionRouteOptions["liveTasks"];
+  load: SessionRouteOptions["load"];
   liveTurn: SessionRouteOptions["liveTurn"];
   log: SessionRouteOptions["log"];
   loginNeeded: SessionRouteOptions["loginNeeded"];
@@ -2655,6 +2659,12 @@ export interface SessionRouteOptions {
   sideQuestions?: Map<string, Array<AsideEntry>>;
   /** Claude's own live tasks for a session, for the Tasks tab. */
   liveTasks?: (sessionId: string) => Array<LiveTask>;
+  /** The load view: every live Claude process's facts, and the reaper's kill for one or all idle. */
+  load?: {
+    sources: () => Array<LoadSource>;
+    end: (sessionId: string, force: boolean) => "ended" | "busy" | "missing";
+    endIdle: () => number;
+  };
   /** Ask the CLI to stop one of its tasks. */
   stopTask?: (sessionId: string, taskId: string) => Promise<{ ok: boolean; error?: string }>;
   /** Send `/compact` to the session as its next prompt, for the context nudge's button. */
@@ -2865,6 +2875,7 @@ export function registerSessionRoutes(
     permissionAsks,
     sideQuestions,
     liveTasks,
+    load,
     stopTask,
     taskOutput,
     compactNow,
@@ -3314,9 +3325,10 @@ export function registerSessionRoutes(
     if (!sweepFlag[HEAL_SWEEP]) {
       sweepFlag[HEAL_SWEEP] = true;
       setTimeout(() => {
-        void sweepRefusedLogs(heal).catch((cause: unknown) =>
-          log("warn", `heal sweep: ${errorText(cause)}`),
-        );
+        void sweepRefusedLogs(heal)
+          .catch((cause: unknown) => log("warn", `heal sweep: ${errorText(cause)}`))
+          // Same once-per-process walk: drop the cost rows of sessions dsh has deleted.
+          .then(() => pruneDeletedSessions(heal));
       }, HEAL_SWEEP_DELAY_MS).unref?.();
     }
 
@@ -3417,6 +3429,7 @@ export function registerSessionRoutes(
       listAllTranscripts,
       liveCount,
       liveTasks,
+      load,
       liveTurn,
       log,
       loginNeeded,
@@ -3543,7 +3556,7 @@ export function registerSessionRoutes(
       );
     }
 
-    const afterBoxes = [tasksRoutes(routeCtx)];
+    const afterBoxes = [tasksRoutes(routeCtx), loadRoutes(routeCtx)];
     host.effect?.(() => {
       // Exact beats prefix, so this one path skips the login the prefix route requires. Registered
       // first: the route tests' fake webServer keeps the last handler it is given, the prefix one.

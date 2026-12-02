@@ -15,9 +15,19 @@
  */
 import { execFile } from "node:child_process";
 import { createReadStream } from "node:fs";
-import { mkdir, open, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname } from "node:path";
+import { dirname, isAbsolute, relative, sep } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { nodeSpawner, shq, sshArgs } from "./process.js";
 import type { SubprocessHandle } from "./process.js";
@@ -111,6 +121,17 @@ export const removeScript = (path: string): string => `rm -f -- ${shq(path)}`;
 export const sizeScript = (path: string): string =>
   `if [ -e ${shq(path)} ]; then stat -c %s -- ${shq(path)} 2>/dev/null || ` +
   `stat -f %z -- ${shq(path)}; else exit ${ABSENT}; fi`;
+
+/** Like `sizeScript`, but prints `symlink` for a symbolic link and `outside` for a file whose real
+ *  directory is not under `root`'s, instead of a size. `pwd -P` is POSIX, so this runs on any box
+ *  with a Bourne shell, where `realpath` and `readlink -f` are not everywhere. */
+export const plainSizeScript = (root: string, path: string): string =>
+  `p=${shq(path)}; if [ -L "$p" ]; then echo symlink; exit 0; fi; ` +
+  `[ -e "$p" ] || exit ${ABSENT}; ` +
+  `d=$(cd -- "$(dirname -- "$p")" 2>/dev/null && pwd -P) || exit ${ABSENT}; ` +
+  `t=$(cd -- ${shq(root)} 2>/dev/null && pwd -P) || exit ${ABSENT}; ` +
+  `case "$d/" in "\${t%/}"/*) ;; *) echo outside; exit 0;; esac; ` +
+  `stat -c %s -- "$p" 2>/dev/null || stat -f %z -- "$p"`;
 
 /** The bytes past `offset` (tail counts from 1); nothing when the file is shorter or missing. */
 export const tailScript = (path: string, offset: number): string =>
@@ -255,6 +276,59 @@ export async function sizeAt(box: FsBox, path: string): Promise<number | null> {
   const n = Number(r.out.trim());
 
   return Number.isFinite(n) ? n : null;
+}
+
+/** A file's size when it is a plain file whose real location is under `root`; `"symlink"` for a
+ *  symbolic link (a Windows junction counts as one), `"outside"` when a linked parent directory
+ *  takes it out of `root`, null when it does not exist. Throws when the box cannot be reached.
+ *  shortcut: the check and a later read are two steps, so a file swapped for a link between them is
+ *  read; closing that needs an O_NOFOLLOW read, which Windows and the ssh path do not offer. */
+export async function plainSizeAt(
+  box: FsBox,
+  root: string,
+  path: string,
+): Promise<number | "symlink" | "outside" | null> {
+  if (box.sshHost) {
+    const r = await ssh(box.sshHost, plainSizeScript(root, path));
+
+    if (r.code === ABSENT) {
+      return null;
+    }
+
+    if (r.code !== 0) {
+      throw transportError(box.sshHost, r);
+    }
+
+    const out = r.out.trim();
+
+    if (out === "symlink" || out === "outside") {
+      return out;
+    }
+
+    const n = Number(out);
+
+    return Number.isFinite(n) ? n : null;
+  }
+
+  try {
+    const st = await lstat(path);
+
+    if (st.isSymbolicLink()) {
+      return "symlink";
+    }
+
+    const [dir, top] = await Promise.all([realpath(dirname(path)), realpath(root)]);
+    // `relative` compares drive letters and, on Windows, case the way the filesystem does.
+    const rel = relative(top, dir);
+
+    return rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel) ? "outside" : st.size;
+  } catch (error) {
+    if (!isEnoent(error)) {
+      throw error;
+    }
+
+    return null;
+  }
 }
 
 /** The bytes a file gained past `offset`, or "" when it has not grown or is not there. Locally one

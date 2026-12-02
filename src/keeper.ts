@@ -256,7 +256,40 @@ function main(dir: string) {
     unacked.set(lastOut, line);
   };
 
-  const writeInfo = () =>
+  /** Set by this keeper's first write of keeper.json; until then the file is the previous keeper's. */
+  let claimed = false;
+
+  /**
+   * True when a newer keeper has taken this directory: a respawn reuses it while this one lingers
+   * after its Claude, and the new keeper's first act is writing its own pid into keeper.json. From
+   * then on keeper.json and the socket path are the new keeper's. A file that is missing or does not
+   * parse counts as still ours, so a keeper alone in its directory always records its exit. False
+   * until `claimed`.
+   */
+  const superseded = () => {
+    if (!claimed) {
+      return false;
+    }
+
+    try {
+      const rec: unknown = JSON.parse(readFileSync(infoPath, "utf8"));
+
+      return isRec(rec) && typeof rec.pid === "number" && rec.pid !== process.pid;
+    } catch {
+      return false;
+    }
+  };
+
+  /** Write this keeper's record, unless a newer keeper owns keeper.json by now: overwriting its
+   *  record with this one's exit made the next dsh boot read the directory as dead and drop the
+   *  live Claude in it. */
+  const writeInfo = () => {
+    if (superseded()) {
+      log("keeper.json belongs to a newer keeper; not overwriting it");
+
+      return;
+    }
+
     writeFileSync(
       infoPath,
       JSON.stringify({
@@ -270,6 +303,8 @@ function main(dir: string) {
         endedBy,
       }),
     );
+    claimed = true;
+  };
 
   log(`start pid=${process.pid} claudePid=${child.pid}`);
   writeInfo();
@@ -405,6 +440,12 @@ function main(dir: string) {
   server.listen(sockPath);
   process.on("exit", (code) => {
     log(`exit code=${code} claudeExit=${JSON.stringify(exit ?? null)} endedBy=${endedBy}`);
+
+    // After a respawn into this directory the path is the new keeper's socket; removing it left
+    // the live keeper unreachable to the next attach (a dsh restart's adoption).
+    if (superseded()) {
+      return;
+    }
 
     try {
       unlinkSync(sockPath);

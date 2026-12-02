@@ -612,6 +612,11 @@ export function apply(ctx: PluginContext, config: Schemastery.TypeT<typeof Confi
       pluginWarnings: (sessionId: string) =>
         adapter.ownerFor(sessionId).pluginWarningsFor(sessionId),
       liveTasks: (sessionId: string) => adapter.ownerFor(sessionId).liveTasksFor(sessionId),
+      load: {
+        sources: () => adapter.loadSources(),
+        end: (sessionId: string, force: boolean) => adapter.endProcess(sessionId, force),
+        endIdle: () => adapter.endIdleProcesses(),
+      },
       stopTask: (sessionId: string, taskId: string) =>
         adapter.ownerFor(sessionId).stopTask(sessionId, taskId),
       taskOutput: (sessionId: string, taskId: string) =>

@@ -8,13 +8,36 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Added
 
+- A Claude processes section in the Diagnostics tab lists every live Claude process with its session, state, age, idle time and memory (its own and its child processes'), shows the box's free memory, and ends idle processes one at a time or all at once. A process mid-turn ends only after a second, confirming click.
+
 - Settings → Oh My Claude has an optional "Wait for free memory before starting Claude" switch, off by default. Turned on, a new local Claude Code process waits while starting it would leave the machine with less free memory than a reserve you set (default 3 GB, capped at 8% of the machine's memory), so a burst of sessions or subagents cannot start more processes than the machine holds. The session's status line says it is waiting, Stop ends the wait, and after the longest wait (default 10 minutes) the turn stops with an error naming the free memory. The block shows the machine's free memory and lets you tune the reserve, the per-process estimate and the wait; changes apply to the next process with no restart. Works on Linux, macOS and Windows.
+
+### Changed
+
+- Each session's keeper, the small process that holds Claude across a dsh restart, now uses less memory: about 13 MB of its own instead of 14 MB when it starts, and 17 MB instead of 28 MB after relaying a long session's output. It starts Node in a memory-saving mode, at the cost of a little more CPU per line it passes on.
+
+- Ctrl+R's workspace and machine-wide history, and Up in an empty composer, open fast after the first time. Each transcript's prompts and each session log's are kept until the file changes, so an unchanged history no longer reads and re-folds up to 30 transcripts on every request (on a box with 88 MB of recent transcripts: 1.7 s, during which every live session's stream paused, down to a few milliseconds). The kept prompts are capped at a few tens of MB.
 
 ### Fixed
 
-- Branching a Claude session at an earlier turn now rewinds Claude to exactly that turn. The copy of Claude's history was cut by counting prompts, and the count drifted: on this box 21 of 23 test branches kept turns from after the branch point, so the branched Claude remembered work its conversation did not show. The cut now follows the branch point's last tool call.
+- A Claude session restarted in place (a model switch, a retry) now survives the next dsh restart. The previous Claude's keeper lingers 3 seconds after its Claude ends, and on its way out it wrote its own exit over the new keeper's record and deleted the new keeper's socket. The next dsh start then read the session as ended and dropped the live Claude, or could not reach it. A busy box made the overlap more likely.
+- A wake, restart or limit notice no longer falls back to the old message format when the plugin cannot read the session's log version. dsh 0.2.3 refuses that format and fails the turn the notice opens; every notice now uses the form current dsh accepts.
 
-- A session rebuilt from its Claude transcript (restored after its dsh session was deleted, or reseeded) now shows the messages you sent while Claude was working, each opening the exchange Claude's answer to it belongs to. On this box a third of a session's prompts went missing that way. dsh's own notices, which reach Claude the same way, stay out. This works for messages sent from this version on; older transcripts do not record which messages were yours.
+- Claude no longer reads a subagent's report, a background job's line or another notice that arrives while it is working as a message from you. Claude Code 2.1.333 passes any unmarked mid-turn message on as "The user sent a new message"; the plugin now marks the text you did not type, and Claude Code hands it over as coming from another source. Messages you type mid-turn are unchanged.
+
+- The second opinion no longer sends new files that look like secrets to the reviewing model. A `.env` (not `.env.example`), a key or certificate store (`*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.keystore`), an SSH private key (its `.pub` still goes), `.npmrc`, `.netrc`, `.pgpass`, `credentials.json`, `kubeconfig`, or any file holding a private key block stays on the box, and so does a symbolic link's target or a file reached through a linked folder outside the workspace. The card lists each file it left out and why.
+
+- A subagent that finishes a turn and then waits on agents it started (Claude Code 2.1.333 and later) is no longer shown as completed. Its Tasks row stays running, its block in the transcript says it is waiting on its agents, and the update no longer wakes an idle session.
+
+- The plugin's state no longer grows with every session ever made. The cost rows of sessions deleted from dsh are dropped once per start (capped at 3,000 sessions), and a turn end no longer re-reads the whole cost file before writing it.
+
+- Branching a Claude session at an earlier turn now rewinds Claude to exactly that turn. The copy of Claude's history was cut by counting prompts, and the count drifted: in testing, 21 of 23 branches kept turns from after the branch point, so the branched Claude remembered work its conversation did not show. The cut now follows the branch point's last tool call.
+
+- A branched Claude session no longer keeps a later turn whose prompt repeats one from before the branch point, such as a second "ok" or "continue". Each prompt the branch kept now matches one turn in Claude's history, so the repeat ends the copy.
+
+- The usage meter's history is no longer wiped when its file cannot be read for a moment (too many open files, a permission or disk error). Only a missing file starts a fresh history; any other failed read is retried, and nothing is written over the file until a read succeeds.
+
+- A session rebuilt from its Claude transcript (restored after its dsh session was deleted, or reseeded) now shows the messages you sent while Claude was working, each opening the exchange Claude's answer to it belongs to. In testing, a third of a session's prompts went missing that way. dsh's own notices, which reach Claude the same way, stay out. This works for messages sent from this version on; older transcripts do not record which messages were yours.
 
 - Reopening a session from the Restore tab no longer adds a turn the session already has. A slash command sent bare (dsh's session context or model-change note attached to it), a model switch, an image sent alone, and Claude Code's compaction summary each read as new, and the turn was appended a second time with all of Claude's steps in it. A session restored or mirrored from a terminal transcript no longer shows the compaction summary as a message you sent, and the steps after a compaction stay in the turn they belong to.
 

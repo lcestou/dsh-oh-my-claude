@@ -53,7 +53,7 @@ export const HEADLESS = "headless";
 const note = (host: HealHost, line: string) => trace(join(host.stateDir, "resume.log"), line);
 
 /** The header out of either shape `list()` answers. */
-const headerOf = (item: HealHeader | { header: HealHeader }): HealHeader =>
+export const headerOf = (item: HealHeader | { header: HealHeader }): HealHeader =>
   "header" in item ? item.header : item;
 
 /** Ask dsh to load the log the way a click would, without taking its write lock. Undefined when

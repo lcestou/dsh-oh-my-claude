@@ -3,7 +3,7 @@ import type { Agent, JsonValue, SessionId } from "../dsh.js";
 import type { ClaudeEvent, ClaudeProcess, ContextUsage, HooksListing, McpServerStatus, PermissionRules, RelayResult, RewindResult, SteerAttachment, TurnPrep, WorkspaceDiff } from "../process.js";
 import type { FallbackRecord, LiveMode, SuggestionRow } from "../translator.js";
 /** A dsh request that belongs to a session; everything on the persistent path has one. */
-export type SessionOptions = GenerateOptions & {
+export type SessionOptions = GenerateOptions<string> & {
     sessionId: SessionId;
 };
 /** The CLI asking for a permission or a question. */

@@ -260,6 +260,37 @@ export function SecondOpinionCard({
             </button>
           )}
         </div>
+        {card.withheld && card.withheld.length > 0 ? (
+          <div
+            data-omc-second-opinion-withheld=""
+            style={{
+              color: T.faint,
+              fontSize: 12,
+              padding: "0 10px 6px",
+              overflowWrap: "anywhere",
+            }}
+          >
+            <span id={`omc-so-withheld-${sessionId}`}>{t("secondOpinion.withheld")}</span>{" "}
+            <ul
+              aria-labelledby={`omc-so-withheld-${sessionId}`}
+              style={{ display: "inline", margin: 0, padding: 0, listStyle: "none" }}
+            >
+              {card.withheld.map((w, i) => (
+                <li
+                  key={w.path}
+                  data-omc-second-opinion-withheld-reason={w.reason}
+                  style={{ display: "inline" }}
+                >
+                  {i > 0 ? t("secondOpinion.withheldSep") : null}
+                  {t("secondOpinion.withheldItem", {
+                    path: w.path,
+                    reason: t(`secondOpinion.why.${w.reason}`),
+                  })}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
         {failed ? (
           <div role="alert" style={{ color: T.err, fontSize: 12, padding: "0 10px 6px" }}>
             {t("secondOpinion.actionFailed")}
