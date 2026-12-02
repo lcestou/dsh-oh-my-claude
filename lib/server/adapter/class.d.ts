@@ -1545,7 +1545,7 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  boundary frame can reach stdout before the row is flushed. Undefined with no transcript, no
      *  matching row after both reads, or a box that cannot be read, which is logged. */
     compactSummary(cwd: string, claudeId: string | undefined, preTokens: number | undefined): Promise<string | undefined>;
-    /** The systemd slice a new keeper for `sessionId` starts in: the Settings → Subagents slice for a
+    /** The systemd slice a new keeper for `sessionId` starts in: the Settings → Lighter subagents slice for a
      *  dsh subagent's session, read from the hints the last `prepare` saw (the turn that spawns the
      *  keeper), undefined for a top-level one or when no slice is set. Left out of
      *  the process spec on purpose: a slice only places a keeper as it starts, and moving a running

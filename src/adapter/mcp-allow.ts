@@ -1,4 +1,4 @@
-// Settings → Subagents: which MCP servers a dsh subagent's Claude loads, short of `isolate`'s all-or-nothing.
+// Settings → Lighter subagents: which MCP servers a dsh subagent's Claude loads, short of `isolate`'s all-or-nothing.
 //
 // Probed on Claude Code 2.1.333, `claude -p "say ok" --max-turns 1 --output-format stream-json
 // --verbose`, reading the `system/init` frame, with a `dsh` http server in --mcp-config:
@@ -67,7 +67,7 @@ export function mcpPluginIds(claudeHome: string): Array<string> {
   return installedPlugins(claudeHome).flatMap((p) => (p.mcp ? [p.id] : []));
 }
 
-/** One installed Claude Code plugin as Settings → Subagents lists it. */
+/** One installed Claude Code plugin as Settings → Lighter subagents lists it. */
 export interface InstalledPlugin {
   /** The `enabledPlugins` id, `name@marketplace`. */
   id: string;

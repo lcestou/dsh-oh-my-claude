@@ -1,4 +1,4 @@
-// Settings → Subagents' MCP choice: the settings each mode hands a subagent's Claude, the plugins it switches off, and
+// Settings → Lighter subagents' MCP choice: the settings each mode hands a subagent's Claude, the plugins it switches off, and
 // how those settings reach --settings.
 import { strict as assert } from "node:assert";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";

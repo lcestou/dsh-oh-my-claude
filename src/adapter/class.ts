@@ -2449,7 +2449,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         ? undefined
         : await gateHookFor(STATE_DIR, cwd, options.sessionId, this.config.idleTimeoutMs);
 
-    // Settings → Subagents, read from the box's hints at each spawn. The default instance's file is
+    // Settings → Lighter subagents, read from the box's hints at each spawn. The default instance's file is
     // the one the Settings route writes, so a second instance (an SSH box, a second login) reads it
     // too. Kept for the keeper this turn may start (`keeperSlice`).
     const boxHints =
@@ -9476,7 +9476,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     return undefined;
   }
 
-  /** The systemd slice a new keeper for `sessionId` starts in: the Settings → Subagents slice for a
+  /** The systemd slice a new keeper for `sessionId` starts in: the Settings → Lighter subagents slice for a
    *  dsh subagent's session, read from the hints the last `prepare` saw (the turn that spawns the
    *  keeper), undefined for a top-level one or when no slice is set. Left out of
    *  the process spec on purpose: a slice only places a keeper as it starts, and moving a running

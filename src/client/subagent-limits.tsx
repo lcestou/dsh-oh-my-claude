@@ -1,4 +1,4 @@
-// Settings → Oh My Claude → Subagents: which MCP servers and plugins a dsh subagent's Claude loads,
+// Settings → Oh My Claude → Lighter subagents: which MCP servers and plugins a dsh subagent's Claude loads,
 // and the systemd slice its keeper starts in. Every choice is a box-wide hint (src/subagent-hints.ts)
 // that the adapter reads at each subagent spawn; this block lists what there is to choose from via
 // `GET /subagent-limits`.

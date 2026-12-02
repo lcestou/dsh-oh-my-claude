@@ -1,4 +1,4 @@
-// Settings → Oh My Claude → Subagents: how the three subagent limits live in the box-wide hints
+// Settings → Oh My Claude → Lighter subagents: how the three subagent limits live in the box-wide hints
 // store, and how the adapter reads them back at each subagent spawn. The store holds only `true` and
 // non-negative numbers, so a chosen server, a plugin switched off and the slice name each ride in a
 // key of their own (`subagentPluginOff:svelte@svelte`), the way `hideModel:<id>` does. Imported by

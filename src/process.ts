@@ -1951,7 +1951,7 @@ export interface ClaudeProcessSpec {
   /** Spawned with the test gate's Stop hook in --settings. Present only when on, so every spec saved
    *  before the gate existed keys the same; a flip replaces the process on the next turn. */
   testGate?: true;
-  /** Hash of the Settings → Subagents MCP and plugin settings a subagent was spawned with. Present
+  /** Hash of the Settings → Lighter subagents MCP and plugin settings a subagent was spawned with. Present
    *  only when they trim anything, so every spec saved before it existed keys the same. */
   mcpAllow?: string;
   /** The base URL a settings file gave the CLI at spawn, when it is not the one dsh itself was
@@ -2462,7 +2462,7 @@ export function scopeArgv(argv: Array<string>, unit: string, slice?: string): Ar
 
 /** Launch the keeper in its own systemd user scope when possible (a service restart's cgroup kill
  *  then misses it), else as a detached process with its own group. `slice` places the scope in that
- *  user slice (Settings → Subagents); the detached fallback (macOS, Windows, no user bus) has no
+ *  user slice (Settings → Lighter subagents); the detached fallback (macOS, Windows, no user bus) has no
  *  slices and ignores it. */
 export function launchKeeper(argv: Array<string>, unit: string, slice?: string): void {
   /** Launch the keeper fully detached with stdio discarded, so it survives the parent that started

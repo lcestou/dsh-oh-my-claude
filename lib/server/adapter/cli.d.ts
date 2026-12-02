@@ -105,7 +105,7 @@ export declare function buildArgs({ model, reasoningEffort, system, purpose, con
     /** The test gate's Stop hook (`stopHookSettings`), when the workspace has the gate on. Merged
      *  into --settings for a session's own process; a side call never gets it. */
     testGate?: ReturnType<typeof stopHookSettings> | undefined;
-    /** Settings → Subagents' MCP and plugin settings (`mcpAllowSettings`) for a subagent's own
+    /** Settings → Lighter subagents' MCP and plugin settings (`mcpAllowSettings`) for a subagent's own
      *  process. Merged into --settings; a side call never gets it. */
     mcpAllow?: McpAllowSettings | undefined;
 }): string[];

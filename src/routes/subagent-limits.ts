@@ -1,4 +1,4 @@
-// Settings → Oh My Claude → Subagents: what the block can offer on this box. The choices themselves
+// Settings → Oh My Claude → Lighter subagents: what the block can offer on this box. The choices themselves
 // are hints (src/subagent-hints.ts), written through `/hints` like every other switch; this route
 // only lists the MCP servers and plugins to tick and says whether a slice can work here.
 import { existsSync } from "node:fs";

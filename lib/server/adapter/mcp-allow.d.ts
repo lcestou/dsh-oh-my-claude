@@ -7,7 +7,7 @@ export declare const BRIDGE_SERVER = "dsh";
  *  server, read from `<claudeHome>/plugins/installed_plugins.json`. Answers [] when that file is
  *  missing or unreadable, so a box with no plugins needs nothing switched off. */
 export declare function mcpPluginIds(claudeHome: string): Array<string>;
-/** One installed Claude Code plugin as Settings → Subagents lists it. */
+/** One installed Claude Code plugin as Settings → Lighter subagents lists it. */
 export interface InstalledPlugin {
     /** The `enabledPlugins` id, `name@marketplace`. */
     id: string;

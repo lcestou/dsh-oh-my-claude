@@ -1,4 +1,4 @@
-// Settings → Subagents: the hints the block writes, what a subagent's spawn reads from them (MCP
+// Settings → Lighter subagents: the hints the block writes, what a subagent's spawn reads from them (MCP
 // servers, plugins switched off, the keeper's slice), and the route that lists the choices.
 import { strict as assert } from "node:assert";
 import { mkdirSync, writeFileSync } from "node:fs";
