@@ -372,7 +372,7 @@ function SliceField({
           data-omc-subagent-slice-input=""
           aria-invalid={invalid}
           aria-describedby={invalid ? `${SLICE_DESC_ID} ${SLICE_ERROR_ID}` : SLICE_DESC_ID}
-          style={{ ...inputStyle, width: 180, maxWidth: "100%", fontFamily: T.mono }}
+          style={{ ...inputStyle, flex: "0 1 180px", fontFamily: T.mono }}
           value={draft}
           onChange={(e) => {
             setDraft(e.target.value);
