@@ -237,6 +237,9 @@ function clock() {
   await assert.rejects(adapter.admitSpawn("s1"), (e: Error) => {
     assert.match(e.message, /1200 MB/);
     assert.match(e.message, /1000 MB reserve/);
+    // The reason is the estimate: 1200 MB free is above the reserve, so the message must say the
+    // new process is what would not fit (seen live 2026-12-02: "10486 MB ... under the 3072 MB").
+    assert.match(e.message, /counted at 1024 MB/);
 
     return true;
   });
