@@ -932,8 +932,10 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** A process for `sessionId` ended, or is about to: every task on its list that had not ended
      *  is marked stopped and named on the session's card, since the CLI sends no frame for work its
      *  own exit ends. Idempotent: a second call for the same exit finds nothing live. Publishes only
-     *  when something stopped. Never keeps a process alive; it runs after the decision to end it. */
-    noteExitStopped(sessionId: string): void;
+     *  when something stopped. Never keeps a process alive; it runs after the decision to end it.
+     *  `byPerson` (their Stop killed the process) still marks the rows but raises no card: the person
+     *  asked for the stop and needs no notice of it (owner, 2026-12-02). */
+    noteExitStopped(sessionId: string, byPerson?: boolean): void;
     /** One finished hook into the session's log, dropping the oldest past `HOOK_RUNS_KEPT`. */
     noteHookRun(sessionId: string, run: HookRun): void;
     /** The session's kept hook runs, oldest first. Empty for a session this adapter never ran. */

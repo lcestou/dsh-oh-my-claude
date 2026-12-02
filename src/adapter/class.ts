@@ -4156,12 +4156,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** A process for `sessionId` ended, or is about to: every task on its list that had not ended
    *  is marked stopped and named on the session's card, since the CLI sends no frame for work its
    *  own exit ends. Idempotent: a second call for the same exit finds nothing live. Publishes only
-   *  when something stopped. Never keeps a process alive; it runs after the decision to end it. */
-  noteExitStopped(sessionId: string): void {
+   *  when something stopped. Never keeps a process alive; it runs after the decision to end it.
+   *  `byPerson` (their Stop killed the process) still marks the rows but raises no card: the person
+   *  asked for the stop and needs no notice of it (owner, 2026-12-02). */
+  noteExitStopped(sessionId: string, byPerson = false): void {
     const now = Date.now();
     const names = stopLiveTasks(this.sessionTasks.get(sessionId), now);
 
-    if (names.length === 0) {
+    if (names.length === 0 || byPerson) {
       return;
     }
 
@@ -5854,7 +5856,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         onExit: (p) => {
           // Outside the gate: a respawn replaces the map entry before the old process ends,
           // and the tasks it took with it still need naming.
-          this.noteExitStopped(sessionId);
+          this.noteExitStopped(sessionId, p.stoppedByPerson);
 
           if (this.processes.get(key2) === p) {
             this.processes.delete(key2);
@@ -6072,7 +6074,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         onExit: (p) => {
           // Outside the gate: a respawn replaces the map entry before the old process ends,
           // and the tasks it took with it still need naming.
-          this.noteExitStopped(spec.sessionId);
+          this.noteExitStopped(spec.sessionId, p.stoppedByPerson);
 
           if (this.processes.get(key2) === p) {
             this.processes.delete(key2);
@@ -6798,7 +6800,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         onExit: (p) => {
           // Outside the gate: a respawn replaces the map entry before the old process ends,
           // and the tasks it took with it still need naming.
-          this.noteExitStopped(options.sessionId);
+          this.noteExitStopped(options.sessionId, p.stoppedByPerson);
 
           if (this.processes.get(key2) === p) {
             this.processes.delete(key2);
@@ -8649,8 +8651,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // Ask the CLI to stop; it answers with a result and stays alive for the next turn. Kill only
       // if it does not.
       tr.aborting = true;
+      // Any abort but dsh's own shutdown is a person's Stop; only a kill below makes it matter.
+      const byPerson = kind !== "disposed";
 
       if (!this.interruptCli(proc)) {
+        proc.stoppedByPerson = byPerson;
+
         return proc.kill();
       }
 
@@ -8666,6 +8672,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // obeyed, yet it was killed here, and a prompt sent inside the grace died with it.
       const fallback = setTimeout(() => {
         if (!tr.finished && proc.interruptOwed) {
+          proc.stoppedByPerson = byPerson;
           proc.kill();
         }
       }, INTERRUPT_GRACE_MS);
@@ -9625,6 +9632,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     const onAbort = () => {
       if (!this.interruptCli(proc)) {
+        // A cancelled compaction is a person's Stop too.
+        proc.stoppedByPerson = true;
         proc.kill();
       }
     };
