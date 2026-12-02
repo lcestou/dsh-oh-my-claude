@@ -6570,14 +6570,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     if (r.kind === "timeout") {
       clear();
       this.log("warn", `spawn held for memory gave up: ${r.availableMb} MB free`);
-      throw new LlmError(
-        serverText("memoryWaitTimeout", {
+      throw LlmError.fromFailure({
+        message: serverText("memoryWaitTimeout", {
           free: String(r.availableMb),
           reserve: String(settings.reserveMb),
           min: String(Math.round(settings.maxWaitMs / 60_000)),
         }),
-        "PROVIDER_ERROR",
-      );
+        code: "PROVIDER_ERROR",
+      });
     }
   }
 
