@@ -125,11 +125,16 @@ export function useBoxColours(): { boxes: Array<BoxEntry>; colours: Map<string, 
 /** The swatch: a native colour input in a small rounded square, so it opens the system picker and
  *  takes the keyboard like any input. Square, not round: a round one beside a Boxes row's name read
  *  as a second status dot over the green or red one under it. */
-const SWATCH: CSSProperties = {
-  width: 16,
-  height: 16,
-  padding: 0,
-  border: `1px solid ${T.border}`,
+export const SWATCH: CSSProperties = {
+  // A 24 px input (the WCAG 2.5.8 target) whose 4 px padding is transparent, with the drawn
+  // square still 16 px: its edge lives on the inner swatch (see ensureSwatchStyle), and the
+  // negative margin gives the row back the 8 px, so nothing around the swatch moves.
+  boxSizing: "border-box",
+  width: 24,
+  height: 24,
+  padding: 4,
+  margin: -4,
+  border: 0,
   borderRadius: 4,
   background: "none",
   cursor: "pointer",
@@ -140,18 +145,19 @@ const SWATCH: CSSProperties = {
 };
 
 /** Inline sheet for the inner swatch of a native colour input, which only pseudo-elements reach;
+ *  the id is versioned so a hot reload adds the new rules over a sheet an older bundle left;
  *  added once per page. */
 const ensureSwatchStyle = (): void => {
-  if (document.getElementById("omc-box-swatch-style")) {
+  if (document.getElementById("omc-box-swatch-style-2")) {
     return;
   }
 
   const el = document.createElement("style");
-  el.id = "omc-box-swatch-style";
+  el.id = "omc-box-swatch-style-2";
   el.textContent =
     "[data-omc-box-colour]::-webkit-color-swatch-wrapper{padding:0}" +
-    "[data-omc-box-colour]::-webkit-color-swatch{border:none;border-radius:3px}" +
-    "[data-omc-box-colour]::-moz-color-swatch{border:none;border-radius:3px}";
+    `[data-omc-box-colour]::-webkit-color-swatch{border:1px solid ${T.border};border-radius:4px}` +
+    `[data-omc-box-colour]::-moz-color-swatch{border:1px solid ${T.border};border-radius:4px}`;
   document.head.append(el);
 };
 

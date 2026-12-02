@@ -166,15 +166,20 @@ declare const EN: {
     readonly notifyLongUrl: "A webhook address can be at most 2,000 characters.";
     readonly notifyBadDevice: "This browser sent a subscription the box cannot use.";
     readonly notifyTooManyDevices: "This box already sends to {max} devices. Delete one first.";
+    readonly modeLooserThanShield: "{mode} is looser than dsh's {access} access ({ceiling}); change the shield first";
 };
 /** A key of the server's own strings. */
 export type ServerKey = keyof typeof EN;
+/** Record the language a client shows, or forget it with undefined. Two tabs in two languages
+ *  share one server, so the last tab to load or switch decides the server's text. */
+export declare function setClientLocale(tag: string | undefined): void;
 /** Point the server strings at dsh's settings service; without one (a test, an older dsh) they stay
  *  English. Returns the disposer that forgets it. */
 export declare function bindServerLocale(settings: LocaleSettingsReader | undefined): () => void;
-/** Whether the stored preference is Chinese; any `zh…` tag counts. A read that throws (the
- *  namespace not registered yet) reads as English. */
-export declare function serverIsChinese(read?: LocaleSettingsReader | undefined): boolean;
-/** The server string for `key` in the stored language, `{name}` placeholders filled. */
+/** Whether the server's text should be Chinese: the language a client reported, else the stored
+ *  preference; any `zh…` tag counts. A read that throws (the namespace not registered yet) reads
+ *  as English. */
+export declare function serverIsChinese(read?: LocaleSettingsReader | undefined, client?: string | undefined): boolean;
+/** The server string for `key` in the language `serverIsChinese` picks, `{name}` placeholders filled. */
 export declare function serverText(key: ServerKey, params?: Record<string, string>): string;
 export {};

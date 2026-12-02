@@ -179,7 +179,11 @@ export const keywordMatches = (
 export const T = {
   text: "var(--dsw-alias-label-primary, inherit)",
   muted: "var(--dsw-alias-label-secondary, rgba(128,128,128,.9))",
-  faint: "var(--dsw-alias-label-tertiary, rgba(128,128,128,.7))",
+  /** dsh's tertiary label nudged 15% toward the primary one: on white tertiary is 3.7:1, under the
+   *  4.5:1 small text needs, and the mix reads 4.7:1 there; in dark mode it moves from 6.5:1 to
+   *  7.4:1, a barely visible shift. Still lighter than `muted`, so the hierarchy holds. */
+  faint:
+    "color-mix(in srgb, var(--dsw-alias-label-tertiary, rgba(128,128,128,.7)) 85%, var(--dsw-alias-label-primary, currentColor))",
   /** Quiet text that must still read at 4.5:1: dsh's tertiary label in dark mode, its secondary in
    *  light, where tertiary on the menu surface is 3.5:1. Set per theme in COST_DIALOG_CSS. */
   quiet: "var(--omc-label-quiet, var(--dsw-alias-label-secondary, rgba(128,128,128,.9)))",
@@ -204,6 +208,13 @@ export const CLAUDE_ORANGE = "#D97757";
  *  today's values as the fallback, for inline styles that must follow the Claude look switch. */
 export const ACCENT = "var(--omc-accent, #D97757)";
 export const SHIMMER = "var(--omc-shimmer, #F59575)";
+
+/** The accent for small text. Claude's orange is 3.0:1 on a white page, under the 4.5:1 that text
+ *  at 12 or 13 px needs; mixed a quarter toward the page's own text colour it reaches about 5:1 in
+ *  light mode (darker) and stays above 7:1 in dark mode (lighter), and still reads as the accent.
+ *  Borders, bars and icons keep ACCENT: non-text needs only 3:1. */
+// currentColor, not T.text's `inherit` fallback, which color-mix cannot take.
+export const ACCENT_TEXT = `color-mix(in srgb, ${ACCENT} 75%, var(--dsw-alias-label-primary, currentColor))`;
 
 /** The accent as the panel and its trigger see it: `--omc-accent-panel` where ensurePanelStyle
  *  sets it (the panel group switch can point that at dsh's brand colour), the page accent elsewhere. */
@@ -536,12 +547,18 @@ export const isJsonString = (value: Json | undefined): value is string => typeof
 /** True for a JSON number; a numeric string is not one. */
 export const isJsonNumber = (value: Json | undefined): value is number => typeof value === "number";
 
+/** A server message as a person reads it: the one refusal they can hit by acting before a turn
+ *  starts gets dsh's language; every other message passes through as written. */
+const shownError = (message: string): string =>
+  message.startsWith("no live Claude process") ? t("main.error.noLiveProcess") : message;
+
 /** The text a caught value shows on screen: an `Error`'s message, dsh's host message when a
  *  directory call rejects with one, anything else stringified (a rejection is not always an
- *  `Error`, and reading `.message` off one that is not shows nothing). */
+ *  `Error`, and reading `.message` off one that is not shows nothing). The server's "no live
+ *  Claude process" refusal, which code elsewhere matches in English, is shown in dsh's language. */
 export const errorText = (cause: unknown): string => {
   if (cause instanceof Error) {
-    return cause.message;
+    return shownError(cause.message);
   }
 
   // dsh's host business failures reject with `{ rpcError: { message } }` rather than an Error.
@@ -554,11 +571,11 @@ export const errorText = (cause: unknown): string => {
       "message" in rpc &&
       typeof rpc.message === "string"
     ) {
-      return rpc.message;
+      return shownError(rpc.message);
     }
   }
 
-  return String(cause);
+  return shownError(String(cause));
 };
 
 /** Decode a reply from this plugin's own routes; a non-2xx status throws its `error` text. */

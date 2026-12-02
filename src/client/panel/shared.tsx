@@ -4,13 +4,13 @@ import { useEffect, useLayoutEffect, useState } from "react";
 import type { CSSProperties } from "react";
 import { btn, sectionHead, nested, readJson, ROUTE } from "../shared.js";
 import { t, useLocale } from "../i18n.js";
+import { prefersReducedMotion } from "../reduced-motion.js";
 
 /**
  * How long the panel fades and the Add form collapses. Short enough to stay out of the way of a
  * second click, and zero for a reader who asked the platform for no motion.
  */
-export const easeMs = () =>
-  globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 0 : 140;
+export const easeMs = () => (prefersReducedMotion() ? 0 : 140);
 
 /** Space the panel keeps from the edge of whatever clips it, the gap dsh's own menus leave. */
 const FIT_MARGIN = 8;

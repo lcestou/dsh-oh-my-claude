@@ -20,6 +20,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Fixed
 
+- Accessibility and language fixes. Ctrl+R's history search is now a proper combobox: a screen reader reads each prompt as the arrows reach it and hears how many match. The update card no longer animates its countdown bar when the system asks for reduced motion, and that setting now takes effect without a reload. Switches and box colour swatches take a tap over 24 px without looking any bigger. The text the server writes (the plan review dialog, login failures, model errors) now follows the language dsh shows even when no language was picked in Settings, and the "Claude isn't running" and shield errors are translated. Small accent-coloured text is a shade darker in light mode so it stays readable.
 - A Claude session restarted in place (a model switch, a retry) now survives the next dsh restart. The previous Claude's keeper lingers 3 seconds after its Claude ends, and on its way out it wrote its own exit over the new keeper's record and deleted the new keeper's socket. The next dsh start then read the session as ended and dropped the live Claude, or could not reach it. A busy box made the overlap more likely.
 - A wake, restart or limit notice no longer falls back to the old message format when the plugin cannot read the session's log version. dsh 0.2.3 refuses that format and fails the turn the notice opens; every notice now uses the form current dsh accepts.
 

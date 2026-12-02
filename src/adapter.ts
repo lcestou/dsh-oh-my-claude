@@ -11,6 +11,7 @@ import { CLAUDE_HOME, loadStarted, loadCommandCatalog, STATE_DIR, trace } from "
 import type { ToolMode } from "./rows-probe.js";
 import { errorText } from "./process.js";
 import { bindServerLocale } from "./locale.js";
+import { loadClientLocale } from "./client-locale.js";
 
 export { markBusy, takeInterrupted } from "./state.js";
 
@@ -204,6 +205,7 @@ export function apply(ctx: PluginContext, config: Schemastery.TypeT<typeof Confi
   bindServerLocale({
     describe: (options) => ctx.get("settings")?.describe?.(options) ?? [],
   });
+  void loadClientLocale(STATE_DIR);
   const adapter = new ClaudeCodeAdapter(ctx, config);
   const claudeHome = adapter.claudeHome;
   ctx.llm.registerConfigurableProviders([

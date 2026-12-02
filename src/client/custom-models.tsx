@@ -5,7 +5,16 @@
 import { useRef, useState } from "react";
 import { t, useLocale } from "./i18n.js";
 import { OTHER, WINDOWS, windowLabel } from "./model-size.js";
-import { ACCENT, btnPrimary, inputStyle, readJson, ROUTE, select, T, errorText } from "./shared.js";
+import {
+  ACCENT_TEXT,
+  btnPrimary,
+  inputStyle,
+  readJson,
+  ROUTE,
+  select,
+  T,
+  errorText,
+} from "./shared.js";
 
 /** One model added in Settings, as the server stores it and `GET /models?all=1` returns it. */
 export interface CustomModelEntry {
@@ -142,7 +151,7 @@ export function CustomModelsEditor({
               href={CC_SWITCH_URL}
               target="_blank"
               rel="noreferrer"
-              style={{ color: ACCENT }}
+              style={{ color: ACCENT_TEXT }}
             >
               CC Switch
             </a>

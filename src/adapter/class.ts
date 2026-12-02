@@ -3118,7 +3118,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return {
         ...info,
         live: false,
-        error: `${mode} is looser than dsh's ${info.accessMode ?? "current"} access (${info.ceiling}); change the shield first`,
+        error: serverText("modeLooserThanShield", {
+          mode,
+          access: info.accessMode ?? "current",
+          ceiling: info.ceiling,
+        }),
       };
     }
 
