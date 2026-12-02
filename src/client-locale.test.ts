@@ -72,4 +72,20 @@ assert.equal(serverIsChinese(chinese, undefined), true, "no report yet: the stor
   setClientLocale(undefined);
 }
 
+// A client that reports while the startup read is still in flight keeps its word: the file holds
+// the language from before the restart, and reading it late must not undo the newer report.
+{
+  const old = mkdtempSync(join(tmpdir(), "omc-locale-old-"));
+  const fresh = mkdtempSync(join(tmpdir(), "omc-locale-new-"));
+  setClientLocale(undefined);
+  writeFileSync(clientLocaleFile(old), JSON.stringify({ locale: "zh" }));
+
+  const startup = loadClientLocale(old);
+  await saveClientLocale(fresh, "en");
+  await startup;
+
+  assert.equal(serverText("planApprove"), "Approve", "the report made after boot wins");
+  setClientLocale(undefined);
+}
+
 console.log("client-locale: ok");

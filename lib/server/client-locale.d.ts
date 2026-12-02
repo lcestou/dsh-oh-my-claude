@@ -7,5 +7,6 @@ export declare function parseLocaleTag(value: string | undefined): string | unde
  *  still leaves the live value set; only the next restart forgets it. */
 export declare function saveClientLocale(stateDir: string, tag: string): Promise<void>;
 /** Read the last reported language back at startup. A missing or unreadable file leaves the
- *  server on dsh's stored preference, as before any client spoke. */
+ *  server on dsh's stored preference, as before any client spoke; a client that reported while
+ *  the read was in flight keeps its word. */
 export declare function loadClientLocale(stateDir: string): Promise<void>;

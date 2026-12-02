@@ -19,21 +19,29 @@ export function parseLocaleTag(value: string | undefined): string | undefined {
     : undefined;
 }
 
+/** How many reports this process has taken. A read of the file that a report overtook holds an
+ *  older language and must not overwrite the newer one. */
+let reports = 0;
+
 /** Use `tag` for the server's text from now on and write it to the state dir. A failed write
  *  still leaves the live value set; only the next restart forgets it. */
 export async function saveClientLocale(stateDir: string, tag: string): Promise<void> {
+  reports++;
   setClientLocale(tag);
   await writeJson(clientLocaleFile(stateDir), { locale: tag });
 }
 
 /** Read the last reported language back at startup. A missing or unreadable file leaves the
- *  server on dsh's stored preference, as before any client spoke. */
+ *  server on dsh's stored preference, as before any client spoke; a client that reported while
+ *  the read was in flight keeps its word. */
 export async function loadClientLocale(stateDir: string): Promise<void> {
+  const before = reports;
+
   try {
     const raw: unknown = JSON.parse(await readFile(clientLocaleFile(stateDir), "utf8"));
     const tag = parseLocaleTag(isRec(raw) ? stringOf(raw.locale) : undefined);
 
-    if (tag) {
+    if (tag && reports === before) {
       setClientLocale(tag);
     }
   } catch {
