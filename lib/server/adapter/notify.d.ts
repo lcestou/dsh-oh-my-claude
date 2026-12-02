@@ -39,6 +39,10 @@ export declare function lastLine(text: string | undefined): string | undefined;
 /** The first question of an AskUserQuestion input (`{ questions: [{ question }] }`), or undefined
  *  for any other shape: the input comes straight off the CLI's wire. */
 export declare function questionOf(input: Readonly<Record<string, JsonValue>>): string | undefined;
+/** `detail` read through the secret mask when masking is on, the question as much as the reply:
+ *  the line leaves the box for a push service, a webhook and a lock screen. Unchanged when masking
+ *  is off or there is no detail. */
+export declare function maskedDetail(detail: (() => string | undefined) | undefined, redact: ((s: string) => string) | undefined): (() => string | undefined) | undefined;
 /** The link a notice opens: the saved origin with the session the plugin's client opens on load,
  *  or null when no form was ever saved (the box cannot know the address a phone reaches it by). */
 export declare const clickUrl: (openUrl: string | null, session: string | null) => string | null;

@@ -440,7 +440,7 @@ import type {
 import { subagentLinkOf } from "./wake-subagent.js";
 import { loadState } from "./load.js";
 import type { LoadSource } from "./load.js";
-import { lastLine, Notifier, questionOf } from "./notify.js";
+import { lastLine, maskedDetail, Notifier, questionOf } from "./notify.js";
 import type { NotifyEvent, NotifyRequest } from "./notify.js";
 import { announcementOf } from "./seed.js";
 
@@ -4493,7 +4493,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       sessionId,
       event,
       tool,
-      detail,
+      detail: maskedDetail(detail, this.redact),
       still: () => requestId === undefined || this.awaitingInput.get(sessionId)?.id === requestId,
       title: () => {
         const titles = this.ctx?.get?.("sessionTitle");

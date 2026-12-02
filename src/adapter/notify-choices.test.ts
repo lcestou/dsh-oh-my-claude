@@ -7,7 +7,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { deliver, lastLine, Notifier, noteFor, questionOf } from "./notify.js";
+import { deliver, lastLine, maskedDetail, Notifier, noteFor, questionOf } from "./notify.js";
 import type { Note, NotifyRequest } from "./notify.js";
 import { addDevice, validateDevice, writeNotifyConfig } from "../notify-store.js";
 import {
@@ -275,6 +275,17 @@ const req = (id: string, event: NotifyRequest["event"]): NotifyRequest => ({
     logged.some((m) => m.includes("storage.googleapis.com")),
     "the skip is logged",
   );
+}
+
+// Detail passes the secret mask when masking is on, a question as much as a reply.
+{
+  const mask = (x: string) => x.replaceAll("hunter2", "***");
+  const question = () => "Use password hunter2?";
+
+  assert.equal(maskedDetail(question, mask)?.(), "Use password ***?");
+  assert.equal(maskedDetail(question, undefined)?.(), "Use password hunter2?");
+  assert.equal(maskedDetail(undefined, mask), undefined);
+  assert.equal(maskedDetail(() => undefined, mask)?.(), undefined);
 }
 
 console.log("notify-choices: ok");

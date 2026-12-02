@@ -122,6 +122,24 @@ export function questionOf(input: Readonly<Record<string, JsonValue>>): string |
   return isRec(first) ? stringOf(first.question) : undefined;
 }
 
+/** `detail` read through the secret mask when masking is on, the question as much as the reply:
+ *  the line leaves the box for a push service, a webhook and a lock screen. Unchanged when masking
+ *  is off or there is no detail. */
+export function maskedDetail(
+  detail: (() => string | undefined) | undefined,
+  redact: ((s: string) => string) | undefined,
+): (() => string | undefined) | undefined {
+  if (!detail || !redact) {
+    return detail;
+  }
+
+  return () => {
+    const text = detail();
+
+    return text === undefined ? undefined : redact(text);
+  };
+}
+
 /** The link a notice opens: the saved origin with the session the plugin's client opens on load,
  *  or null when no form was ever saved (the box cannot know the address a phone reaches it by). */
 export const clickUrl = (openUrl: string | null, session: string | null): string | null =>
