@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { deliver, lastLine, Notifier, noteFor, questionOf } from "./notify.js";
 import type { Note, NotifyRequest } from "./notify.js";
-import { validateDevice, writeNotifyConfig } from "../notify-store.js";
+import { addDevice, validateDevice, writeNotifyConfig } from "../notify-store.js";
 import {
   DETAIL_KEY,
   eventWanted,
@@ -234,6 +234,34 @@ const req = (id: string, event: NotifyRequest["event"]): NotifyRequest => ({
   assert.equal(webhookInClear("https://ntfy.sh/topic"), false);
   assert.equal(webhookInClear("http://192.168.1.10:8123/api/webhook/x"), false, "LAN http is fine");
   assert.equal(webhookInClear("not a url"), false);
+}
+
+// A device saved under the old suffix list is skipped at send time; a real FCM one still gets it.
+{
+  const dir = await mkdtemp(join(tmpdir(), "omc-notify-stale-"));
+  const ua = createECDH("prime256v1");
+  ua.generateKeys();
+  const p256dh = ua.getPublicKey().toString("base64url");
+  const auth = "AAAAAAAAAAAAAAAAAAAAAA";
+  // addDevice stores what it is given; the row stands in for one validated before the list tightened.
+  await addDevice(dir, { endpoint: "https://storage.googleapis.com/bucket/x", p256dh, auth, added: 1 });
+  await addDevice(dir, { endpoint: "https://fcm.googleapis.com/fcm/send/ok", p256dh, auth, added: 2 });
+  const hit: Array<string> = [];
+  const logged: Array<string> = [];
+
+  /** A stand-in fetch that records each URL and answers 201. */
+  const fake: typeof fetch = async (input) => {
+    hit.push(typeof input === "string" ? input : new Request(input).url);
+
+    return new Response(null, { status: 201 });
+  };
+
+  const note: Note = { event: "finished", session: "s", title: "T", message: "M" };
+  const report = await deliver(dir, note, (_l, m) => logged.push(m), fake);
+  assert.deepEqual(hit, ["https://fcm.googleapis.com/fcm/send/ok"], "off-list device gets nothing");
+  assert.equal(report.sent, 1);
+  assert.equal(report.failed, 1, "the skipped row counts as failed");
+  assert.ok(logged.some((m) => m.includes("storage.googleapis.com")), "the skip is logged");
 }
 
 console.log("notify-choices: ok");

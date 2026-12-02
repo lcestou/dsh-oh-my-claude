@@ -34,7 +34,6 @@ const OPEN_PARAM = "omc-open";
 const DELAYS = [0, 30_000, 60_000, 300_000] as const;
 const DELAY_DEFAULT = 60_000;
 
-/** ntfy's own inline-template form, a URL and not prose, so it is shown as written in both languages. */
 /** The http warning's id, for the webhook field's aria-describedby. */
 const CLEAR_ID = "omc-phone-webhook-clear";
 
@@ -43,6 +42,7 @@ const CLEAR_ID = "omc-phone-webhook-clear";
  *  dark one (about 6:1 and 10:1 against dsh's backgrounds). */
 const WARN_TEXT = `color-mix(in srgb, ${T.warn} 55%, var(--dsw-alias-label-primary, CanvasText))`;
 
+/** ntfy's own inline-template form, a URL and not prose, so it is shown as written in both languages. */
 const NTFY_EXAMPLE = "https://ntfy.sh/<your-topic>?tpl=1&t={{.title}}&m={{.message}}";
 
 /** A device row as `GET /notify` lists it. */

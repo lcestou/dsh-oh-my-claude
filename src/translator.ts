@@ -557,11 +557,6 @@ const LIMIT_NAMES = new Map<string, ServerKey>([
   ["overage", "limitCredit"],
 ]);
 
-/** Turns the CLI's stream-json events into the markdown and tool rows one dsh turn shows. */
-/** What the live translator tells the adapter about the running turn, for the status row. */
-/** The CLI's own spinner modes, from its stream reducer (2.1.280): what the working line's shimmer
- *  does depends on which one is current. The CLI's fifth, `tool-input` (a tool_use block streaming
- *  its input), is reported as `responding` here because the CLI draws both the same way. */
 /** How a turn ended, read off its result frame: whether the CLI flagged it an error, and the
  *  final reply text (masked when secret masking is on), undefined when the frame carried none. */
 export interface TurnEnd {
@@ -569,8 +564,12 @@ export interface TurnEnd {
   reply: string | undefined;
 }
 
+/** The CLI's own spinner modes, from its stream reducer (2.1.280): what the working line's shimmer
+ *  does depends on which one is current. The CLI's fifth, `tool-input` (a tool_use block streaming
+ *  its input), is reported as `responding` here because the CLI draws both the same way. */
 export type LiveMode = "requesting" | "responding" | "thinking" | "tool-use";
 
+/** What the live translator tells the adapter about the running turn, for the status row. */
 export interface TurnProgress {
   /** The estimate for the thinking block in progress, cumulative for that block. */
   thinking?: number;

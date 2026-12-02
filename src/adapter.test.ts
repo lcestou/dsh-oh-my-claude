@@ -133,6 +133,7 @@ import type {
 } from "./process.js";
 import type { LooseMessage } from "./adapter.js";
 import { elapsedText, formatToolCall, resetClock, tokensText } from "./translator.js";
+import type { TurnEnd } from "./translator.js";
 import { MessageId, ReasoningEffortId, ToolCallId } from "@deepseek-ai/dsh-llm";
 import type {
   ContentBlock,
@@ -2379,6 +2380,38 @@ assert.equal(recorded[0]!.output, 50);
 assert.equal(recorded[0]!.cacheRead, 900);
 
 assert.equal(recorded[0]!.cacheWrite, 0);
+
+// How the turn ended rides beside the record: is_error reads as failed, and the reply goes through
+// the redactor when masking is on. The record itself never carries the reply (it is written to disk).
+{
+  const ends: Array<[TurnRecord, TurnEnd]> = [];
+
+  const tr = new Translator({
+    onResult: (s: TurnRecord, end: TurnEnd) => ends.push([s, end]),
+    redact: (s: string) => s.replaceAll("hunter2", "***"),
+  });
+
+  const frame = { type: "result" as const, stop_reason: "end_turn", total_cost_usd: 0, duration_ms: 1 };
+  tr.translate({ ...frame, is_error: true, result: "Failed: token hunter2" });
+  tr.translate({ ...frame, is_error: false, result: "Done." });
+  new Translator({ onResult: (s: TurnRecord, end: TurnEnd) => ends.push([s, end]) }).translate({
+    ...frame,
+    result: "plain hunter2",
+  });
+  assert.deepEqual(
+    ends.map(([, e]) => e),
+    [
+      { failed: true, reply: "Failed: token ***" },
+      { failed: false, reply: "Done." },
+      { failed: false, reply: "plain hunter2" },
+    ],
+    "is_error maps to failed; the reply is masked only when a redactor is set",
+  );
+  assert.ok(
+    ends.every(([r]) => !JSON.stringify(r).includes("hunter2")),
+    "the record kept on disk holds no reply text",
+  );
+}
 
 // missing fields default to 0
 const missing: Array<TurnRecord> = [];

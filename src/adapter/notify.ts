@@ -12,6 +12,7 @@ import {
   readDevices,
   readNotifyConfig,
   removeDevices,
+  serviceOf,
   vapidKeys,
 } from "../notify-store.js";
 import { encryptPayload, vapidAuthorization } from "./web-push.js";
@@ -130,6 +131,10 @@ export const clickUrl = (openUrl: string | null, session: string | null): string
       ? `${openUrl}/`
       : `${openUrl}/?omc-open=${encodeURIComponent(session)}`;
 
+/** An endpoint's host for a log line, or "?" when it does not parse; never the path, which is the
+ *  subscription's secret. */
+const hostOf = (endpoint: string): string => URL.parse(endpoint)?.host ?? "?";
+
 /** The push `Topic` header: a later notice for the same session replaces one the phone has not
  *  fetched yet. RFC 8030 allows 32 base64url characters. */
 const topicOf = (session: string | null): string =>
@@ -238,6 +243,15 @@ export async function deliver(
   const gone = new Set<string>();
   await Promise.all(
     devices.map(async (d) => {
+      // A row saved before the allowlist was tightened (any host under the old suffixes) is never
+      // posted to; it stays in the list, by its host, so Settings can still remove it.
+      if (serviceOf(d.endpoint) === null) {
+        report.failed++;
+        log("warn", `phone notice: skipped a device off the push-service list: ${hostOf(d.endpoint)}`);
+
+        return;
+      }
+
       try {
         const res = await fetchImpl(d.endpoint, {
           method: "POST",
