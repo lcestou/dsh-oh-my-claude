@@ -157,6 +157,7 @@ declare const EN: {
     readonly customModelBox: "No Claude Code box answers to {provider}.";
     readonly customModelUnread: "That list of models could not be read.";
     readonly notifyFinished: "Claude finished its turn.";
+    readonly notifyFailed: "Claude's turn ended with an error.";
     readonly notifyApproval: "Claude is waiting for your approval to run {tool}.";
     readonly notifyQuestion: "Claude asked you a question.";
     readonly notifyPlan: "Claude has a plan ready for your review.";

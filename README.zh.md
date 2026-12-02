@@ -183,7 +183,7 @@ dsh 只发布预发行版，客户端 API 也会在版本之间变动，所以�
 41. 环形弹窗会记住此前额度窗口的结束情况：每个窗口下方一排小柱并显示通常的用量，按登录分别记录；指向、轻点或用方向键选中一根小柱即可看到日期。[Plan usage](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#plan-usage)
 42. 第二意见，在设置中选好模型之前不开启：Claude 的某一轮改动了文件后，由 dsh 提供商中的另一个模型审查这一轮的改动，输入框上方的卡片列出它的发现，每条都可以「发给 Claude」。
 43. 测试门禁，默认关闭，在设置中按工作区开启：Claude 结束一轮前，插件先运行该工作区的测试命令；测试失败时 Claude 会继续修复，最多尝试你设定的次数。[Test gate](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#test-gate)
-44. Claude 完成一轮或等你回应时，即使没有打开 dsh 标签页，也能通过 Web Push 或 webhook（ntfy、Home Assistant、n8n）通知你的手机。默认关闭。[Phone notices](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#phone-notices)
+44. Claude 完成一轮、一轮因出错而结束或等你回应时，即使没有打开 dsh 标签页，也能通过 Web Push（Apple、Google、Mozilla 或 Microsoft）或 webhook（ntfy、Home Assistant、n8n）通知你的手机。默认关闭；开启后可选择哪些事件发送通知，并可选择附上问题或 Claude 回复的最后一行。设置中会说明发送什么、发给谁。[Phone notices](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#phone-notices)
 45. 诊断标签列出这个 dsh 运行的每个 Claude 进程：所属会话、状态、运行时长、空闲时长、本身和子进程的内存，以及本机可用内存；空闲的进程可以直接结束。[Claude processes](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#claude-processes)
 46. 等待空闲内存，默认关闭：在设置中开启后，本机内存不足时新的 Claude Code 进程会先等待，避免大量会话或子智能体同时启动超出本机承受能力的进程。[Wait for free memory](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#wait-for-free-memory)
 
@@ -221,11 +221,11 @@ DSH Web 和 DSH Desktop 使用各自的 dsh profile，因此只会重新接上�
 
 ## 它会接触什么
 
-- **运行** 你已有的 `claude` 程序，在本机或你通过 SSH 添加的主机上。
+- **运行** 你已有的 `claude` 程序，在本机或你通过 SSH 添加的主机上；开启测试门禁时，还会运行你保存的测试命令。
 - **读取** Claude Code 的登录信息（`~/.claude/.credentials.json`；macOS 上该文件没有有效令牌时读钥匙串里的 `Claude Code-credentials`，账号则读 Claude Code 以其配置目录命名的条目；或已设置的 `ANTHROPIC_API_KEY`），用来获取模型列表和套餐用量。这个令牌只会发往 `api.anthropic.com`。
-- **写入** 自己的状态到 `~/.local/state/dsh-oh-my-claude/`；SSH 主机的登录令牌保存为只有你能读取的文件。CLAUDE.md、settings.json 和 MCP 服务器只在你从面板编辑时才会改动。
+- **写入** 自己的状态到 `~/.local/state/dsh-oh-my-claude/`；SSH 主机的登录令牌保存为只有你能读取的文件。它还会在 `~/.claude/projects/` 下写入 Claude Code 对话记录（分叉、重建的会话、被拒绝后改名移开的会话），并修复 dsh 无法再加载的会话日志，同时保留原文件。CLAUDE.md、settings.json、技能和 MCP 服务器只在你从面板编辑时才会改动。
 - **监听** 一个 Unix socket，供在 dsh 重启期间托管 Claude 的 keeper 使用。插件的 HTTP 路由都在 dsh 自己的服务器里，所以在 DSH Web 下不开放 TCP 端口。在 DSH Desktop 下，其 Web 服务器对非自身窗口的请求一律返回 403，因此把 dsh 工具交给 Claude 的桥接会另在 127.0.0.1 上监听，仍由同一把密钥保护。
-- **访问** `api.anthropic.com`（模型、套餐用量）、`status.anthropic.com`、`downloads.claude.ai`（CLI 的版本指针）、`registry.npmjs.org`（插件更新检查）和 `api.github.com`（仓库的 Star 数）。SSH 只连接你添加的主机。
+- **访问** `api.anthropic.com`（模型、套餐用量）、`status.anthropic.com`、`downloads.claude.ai`（CLI 的版本指针）、`registry.npmjs.org`（插件更新检查）和 `api.github.com`（仓库的 Star 数）。SSH 只连接你添加的主机。开启手机通知时，还会发送到你浏览器的推送服务（Apple、Google、Mozilla 或 Microsoft）以及你设置的 webhook 地址。开启第二意见时，一轮改动的文件和提示词会经由 dsh 发给你选择的模型。
 
 ## 不包含的内容
 

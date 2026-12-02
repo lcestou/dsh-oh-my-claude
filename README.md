@@ -183,7 +183,7 @@ dsh ships prereleases only and moves client APIs between them, so every release 
 41. The ring popover remembers how earlier plan windows ended: a strip of bars under each window with the typical figure, per login; point at, tap or arrow through a bar for its date. [Plan usage](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#plan-usage)
 42. A second opinion, off until you pick a model in Settings: after a Claude turn that changes files, another model from dsh's providers reviews that turn's changes, and a card above the composer lists what it found, each finding with Send to Claude.
 43. A test gate, off by default and set per workspace in Settings: before Claude ends a turn, the plugin runs the workspace's test command, and while it fails Claude keeps fixing, up to the tries you set. [Test gate](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#test-gate)
-44. A notice on your phone when a Claude turn finishes or waits for you, with no dsh tab open, through Web Push or a webhook (ntfy, Home Assistant, n8n). Off until you turn it on. [Phone notices](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#phone-notices)
+44. A notice on your phone when a Claude turn finishes, ends with an error or waits for you, with no dsh tab open, through Web Push (Apple, Google, Mozilla or Microsoft) or a webhook (ntfy, Home Assistant, n8n). Off until you turn it on; then pick which events send one, and opt in to a line with the question or the end of Claude's reply. Settings says what gets sent and to whom. [Phone notices](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#phone-notices)
 45. Every Claude process this dsh runs, in the Diagnostics tab: its session, state, age, idle time and memory with its child processes, the box's free memory, and an End for the idle ones. [Claude processes](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#claude-processes)
 46. A wait for free memory, off by default: turned on in Settings, a new Claude Code process waits while the machine is short of memory, so a burst of sessions or subagents cannot start more than it holds. [Wait for free memory](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#wait-for-free-memory)
 
@@ -221,11 +221,11 @@ Add a second Claude Code login under Settings → Oh My Claude → Boxes → Add
 
 ## What it touches
 
-- **Runs** the `claude` binary you already have, on this box or on one you add over SSH.
+- **Runs** the `claude` binary you already have, on this box or on one you add over SSH, and, with the test gate on, the test command you saved.
 - **Reads** Claude Code's login (`~/.claude/.credentials.json`, on macOS the `Claude Code-credentials` Keychain entry, or for an account the entry Claude Code names after its config dir, when that file has no live token, or `ANTHROPIC_API_KEY` when set) to fetch the model list and your plan usage. That token goes only to `api.anthropic.com`.
-- **Writes** its own state under `~/.local/state/dsh-oh-my-claude/`; login tokens for SSH boxes are files only you can read. CLAUDE.md, settings.json and MCP servers change only when you edit them from the panel.
+- **Writes** its own state under `~/.local/state/dsh-oh-my-claude/`; login tokens for SSH boxes are files only you can read. It also writes Claude Code transcripts under `~/.claude/projects/` (forks, rebuilt sessions, a refused one renamed aside) and repairs a dsh session log dsh can no longer load, keeping the original. CLAUDE.md, settings.json, skills and MCP servers change only when you edit them from the panel.
 - **Listens** on a Unix socket for the keeper that holds Claude across a dsh restart. Its HTTP routes live inside dsh's own server, so on DSH Web it opens no TCP port. Under DSH Desktop, whose web server answers 403 to anything but its own window, the bridge that hands dsh's tools to Claude also listens on 127.0.0.1, behind the same key.
-- **Calls out** to `api.anthropic.com` (models, plan usage), `status.anthropic.com`, `downloads.claude.ai` (the CLI's release pointer), `registry.npmjs.org` (plugin update check) and `api.github.com` (the repo's star count). SSH goes only to boxes you add.
+- **Calls out** to `api.anthropic.com` (models, plan usage), `status.anthropic.com`, `downloads.claude.ai` (the CLI's release pointer), `registry.npmjs.org` (plugin update check) and `api.github.com` (the repo's star count). SSH goes only to boxes you add. With phone notices on, it also posts to your browser's push service (Apple, Google, Mozilla or Microsoft) and to the webhook URL you set. With second opinion on, a turn's changed files and prompt go to the model you picked, through dsh.
 
 ## Not covered
 

@@ -16,17 +16,29 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 - When Claude Code ends while background work is still running (a crash, an eviction to make room for another session, a respawn after a model change), a card above the composer names the tasks that were stopped, until your next message. Your own Stop raises no card. Before, they vanished from the Tasks tab without a word.
 
+- Phone notices: choose which events send one (a turn finishes, a turn ends with an error, Claude waits for an approval, asks a question, or has a plan to review). Every event stays on until you turn it off, so a box already set up keeps sending what it sent. A turn that ends with an error now says so instead of "finished".
+
+- Phone notices can include the question Claude asked, or the last line of its reply. Off by default; Settings says that text goes to the push service and the webhook.
+
 ### Changed
 
 - Each session's keeper, the small process that holds Claude across a dsh restart, now uses less memory: about 13 MB of its own instead of 14 MB when it starts, and 17 MB instead of 28 MB after relaying a long session's output. It starts Node in a memory-saving mode, at the cost of a little more CPU per line it passes on.
 
 - Ctrl+R's workspace and machine-wide history, and Up in an empty composer, open fast after the first time. Each transcript's prompts and each session log's are kept until the file changes, so an unchanged history no longer reads and re-folds up to 30 transcripts on every request (on a box with 88 MB of recent transcripts: 1.7 s, during which every live session's stream paused, down to a few milliseconds). The kept prompts are capped at a few tens of MB.
 
+- Settings → Phone notices now says what a push and the webhook receive and who can read them, and warns when the webhook is plain http to an address on the internet.
+
+- The webhook follows a redirect only to its own host; one to another host ends the send.
+
 ### Fixed
 
 - Accessibility and language fixes. Ctrl+R's history search is now a proper combobox: a screen reader reads each prompt as the arrows reach it and hears how many match. The update card no longer animates its countdown bar when the system asks for reduced motion, and that setting now takes effect without a reload. Switches and box colour swatches take a tap over 24 px without looking any bigger. The text the server writes (the plan review dialog, login failures, model errors) now follows the language dsh shows even when no language was picked in Settings, and the "Claude isn't running" and shield errors are translated. Small accent-coloured text is a shade darker in light mode so it stays readable.
+
 - A Claude session restarted in place (a model switch, a retry) now survives the next dsh restart. The previous Claude's keeper lingers 3 seconds after its Claude ends, and on its way out it wrote its own exit over the new keeper's record and deleted the new keeper's socket. The next dsh start then read the session as ended and dropped the live Claude, or could not reach it. A busy box made the overlap more likely.
+
 - A wake, restart or limit notice no longer falls back to the old message format when the plugin cannot read the session's log version. dsh 0.2.3 refuses that format and fails the turn the notice opens; every notice now uses the form current dsh accepts.
+
+- A device can only subscribe through a real browser push service: Google's FCM, Mozilla's autopush, Apple's web push or Microsoft's WNS, on its push path, with no port or user name in the address. Any other host under the same company domain (Google Cloud Storage, for one) was accepted before.
 
 - Claude no longer reads a subagent's report, a background job's line or another notice that arrives while it is working as a message from you. Claude Code 2.1.333 passes any unmarked mid-turn message on as "The user sent a new message"; the plugin now marks the text you did not type, and Claude Code hands it over as coming from another source. Messages you type mid-turn are unchanged.
 

@@ -212,6 +212,7 @@ import type {
   LiveTaskPatch,
   HookRun,
   ToolResultMeta,
+  TurnEnd,
 } from "../translator.js";
 import type { FinishReason, Message } from "@deepseek-ai/dsh-llm";
 import type {
@@ -439,8 +440,8 @@ import type {
 import { subagentLinkOf } from "./wake-subagent.js";
 import { loadState } from "./load.js";
 import type { LoadSource } from "./load.js";
-import { Notifier } from "./notify.js";
-import type { NotifyEvent } from "./notify.js";
+import { lastLine, maskedDetail, Notifier, questionOf } from "./notify.js";
+import type { NotifyEvent, NotifyRequest } from "./notify.js";
 import { announcementOf } from "./seed.js";
 
 /** The box's one phone notifier. Module-level so every mount in this process shares its timers: a
@@ -4473,12 +4474,16 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
   /** Hand a finished turn or an open prompt to the phone notifier, which sends it after the box's
    *  delay unless the prompt with `requestId` was answered, or a prompt or steer went to the session,
-   *  by then. Does nothing while phone notices are off; the notifier reads the switch itself. */
+   *  by then. Does nothing while phone notices or this event are off; the notifier reads the
+   *  switches itself. `detail` is read at send time and only when the person opted in to it. */
   private notifyLater(
     sessionId: string,
     event: Exclude<NotifyEvent, "test">,
-    requestId?: string,
-    tool?: string,
+    {
+      requestId,
+      tool,
+      detail,
+    }: { requestId?: string; tool?: string; detail?: NotifyRequest["detail"] } = {},
   ): void {
     if (!sessionId) {
       return;
@@ -4488,6 +4493,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       sessionId,
       event,
       tool,
+      detail: maskedDetail(detail, this.redact),
       still: () => requestId === undefined || this.awaitingInput.get(sessionId)?.id === requestId,
       title: () => {
         const titles = this.ctx?.get?.("sessionTitle");
@@ -8529,7 +8535,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
           this.publishAsides(options.sessionId);
         }
       },
-      onResult: (summary: TurnRecord) => {
+      onResult: (summary: TurnRecord, end: TurnEnd) => {
         // ponytail: ring buffer capped at 50 entries per session; now also persisted to disk so it
         // survives a dsh restart. Upgrade only if per-turn granularity beyond 50 is needed.
         // Time-to-first-token: prompt write to first chunk. Guard against a wake-only turn (no
@@ -8584,7 +8590,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         // Stop pressed in dsh aborts the step, and the CLI still answers with a result: that is the
         // person at the desk, not a turn to tell their phone about.
         if (!options.signal?.aborted) {
-          this.notifyLater(options.sessionId, "finished");
+          this.notifyLater(options.sessionId, end.failed ? "failed" : "finished", {
+            detail: () => lastLine(end.reply),
+          });
         }
 
         // Detached: the review reads the tree after the turn and must never hold up the next one.
@@ -10123,7 +10131,13 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       since: Date.now(),
     });
     this.publishAwaiting();
-    this.notifyLater(options.sessionId, awaitKind, requestId, toolName);
+    this.notifyLater(options.sessionId, awaitKind, {
+      requestId,
+      tool: toolName,
+      // The question Claude asked; an approval or a plan carries none (a command or a plan body
+      // is too likely to hold a path or a secret for a lock screen).
+      detail: awaitKind === "question" ? () => questionOf(input) : undefined,
+    });
 
     const signal = options.signal
       ? AbortSignal.any([options.signal, controller.signal])
@@ -10207,7 +10221,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       since: Date.now(),
     });
     this.publishAwaiting();
-    this.notifyLater(options.sessionId, "question", requestId);
+    this.notifyLater(options.sessionId, "question", {
+      requestId,
+      detail: () => request.message ?? questions[0]?.question,
+    });
 
     const signal = options.signal
       ? AbortSignal.any([options.signal, controller.signal])

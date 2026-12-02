@@ -43,7 +43,12 @@ import {
   const rows = deviceRows([
     { endpoint: "https://web.push.apple.com/a", p256dh: "", auth: "", added: 1 },
     { endpoint: "https://fcm.googleapis.com/fcm/send/b", p256dh: "", auth: "", added: 2 },
-    { endpoint: "https://updates.push.services.mozilla.com/c", p256dh: "", auth: "", added: 3 },
+    {
+      endpoint: "https://updates.push.services.mozilla.com/wpush/v2/c",
+      p256dh: "",
+      auth: "",
+      added: 3,
+    },
     { endpoint: "https://push.example.org/d", p256dh: "", auth: "", added: 4 },
   ]);
 
