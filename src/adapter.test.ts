@@ -2391,7 +2391,13 @@ assert.equal(recorded[0]!.cacheWrite, 0);
     redact: (s: string) => s.replaceAll("hunter2", "***"),
   });
 
-  const frame = { type: "result" as const, stop_reason: "end_turn", total_cost_usd: 0, duration_ms: 1 };
+  const frame = {
+    type: "result" as const,
+    stop_reason: "end_turn",
+    total_cost_usd: 0,
+    duration_ms: 1,
+  };
+
   tr.translate({ ...frame, is_error: true, result: "Failed: token hunter2" });
   tr.translate({ ...frame, is_error: false, result: "Done." });
   new Translator({ onResult: (s: TurnRecord, end: TurnEnd) => ends.push([s, end]) }).translate({

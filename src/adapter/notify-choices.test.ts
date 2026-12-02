@@ -244,8 +244,18 @@ const req = (id: string, event: NotifyRequest["event"]): NotifyRequest => ({
   const p256dh = ua.getPublicKey().toString("base64url");
   const auth = "AAAAAAAAAAAAAAAAAAAAAA";
   // addDevice stores what it is given; the row stands in for one validated before the list tightened.
-  await addDevice(dir, { endpoint: "https://storage.googleapis.com/bucket/x", p256dh, auth, added: 1 });
-  await addDevice(dir, { endpoint: "https://fcm.googleapis.com/fcm/send/ok", p256dh, auth, added: 2 });
+  await addDevice(dir, {
+    endpoint: "https://storage.googleapis.com/bucket/x",
+    p256dh,
+    auth,
+    added: 1,
+  });
+  await addDevice(dir, {
+    endpoint: "https://fcm.googleapis.com/fcm/send/ok",
+    p256dh,
+    auth,
+    added: 2,
+  });
   const hit: Array<string> = [];
   const logged: Array<string> = [];
 
@@ -261,7 +271,10 @@ const req = (id: string, event: NotifyRequest["event"]): NotifyRequest => ({
   assert.deepEqual(hit, ["https://fcm.googleapis.com/fcm/send/ok"], "off-list device gets nothing");
   assert.equal(report.sent, 1);
   assert.equal(report.failed, 1, "the skipped row counts as failed");
-  assert.ok(logged.some((m) => m.includes("storage.googleapis.com")), "the skip is logged");
+  assert.ok(
+    logged.some((m) => m.includes("storage.googleapis.com")),
+    "the skip is logged",
+  );
 }
 
 console.log("notify-choices: ok");

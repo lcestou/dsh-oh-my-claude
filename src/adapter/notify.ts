@@ -247,7 +247,10 @@ export async function deliver(
       // posted to; it stays in the list, by its host, so Settings can still remove it.
       if (serviceOf(d.endpoint) === null) {
         report.failed++;
-        log("warn", `phone notice: skipped a device off the push-service list: ${hostOf(d.endpoint)}`);
+        log(
+          "warn",
+          `phone notice: skipped a device off the push-service list: ${hostOf(d.endpoint)}`,
+        );
 
         return;
       }
