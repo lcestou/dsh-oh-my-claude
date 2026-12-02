@@ -111,7 +111,7 @@ export function noteFor(
 export function lastLine(text: string | undefined): string | undefined {
   const lines = (text ?? "").split("\n").map((l) => l.replace(/^\s*(?:[-*>#]+\s*)+/, "").trim());
 
-  return lines.findLast((l) => l !== "" && !/^`{3,}/.test(l));
+  return lines.findLast((l) => l !== "" && !/^(?:`{3,}|~{3,})/.test(l));
 }
 
 /** The first question of an AskUserQuestion input (`{ questions: [{ question }] }`), or undefined
@@ -160,9 +160,9 @@ const topicOf = (session: string | null): string =>
 
 /** POST `note` to the webhook as JSON; resolves `ok`, or the failure as text (after one `warn`
  *  line). Never rejects. Redirects are followed by hand, at most WEBHOOK_HOPS, and only to the
- *  saved URL's own hostname (an `http:` to `https:` upgrade, a moved path): a redirect to another
- *  host would hand the session title and the dsh address to a receiver the person never named, so
- *  it ends the send as `HTTP 3xx`. */
+ *  saved URL's own hostname (an `http:` to `https:` upgrade, a moved path), never from `https:`
+ *  down to `http:`: a redirect to another host would hand the session title and the dsh address to
+ *  a receiver the person never named, so it ends the send as `HTTP 3xx`. */
 async function sendWebhook(
   url: string,
   note: Note,
@@ -197,7 +197,16 @@ async function sendWebhook(
       const location = res.headers.get("location");
       const next = location === null ? null : new URL(location, target);
 
-      if (next === null || next.hostname !== host || !/^https?:$/.test(next.protocol)) {
+      // Same host only, and never from https down to http: a webhook saved as https must not
+      // post the title and the detail in clear because its server answered with an http Location.
+      const downgrade = new URL(target).protocol === "https:" && next?.protocol !== "https:";
+
+      if (
+        next === null ||
+        next.hostname !== host ||
+        !/^https?:$/.test(next.protocol) ||
+        downgrade
+      ) {
         break;
       }
 

@@ -133,6 +133,7 @@ const req = (id: string, event: NotifyRequest["event"]): NotifyRequest => ({
     "last non-blank line, list mark off",
   );
   assert.equal(lastLine("Run:\n```sh\nbun test\n```"), "bun test", "fence marks skipped");
+  assert.equal(lastLine("Run:\n~~~sh\nbun test\n~~~"), "bun test", "tilde fences skipped too");
   assert.equal(lastLine(undefined), undefined);
   assert.equal(lastLine("\n  \n"), undefined);
   assert.equal(questionOf({ questions: [{ question: "Which?", options: [] }] }), "Which?");
@@ -195,6 +196,10 @@ const req = (id: string, event: NotifyRequest["event"]): NotifyRequest => ({
       });
     }
 
+    if (url === "https://hook.example/down") {
+      return new Response(null, { status: 302, headers: { location: "http://hook.example/down" } });
+    }
+
     if (url === "http://hook.example/up") {
       return new Response(null, { status: 308, headers: { location: "https://hook.example/up" } });
     }
@@ -215,6 +220,12 @@ const req = (id: string, event: NotifyRequest["event"]): NotifyRequest => ({
   await writeNotifyConfig(dir, { webhookUrl: "http://hook.example/up", openUrl: null });
   const up = await deliver(dir, note, quiet, fake);
   assert.equal(up.webhook, "ok", "a same-host upgrade to https is followed");
+
+  await writeNotifyConfig(dir, { webhookUrl: "https://hook.example/down", openUrl: null });
+  seen.length = 0;
+  const down = await deliver(dir, note, quiet, fake);
+  assert.equal(down.webhook, "HTTP 302", "an https webhook is never followed down to http");
+  assert.ok(!seen.some((s) => s.startsWith("http://")), "nothing sent in clear");
 }
 
 {
