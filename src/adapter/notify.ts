@@ -158,6 +158,12 @@ const hostOf = (endpoint: string): string => URL.parse(endpoint)?.host ?? "?";
 const topicOf = (session: string | null): string =>
   session === null ? "omc-test" : session.replaceAll(/[^A-Za-z0-9_-]/g, "").slice(0, 32) || "omc";
 
+/** What a receiver that prints one text field shows: the event line, then the detail on a line of
+ *  its own when the person opted in. The push body and the webhook's `message` both carry it, so
+ *  ntfy's `m={{.message}}` shows the detail too; the webhook also keeps `detail` as its own field. */
+const shownText = (note: Note): string =>
+  note.detail === undefined ? note.message : `${note.message}\n${note.detail}`;
+
 /** POST `note` to the webhook as JSON; resolves `ok`, or the failure as text (after one `warn`
  *  line). Never rejects. Redirects are followed by hand, at most WEBHOOK_HOPS, and only to the
  *  saved URL's own hostname (an `http:` to `https:` upgrade, a moved path), never from `https:`
@@ -180,7 +186,14 @@ async function sendWebhook(
   let outcome: string;
 
   try {
-    const body = JSON.stringify({ source: "dsh-oh-my-claude", ...note, click, at: Date.now() });
+    const body = JSON.stringify({
+      source: "dsh-oh-my-claude",
+      ...note,
+      message: shownText(note),
+      click,
+      at: Date.now(),
+    });
+
     const signal = AbortSignal.timeout(SEND_TIMEOUT_MS);
     const host = new URL(url).hostname;
     let target = url;
@@ -262,7 +275,7 @@ export async function deliver(
   const payload = Buffer.from(
     JSON.stringify({
       title: note.title,
-      body: note.detail === undefined ? note.message : `${note.message}\n${note.detail}`,
+      body: shownText(note),
       session: note.session,
     }),
   );
