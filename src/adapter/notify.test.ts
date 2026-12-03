@@ -176,6 +176,8 @@ const req = (over: Partial<NotifyRequest> = {}): NotifyRequest => ({
   assert.equal(body.event, "approval");
   assert.equal(body.tool, "Bash");
   assert.equal(body.click, "https://dsh.example/?omc-open=s1");
+  assert.equal(body.message, "M", "no detail: the event line alone");
+  assert.equal(body.detail, undefined);
   const push = calls.find((c) => c.url.endsWith("/live"));
   assert.equal(push?.headers["content-encoding"], "aes128gcm");
   assert.equal(push?.redirect, "manual", "a push never follows a redirect to another host");
@@ -192,6 +194,29 @@ const req = (over: Partial<NotifyRequest> = {}): NotifyRequest => ({
   );
   // close() also stops the hub's heartbeat timer, which would keep this process alive.
   hub.close();
+}
+
+// With Detail on, the webhook's `message` ends with the detail on a line of its own, so a receiver
+// that prints only `message` (the ntfy example's `m={{.message}}`) shows it; `detail` stays too.
+{
+  const dir = await mkdtemp(join(tmpdir(), "omc-notify-detail-"));
+  await writeNotifyConfig(dir, {
+    webhookUrl: "https://hook.example/d",
+    openUrl: "https://dsh.example",
+  });
+  let sent = "";
+
+  const fake: typeof fetch = async (_input, init) => {
+    sent = typeof init?.body === "string" ? init.body : "";
+
+    return new Response(null, { status: 200 });
+  };
+
+  const note: Note = { event: "question", session: "s1", title: "T", message: "M", detail: "D" };
+  assert.equal((await deliver(dir, note, quiet, fake)).webhook, "ok");
+  const body = JSON.parse(sent);
+  assert.equal(body.message, "M\nD", "a one-field receiver shows the detail");
+  assert.equal(body.detail, "D", "a receiver that reads `detail` still finds it");
 }
 
 // A send that throws (a key file that cannot be written) is logged, never left unhandled.
