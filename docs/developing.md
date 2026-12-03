@@ -76,11 +76,11 @@ Read before writing code. Lint runs from `oxlint.config.ts`: [`@cloudflare/oxlin
 dsh hot-reloads `lib/client.js` the moment `bun run build` writes it, into every open tab. A wrong service name in `export const inject` leaves the plugin `pending (waiting for service: …)` and every panel it owns disappears (2026-09-05: `models` instead of `modelDirectories`). After any client build, run the headless check and read its first line:
 
 ```sh
-TOKEN=$(grep -o 'token=[A-Za-z0-9_-]*' ~/.local/state/dsh/web.log | tail -1 | cut -d= -f2)
+TOKEN=$(grep -ao 'token=[A-Za-z0-9_-]*' ~/.local/state/dsh/web.log | tail -1 | cut -d= -f2)
 PLAYWRIGHT_ROOT=/path/to/a/project/with/playwright bun tools/playwright/peek.ts "$TOKEN"
 ```
 
-It prints the sidebar text; a `Failed to load plugins` line means roll back with `git show main:lib/client.js > lib/client.js` and rebuild.
+`-a` reads the log as text: once it holds a binary byte, plain `grep -o` prints only "binary file matches", the token comes back empty, and every route answers 401. `peek.ts` prints the sidebar text; a `Failed to load plugins` line means roll back with `git show main:lib/client.js > lib/client.js` and rebuild.
 
 ## Browser checks
 
