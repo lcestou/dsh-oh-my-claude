@@ -10125,6 +10125,47 @@ const noticeHarness = () => {
   assert.equal(writes.length, 1, "only the notice goes out");
   assert.equal(stdinLine(writes[0]).blocks[0]?.text, "[Message sent 10:00]");
 
+  // A notice about another notice has no line to join (the notice it names is folded into its
+  // message's line), so it goes out on its own line rather than being skipped and lost.
+  writes.length = 0;
+  proc.sent.clear();
+  proc.parked = "steer";
+  await adapter.openTurn(
+    {
+      mode: "steer",
+      proc: fakeProc(proc),
+      options: opts(
+        "s",
+        messageList([
+          { role: "assistant", content: [{ type: "text", text: "on it" }] },
+          {
+            id: "p3",
+            role: "user",
+            source: { kind: "user", rpcId: "rp3" },
+            content: [{ type: "text", text: "the words" }],
+          },
+          {
+            id: "n5",
+            role: "user",
+            source: { kind: "rummage-recall", form: "notice", messageId: "p3" },
+            content: [{ type: "text", text: "<recall>a lead</recall>" }],
+          },
+          {
+            id: "n6",
+            role: "user",
+            source: { kind: "lead-check", form: "notice", messageId: "n5" },
+            content: [{ type: "text", text: "lead checked" }],
+          },
+        ]),
+      ),
+    },
+    fakeProc(proc),
+    prep,
+  );
+  assert.equal(writes.length, 2, "the message with its notice, then the notice about that notice");
+  assert.equal(stdinLine(writes[1]).blocks[0]?.text, "lead checked");
+  assert.deepEqual([...proc.sent].toSorted(), ["n5", "n6", "rp3"], "every key delivered");
+
   // A message spliced after dsh claimed the inbox (while its pre-step listeners ran, the process
   // not busy, so nothing wrote it) waits for the next park instead of the turn's end.
   const late = {

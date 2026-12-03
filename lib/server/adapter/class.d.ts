@@ -97,8 +97,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  every mid-step message waits for its notices (`waitsForNotices`). The words a turn opens with
      *  usually set it, since dsh logs their notices with the step, before any mid-step message comes.
      *  A sender-line plugin such as dsh-message-context never sets it, so the owner's own steers keep
-     *  going at once. In memory only: after a dsh restart the first such notice sets it again, so a
-     *  producer removed since costs nothing. */
+     *  going at once. One flag for the whole box, not per session, since a plugin that writes notices
+     *  is loaded for every session. In memory only: after a dsh restart the first such notice sets it
+     *  again, so a producer removed since costs nothing. */
     private noticesSeen;
     /** Ids of recent messages with no sender: each mid-step one written to stdin without waiting,
      *  and each one dsh logs, a turn's opening words among them. What a notice must name to set

@@ -763,8 +763,9 @@ export const waitsForNotices = (m: LooseMessage, noticesSeen: boolean): boolean 
  * together with the words, in one line that keeps the message's own source (a person's line stays
  * theirs, not `isSynthetic`). Written apart, the sender line arrived as a notice of its own after
  * the message, and Claude took it for a second, empty message. A notice about a message Claude
- * already has (written at once, before any notice was seen) stays its own line. Any other message
- * is its own line. A notice cut by `drops` adds no text, but its key is still delivered.
+ * already has (written at once, before any notice was seen) stays its own line, and so does a
+ * notice about another notice, which has no line of its own to join. Any other message is its own
+ * line. A notice cut by `drops` adds no text, but its key is still delivered.
  */
 export function steerLines(
   messages: Array<LooseMessage> | undefined,
@@ -778,7 +779,11 @@ export function steerLines(
     return key !== undefined && !sent.has(key) ? [{ m, key }] : [];
   });
 
-  const ids = fresh.flatMap(({ m }) => (m.id ? [m.id] : []));
+  // Only a message that gets a line of its own takes notices in. A notice joins another line and
+  // has none, so a notice about a notice keeps its own line instead of being skipped and lost.
+  const ids = fresh.flatMap(({ m }) =>
+    m.id && !(m.source?.form === "notice" && m.source.messageId !== undefined) ? [m.id] : [],
+  );
 
   return fresh.flatMap(({ m, key }, at): Array<SteerLine> => {
     if (ids.some((id) => noticeAbout(m, id))) {
@@ -796,6 +801,8 @@ export function steerLines(
       return [{ message: m, keys: [key] }];
     }
 
+    /** The text of the notices on one side of the message (`before` it or after it), in log
+     *  order; a notice cut by `drops` adds no block. */
     const notes = (before: boolean) =>
       about.flatMap((n) => {
         const text = n.before === before ? promptTextOf(n.m, drops, copies) : "";

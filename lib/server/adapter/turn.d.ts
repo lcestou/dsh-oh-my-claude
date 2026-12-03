@@ -303,8 +303,9 @@ export declare const waitsForNotices: (m: LooseMessage, noticesSeen: boolean) =>
  * together with the words, in one line that keeps the message's own source (a person's line stays
  * theirs, not `isSynthetic`). Written apart, the sender line arrived as a notice of its own after
  * the message, and Claude took it for a second, empty message. A notice about a message Claude
- * already has (written at once, before any notice was seen) stays its own line. Any other message
- * is its own line. A notice cut by `drops` adds no text, but its key is still delivered.
+ * already has (written at once, before any notice was seen) stays its own line, and so does a
+ * notice about another notice, which has no line of its own to join. Any other message is its own
+ * line. A notice cut by `drops` adds no text, but its key is still delivered.
  */
 export declare function steerLines(messages: Array<LooseMessage> | undefined, sent: ReadonlySet<string>, drops?: ReadonlySet<ContextSource>, copies?: NativeCopies): Array<SteerLine>;
 /** A fresh user message that is nothing but `/btw <question>`, and the question it carries. */
