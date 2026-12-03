@@ -163,6 +163,7 @@ import type {
 import type { SubprocessHandle as SeamHandle } from "./dsh.js";
 import { asSessionId, asToolCallId, COMMAND_CATALOG } from "./dsh.js";
 import { fakeAgent, fakePluginContext, fakeSession, notFaked } from "./test-context.js";
+import { isTypedSteerUuid } from "./typed-steers.js";
 import type { PluginContextOverrides } from "./test-context.js";
 
 // Every real process carries a `steers` map, and the publish paths reach `steersFor` from most
@@ -9422,6 +9423,131 @@ console.log("interrupt-on-abort ok");
   console.log("steer-card listener ok");
 }
 
+/** A busy session "n" on a fresh adapter, with helpers that feed its session/event listener: a
+ *  splice into the next step, a logged notice about one message, and a typed steer. `writes` holds
+ *  what reached stdin; nothing else is faked, so the adapter starts with no notice seen. */
+const noticeHarness = () => {
+  const handlers: Record<string, (session: unknown, event: unknown) => void> = {};
+
+  const adapter = new ClaudeCodeAdapter(
+    fakePluginContext({
+      on(name: string, fn: (session: unknown, event: unknown) => void) {
+        handlers[name] = fn;
+      },
+    }),
+    Config({}),
+  );
+
+  const writes: Array<string> = [];
+
+  const proc = {
+    alive: true,
+    busy: true,
+    relays: new Map<string, RelayEvent>(),
+    sent: new Set<string>(),
+    steerPending: false,
+    forwarded: 0,
+    steers: new Map<string, WaitingSteer>(),
+    write(line: string) {
+      writes.push(line);
+
+      return true;
+    },
+  };
+
+  adapter.processes.set(registryKey("claude-code", "n"), fakeProc(proc));
+
+  const event = (
+    type: string,
+    data: LooseMessage | { target: string; inserted: Array<LooseMessage> },
+  ) => handlers["session/event"]?.({ id: "n" }, { type, data });
+
+  const splice = (inserted: Array<LooseMessage>) =>
+    event("agent/inbox/spliced", { target: "next-step", inserted });
+
+  const steer = (id: string, text: string, source: LooseMessage["source"] = {}): LooseMessage => ({
+    id,
+    role: "user",
+    source: { kind: "user", rpcId: `r-${id}`, ...source },
+    content: [{ type: "text", text }],
+  });
+
+  const telegram = { principal: { kind: "telegram", id: "7" } };
+
+  // A notice about one message, logged as dsh logs it when the step that carries it opens.
+  const notice = (id: string, about: string, text: string) =>
+    event("user/message", {
+      id,
+      role: "user",
+      source: { kind: "message-context", form: "notice", messageId: about },
+      content: [{ type: "text", text }],
+    });
+
+  return { proc, writes, event, splice, steer, telegram, notice };
+};
+
+// A mid-step message waits in dsh's inbox for the park at the next tool result, so its notices go
+// out on its line: one with a sender always, and every message once a notice has named a plain one
+// that went out at once (recall cues). Until then the owner's own steers go to stdin at once.
+{
+  const { proc, writes, event, splice, steer, telegram, notice } = noticeHarness();
+
+  splice([steer("a1", "plain steer")]);
+  assert.equal(writes.length, 1, "no notice seen and no sender: straight to stdin, as on main");
+
+  splice([steer("a2", "from Telegram", telegram)]);
+  assert.equal(writes.length, 1, "a message with a sender waits for its notices");
+  assert.equal(proc.sent.has("r-a2"), false, "nothing marks it sent");
+  assert.equal(proc.forwarded, 2, "the park counts it with the one already written");
+  assert.equal(proc.steers.get("a2")?.boundary, true, "listed on the card as waiting in dsh");
+
+  splice([steer("a3", "stamped by a channel", { envelope: { sentAt: "2026-12-02T10:00:00Z" } })]);
+  assert.equal(writes.length, 1, "so does one a channel stamped");
+
+  // A logged notice that names no message (a job's line) teaches nothing, and neither does one
+  // about a message that waited for it (a sender line about a2) or one about an unknown id.
+  event("user/message", {
+    id: "j1",
+    role: "user",
+    source: { kind: "plugin", form: "notice", summary: "job done" },
+    content: [{ type: "text", text: "background job bash-2 finished" }],
+  });
+  notice("n2", "a2", '[Telegram message from Ana (user id 7) in "Home"]');
+  notice("x0", "zz", "[Message sent 10:00]");
+  splice([steer("a4", "typed by the owner")]);
+  assert.equal(writes.length, 2, "the owner's own steer still goes at once");
+
+  // A recall plugin's cues about a plain message that went out at once: every message waits.
+  notice("n4", "a4", "<recall>number 2 is the title</recall>");
+  splice([steer("a5", "plain again")]);
+  assert.equal(writes.length, 2, "every message waits once a plain one drew a notice");
+  assert.equal(proc.steers.get("a5")?.boundary, true);
+  console.log("notice hold ok");
+}
+
+// The words a turn opens with teach it too: dsh logs them and their recall cues with the turn's
+// first step, before any mid-step message, so after a restart the first steer already waits. Cues
+// about a message with a sender teach nothing, since a sender-line plugin writes those.
+{
+  const { proc, writes, event, splice, steer, telegram, notice } = noticeHarness();
+
+  event("user/message", steer("t1", "from Telegram", telegram));
+  notice("c1", "t1", "<recall>the invoice is in mail #4</recall>");
+  splice([steer("b1", "owner steer")]);
+  assert.equal(
+    writes.length,
+    1,
+    "cues about a message with a sender: the owner's steer still goes at once",
+  );
+
+  event("user/message", steer("t2", "what was the invoice number?"));
+  notice("c2", "t2", "<recall>the invoice is in mail #4</recall>");
+  splice([steer("b2", "and the date?")]);
+  assert.equal(writes.length, 1, "cues about the turn's own words: the next steer waits");
+  assert.equal(proc.steers.get("b2")?.boundary, true);
+  console.log("notice hold at turn start ok");
+}
+
 // Inside a dsh tool (a relay pending, busy already false) a typed steer is recorded as relayed and
 // nothing goes to stdin; dsh keeps it and staples it to the tool's result. A splice that removes
 // drops the records dsh no longer holds.
@@ -9904,6 +10030,185 @@ console.log("interrupt-on-abort ok");
     prep,
   );
   assert.equal(resumed.steerPending, false, "a steer-mode step clears it too");
+
+  // A message reaches Claude with what dsh's pre-step listeners wrote about it: the sender line
+  // before it and recall cues after it, each a notice naming it in `source.messageId`, go out as one
+  // line that stays the person's (not synthetic, the typed mark on its uuid). Written apart, the
+  // sender line came a tool call after the words, as a notice of its own. From soffits' #375.
+  writes.length = 0;
+  proc.sent.clear();
+  proc.parked = "steer";
+  await adapter.openTurn(
+    {
+      mode: "steer",
+      proc: fakeProc(proc),
+      options: opts(
+        "s",
+        messageList([
+          { role: "assistant", content: [{ type: "text", text: "on it" }] },
+          {
+            id: "n1",
+            role: "user",
+            source: { kind: "message-context", form: "notice", messageId: "p1" },
+            content: [{ type: "text", text: '[Telegram message from Ana (user id 7) in "Home"]' }],
+          },
+          {
+            id: "p1",
+            role: "user",
+            source: { kind: "user", rpcId: "rp1" },
+            content: [{ type: "text", text: "only change number 2" }],
+          },
+          {
+            id: "n2",
+            role: "user",
+            source: { kind: "rummage-recall", form: "notice", messageId: "p1" },
+            content: [{ type: "text", text: "<recall>number 2 is the title</recall>" }],
+          },
+          {
+            id: "j1",
+            role: "user",
+            source: { kind: "plugin", form: "notice" },
+            content: [{ type: "text", text: "background job bash-2 finished" }],
+          },
+        ]),
+      ),
+    },
+    fakeProc(proc),
+    prep,
+  );
+  assert.equal(writes.length, 2, "the message with its notices, then the unrelated notice");
+  const whole = JSON.parse(writes[0] ?? "{}");
+  assert.equal(
+    stdinLine(writes[0])
+      .blocks.map((b) => b.text)
+      .join("\n"),
+    '[Telegram message from Ana (user id 7) in "Home"]\nonly change number 2\n<recall>number 2 is the title</recall>',
+    "sender line, words, cues, in log order",
+  );
+  assert.equal(whole.isSynthetic, undefined, "the person's line is not marked synthetic");
+  assert.ok(isTypedSteerUuid(whole.uuid), "and carries the typed mark");
+  assert.equal(JSON.parse(writes[1] ?? "{}").isSynthetic, true, "the job line stays synthetic");
+  assert.deepEqual([...proc.sent].toSorted(), ["j1", "n1", "n2", "rp1"], "every key delivered");
+
+  // A notice about a message Claude already has (written before any notice was seen) has nothing
+  // to fold into: it goes out on its own line, as it always did.
+  writes.length = 0;
+  proc.sent.clear();
+  proc.sent.add("rp2");
+  proc.parked = "steer";
+  await adapter.openTurn(
+    {
+      mode: "steer",
+      proc: fakeProc(proc),
+      options: opts(
+        "s",
+        messageList([
+          { role: "assistant", content: [{ type: "text", text: "on it" }] },
+          {
+            id: "n3",
+            role: "user",
+            source: { kind: "message-context", form: "notice", messageId: "p2" },
+            content: [{ type: "text", text: "[Message sent 10:00]" }],
+          },
+          {
+            id: "p2",
+            role: "user",
+            source: { kind: "user", rpcId: "rp2" },
+            content: [{ type: "text", text: "already written" }],
+          },
+        ]),
+      ),
+    },
+    fakeProc(proc),
+    prep,
+  );
+  assert.equal(writes.length, 1, "only the notice goes out");
+  assert.equal(stdinLine(writes[0]).blocks[0]?.text, "[Message sent 10:00]");
+
+  // A notice about another notice has no line to join (the notice it names is folded into its
+  // message's line), so it goes out on its own line rather than being skipped and lost.
+  writes.length = 0;
+  proc.sent.clear();
+  proc.parked = "steer";
+  await adapter.openTurn(
+    {
+      mode: "steer",
+      proc: fakeProc(proc),
+      options: opts(
+        "s",
+        messageList([
+          { role: "assistant", content: [{ type: "text", text: "on it" }] },
+          {
+            id: "p3",
+            role: "user",
+            source: { kind: "user", rpcId: "rp3" },
+            content: [{ type: "text", text: "the words" }],
+          },
+          {
+            id: "n5",
+            role: "user",
+            source: { kind: "rummage-recall", form: "notice", messageId: "p3" },
+            content: [{ type: "text", text: "<recall>a lead</recall>" }],
+          },
+          {
+            id: "n6",
+            role: "user",
+            source: { kind: "lead-check", form: "notice", messageId: "n5" },
+            content: [{ type: "text", text: "lead checked" }],
+          },
+        ]),
+      ),
+    },
+    fakeProc(proc),
+    prep,
+  );
+  assert.equal(writes.length, 2, "the message with its notice, then the notice about that notice");
+  assert.equal(stdinLine(writes[1]).blocks[0]?.text, "lead checked");
+  assert.deepEqual([...proc.sent].toSorted(), ["n5", "n6", "rp3"], "every key delivered");
+
+  // A message spliced after dsh claimed the inbox (while its pre-step listeners ran, the process
+  // not busy, so nothing wrote it) waits for the next park instead of the turn's end.
+  const late = {
+    ...idle,
+    busy: true,
+    sent: new Set<string>(),
+    steerPending: true,
+    forwarded: 0,
+    steers: new Map<string, WaitingSteer>(),
+  };
+
+  const lateAdapter = new ClaudeCodeAdapter(
+    fakePluginContext({
+      on() {},
+      agents: {
+        get: () =>
+          fakeAgent({
+            inbox: {
+              nextStep: [
+                {
+                  id: MessageId("q9"),
+                  role: "user",
+                  source: { kind: "user" },
+                  content: [{ type: "text", text: "and the README" }],
+                },
+              ],
+              replace: () => true,
+              remove: () => true,
+            },
+          }),
+      },
+    }),
+    Config({}),
+  );
+
+  await lateAdapter.openTurn(
+    { mode: "steer", proc: fakeProc(late), options: opts("y", []) },
+    fakeProc(late),
+    prep,
+  );
+  assert.equal(late.steerPending, true, "a message still in the inbox re-arms the park");
+  assert.equal(late.forwarded, 1);
+  assert.equal(late.steers.get("q9")?.boundary, true, "and is on the card");
   console.log("boundary-steer ok");
 
   // A relay that comes back takes its name off the status row: the entry stays (the turn is still

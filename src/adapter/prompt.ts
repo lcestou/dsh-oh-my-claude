@@ -51,6 +51,15 @@ export type LooseMessage = {
     form?: string;
     /** dsh's one-line summary of a `notice` context block. */
     summary?: string;
+    /** On a notice a pre-step listener wrote about one message (a sender line, recall cues): that
+     *  message's id. */
+    messageId?: string;
+    /** dsh's caller behind a user message when it is not the box's owner (a channel user, another
+     *  agent's session). Only its presence is read. */
+    principal?: unknown;
+    /** A channel's facts about one message (when it was sent, what it replies to). Only its
+     *  presence is read. */
+    envelope?: unknown;
     /** dsh 0.2.3, on a system-prompt message: which sources it sets or retires. Absent on a
      *  message that holds a whole prompt, which is every one dsh wrote up to 0.2.2. */
     sections?: ReadonlyArray<SystemSection>;

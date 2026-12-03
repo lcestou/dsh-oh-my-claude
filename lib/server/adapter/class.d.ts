@@ -92,6 +92,19 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     readonly turnBuffer: Map<string, Array<TurnRecord>>;
     /** Settles once the stored turn records are in `turnBuffer`, or could not be read. */
     private readonly turnsLoaded;
+    /** Set for good by a notice a pre-step listener wrote about a message with no sender
+     *  (`plainMessages`): a producer writes about every message (recall cues), and from then on
+     *  every mid-step message waits for its notices (`waitsForNotices`). The words a turn opens with
+     *  usually set it, since dsh logs their notices with the step, before any mid-step message comes.
+     *  A sender-line plugin such as dsh-message-context never sets it, so the owner's own steers keep
+     *  going at once. One flag for the whole box, not per session, since a plugin that writes notices
+     *  is loaded for every session. In memory only: after a dsh restart the first such notice sets it
+     *  again, so a producer removed since costs nothing. */
+    private noticesSeen;
+    /** Ids of recent messages with no sender: each mid-step one written to stdin without waiting,
+     *  and each one dsh logs, a turn's opening words among them. What a notice must name to set
+     *  `noticesSeen`. Emptied at 200, since a notice comes within a step of its message. */
+    private readonly plainMessages;
     /** What the running turn has done so far, per session, for the status row: output tokens across
      *  the finished assistant messages, plus the thinking estimate for the block the model is in now.
      *  The estimate is cleared when the next usage frame lands, since that frame counts the same
@@ -1473,11 +1486,27 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * - `prompt`: a normal turn; steers Claude already got live are dropped from the prompt.
      */
     continuationFor(options: SessionOptions, forceFresh?: boolean): Continuation;
-    /** Write one mid-turn message to the CLI's stdin whole, marking it sent on a good write so no
-     *  later delivery repeats it; `uuid` names the line for `cancel_async_message`. Answers whether
-     *  it was written: false for a message with neither text nor image, and for a dead process.
-     *  Text the person did not type goes out `isSynthetic` (`relayedNotTyped`). */
+    /** Remember the id of a message with no sender, so a notice that names it sets `noticesSeen`.
+     *  Starts the set over at 200 ids, and ignores an empty id. */
+    private notePlain;
+    /** Leave a mid-step message in dsh's inbox for the park at the CLI's next tool result, where dsh
+     *  draws it with what its pre-step adds and openTurn writes it (`steerLines`): the park flag goes
+     *  up, it counts in `forwarded`, and a typed one is listed on the steer card as `boundary`, with
+     *  its chips. Skips what Claude already has and a message with neither text nor an attachment. */
+    private parkOnBoundary;
+    /** The messages waiting in a session's next-step inbox; none when the agent cannot be read (a
+     *  scope reloading). */
+    private nextStepInbox;
+    /** Write one mid-turn line to the CLI's stdin whole, marking each of `keys` sent on a good write
+     *  so no later delivery repeats them (a line `steerLines` folded delivers its notices' keys too);
+     *  `uuid` names the line for `cancel_async_message`. Answers whether it was written: false for a
+     *  message with neither text nor image, and for a dead process. Text the person did not type goes
+     *  out `isSynthetic` (`relayedNotTyped`). */
     private writeSteerMessage;
+    /** Write one line `steerLines` built: the message with the notices folded into it, under the
+     *  uuid its own sender gets (a person's carries the typed mark), every key it delivers marked
+     *  sent. Answers what `writeSteerMessage` answers. */
+    private writeLine;
     /** A copy of a mid-turn message with each file block replaced by the `[File …]` text dsh would
      *  send for it, so the message can go over stdin before dsh assembles a request. Undefined when
      *  it cannot: a file on a dsh without `fileRequestText`, or an image with no attachment store to

@@ -93,7 +93,7 @@ import {
   spawnKeeper,
   decodeTaskOutput,
 } from "../process.js";
-import { idOf, stringOf, isFileRef, numberValue } from "../decode.js";
+import { idOf, stringOf, isFileRef, isRec, numberValue } from "../decode.js";
 import type { ClaudeEvent } from "../process.js";
 import type {
   Agent,
@@ -409,7 +409,11 @@ import {
   specKey,
   toolSetDigest,
   stepContextFor,
+  steerLines,
   typedStepContext,
+  waitsForNotices,
+  isMessageNotice,
+  isPlainTyped,
   forkPoint,
   STREAM_MAX_MS,
   STREAM_THRESHOLD_MS,
@@ -433,6 +437,7 @@ import type {
   IdleTarget,
   LiveTurn,
   ResultFrame,
+  SteerLine,
   TurnRecord,
   TurnsReply,
   UltracodeState,
@@ -539,6 +544,19 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   readonly turnBuffer: Map<string, Array<TurnRecord>>;
   /** Settles once the stored turn records are in `turnBuffer`, or could not be read. */
   private readonly turnsLoaded: Promise<void>;
+  /** Set for good by a notice a pre-step listener wrote about a message with no sender
+   *  (`plainMessages`): a producer writes about every message (recall cues), and from then on
+   *  every mid-step message waits for its notices (`waitsForNotices`). The words a turn opens with
+   *  usually set it, since dsh logs their notices with the step, before any mid-step message comes.
+   *  A sender-line plugin such as dsh-message-context never sets it, so the owner's own steers keep
+   *  going at once. One flag for the whole box, not per session, since a plugin that writes notices
+   *  is loaded for every session. In memory only: after a dsh restart the first such notice sets it
+   *  again, so a producer removed since costs nothing. */
+  private noticesSeen = false;
+  /** Ids of recent messages with no sender: each mid-step one written to stdin without waiting,
+   *  and each one dsh logs, a turn's opening words among them. What a notice must name to set
+   *  `noticesSeen`. Emptied at 200, since a notice comes within a step of its message. */
+  private readonly plainMessages = new Set<string>();
   /** What the running turn has done so far, per session, for the status row: output tokens across
    *  the finished assistant messages, plus the thinking estimate for the block the model is in now.
    *  The estimate is cleared when the next usage frame lands, since that frame counts the same
@@ -760,10 +778,24 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // tool nothing is forwarded; a typed steer is recorded as relayed so the card can edit it in
     // dsh's inbox until the tool ends. A typed steer carrying a file or image is recorded too, as
     // `boundary` during a native tool, since it waits in dsh's inbox for the next tool result.
+    // So does a message dsh's pre-step listeners will write a notice about (`waitsForNotices`): a
+    // sender line or recall cues written apart from the words reach Claude a model call later, as a
+    // message of their own that Claude reads as a second, empty one.
     ctx.on?.("session/event", (sessionArg, event) => {
-      // dsh's session/event carries (session, event); only the session id and the spliced-inbox
-      // fields are read.
+      // dsh's session/event carries (session, event); only the session id, the spliced-inbox
+      // fields and a logged user message's source are read.
       const sessionId = idOf(sessionArg) ?? "";
+
+      if (!this.noticesSeen && isRec(event) && event.type === "user/message") {
+        if (isMessageNotice(event.data)) {
+          if (this.plainMessages.has(event.data.source?.messageId ?? "")) {
+            this.noticesSeen = true;
+            this.plainMessages.clear();
+          }
+        } else if (isPlainTyped(event.data)) {
+          this.notePlain(event.data.id ?? "");
+        }
+      }
 
       if (!isSpliceEvent(event)) {
         return;
@@ -841,6 +873,16 @@ export class ClaudeCodeAdapter extends LlmAdapter {
           continue;
         }
 
+        // A message dsh's pre-step listeners will write about waits for the park at the next tool
+        // result, so its sender line or recall cues go out on the same line (`steerLines`). Costs
+        // one model call, which is why every other message still goes out at once.
+        if (waitsForNotices(m, this.noticesSeen)) {
+          this.parkOnBoundary(proc, m);
+          continue;
+        }
+
+        this.notePlain(m.id ?? "");
+
         // A file or image goes over stdin now too, whole: each file as the `[File …]` text dsh
         // would send, each image loaded from the attachment store. The CLI then takes it with the
         // running tool's result, as it does a text steer, instead of answering the tool first and
@@ -867,7 +909,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
           void (async () => {
             const written = await this.writeSteerMessage(
               live,
-              key,
+              [key],
               proc,
               { sessionId },
               uuid,
@@ -7765,13 +7807,73 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     return { mode: "prompt", options: { ...options, messages } };
   }
 
-  /** Write one mid-turn message to the CLI's stdin whole, marking it sent on a good write so no
-   *  later delivery repeats it; `uuid` names the line for `cancel_async_message`. Answers whether
-   *  it was written: false for a message with neither text nor image, and for a dead process.
-   *  Text the person did not type goes out `isSynthetic` (`relayedNotTyped`). */
+  /** Remember the id of a message with no sender, so a notice that names it sets `noticesSeen`.
+   *  Starts the set over at 200 ids, and ignores an empty id. */
+  private notePlain(id: string): void {
+    if (!id) {
+      return;
+    }
+
+    if (this.plainMessages.size >= 200) {
+      this.plainMessages.clear();
+    }
+
+    this.plainMessages.add(id);
+  }
+
+  /** Leave a mid-step message in dsh's inbox for the park at the CLI's next tool result, where dsh
+   *  draws it with what its pre-step adds and openTurn writes it (`steerLines`): the park flag goes
+   *  up, it counts in `forwarded`, and a typed one is listed on the steer card as `boundary`, with
+   *  its chips. Skips what Claude already has and a message with neither text nor an attachment. */
+  private parkOnBoundary(proc: ClaudeProcess, m: LooseMessage): void {
+    const key = steerKey(m);
+
+    if (!key || proc.sent.has(key)) {
+      return;
+    }
+
+    const text = textOf(m.content);
+
+    if (!text && !(isBlocks(m.content) && m.content.some((b) => b.type !== "text"))) {
+      return;
+    }
+
+    proc.steerPending = true;
+    proc.forwarded += 1;
+
+    // Only what a person typed is theirs to edit; a child's report or a job line is not.
+    if (m.source?.kind !== "user" || !m.id) {
+      return;
+    }
+
+    const steer: WaitingSteer = { key, text, at: Date.now(), boundary: true };
+    const attachments = attachmentsOf(m.content);
+
+    if (attachments.length > 0) {
+      steer.attachments = attachments;
+    }
+
+    proc.steers.set(m.id, steer);
+  }
+
+  /** The messages waiting in a session's next-step inbox; none when the agent cannot be read (a
+   *  scope reloading). */
+  private nextStepInbox(sessionId: string): ReadonlyArray<LooseMessage> {
+    try {
+      return this.ctx?.agents?.get?.(asSessionId(sessionId))?.inbox?.nextStep ?? [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** Write one mid-turn line to the CLI's stdin whole, marking each of `keys` sent on a good write
+   *  so no later delivery repeats them (a line `steerLines` folded delivers its notices' keys too);
+   *  `uuid` names the line for `cancel_async_message`. Answers whether it was written: false for a
+   *  message with neither text nor image, and for a dead process. Text the person did not type goes
+   *  out `isSynthetic` (`relayedNotTyped`). */
   private async writeSteerMessage(
     m: LooseMessage,
-    key: string,
+    keys: ReadonlyArray<string>,
     proc: ClaudeProcess,
     options: { sessionId: string; signal?: AbortSignal | undefined },
     uuid?: string,
@@ -7818,10 +7920,30 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return false;
     }
 
-    proc.sent.add(key);
+    for (const key of keys) {
+      proc.sent.add(key);
+    }
+
     notifier.cancel(options.sessionId);
 
     return true;
+  }
+
+  /** Write one line `steerLines` built: the message with the notices folded into it, under the
+   *  uuid its own sender gets (a person's carries the typed mark), every key it delivers marked
+   *  sent. Answers what `writeSteerMessage` answers. */
+  private writeLine(
+    line: SteerLine,
+    proc: ClaudeProcess,
+    options: { sessionId: string; signal?: AbortSignal | undefined },
+  ): Promise<boolean> {
+    return this.writeSteerMessage(
+      line.message,
+      line.keys,
+      proc,
+      options,
+      steerUuidFor(line.message),
+    );
   }
 
   /** A copy of a mid-turn message with each file block replaced by the `[File …]` text dsh would
@@ -7863,10 +7985,19 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // completed and the CLI ran the rest of its turn with `busy` false, every dsh call declined
     // into the bridge, no card and no text until the next prompt resumed it (owner, 2026-09-16
     // 17:39 and 21:56, a message sent seconds before a dsh tool call both times). A fresh prompt
-    // clears the flag in continuationFor; relay and steer mode clear it here.
+    // clears the flag in continuationFor; relay and steer mode clear it here. What was spliced
+    // after the claim, while dsh's pre-step listeners ran, is still in the inbox and was never
+    // written (the process is not busy between a park and this step): it waits for the next park
+    // instead of the turn's end. A plain message waits too, though arriving a moment later it
+    // would have gone at once; the window is as short as the listeners are quick.
     if (cont.mode !== "prompt") {
       proc.steerPending = false;
       forgetSteers(proc);
+
+      for (const m of this.nextStepInbox(cont.options.sessionId)) {
+        this.parkOnBoundary(proc, m);
+      }
+
       this.publishAsides(cont.options.sessionId);
     }
 
@@ -7886,11 +8017,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // this step's own reply (`selectTurns`), so it never went anywhere. `relays` is already
       // cleared on purpose: a splice during the image load is for the CLI's next tool, not this
       // result, and recorded as relayed nothing would deliver it.
-      for (const m of afterLastAssistant(cont.options.messages)) {
-        const key = steerKey(m);
-
-        if (key && !proc.sent.has(key) && imageRefs([m]).length > 0) {
-          await this.writeSteerMessage(m, key, proc, cont.options, steerUuidFor(m));
+      for (const line of steerLines(cont.options.messages, proc.sent, prep.drops, prep.copies)) {
+        if (imageRefs([line.message]).length > 0) {
+          await this.writeLine(line, proc, cont.options);
         }
       }
 
@@ -7930,14 +8059,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     if (cont.mode === "steer") {
       proc.parked = undefined;
 
-      for (const m of afterLastAssistant(cont.options.messages)) {
-        const key = steerKey(m);
-
-        if (!key || proc.sent.has(key)) {
-          continue;
-        }
-
-        await this.writeSteerMessage(m, key, proc, cont.options, steerUuidFor(m));
+      for (const line of steerLines(cont.options.messages, proc.sent, prep.drops, prep.copies)) {
+        await this.writeLine(line, proc, cont.options);
       }
 
       return;

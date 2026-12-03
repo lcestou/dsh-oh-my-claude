@@ -267,6 +267,47 @@ export declare function stepContextFor(messages: Array<LooseMessage> | undefined
 /** The person's own messages among what `stepContextFor` appends, for the result's `_meta`
  *  (`typed-steers.ts`): the transcript keeps them there, and a rebuilt session shows them. */
 export declare function typedStepContext(messages: Array<LooseMessage> | undefined, drops?: ReadonlySet<ContextSource>, sent?: ReadonlySet<string>, copies?: NativeCopies): Array<string>;
+/** One stdin line for messages dsh delivered at a step boundary: `message` is what goes out, and
+ *  `keys` the steerKeys it delivers, its own first. */
+export interface SteerLine {
+    message: LooseMessage;
+    keys: Array<string>;
+}
+/** Whether `m` is a notice a pre-step listener wrote about one message (dsh-message-context's
+ *  sender line, a recall plugin's cues): such a notice names that message in `source.messageId`.
+ *  Takes any value, since a logged session event's message arrives unchecked. */
+export declare const isMessageNotice: (m: unknown) => m is LooseMessage;
+/** Whether `m` carries what a sender-line plugin such as dsh-message-context describes:
+ *  `principal`, set only when the caller is not the box's owner, or `envelope`, a channel's
+ *  stamp. dsh itself sets neither on what the owner types. */
+export declare const hasSender: (m: LooseMessage) => boolean;
+/** Whether `m` is what the box's owner typed: a `user` message with an id and no sender
+ *  (`hasSender`). A recall plugin writes about these, a sender-line plugin does not, so a notice
+ *  that names one shows every message will get notices. Takes any value, since a logged session
+ *  event's message arrives unchecked. */
+export declare const isPlainTyped: (m: unknown) => m is LooseMessage;
+/**
+ * Whether a message dsh splices mid-step waits in dsh's inbox for the park at the next tool result
+ * instead of going to Claude's stdin at once, so the notices dsh's pre-step listeners write about it
+ * go out on its line (`steerLines`) and not a model call later as a message of their own. A message
+ * with a sender always waits: a sender line that comes late reads as the header of whatever message
+ * comes next (2026-12-02, scratch dsh: Claude took a late Telegram sender line for the owner's next
+ * steer and would not act on it). Every message waits once `noticesSeen`. Waiting costs that model
+ * call, so the owner's own steers keep the immediate write until a plugin is seen writing about them.
+ */
+export declare const waitsForNotices: (m: LooseMessage, noticesSeen: boolean) => boolean;
+/**
+ * The messages dsh delivered after the last assistant message that Claude has not been sent yet,
+ * as stdin lines. A notice about another message of the batch is folded into that message's line
+ * where it stands, before or after it, so Claude reads who sent the message and what it recalls
+ * together with the words, in one line that keeps the message's own source (a person's line stays
+ * theirs, not `isSynthetic`). Written apart, the sender line arrived as a notice of its own after
+ * the message, and Claude took it for a second, empty message. A notice about a message Claude
+ * already has (written at once, before any notice was seen) stays its own line, and so does a
+ * notice about another notice, which has no line of its own to join. Any other message is its own
+ * line. A notice cut by `drops` adds no text, but its key is still delivered.
+ */
+export declare function steerLines(messages: Array<LooseMessage> | undefined, sent: ReadonlySet<string>, drops?: ReadonlySet<ContextSource>, copies?: NativeCopies): Array<SteerLine>;
 /** A fresh user message that is nothing but `/btw <question>`, and the question it carries. */
 export interface SideQuestion {
     message: LooseMessage;
