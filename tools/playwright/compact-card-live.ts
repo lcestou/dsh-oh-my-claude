@@ -20,12 +20,14 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { JsonValue } from "../../src/dsh.js";
+import type { CustomModel } from "../../src/adapter/config.js";
+import { loadCustomModels } from "../../src/adapter/custom-models.js";
 import { dshUrl, launch } from "./pw.js";
 
 const token = process.argv[2] ?? "";
 const OUT = process.argv[3] ?? "/tmp/pw/compact-card";
-const LOG = join(homedir(), ".local/state/dsh-oh-my-claude/resume.log");
+const STATE = join(homedir(), ".local/state/dsh-oh-my-claude");
+const LOG = join(STATE, "resume.log");
 const ROUTE = "/dsh-oh-my-claude";
 
 /** The picker row to run on: a 200k-window Claude model, so dsh's threshold is within reach. */
@@ -96,8 +98,9 @@ const nudgeAt = (write?: number | null) =>
     [ROUTE, write === undefined ? undefined : JSON.stringify({ compactNudgeAt: write })] as const,
   );
 
-/** Replace the `claude-code` mount's added models; the run adds one and clears the list after. */
-const customModels = (models: Array<Record<string, JsonValue>>) =>
+/** Replace the `claude-code` mount's added models; the run adds one row to the box's own list and
+ *  puts that list back after. */
+const customModels = (models: ReadonlyArray<CustomModel>) =>
   p.evaluate(
     async ([route, body]) => {
       const r = await fetch(`${route}/custom-models`, { method: "PUT", body });
@@ -108,6 +111,7 @@ const customModels = (models: Array<Record<string, JsonValue>>) =>
   );
 
 const restore = await nudgeAt();
+const savedModels = (await loadCustomModels(STATE))["claude-code"] ?? [];
 
 try {
   await nudgeAt(50);
@@ -116,6 +120,7 @@ try {
   console.log(
     "custom model added:",
     await customModels([
+      ...savedModels,
       { model: "claude-haiku-5-5", label: "Haiku 200k check", contextWindow: 200_000, efforts: [] },
     ]),
   );
@@ -242,8 +247,10 @@ try {
     samples.some((s) => s.card !== ""),
   );
 
+  // No compaction, no verdict on what follows it: with `syncAt` at 0 every sample counted as after.
   const syncRel = syncAt - turnEnd;
-  const after = samples.filter((s) => s.at > syncRel + 10_000);
+  const after = syncAt > 0 ? samples.filter((s) => s.at > syncRel + 10_000) : [];
+
   expect(
     "card gone within 10 s of the compaction ending",
     after.length > 0 && after.every((s) => s.card === ""),
@@ -251,7 +258,7 @@ try {
   );
 } finally {
   await nudgeAt(restore);
-  await customModels([]);
+  await customModels(savedModels);
   await b.close();
 }
 
