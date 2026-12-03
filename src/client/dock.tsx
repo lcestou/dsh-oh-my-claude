@@ -397,9 +397,9 @@ export function AsideBubble({
   useComposerRecall({ sessionId, ctx, setDraft: inputActions?.setDraft, draft, running });
   // Esc Esc in the empty, idle composer opens the Rewind tab on the latest prompt.
   useEditLastPrompt({ sessionId, ctx, setDraft: inputActions?.setDraft, draft, running });
-  // The context nudge: read once the turn is over (mid-turn the CLI declines the read), and
-  // again at each session switch. The tens bucket dismissed is this tab's memory, so the card
-  // returns at the next 10 % and not before. `loadContext` is the meter popover's cached read;
+  // The context nudge: read once the turn is over (mid-turn the CLI declines the read), again at
+  // each session switch, and after a Claude process changes while idle (a compaction ended). The
+  // tens bucket dismissed is this tab's memory, so the card returns at the next 10 % and not before. `loadContext` is the meter popover's cached read;
   // shortcut: up to 10 s stale after a turn, fresh enough for a threshold.
   const [compactOff] = useHintFlag("compactNudgeOff");
   // The threshold is a hint too (`compactNudgeAt`, percent), so a box can move it through
@@ -430,11 +430,25 @@ export function AsideBubble({
     // A beat after the turn ends, and past `loadContext`'s cache: the read taken at mount, before
     // any process was up, answered "no live process" and a cached copy of that hid the card for
     // the turn that followed (seen 2026-10-22 in the sweep check). Never mid-turn or switched off.
-    const timer = compactOff || running ? undefined : setTimeout(() => void readContext(), 1500);
+    let timer = compactOff || running ? undefined : setTimeout(() => void readContext(), 1500);
+
+    // dsh's own compaction of a session runs Claude Code's `/compact` once the turn is over, so
+    // the read above lands while it runs, and the CLI still answers with the pre-compaction figure
+    // (probed 2026-12-03); the card then stayed up over a compacted session. The process list
+    // event fires when that `/compact` ends, so read again then. It fires for every session's
+    // process changes, so the read is debounced like the one above.
+    const offProcesses =
+      compactOff || running
+        ? undefined
+        : subscribe("processes", () => {
+            clearTimeout(timer);
+            timer = setTimeout(() => void readContext(), 1500);
+          });
 
     return () => {
       live = false;
       clearTimeout(timer);
+      offProcesses?.();
     };
   }, [sessionId, running, compactOff]);
   const compactBucket = context ? Math.floor(context.percentage / 10) : -1;
