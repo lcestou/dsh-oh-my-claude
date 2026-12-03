@@ -6,6 +6,10 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ## [Unreleased]
 
+## [1.7.3] - 2026-12-03
+
+dsh: runs on 0.2.3-alpha.3; built and tested on 0.2.3-alpha.3.
+
 ### Added
 
 - Settings → Oh My Claude → Lighter subagents, a switch that is off by default: make each dsh subagent's Claude lighter by loading only dsh's tools or the MCP servers you tick, switching chosen Claude Code plugins off in subagents, and, on Linux with systemd, starting subagent keepers in a slice you set limits on. Your own sessions keep everything. Off by default.
