@@ -92,6 +92,18 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     readonly turnBuffer: Map<string, Array<TurnRecord>>;
     /** Settles once the stored turn records are in `turnBuffer`, or could not be read. */
     private readonly turnsLoaded;
+    /** Set for good by a notice a pre-step listener wrote about a message with no sender
+     *  (`plainMessages`): a producer writes about every message (recall cues), and from then on
+     *  every mid-step message waits for its notices (`waitsForNotices`). The words a turn opens with
+     *  usually set it, since dsh logs their notices with the step, before any mid-step message comes.
+     *  A sender-line plugin such as dsh-message-context never sets it, so the owner's own steers keep
+     *  going at once. In memory only: after a dsh restart the first such notice sets it again, so a
+     *  producer removed since costs nothing. */
+    private noticesSeen;
+    /** Ids of recent messages with no sender: each mid-step one written to stdin without waiting,
+     *  and each one dsh logs, a turn's opening words among them. What a notice must name to set
+     *  `noticesSeen`. Emptied at 200, since a notice comes within a step of its message. */
+    private readonly plainMessages;
     /** What the running turn has done so far, per session, for the status row: output tokens across
      *  the finished assistant messages, plus the thinking estimate for the block the model is in now.
      *  The estimate is cleared when the next usage frame lands, since that frame counts the same
@@ -760,11 +772,14 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** The timer that restores a hold its card stopped polling for. */
     private holdTimer;
     /**
-     * Take typed steers back so someone can edit them, several at once when asked (the card's Edit
-     * all, the CLI's up-arrow). A waiting steer is only in dsh's inbox (the CLI gets it at the park or
-     * the relay result), so each leaves the inbox and waits in a hold until `releaseHold`; one dsh
-     * already drew is skipped, since Claude reads it there. When nothing parked on is left the park
-     * flag drops, or the next tool result would end the step on an empty inbox.
+     * Take typed steers back from Claude so someone can edit them, several at once when asked (the
+     * card's Edit all, the CLI's up-arrow). Each is cancelled in the CLI first; one the CLI never
+     * saw (relayed, or held back for its file or image) skips the cancel and leaves the inbox
+     * directly; one the CLI already took is skipped, and one dsh already drew as sent (the park won
+     * the race) goes straight back to Claude. The rest leave dsh's inbox too, so nothing delivers
+     * them while the edit is open, and wait in a hold until `releaseHold`. When nothing forwarded is
+     * left in the CLI's queue the park flag drops, or the next tool result would end the step on an
+     * empty inbox.
      */
     holdSteers(sessionId: string, ids: Array<string>): Promise<HoldReply>;
     /**
@@ -788,14 +803,14 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      */
     private editedInQueue;
     /**
-     * Send waiting steers now, the way Claude Code's own send-now key does: take them out of dsh's
-     * inbox, cut the running turn short, and put them to the idle agent, which starts a turn for them.
+     * Send waiting steers now, the way Claude Code's own send-now key does: take them back from the
+     * CLI, cut the running turn short, and put them to the idle agent, which starts a turn for them.
      *
      * The CLI's key (`chat:sendNow`, 2.1.275) interrupts the running turn and lets its queue drain
      * into the next one; nothing about the messages changes, they stop waiting. dsh's
      * `agent.cancel({ keepInbox: true })` is the same cut, and it is what makes the plugin send the
-     * CLI its interrupt. The hold comes first so the cut does not deliver them into the turn it
-     * ends, and they go back through `agent.steer` once the agent is idle, which
+     * CLI its interrupt. The hold comes first so the messages are not in the CLI's own pending list
+     * when the interrupt lands, and they go back through `agent.steer` once the agent is idle, which
      * the mirror documents as starting a turn. A dsh without `cancel` (0.1.6 and earlier) gets the
      * steers put back untouched and a refusal that says so. A relay pending refuses with `relayed`:
      * the tool cannot be cut short without killing the CLI.
@@ -1470,15 +1485,32 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * - `prompt`: a normal turn; steers Claude already got live are dropped from the prompt.
      */
     continuationFor(options: SessionOptions, forceFresh?: boolean): Continuation;
-    /** Write one line of messages dsh delivered at a step boundary (`steerLines`) to the CLI's stdin
-     *  whole, marking each of its keys sent on a good write so no later delivery repeats it. A line a
-     *  person typed carries their mark (`typed-steers.ts`); text the person did not type goes out
-     *  `isSynthetic` (`relayedNotTyped`). Answers whether it was written: false for a line with
-     *  neither text nor image, and for a dead process. */
-    private writeSteerLine;
+    /** Remember the id of a message with no sender, so a notice that names it sets `noticesSeen`.
+     *  Starts the set over at 200 ids, and ignores an empty id. */
+    private notePlain;
+    /** Leave a mid-step message in dsh's inbox for the park at the CLI's next tool result, where dsh
+     *  draws it with what its pre-step adds and openTurn writes it (`steerLines`): the park flag goes
+     *  up, it counts in `forwarded`, and a typed one is listed on the steer card as `boundary`, with
+     *  its chips. Skips what Claude already has and a message with neither text nor an attachment. */
+    private parkOnBoundary;
     /** The messages waiting in a session's next-step inbox; none when the agent cannot be read (a
      *  scope reloading). */
     private nextStepInbox;
+    /** Write one mid-turn line to the CLI's stdin whole, marking each of `keys` sent on a good write
+     *  so no later delivery repeats them (a line `steerLines` folded delivers its notices' keys too);
+     *  `uuid` names the line for `cancel_async_message`. Answers whether it was written: false for a
+     *  message with neither text nor image, and for a dead process. Text the person did not type goes
+     *  out `isSynthetic` (`relayedNotTyped`). */
+    private writeSteerMessage;
+    /** Write one line `steerLines` built: the message with the notices folded into it, under the
+     *  uuid its own sender gets (a person's carries the typed mark), every key it delivers marked
+     *  sent. Answers what `writeSteerMessage` answers. */
+    private writeLine;
+    /** A copy of a mid-turn message with each file block replaced by the `[File …]` text dsh would
+     *  send for it, so the message can go over stdin before dsh assembles a request. Undefined when
+     *  it cannot: a file on a dsh without `fileRequestText`, or an image with no attachment store to
+     *  load it from; that message waits for the boundary instead. */
+    private withFileHandles;
     /** First write of a turn: relay results, unsent steers, or the prompt itself. */
     openTurn(cont: Continuation, proc: ClaudeProcess, prep: TurnPrep): Promise<void>;
     /**

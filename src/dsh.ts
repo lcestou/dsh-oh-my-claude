@@ -592,6 +592,9 @@ export interface PluginContext {
       }>,
     ) => DirectoryRegistrationHandle;
     registerAdapter: (providers: Array<string>, adapter: LlmAdapter) => AdapterRegistrationHandle;
+    /** The `[File …]` text dsh sends for one attached file in this environment, the same string
+     *  its request assembly writes. Optional: a dsh without it leaves file steers to the boundary. */
+    fileRequestText?: (ref: { attachmentId: string; name: string; bytes: number }) => string;
     /** Every provider dsh has registered. dsh's own model switch refuses one not listed here. */
     listProviders(): ReadonlyArray<{ id: string; name?: string }>;
     /** The models dsh's picker offers for one provider; rejects when the provider cannot list. */

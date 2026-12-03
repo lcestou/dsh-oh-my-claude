@@ -2557,6 +2557,7 @@ const {
   parseQuestions,
   answersFor,
   userTurnLine,
+  decodeCancelled,
   controlResponseLine,
   allowResult,
   denyResult,
@@ -2627,6 +2628,16 @@ assert.equal(
 );
 
 assert.equal(JSON.parse(userTurnLine([{ type: "text", text: "hi" }], "u-1")).uuid, "u-1");
+
+assert.equal(decodeCancelled({ cancelled: true }), true);
+
+assert.equal(decodeCancelled({ cancelled: false }), false);
+
+assert.equal(decodeCancelled({}), false);
+
+assert.equal(decodeCancelled(null), false);
+
+assert.equal(decodeCancelled(undefined), false);
 
 const cr = JSON.parse(controlResponseLine("r1", allowResult("t1", { a: 1 })));
 
@@ -7121,25 +7132,43 @@ console.log("keeper-mode ok");
   console.log("control ok");
 }
 
-// The steer card's hold: Edit takes steers out of dsh's inbox, where they wait for the park, so
-// nothing delivers them mid-edit; the hold then ends as one saved message, the originals restored,
-// or nothing.
+// The steer card's hold: Edit takes steers back from the CLI (cancel_async_message) and out of dsh's
+// inbox, so nothing delivers them mid-edit; the hold then ends as one saved message, the originals
+// restored, or nothing.
 {
-  /** A fake live process with one steer waiting for the park; its writes are recorded. */
-  const makeProc = (extra: Partial<ClaudeProcess> = {}) => {
+  /** A fake live process whose writes are recorded; a control request is answered with `cancelled`. */
+  const makeProc = (cancelled: boolean, extra: Partial<ClaudeProcess> = {}) => {
     const written: Array<string> = [];
 
     const proc = fakeProc({
       alive: true,
       busy: true,
       relays: new Map<string, RelayEvent>(),
+      controlListener: undefined,
       steerPending: true,
       forwarded: 1,
+      sent: new Set(["r1"]),
       steers: new Map<string, WaitingSteer>([
-        ["m1", { key: "r1", text: "first", at: 5, boundary: true }],
+        ["m1", { uuid: "old", key: "r1", text: "first", at: 5 }],
       ]),
       write(line: string) {
         written.push(line);
+        const req = JSON.parse(line);
+
+        if (req.type === "control_request") {
+          setTimeout(() => {
+            // The adapter installs this listener before writing a control request.
+            proc.controlListener!({
+              type: "control_response",
+              request_id: req.request_id,
+              response: {
+                subtype: "success",
+                request_id: req.request_id,
+                response: { cancelled },
+              },
+            });
+          }, 0);
+        }
 
         return true;
       },
@@ -7185,20 +7214,23 @@ console.log("keeper-mode ok");
   const adapterWith = (agent: Agent | undefined) =>
     new ClaudeCodeAdapter(fakePluginContext({ on() {}, agents: { get: () => agent } }), Config({}));
 
-  // Edit one, then save: out of dsh's inbox, the park flag down, then one new message.
+  // Edit one, then save: taken back, out of dsh's inbox, the park flag down, then one new message.
   {
     const { agent, removed, steered } = makeAgent([pending("m1", "r1", "first")]);
     const adapter = adapterWith(agent);
-    const { proc, written } = makeProc();
+    const { proc, written } = makeProc(true);
     adapter.processes.set(registryKey(adapter.providerId, "s1"), fakeProc(proc));
     assert.deepEqual(await adapter.holdSteers("s1", ["m1"]), {
       ok: true,
       holdId: "m1",
       text: "first",
     });
+    assert.equal(JSON.parse(written[0]!).request.subtype, "cancel_async_message");
+    assert.equal(JSON.parse(written[0]!).request.message_uuid, "old");
     assert.deepEqual(removed, ["m1"], "out of dsh's inbox, so nothing delivers it mid-edit");
+    assert.equal(proc.sent.has("r1"), false);
     assert.equal(proc.forwarded, 0);
-    assert.equal(proc.steerPending, false, "nothing left to park on");
+    assert.equal(proc.steerPending, false, "nothing left in the CLI to park on");
     assert.deepEqual(adapter.steersFor("s1"), {
       waiting: [],
       held: [{ id: "m1", text: "first" }],
@@ -7206,7 +7238,7 @@ console.log("keeper-mode ok");
     assert.deepEqual(await adapter.releaseHold("s1", "m1", { text: "second" }), { ok: true });
     assert.deepEqual(steered, [{ id: "m1", text: "second" }]);
     assert.deepEqual(adapter.steersFor("s1").held, []);
-    assert.equal(written.length, 0, "the save goes through dsh's steer, not straight to stdin");
+    assert.equal(written.length, 1, "the save goes through dsh's steer, not straight to stdin");
   }
 
   // Edit all: two held as one, joined one per line, and Cancel restores both as they were.
@@ -7217,8 +7249,13 @@ console.log("keeper-mode ok");
     ]);
 
     const adapter = adapterWith(agent);
-    const { proc } = makeProc({ forwarded: 2 });
-    proc.steers.set("m0", { key: "r0", text: "zero", at: 1, boundary: true });
+    const { proc } = makeProc(true, { forwarded: 2 });
+    proc.steers.set("m0", {
+      uuid: "u0",
+      key: "r0",
+      text: "zero",
+      at: 1,
+    });
     adapter.processes.set(registryKey(adapter.providerId, "s1"), fakeProc(proc));
     assert.deepEqual(await adapter.holdSteers("s1", ["m1", "m0"]), {
       ok: true,
@@ -7238,7 +7275,7 @@ console.log("keeper-mode ok");
   {
     const { agent, steered } = makeAgent([pending("m1", "r1", "first")]);
     const adapter = adapterWith(agent);
-    const { proc } = makeProc();
+    const { proc } = makeProc(true);
     adapter.processes.set(registryKey(adapter.providerId, "s1"), fakeProc(proc));
     await adapter.holdSteers("s1", ["m1"]);
     assert.deepEqual(await adapter.releaseHold("s1", "m1", "drop"), {
@@ -7251,27 +7288,41 @@ console.log("keeper-mode ok");
     });
   }
 
-  // dsh already drew it (the park won the race): Claude reads it there, so it is refused, nothing
-  // is held and nothing is written.
+  // The CLI already took it: refused, nothing held, dsh untouched.
   {
-    const { agent, removed } = makeAgent([]);
+    const { agent, removed } = makeAgent([pending("m1", "r1", "first")]);
     const adapter = adapterWith(agent);
-    const { proc, written } = makeProc();
+    const { proc, written } = makeProc(false);
     adapter.processes.set(registryKey(adapter.providerId, "s1"), fakeProc(proc));
     assert.deepEqual(await adapter.holdSteers("s1", ["m1"]), {
       ok: false,
       reason: "sent",
     });
-    assert.deepEqual(written, []);
+    assert.equal(written.length, 1, "only the cancel went out");
     assert.deepEqual(removed, []);
     assert.deepEqual(adapter.steersFor("s1"), { waiting: [], held: [] });
   }
 
-  // Something else still waits for the park (a child's report): the park flag stays up.
+  // dsh already drew it as sent (the park won the race): Claude gets its copy back, nothing held.
+  {
+    const { agent } = makeAgent([]);
+    const adapter = adapterWith(agent);
+    const { proc, written } = makeProc(true);
+    adapter.processes.set(registryKey(adapter.providerId, "s1"), fakeProc(proc));
+    assert.deepEqual(await adapter.holdSteers("s1", ["m1"]), {
+      ok: false,
+      reason: "sent",
+    });
+    assert.equal(JSON.parse(written[1]!).message.content[0].text, "first");
+    assert.equal(proc.forwarded, 1);
+    assert.equal(proc.steerPending, true);
+  }
+
+  // Something else still forwarded (a child's report): the park flag stays up.
   {
     const { agent } = makeAgent([pending("m1", "r1", "first")]);
     const adapter = adapterWith(agent);
-    const { proc } = makeProc({ forwarded: 2 });
+    const { proc } = makeProc(true, { forwarded: 2 });
     adapter.processes.set(registryKey(adapter.providerId, "s1"), fakeProc(proc));
     await adapter.holdSteers("s1", ["m1"]);
     assert.equal(proc.steerPending, true);
@@ -7290,7 +7341,7 @@ console.log("keeper-mode ok");
       Config({}),
     );
 
-    const { proc } = makeProc();
+    const { proc } = makeProc(true);
     adapter.processes.set(registryKey(adapter.providerId, "s1"), fakeProc(proc));
     await adapter.holdSteers("s1", ["m1"]);
     reachable = false;
@@ -7303,7 +7354,7 @@ console.log("keeper-mode ok");
   // Unknown ids and no process.
   {
     const adapter = adapterWith(makeAgent([]).agent);
-    const { proc, written } = makeProc();
+    const { proc, written } = makeProc(true);
     adapter.processes.set(registryKey(adapter.providerId, "s1"), fakeProc(proc));
     assert.deepEqual(await adapter.holdSteers("s1", ["nope"]), {
       ok: false,
@@ -7318,11 +7369,11 @@ console.log("keeper-mode ok");
 
   console.log("steer edit ok");
 
-  // A steer typed during a dsh tool: dsh holds it for the tool's result, a hold takes it out of the
-  // inbox the same way; Send now is refused while the relay is pending.
+  // A steer typed during a dsh tool: dsh holds it, the CLI never saw it, so a hold skips the cancel
+  // and leaves the inbox directly; Send now is refused while the relay is pending.
   {
     const relayed = () =>
-      makeProc({
+      makeProc(true, {
         busy: false,
         relays: new Map<string, RelayEvent>([["c1", pendingRelay("c1")]]),
         steerPending: false,
@@ -7342,7 +7393,7 @@ console.log("keeper-mode ok");
         holdId: "m1",
         text: "first",
       });
-      assert.equal(written.length, 0, "nothing goes to the CLI");
+      assert.equal(written.length, 0, "no cancel: the CLI never had it");
       assert.deepEqual(removed, ["m1"]);
       assert.deepEqual(adapter.steersFor("s1"), {
         waiting: [],
@@ -7377,7 +7428,7 @@ console.log("keeper-mode ok");
         held: [],
         inTool: true,
       });
-      const plain = makeProc();
+      const plain = makeProc(true);
       adapter.processes.set(registryKey(adapter.providerId, "s1"), fakeProc(plain.proc));
       assert.deepEqual(adapter.steersFor("s1"), {
         waiting: [{ id: "m1", text: "first", at: 5 }],
@@ -9262,8 +9313,9 @@ console.log("interrupt-on-abort ok");
   };
 
   steer([text]);
-  assert.equal(writes.length, 0, "text only: nothing over stdin before dsh's pre-step");
-  assert.equal(proc.sent.size, 0, "text only: not marked sent, so the park delivers it");
+  assert.equal(writes.length, 1, "text only: written at once");
+  assert.ok(writes[0]?.includes("also check /tmp"));
+  assert.ok(proc.sent.has("r1"), "text only: marked sent");
   assert.equal(proc.steerPending, true, "text only: the step parks at the next tool result");
 
   steer([file, text]);
@@ -9284,13 +9336,97 @@ console.log("interrupt-on-abort ok");
     true,
     "file alone: parks like a file with text (it used to wait for the turn's end)",
   );
-  console.log("steers wait for the park ok");
+  console.log("live-steer ok");
 }
 
-// The steer card's side of the listener: a typed steer is recorded as waiting for the park, what
-// dsh sends on its own behalf waits too but is not offered for editing, and the re-insert a card
-// edit causes (dsh's inbox.replace) updates the waiting row rather than counting a second steer.
+// The steer card's side of the listener: a typed steer is recorded with the uuid its line carries,
+// what dsh sends on its own behalf is forwarded but not offered for editing, and the re-insert a
+// card edit causes (dsh's inbox.replace) is not written a second time.
 {
+  const handlers: Record<string, (session: unknown, event: unknown) => void> = {};
+
+  const adapter = new ClaudeCodeAdapter(
+    fakePluginContext({
+      on(name: string, fn: (session: unknown, event: unknown) => void) {
+        handlers[name] = fn;
+      },
+    }),
+    Config({}),
+  );
+
+  const writes: Array<string> = [];
+
+  const proc = {
+    alive: true,
+    busy: true,
+    relays: new Map<string, RelayEvent>(),
+    sent: new Set<string>(),
+    steerPending: false,
+    steers: new Map<string, { uuid: string; key: string; text: string; at: number }>(),
+    write(line: string) {
+      writes.push(line);
+
+      return true;
+    },
+  };
+
+  adapter.processes.set(registryKey("claude-code", "k"), fakeProc(proc));
+
+  const splice = (inserted: Array<object>) =>
+    handlers["session/event"]?.(
+      { id: "k" },
+      { type: "agent/inbox/spliced", data: { target: "next-step", inserted } },
+    );
+
+  const typed = {
+    id: "m1",
+    role: "user",
+    source: { kind: "user", rpcId: "r1" },
+    content: [{ type: "text", text: "check the README too" }],
+  };
+
+  splice([typed]);
+  assert.equal(writes.length, 1);
+  assert.equal(proc.steers.get("m1")?.text, "check the README too");
+  assert.equal(proc.steers.get("m1")?.key, "r1");
+  assert.equal(
+    proc.steers.get("m1")?.uuid,
+    JSON.parse(writes[0]!).uuid,
+    "the line carries the uuid",
+  );
+
+  splice([
+    {
+      ...typed,
+      content: [{ type: "text", text: "check the CHANGELOG instead" }],
+    },
+  ]);
+  assert.equal(writes.length, 1, "a replace of a message already forwarded is not written again");
+
+  splice([
+    {
+      id: "m2",
+      role: "user",
+      source: { kind: "agent-message", form: "relay", senderSessionId: "c1" },
+      content: [{ type: "text", text: "chunk done" }],
+    },
+  ]);
+  assert.equal(writes.length, 2, "a child's report is still forwarded");
+  assert.equal(proc.steers.has("m2"), false, "but it is not the person's to edit");
+  // Claude Code 2.1.333 hands an unmarked mid-turn line to Claude as the person's own words.
+  assert.equal(JSON.parse(writes[0]!).isSynthetic, undefined, "a typed steer stays the person's");
+  assert.equal(JSON.parse(writes[1]!).isSynthetic, true, "a child's report goes out synthetic");
+
+  splice([{ id: "m3", role: "user", content: [{ type: "text", text: "no source" }] }]);
+  assert.equal(writes.length, 3);
+  assert.equal(JSON.parse(writes[2]!).isSynthetic, undefined, "no source: left as it always was");
+  console.log("steer-card listener ok");
+}
+
+/** A busy session "n" on a fresh adapter, with helpers that feed its session/event listener: a
+ *  splice into the next step, a logged notice about one message, and a typed steer. `writes` holds
+ *  what reached stdin; nothing else is faked, so the adapter starts with no notice seen. */
+const noticeHarness = () => {
   const handlers: Record<string, (session: unknown, event: unknown) => void> = {};
 
   const adapter = new ClaudeCodeAdapter(
@@ -9319,41 +9455,97 @@ console.log("interrupt-on-abort ok");
     },
   };
 
-  adapter.processes.set(registryKey("claude-code", "k"), fakeProc(proc));
+  adapter.processes.set(registryKey("claude-code", "n"), fakeProc(proc));
 
-  const splice = (inserted: Array<object>) =>
-    handlers["session/event"]?.(
-      { id: "k" },
-      { type: "agent/inbox/spliced", data: { target: "next-step", inserted } },
-    );
+  const event = (
+    type: string,
+    data: LooseMessage | { target: string; inserted: Array<LooseMessage> },
+  ) => handlers["session/event"]?.({ id: "n" }, { type, data });
 
-  const typed = {
-    id: "m1",
+  const splice = (inserted: Array<LooseMessage>) =>
+    event("agent/inbox/spliced", { target: "next-step", inserted });
+
+  const steer = (id: string, text: string, source: LooseMessage["source"] = {}): LooseMessage => ({
+    id,
     role: "user",
-    source: { kind: "user", rpcId: "r1" },
-    content: [{ type: "text", text: "check the README too" }],
-  };
-
-  splice([typed]);
-  assert.deepEqual(proc.steers.get("m1"), {
-    key: "r1",
-    text: "check the README too",
-    at: proc.steers.get("m1")?.at,
-    boundary: true,
+    source: { kind: "user", rpcId: `r-${id}`, ...source },
+    content: [{ type: "text", text }],
   });
 
-  splice([
-    {
-      id: "m2",
+  const telegram = { principal: { kind: "telegram", id: "7" } };
+
+  // A notice about one message, logged as dsh logs it when the step that carries it opens.
+  const notice = (id: string, about: string, text: string) =>
+    event("user/message", {
+      id,
       role: "user",
-      source: { kind: "agent-message", form: "relay", senderSessionId: "c1" },
-      content: [{ type: "text", text: "chunk done" }],
-    },
-  ]);
-  assert.equal(proc.steers.has("m2"), false, "a child's report is not the person's to edit");
-  assert.equal(proc.forwarded, 2, "but it waits for the park too");
-  assert.equal(writes.length, 0, "nothing goes over stdin before the park");
-  console.log("steer-card listener ok");
+      source: { kind: "message-context", form: "notice", messageId: about },
+      content: [{ type: "text", text }],
+    });
+
+  return { proc, writes, event, splice, steer, telegram, notice };
+};
+
+// A mid-step message waits in dsh's inbox for the park at the next tool result, so its notices go
+// out on its line: one with a sender always, and every message once a notice has named a plain one
+// that went out at once (recall cues). Until then the owner's own steers go to stdin at once.
+{
+  const { proc, writes, event, splice, steer, telegram, notice } = noticeHarness();
+
+  splice([steer("a1", "plain steer")]);
+  assert.equal(writes.length, 1, "no notice seen and no sender: straight to stdin, as on main");
+
+  splice([steer("a2", "from Telegram", telegram)]);
+  assert.equal(writes.length, 1, "a message with a sender waits for its notices");
+  assert.equal(proc.sent.has("r-a2"), false, "nothing marks it sent");
+  assert.equal(proc.forwarded, 2, "the park counts it with the one already written");
+  assert.equal(proc.steers.get("a2")?.boundary, true, "listed on the card as waiting in dsh");
+
+  splice([steer("a3", "stamped by a channel", { envelope: { sentAt: "2026-12-02T10:00:00Z" } })]);
+  assert.equal(writes.length, 1, "so does one a channel stamped");
+
+  // A logged notice that names no message (a job's line) teaches nothing, and neither does one
+  // about a message that waited for it (a sender line about a2) or one about an unknown id.
+  event("user/message", {
+    id: "j1",
+    role: "user",
+    source: { kind: "plugin", form: "notice", summary: "job done" },
+    content: [{ type: "text", text: "background job bash-2 finished" }],
+  });
+  notice("n2", "a2", '[Telegram message from Ana (user id 7) in "Home"]');
+  notice("x0", "zz", "[Message sent 10:00]");
+  splice([steer("a4", "typed by the owner")]);
+  assert.equal(writes.length, 2, "the owner's own steer still goes at once");
+
+  // A recall plugin's cues about a plain message that went out at once: every message waits.
+  notice("n4", "a4", "<recall>number 2 is the title</recall>");
+  splice([steer("a5", "plain again")]);
+  assert.equal(writes.length, 2, "every message waits once a plain one drew a notice");
+  assert.equal(proc.steers.get("a5")?.boundary, true);
+  console.log("notice hold ok");
+}
+
+// The words a turn opens with teach it too: dsh logs them and their recall cues with the turn's
+// first step, before any mid-step message, so after a restart the first steer already waits. Cues
+// about a message with a sender teach nothing, since a sender-line plugin writes those.
+{
+  const { proc, writes, event, splice, steer, telegram, notice } = noticeHarness();
+
+  event("user/message", steer("t1", "from Telegram", telegram));
+  notice("c1", "t1", "<recall>the invoice is in mail #4</recall>");
+  splice([steer("b1", "owner steer")]);
+  assert.equal(
+    writes.length,
+    1,
+    "cues about a message with a sender: the owner's steer still goes at once",
+  );
+
+  event("user/message", steer("t2", "what was the invoice number?"));
+  notice("c2", "t2", "<recall>the invoice is in mail #4</recall>");
+  splice([steer("b2", "and the date?")]);
+  assert.equal(writes.length, 1, "cues about the turn's own words: the next steer waits");
+  assert.equal(proc.steers.get("b2")?.boundary, true);
+  console.log("notice hold at turn start ok");
 }
 
 // Inside a dsh tool (a relay pending, busy already false) a typed steer is recorded as relayed and
@@ -9444,10 +9636,9 @@ console.log("interrupt-on-abort ok");
   console.log("steer-card relay listener ok");
 }
 
-// What dsh sends on its own behalf waits for the park the same way a typed steer does. On
+// What dsh sends on its own behalf goes live the same way a typed steer does, marked by its id. On
 // 2026-09-16 three child reports (a send_message relay, two settlement notices) were spliced a few
-// seconds after a typed steer, claimed into a step the plugin ran in steer mode, and never written;
-// steer mode now writes every message of the step it has not sent (`steerLines`).
+// seconds after a typed steer, claimed into a step the plugin ran in steer mode, and never written.
 {
   const handlers: Record<string, (session: unknown, event: unknown) => void> = {};
 
@@ -9468,7 +9659,6 @@ console.log("interrupt-on-abort ok");
     relays: new Map<string, RelayEvent>(),
     sent: new Set<string>(),
     steerPending: false,
-    forwarded: 0,
     write(line: string) {
       writes.push(line);
 
@@ -9515,8 +9705,14 @@ console.log("interrupt-on-abort ok");
   };
 
   splice([relay, settled, job]);
-  assert.equal(writes.length, 0, "three dsh messages: none written before the park");
-  assert.equal(proc.forwarded, 3, "each counted");
+  assert.equal(writes.length, 3, "three dsh messages: three writes");
+  assert.ok(writes[0]?.includes("chunk 4 done, gates green"), "the relay's body goes over stdin");
+  assert.ok(
+    writes[1]?.includes("finished and will do no further work"),
+    "the settlement notice goes over stdin",
+  );
+  assert.ok(writes[2]?.includes("background job bash-4 finished"), "the job line goes over stdin");
+  assert.deepEqual([...proc.sent], ["m1", "m2", "m3"], "each marked sent by its id");
   assert.equal(proc.steerPending, true, "the step parks at the next tool result");
 
   const tool = {
@@ -9555,7 +9751,7 @@ console.log("interrupt-on-abort ok");
     undefined,
     "no rpcId and no id: nothing to mark, not forwarded",
   );
-  console.log("dsh messages wait for the park ok");
+  console.log("live-dsh-message ok");
 }
 
 // The boundary steer path and the fresh-turn reset. At a step boundary dsh has already turned a
@@ -9835,10 +10031,10 @@ console.log("interrupt-on-abort ok");
   );
   assert.equal(resumed.steerPending, false, "a steer-mode step clears it too");
 
-  // A person's message reaches Claude with what dsh's pre-step listeners wrote about it: the sender
-  // line before it and recall cues after it, each a notice naming it in `source.messageId`, go out
-  // as one line that stays the person's (not synthetic, the typed mark on its uuid). Written apart,
-  // the sender line came a tool call after the words, as a notice of its own (#429).
+  // A message reaches Claude with what dsh's pre-step listeners wrote about it: the sender line
+  // before it and recall cues after it, each a notice naming it in `source.messageId`, go out as one
+  // line that stays the person's (not synthetic, the typed mark on its uuid). Written apart, the
+  // sender line came a tool call after the words, as a notice of its own. From soffits' #375.
   writes.length = 0;
   proc.sent.clear();
   proc.parked = "steer";
@@ -9894,8 +10090,43 @@ console.log("interrupt-on-abort ok");
   assert.equal(JSON.parse(writes[1] ?? "{}").isSynthetic, true, "the job line stays synthetic");
   assert.deepEqual([...proc.sent].toSorted(), ["j1", "n1", "n2", "rp1"], "every key delivered");
 
-  // A message spliced after dsh claimed the inbox (while its pre-step listeners ran) waits for the
-  // next park instead of the turn's end.
+  // A notice about a message Claude already has (written before any notice was seen) has nothing
+  // to fold into: it goes out on its own line, as it always did.
+  writes.length = 0;
+  proc.sent.clear();
+  proc.sent.add("rp2");
+  proc.parked = "steer";
+  await adapter.openTurn(
+    {
+      mode: "steer",
+      proc: fakeProc(proc),
+      options: opts(
+        "s",
+        messageList([
+          { role: "assistant", content: [{ type: "text", text: "on it" }] },
+          {
+            id: "n3",
+            role: "user",
+            source: { kind: "message-context", form: "notice", messageId: "p2" },
+            content: [{ type: "text", text: "[Message sent 10:00]" }],
+          },
+          {
+            id: "p2",
+            role: "user",
+            source: { kind: "user", rpcId: "rp2" },
+            content: [{ type: "text", text: "already written" }],
+          },
+        ]),
+      ),
+    },
+    fakeProc(proc),
+    prep,
+  );
+  assert.equal(writes.length, 1, "only the notice goes out");
+  assert.equal(stdinLine(writes[0]).blocks[0]?.text, "[Message sent 10:00]");
+
+  // A message spliced after dsh claimed the inbox (while its pre-step listeners ran, the process
+  // not busy, so nothing wrote it) waits for the next park instead of the turn's end.
   const late = {
     ...idle,
     busy: true,
@@ -10236,7 +10467,7 @@ console.log("interrupt-on-abort ok");
       holdId: "m1",
       text: "see",
     });
-    assert.equal(written.length, 0, "nothing goes to the CLI");
+    assert.equal(written.length, 0, "no cancel: the CLI never had it");
     assert.deepEqual(removed, ["m1"], "out of dsh's inbox");
     assert.equal(proc.forwarded, 0, "its count given back");
     assert.equal(proc.steerPending, false, "nothing left to park on");
@@ -10440,19 +10671,30 @@ console.log("interrupt-on-abort ok");
   console.log("steer-card attachments ok");
 }
 
-// A file or image steer during a native tool waits in dsh's inbox like any steer: nothing goes over
-// stdin, the step parks at the next tool result, and the card lists it with its chips.
+// A file or image steer during a native tool goes over stdin at once when dsh can name the file
+// and load the image: the CLI takes it with the tool's result, like a text steer, and the card
+// lists it as a stdin row (its uuid, so Edit cancels it in the CLI). Without that, it waits for
+// the boundary as before.
 {
   const handlers: Record<string, (session: unknown, event: unknown) => void> = {};
 
-  const adapter = new ClaudeCodeAdapter(
-    fakePluginContext({
-      on(name: string, fn: (session: unknown, event: unknown) => void) {
-        handlers[name] = fn;
+  // The handle text says "handle" only when the adapter calls `fileRequestText` as a method of
+  // `ctx.llm`, the way dsh's own service runs with its `this`.
+  const ctx: PluginContext = fakePluginContext({
+    on(name: string, fn: (session: unknown, event: unknown) => void) {
+      handlers[name] = fn;
+    },
+    llm: {
+      fileRequestText(ref) {
+        return `[File "${ref.name}" ${this === ctx.llm ? "handle" : "unbound"}]`;
       },
-    }),
-    Config({}),
-  );
+    },
+    attachments: {
+      readImage: async (ref) => ({ data: new Uint8Array([0, 1, 2]).buffer, ref }),
+    },
+  });
+
+  const adapter = new ClaudeCodeAdapter(ctx, Config({}));
 
   const writes: Array<string> = [];
 
@@ -10480,32 +10722,184 @@ console.log("interrupt-on-abort ok");
         type: "agent/inbox/spliced",
         data: {
           target: "next-step",
-          inserted: [{ id, role: "user", source: { kind: "user", rpcId: `r-${id}` }, content }],
+          inserted: [
+            {
+              id,
+              role: "user",
+              source: { kind: "user", rpcId: `r-${id}` },
+              content,
+            },
+          ],
         },
       },
     );
 
+  /** The content blocks of the nth stdin line, and its uuid. */
+  const lineOf = (n: number) => stdinLine(writes[n]);
+
+  const settle = () => sleep(10);
+
+  /** Waits up to two seconds for the nth stdin line: an image steer saves a copy to disk first,
+   *  which a loaded machine (the gate runs eight test files at once) can take past a fixed 10 ms. */
+  const written = async (n: number) => {
+    for (let i = 0; i < 400 && writes.length < n; i++) {
+      await sleep(5);
+    }
+  };
+
   splice("m1", [
-    { type: "file", attachment: { attachmentId: "sha256:abc", name: "a.zip", bytes: 3 } },
+    {
+      type: "file",
+      attachment: { attachmentId: "sha256:abc", name: "a.zip", bytes: 3 },
+    },
     { type: "text", text: "see" },
   ]);
-  splice("m2", [
-    { type: "image", attachment: { attachmentId: "sha256:def", mediaType: "image/png" } },
-  ]);
-  await sleep(10);
-  assert.equal(writes.length, 0, "nothing over stdin");
-  assert.equal(proc.sent.size, 0, "not marked sent, so the park delivers them");
-  assert.equal(proc.steerPending, true);
-  assert.equal(proc.forwarded, 2);
+  assert.ok(proc.sent.has("r-m1"), "marked sent at once, so a park during the load skips it");
+  assert.equal(proc.steerPending, true, "the step still parks, so dsh draws it in the chat");
+  assert.equal(proc.forwarded, 1);
+  await written(1);
+  assert.equal(writes.length, 1, "file and text: written live");
+  const fileLine = lineOf(0);
+  assert.equal(
+    fileLine.blocks[0]?.text,
+    '[File "a.zip" handle]\nsee',
+    "the file as dsh's own handle text, called on the runtime, then the words",
+  );
   assert.deepEqual(proc.steers.get("m1"), {
+    uuid: fileLine.uuid,
     key: "r-m1",
     text: "see",
     at: proc.steers.get("m1")?.at,
-    boundary: true,
     attachments: [{ kind: "file", name: "a.zip", bytes: 3 }],
   });
-  assert.equal(proc.steers.get("m2")?.boundary, true);
-  console.log("attachment steers wait for the park ok");
+
+  splice("m2", [
+    {
+      type: "image",
+      attachment: { attachmentId: "sha256:def", mediaType: "image/png" },
+    },
+  ]);
+  await written(2);
+  const imageLine = lineOf(1).blocks;
+  assert.equal(imageLine[1]?.type, "image", "an image alone: written live with its bytes");
+  assert.ok(String(imageLine[0]?.text).includes('saved at "'), "and its saved-copy note");
+  assert.equal(proc.steers.get("m2")?.uuid, lineOf(1).uuid, "listed as a stdin row");
+
+  // A park while the image loads: the CLI's queue is taken, so no row is left behind.
+  proc.steerPending = false;
+  splice("m3", [
+    {
+      type: "image",
+      attachment: { attachmentId: "sha256:fed", mediaType: "image/png" },
+    },
+  ]);
+  proc.steerPending = false;
+  await written(3);
+  assert.equal(writes.length, 3, "still written");
+  assert.equal(proc.steers.has("m3"), false, "but not listed once a park has passed");
+
+  // A dsh that cannot name the file: it waits for the boundary, as before.
+  const old = new ClaudeCodeAdapter(
+    fakePluginContext({
+      on(name: string, fn: (session: unknown, event: unknown) => void) {
+        handlers.old = fn;
+      },
+    }),
+    Config({}),
+  );
+
+  const oldProc = {
+    ...proc,
+    sent: new Set<string>(),
+    steers: new Map(),
+    forwarded: 0,
+  };
+
+  old.processes.set(registryKey("claude-code", "o"), fakeProc(oldProc));
+  handlers.old?.(
+    { id: "o" },
+    {
+      type: "agent/inbox/spliced",
+      data: {
+        target: "next-step",
+        inserted: [
+          {
+            id: "m4",
+            role: "user",
+            source: { kind: "user", rpcId: "r-m4" },
+            content: [
+              {
+                type: "file",
+                attachment: {
+                  attachmentId: "sha256:abc",
+                  name: "a.zip",
+                  bytes: 3,
+                },
+              },
+            ],
+          },
+        ],
+      },
+    },
+  );
+  await settle();
+  assert.equal(oldProc.sent.size, 0, "no fileRequestText: not marked sent");
+  assert.equal(oldProc.steers.get("m4")?.boundary, true, "listed as waiting for the boundary");
+
+  // A load that throws leaves it to the boundary rather than marked sent and lost.
+  const throwing = new ClaudeCodeAdapter(
+    fakePluginContext({
+      on(name: string, fn: (session: unknown, event: unknown) => void) {
+        handlers.throwing = fn;
+      },
+      attachments: {
+        readImage: async (ref) => ({ data: new Uint8Array([0]).buffer, ref }),
+      },
+    }),
+    Config({}),
+  );
+
+  throwing.loadImages = async () => {
+    throw new Error("store gone");
+  };
+
+  const throwProc = {
+    ...proc,
+    sent: new Set<string>(),
+    steers: new Map(),
+    forwarded: 0,
+  };
+
+  throwing.processes.set(registryKey("claude-code", "t"), fakeProc(throwProc));
+  handlers.throwing?.(
+    { id: "t" },
+    {
+      type: "agent/inbox/spliced",
+      data: {
+        target: "next-step",
+        inserted: [
+          {
+            id: "m5",
+            role: "user",
+            source: { kind: "user", rpcId: "r-m5" },
+            content: [
+              {
+                type: "image",
+                attachment: {
+                  attachmentId: "sha256:x",
+                  mediaType: "image/png",
+                },
+              },
+            ],
+          },
+        ],
+      },
+    },
+  );
+  await settle();
+  assert.equal(throwProc.sent.has("r-m5"), false, "a failed load is not left marked sent");
+  assert.equal(throwProc.steerPending, true, "and the park still delivers it");
+  console.log("live attachment steers ok");
 }
 
 // An attachment follows its turn to the box. dsh saves a file on this PC and names that path in

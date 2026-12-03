@@ -32,3 +32,10 @@ export const isJsonValue = (v: unknown): v is JsonValue =>
  *  one needs; the optional size and name are not checked. */
 export const isImageRef = (v: unknown): v is ImageAttachmentRef =>
   isRec(v) && typeof v.attachmentId === "string" && typeof v.mediaType === "string";
+
+/** True for a file attachment ref with the id, name and size dsh's file request text names. */
+export const isFileRef = (v: unknown): v is { attachmentId: string; name: string; bytes: number } =>
+  isRec(v) &&
+  typeof v.attachmentId === "string" &&
+  typeof v.name === "string" &&
+  typeof v.bytes === "number";
