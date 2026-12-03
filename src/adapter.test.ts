@@ -494,6 +494,13 @@ import { removeOnExit, tempDir } from "./test-tmp.js";
 import type { McpBridge } from "./mcp.js";
 import type { Decision, SessionOptions } from "./adapter/types.js";
 
+// The plugin hands a Claude Code it starts with a stated window these two variables, and that
+// Claude's shell passes them on, so a suite run from such a session saw a window the person had
+// set and the router-row window checks failed. The suite only ever sets them in settings files.
+delete process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
+
+delete process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS;
+
 declare module "./adapter.js" {
   interface Translator {
     finished: boolean;
