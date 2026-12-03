@@ -6,6 +6,10 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ## [Unreleased]
 
+### Fixed
+
+- The context card above the composer goes away once dsh's own compaction of the session has run. dsh runs Claude Code's `/compact` after the turn ends, and the card's one read landed while it ran, when Claude Code still reports the full figure, so the card stayed up over a compacted session until the next turn. It now reads again when that compaction finishes.
+
 ## [1.7.3] - 2026-12-03
 
 dsh: runs on 0.2.3-alpha.3; built and tested on 0.2.3-alpha.3.
