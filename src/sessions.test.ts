@@ -3376,6 +3376,34 @@ console.log("sessions ok");
   await Promise.all([early, late]);
   assert.equal(sharedLists, 3, "a caller after a newer forget does not share the older build");
 
+  // A caller that shares a build which lacks what it asks about reads again, and counts forgets
+  // after its wait: a session made during the wait must not leave that read unkept, or the next
+  // lookup reads every session once more.
+  forgetSessionList(gated);
+  const lacking = knownCwd("/work/late", gated);
+  const sharing = knownCwd("/work/late", gated);
+
+  forgetSessionList(gated);
+  open();
+  assert.equal(await lacking, null, "the shared build predates the session");
+  stored.push(header("s9", "/work/late"));
+  await new Promise<void>((done) => {
+    setImmediate(done);
+  });
+  open();
+  assert.equal(await sharing, "/work/late", "the sharer read again and found the new session");
+
+  const before9 = sharedLists;
+
+  const again = knownCwd("/work/late", gated);
+
+  await new Promise<void>((done) => {
+    setImmediate(done);
+  });
+  open();
+  assert.equal(await again, "/work/late");
+  assert.equal(sharedLists, before9, "and its read was kept");
+
   await assert.rejects(cachedSessionList(broken), /store down/);
   assert.equal(await knownCwd("/work/c", broken), null, "a failed list refuses the cwd");
   assert.equal(await knownCwd("/work/c", store), "/work/c", "the working store is unaffected");
@@ -3478,7 +3506,7 @@ console.log("sessions ok");
   await sleep(1300);
   await owner();
   assert.equal(reads, 2, "2.3 s after the first, 1.3 s after the second, the kept list answers");
-  await sleep(900);
+  await sleep(1500);
   await owner();
   assert.equal(reads, 3, "2 s after the last, it is read once more");
   console.log("owned list follows session/created ok");

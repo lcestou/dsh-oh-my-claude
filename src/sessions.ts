@@ -4636,10 +4636,9 @@ async function sessionIndex(
     return kept;
   }
 
-  const forgets = sessionForgets.get(sessions) ?? 0;
   const running = sessionBuilds.get(sessions);
 
-  if (running !== undefined && running.forgets === forgets) {
+  if (running !== undefined && running.forgets === (sessionForgets.get(sessions) ?? 0)) {
     const shared = await running.index;
 
     if (has(shared)) {
@@ -4647,6 +4646,8 @@ async function sessionIndex(
     }
   }
 
+  // Counted after any wait above: a forget that came during it must not leave this read unkept.
+  const forgets = sessionForgets.get(sessions) ?? 0;
   const index = buildSessionIndex(sessions, forgets);
 
   sessionBuilds.set(sessions, { forgets, index });
