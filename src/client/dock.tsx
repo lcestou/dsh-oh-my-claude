@@ -398,7 +398,7 @@ export function AsideBubble({
   // Esc Esc in the empty, idle composer opens the Rewind tab on the latest prompt.
   useEditLastPrompt({ sessionId, ctx, setDraft: inputActions?.setDraft, draft, running });
   // The context nudge: read once the turn is over (mid-turn the CLI declines the read), again at
-  // each session switch, and after a Claude process changes while idle (a compaction ended). The
+  // each session switch, and when the session's context is compacted (dropped at once). The
   // tens bucket dismissed is this tab's memory, so the card returns at the next 10 % and not before. `loadContext` is the meter popover's cached read;
   // shortcut: up to 10 s stale after a turn, fresh enough for a threshold.
   const [compactOff] = useHintFlag("compactNudgeOff");
@@ -432,23 +432,30 @@ export function AsideBubble({
     // the turn that followed (seen 2026-10-22 in the sweep check). Never mid-turn or switched off.
     let timer = compactOff || running ? undefined : setTimeout(() => void readContext(), 1500);
 
-    // dsh's own compaction of a session runs Claude Code's `/compact` once the turn is over, so
-    // the read above lands while it runs, and the CLI still answers with the pre-compaction figure
-    // (probed 2026-12-03); the card then stayed up over a compacted session. The process list
-    // event fires when that `/compact` ends, so read again then. It fires for every session's
-    // process changes, so the read is debounced like the one above.
-    const offProcesses =
-      compactOff || running
-        ? undefined
-        : subscribe("processes", () => {
+    // A compaction makes the figure read before it wrong. While it runs the CLI still answers
+    // with the pre-compaction figure (probed 2026-12-03), and dsh's own compaction runs inside the
+    // turn it checks before its step, when no read happens until the turn ends: the card kept
+    // 87% over a session at 12% for the whole of that turn (2026-12-04). The server says when a
+    // compaction ends, so the card drops the old figure then, and reads afresh when idle.
+    const offCompacted = compactOff
+      ? undefined
+      : subscribe("compacted", (session) => {
+          if (session !== sessionId) {
+            return;
+          }
+
+          setContext(null);
+
+          if (!running) {
             clearTimeout(timer);
             timer = setTimeout(() => void readContext(), 1500);
-          });
+          }
+        });
 
     return () => {
       live = false;
       clearTimeout(timer);
-      offProcesses?.();
+      offCompacted?.();
     };
   }, [sessionId, running, compactOff]);
   const compactBucket = context ? Math.floor(context.percentage / 10) : -1;

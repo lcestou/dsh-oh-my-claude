@@ -18,6 +18,7 @@ import type { PluginContextOverrides } from "../test-context.js";
 import { cliMidTurn, compactionRoute } from "./cli-compaction.js";
 import type { CompactionFacts } from "./cli-compaction.js";
 import { tempDir } from "../test-tmp.js";
+import { hub } from "../events.js";
 import { setClientLocale } from "../locale.js";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -233,7 +234,23 @@ const boundary: ClaudeEvent = {
     return "fresh summary";
   };
 
-  assert.equal(await a.compactionFromCli("s1"), "fresh summary");
+  const publish = hub.publish.bind(hub);
+  const told: Array<string | null> = [];
+
+  hub.publish = (e) => {
+    if (e.kind === "compacted") {
+      told.push(e.session);
+    }
+  };
+
+  try {
+    assert.equal(await a.compactionFromCli("s1"), "fresh summary");
+  } finally {
+    hub.publish = publish;
+  }
+
+  // dsh runs this inside the turn its check precedes; the context nudge drops its old figure.
+  assert.deepEqual(told, ["s1"], "the session's tabs hear the compaction ended");
   assert.match(written[0]!, /"\/compact"/, "the prompt is the CLI's own command");
   assert.match(written[1]!, /not supported while compacting/, "a control request is refused");
   assert.deepEqual(asked, [["/work", "claude-1", 1234]]);
@@ -302,8 +319,21 @@ for (const events of unfinished) {
   const { proc } = cliAnswering(events);
   a.processes.set(registryKey(a.providerId, "s1"), proc);
   a.compactSummary = async () => "unused";
-  assert.equal(await a.compactionFromCli("s1"), undefined);
+  const publish = hub.publish.bind(hub);
+  const told: Array<string> = [];
+
+  hub.publish = (e) => {
+    told.push(e.kind);
+  };
+
+  try {
+    assert.equal(await a.compactionFromCli("s1"), undefined);
+  } finally {
+    hub.publish = publish;
+  }
+
   assert.equal(proc.busy, false);
+  assert.ok(!told.includes("compacted"), "no compaction, no word to the tabs");
 }
 
 // A CLI mid-turn is left alone: the request is refused and owed until the session is idle.

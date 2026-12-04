@@ -388,6 +388,11 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  which also reads memory, so the event stays cheap. Coalesced to one per 300 ms, since a swarm
      *  starts many turns at once. */
     publishProcesses(): void;
+    /** Tell the session's tabs its Claude context was just compacted, so the context nudge drops the
+     *  figure it read before. dsh's own compaction runs inside a turn (its check before the step),
+     *  when the card cannot read the CLI again, so without this the old figure stayed up until the
+     *  turn ended. */
+    publishCompacted(sessionId: string): void;
     /** End one session's process the way the reaper does (kill, drop, forget). Anything not idle is
      *  refused with "busy" unless `force`, which the panel sends only after a person confirmed. The
      *  session resumes from its transcript on its next message. */
