@@ -167,6 +167,43 @@ const ctx = fakePluginContext({ on() {} });
 }
 
 {
+  // A dsh child agent is done once idle: its process ends after `subagentIdleMs` (1 min by
+  // default), while a top-level session idle as long keeps its own for `processIdleMs`. A swarm of
+  // 20 finished workers held about 6 GB for the full 30 minutes before (2026-12-04).
+  /** The sessions `reapIdle` ends among a child and a top-level session idle `idleMs`, plus a
+   *  child idle 30 s, under `config`. */
+  const reaped = (config: Parameters<typeof Config>[0], idleMs: number) => {
+    const adapter = new ClaudeCodeAdapter(ctx, Config(config));
+    const ended: Array<string> = [];
+
+    for (const [id, idle] of [
+      ["child", idleMs],
+      ["fresh-child", 30_000],
+      ["top", idleMs],
+    ] as const) {
+      adapter.processes.set(
+        registryKey("claude-code", id),
+        fakeClaudeProcess({ lastUsed: Date.now() - idle, kill: () => ended.push(id) }),
+      );
+    }
+
+    adapter.childKinds.set("child", { name: "worker" });
+    adapter.childKinds.set("fresh-child", {});
+    adapter.reapIdle();
+
+    return ended.toSorted();
+  };
+
+  assert.deepEqual(reaped({}, 2 * 60_000), ["child"], "a child idle 2 min goes, the rest stay");
+  assert.deepEqual(
+    reaped({ subagentIdleMs: 5 * 60_000 }, 2 * 60_000),
+    [],
+    "a longer setting keeps it",
+  );
+  assert.deepEqual(reaped({}, 31 * 60_000), ["child", "top"], "past 30 min both go");
+}
+
+{
   // memAvailable is the platform's answer, not whether a row matched: SSH-only and no-claudeId
   // lists still read per-process memory where /proc or ps exists.
   const base: LoadSource = {

@@ -76,7 +76,7 @@ Type `/ultracode` to turn Claude Code's ultracode on or off for a session, or `/
 
 ## Process
 
-One `claude` process stays alive per dsh session (`processIdleMs`, default 30 min; `maxProcesses`, default 4, evicts the longest idle). Turns after the first start in about a second because hooks, CLAUDE.md and MCP servers are already loaded. A change of model, effort or working directory replaces the process, and the Claude session is resumed, so nothing is lost. A permission mode is switched live, except Bypass (see [Permission mode per session](#permission-mode-per-session)).
+One `claude` process stays alive per dsh session (`processIdleMs`, default 30 min; a dsh subagent's or team member's ends sooner, `subagentIdleMs`, default 1 min; `maxProcesses`, default 4, evicts the longest idle). Turns after the first start in about a second because hooks, CLAUDE.md and MCP servers are already loaded. A change of model, effort or working directory replaces the process, and the Claude session is resumed, so nothing is lost. A permission mode is switched live, except Bypass (see [Permission mode per session](#permission-mode-per-session)).
 
 ### Idle watchdog
 

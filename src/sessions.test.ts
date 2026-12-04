@@ -1,5 +1,6 @@
 // Offline self-check: node src/sessions.test.js. No CLI, no network.
 import assert from "node:assert/strict";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Row } from "./session-repair.js";
 import { execFileSync } from "node:child_process";
 import {
@@ -3333,6 +3334,48 @@ console.log("sessions ok");
 
   assert.equal(slowLists, 2, "the next one was");
 
+  // Callers that arrive while a build started since the latest forget runs share it: 20 subagents
+  // spawned at once used to run a `list()` for every request in between (2026-12-04). One that
+  // arrives after a newer forget reads again, so it never misses the session that forget was for.
+  let sharedLists = 0;
+  const waiting: Array<() => void> = [];
+
+  /** Let every `list()` waiting on the gate answer. */
+  const open = () => {
+    for (const done of waiting.splice(0)) {
+      done();
+    }
+  };
+
+  const gated = {
+    ...store,
+    list: async (): Promise<typeof stored> => {
+      sharedLists += 1;
+      await new Promise<void>((done) => {
+        waiting.push(done);
+      });
+
+      return [...stored];
+    },
+  };
+
+  const first = cachedSessionList(gated);
+  const second = cachedSessionList(gated);
+
+  open();
+  await Promise.all([first, second]);
+  assert.equal(sharedLists, 1, "two callers during one build share its list()");
+
+  forgetSessionList(gated);
+  const early = cachedSessionList(gated);
+
+  forgetSessionList(gated);
+  const late = cachedSessionList(gated);
+
+  open();
+  await Promise.all([early, late]);
+  assert.equal(sharedLists, 3, "a caller after a newer forget does not share the older build");
+
   await assert.rejects(cachedSessionList(broken), /store down/);
   assert.equal(await knownCwd("/work/c", broken), null, "a failed list refuses the cwd");
   assert.equal(await knownCwd("/work/c", store), "/work/c", "the working store is unaffected");
@@ -3410,6 +3453,34 @@ console.log("sessions ok");
   created[0]?.();
 
   assert.equal(await owner(), tid, "session/created drops the kept list");
+
+  // The later drop (in case dsh announced the session before its log was on disk) is one timer a
+  // burst pushes back, not one per session: a drop 2 s after the first of two sessions 1 s apart
+  // would make the next request read every session again while the second's is still to come.
+  // The fake store's `list()` maps over `persisted` once per read.
+  let reads = 0;
+  const map = persisted.map.bind(persisted);
+
+  persisted.map = <U>(
+    fn: (row: (typeof persisted)[number], i: number, all: typeof persisted) => U,
+  ) => {
+    reads += 1;
+
+    return map(fn);
+  };
+
+  created[0]?.();
+  await owner();
+  await sleep(1000);
+  created[0]?.();
+  await owner();
+  assert.equal(reads, 2, "each new session drops the list at once");
+  await sleep(1300);
+  await owner();
+  assert.equal(reads, 2, "2.3 s after the first, 1.3 s after the second, the kept list answers");
+  await sleep(900);
+  await owner();
+  assert.equal(reads, 3, "2 s after the last, it is read once more");
   console.log("owned list follows session/created ok");
 }
 

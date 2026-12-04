@@ -115,6 +115,7 @@ export type Config = {
   debug: boolean;
   approvals: boolean;
   processIdleMs: number;
+  subagentIdleMs: number;
   maxProcesses: number;
   providerId: string;
   providerName: string;
@@ -342,6 +343,14 @@ export const Config = z.object({
     .min(10_000)
     .default(30 * 60 * 1000)
     .description("Kill a session's idle Claude Code process after this long without a turn"),
+  subagentIdleMs: z
+    .number()
+    .step(1)
+    .min(10_000)
+    .default(60 * 1000)
+    .description(
+      "Kill a finished subagent's or team member's idle Claude Code process after this long; messaged later, it resumes from its transcript",
+    ),
   maxProcesses: z
     .number()
     .step(1)
