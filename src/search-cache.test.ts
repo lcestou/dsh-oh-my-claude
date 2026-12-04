@@ -1,24 +1,33 @@
 // Offline self-check: the search records survive a save and a load, in order and for this user
 // only; a torn, foreign or older file loads nothing, and an entry with no path or stamp is skipped.
 import assert from "node:assert/strict";
-import { stat, writeFile } from "node:fs/promises";
+import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   loadSearchCache,
   resetSearchCacheLoad,
   saveSearchCache,
   searchCache,
+  searchSavePending,
 } from "./search-cache.js";
 import { tempDir } from "./test-tmp.js";
 
 const dir = tempDir("omc-search-cache-");
 const file = join(dir, "search-records.json");
 
-// A round trip keeps every record, its time or its lack of one, the stamps and the order.
+// A round trip keeps every record, its time or its lack of one, the stamps and the order. The
+// paths are real files, since a save drops a transcript that no longer exists.
+const pathA = join(dir, "a.jsonl");
+const pathB = join(dir, "b.jsonl");
+
+await writeFile(pathA, "");
+
+await writeFile(pathB, "");
+
 {
   searchCache.clear();
-  searchCache.set("/p/a.jsonl", "1:10", [{ role: "user", text: "find the quokka", at: 5 }], 30);
-  searchCache.set("/p/b.jsonl", "2:20", [{ role: "assistant", text: "no time here" }], 24);
+  searchCache.set(pathA, "1:10", [{ role: "user", text: "find the quokka", at: 5 }], 30);
+  searchCache.set(pathB, "2:20", [{ role: "assistant", text: "no time here" }], 24);
 
   await saveSearchCache(file);
 
@@ -29,15 +38,13 @@ const file = join(dir, "search-records.json");
 
   await loadSearchCache(file);
 
-  assert.deepEqual(searchCache.get("/p/a.jsonl", "1:10"), [
+  assert.deepEqual(searchCache.get(pathA, "1:10"), [
     { role: "user", text: "find the quokka", at: 5 },
   ]);
 
-  assert.deepEqual(searchCache.get("/p/b.jsonl", "2:20"), [
-    { role: "assistant", text: "no time here" },
-  ]);
+  assert.deepEqual(searchCache.get(pathB, "2:20"), [{ role: "assistant", text: "no time here" }]);
 
-  assert.equal(searchCache.get("/p/a.jsonl", "9:99"), undefined, "a changed file is a miss");
+  assert.equal(searchCache.get(pathA, "9:99"), undefined, "a changed file is a miss");
 }
 
 // The least recently used entry is saved first and loaded first.
@@ -97,6 +104,39 @@ const file = join(dir, "search-records.json");
   await first;
 
   assert.equal(searchCache.size().entries, 0);
+}
+
+// A transcript deleted since it was searched is dropped at the next save, from memory and from the
+// file; one deleted between a save and a load leaves the file on the save the load queues.
+{
+  const kept = join(dir, "kept.jsonl");
+  const deleted = join(dir, "deleted.jsonl");
+
+  await writeFile(kept, "");
+  await writeFile(deleted, "");
+
+  searchCache.clear();
+  searchCache.set(kept, "1:1", [{ role: "user", text: "stays" }], 10);
+  searchCache.set(deleted, "1:1", [{ role: "user", text: "a secret" }], 10);
+
+  await rm(deleted);
+  await saveSearchCache(file);
+
+  assert.equal(searchCache.get(deleted, "1:1"), undefined, "dropped from memory");
+  assert.ok(!(await readFile(file, "utf8")).includes("a secret"), "and from the file");
+  assert.deepEqual(searchCache.get(kept, "1:1"), [{ role: "user", text: "stays" }]);
+
+  await writeFile(deleted, "");
+  searchCache.set(deleted, "1:1", [{ role: "user", text: "a secret" }], 10);
+  await saveSearchCache(file);
+  await rm(deleted);
+
+  searchCache.clear();
+  resetSearchCacheLoad();
+
+  await loadSearchCache(file);
+
+  assert.equal(searchSavePending(), true, "a load that finds a deleted transcript queues a save");
 }
 
 searchCache.clear();

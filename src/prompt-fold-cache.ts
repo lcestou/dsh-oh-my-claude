@@ -107,6 +107,16 @@ export class StampedLru<V> {
     return { entries: this.entries.size, bytes: this.total };
   }
 
+  /** Drops the entry under `key`, if any. */
+  delete(key: string): void {
+    const old = this.entries.get(key);
+
+    if (old !== undefined) {
+      this.entries.delete(key);
+      this.total -= old.bytes;
+    }
+  }
+
   /** Drops every entry. */
   clear(): void {
     this.entries.clear();

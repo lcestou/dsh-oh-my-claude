@@ -18,7 +18,8 @@ export declare function loadSearchCache(file?: string): Promise<void>;
  *  write. A failed write is dropped: the records are still in memory, and the next save tries
  *  again. */
 export declare function saveSearchCacheSoon(file?: string, delayMs?: number): void;
-/** Writes `searchCache` to `file` now, for this user only. */
+/** Writes `searchCache` to `file` now, for this user only. A transcript deleted since it was
+ *  searched is dropped first, from memory and from the file, so its text does not outlive it. */
 export declare function saveSearchCache(file?: string): Promise<void>;
 /** Whether a save is waiting on its timer; for tests. */
 export declare const searchSavePending: () => boolean;

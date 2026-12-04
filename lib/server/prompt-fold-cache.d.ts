@@ -44,6 +44,8 @@ export declare class StampedLru<V> {
         entries: number;
         bytes: number;
     };
+    /** Drops the entry under `key`, if any. */
+    delete(key: string): void;
     /** Drops every entry. */
     clear(): void;
 }
