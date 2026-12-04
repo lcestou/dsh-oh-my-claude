@@ -8,7 +8,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Changed
 
-- The Sessions tab, the Restore list and prompt recall in a new session come up faster. Listing transcripts used to read the start of every transcript on each open; it now reads only the ones that changed since the last list. Measured on a box with 2,125 transcripts: all projects in 16 ms instead of 919 ms, one project in 2 ms instead of 225 ms. The first list after dsh starts still reads them all.
+- The Sessions tab, the Restore list and prompt recall in a new session come up faster. Listing transcripts used to read the start of every transcript on each open; it now reads only the ones that changed since the last list. Measured on a box with 2,125 transcripts: the Sessions tab's list in about 140 ms instead of 1.5 s, one project's in about 105 ms instead of 310 ms. The first list after dsh starts still reads them all.
 - Settings, files, tasks and status requests that name a project or session answer about 90 ms sooner. Each one used to read every dsh session record to check the project; that answer is now kept and read again only for a project or session it does not know.
 
 ### Fixed
