@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <em>把你已登录的 Claude Code CLI 作为 dsh 的一等模型提供方：无需 API key，无需额外服务，没有运行时依赖。</em>
+  <em>把你已登录的 Claude Code CLI 作为 dsh（DeepSeek Harness）的一等模型提供方。它使用你已有的 Claude 登录（Pro 或 Max 订阅也可以），无需 API key，无需额外服务，没有运行时依赖。</em>
 </p>
 
 <p align="center">
@@ -27,7 +27,9 @@
 
 ---
 
-把 Claude Code CLI 作为 [dsh](https://github.com/deepseek-ai/dsh) 的 LLM 提供方。每次请求都以 stream-json 输入输出驱动 `claude -p`，因此沿用 Claude Code 已有的登录、hooks、CLAUDE.md、MCP 服务器和速率限制。无需 API key。插件直接使用 CLI 自己的协议（Agent SDK 封装的就是它），所以没有运行时依赖。
+在 [dsh](https://github.com/deepseek-ai/dsh)（DeepSeek Harness）里使用 Claude Code，用的是你已有的登录：Claude Code 的 hooks、CLAUDE.md、MCP 服务器和速率限制全部沿用，无需 API key。每次请求都以 stream-json 输入输出驱动 `claude -p`，直接使用 CLI 自己的协议（Agent SDK 封装的就是它），所以插件没有运行时依赖。
+
+**安装：**在 dsh 中打开 **插件**，点击 **添加插件**，输入 `dsh-oh-my-claude`，点击 **安装**。环境要求和其他安装方式见[安装](#安装)。
 
 插件界面跟随 dsh 的语言设置（设置 → 通用设置 → 语言）。详细文档目前只有英文版，下方链接均指向英文文档。
 
@@ -106,10 +108,22 @@ dsh 只发布预发行版，客户端 API 也会在版本之间变动，所以�
 | 插件 | 可运行于 dsh | 测试于 dsh | npm 标签 |
 | --- | --- | --- | --- |
 | 1.7.3 | 0.2.3-alpha.3 | 0.2.3-alpha.3 | `latest` |
-| 1.7.2 | 0.2.3-alpha.3 | 0.2.3-alpha.3 | 无，已由 1.7.3 取代 |
 | 1.7.1 | 0.2.2-alpha.2 至 0.2.3-alpha.2 | 0.2.3-alpha.2 | 无，请安装 `dsh-oh-my-claude@1.7.1` |
-| 1.7.0 | 0.2.2-alpha.2 至 0.2.3-alpha.2 | 0.2.3-alpha.2 | 无，已由 1.7.1 取代 |
 | 1.6.10 | 0.2.2-alpha.2 至 0.2.2-rc.5 | 0.2.2-rc.5 | `dsh-0.2.2` |
+| 1.5.14 | 0.2.0-rc.1 至 0.2.2-rc.1 | 0.2.2-rc.1 | `dsh-0.2.1`、`dsh-0.2` |
+| 1.4.2 | 0.1.5-rc.1 至 0.1.7-rc.2 | 0.1.7-rc.2 | `dsh-0.1.7` |
+| 1.3.1 | 0.1.5-rc.1 至 0.1.6-alpha.2 | 0.1.6-alpha.2 | `dsh-0.1.6` |
+| 1.2.1 | 0.1.5-rc.1 至 0.1.6-alpha.2 | 0.1.6-alpha.2 | `dsh-0.1.5` |
+
+<details>
+<summary>较早的版本 (26)</summary>
+
+每个都已被同一 dsh 版本的较新版本取代，见上表。
+
+| 插件 | 可运行于 dsh | 测试于 dsh | npm 标签 |
+| --- | --- | --- | --- |
+| 1.7.2 | 0.2.3-alpha.3 | 0.2.3-alpha.3 | 无，已由 1.7.3 取代 |
+| 1.7.0 | 0.2.2-alpha.2 至 0.2.3-alpha.2 | 0.2.3-alpha.2 | 无，已由 1.7.1 取代 |
 | 1.6.9 | 0.2.2-alpha.2 至 0.2.2-rc.5 | 0.2.2-rc.5 | 无，已由 1.6.10 取代 |
 | 1.6.8 | 0.2.2-alpha.2 至 0.2.2-rc.5 | 0.2.2-rc.5 | 无，已由 1.6.9 取代 |
 | 1.6.7 | 0.2.2-alpha.2 至 0.2.2-rc.5 | 0.2.2-rc.5 | 无，已由 1.6.8 取代 |
@@ -120,7 +134,6 @@ dsh 只发布预发行版，客户端 API 也会在版本之间变动，所以�
 | 1.6.2 | 0.2.2-alpha.2 至 0.2.2-rc.1 | 0.2.2-rc.1 | 无，已由 1.6.3 取代 |
 | 1.6.1 | 0.2.2-alpha.2 至 0.2.2-rc.1 | 0.2.2-rc.1 | 无，已由 1.6.2 取代 |
 | 1.6.0 | 0.2.2-alpha.2 至 0.2.2-rc.1 | 0.2.2-rc.1 | 无，已由 1.6.1 取代 |
-| 1.5.14 | 0.2.0-rc.1 至 0.2.2-rc.1 | 0.2.2-rc.1 | `dsh-0.2.1`、`dsh-0.2` |
 | 1.5.13 | 0.2.0-rc.1 至 0.2.2-rc.1 | 0.2.2-rc.1 | 无，已由 1.5.14 取代 |
 | 1.5.12 | 0.2.0-rc.1 至 0.2.2-alpha.2 | 0.2.2-alpha.2 | 无，已由 1.5.13 取代 |
 | 1.5.11 | 0.2.0-rc.1 至 0.2.2-alpha.2 | 0.2.2-alpha.2 | 无，已由 1.5.12 取代 |
@@ -133,11 +146,10 @@ dsh 只发布预发行版，客户端 API 也会在版本之间变动，所以�
 | 1.5.4 | 0.2.0-rc.1 至 0.2.1-rc.2 | 0.2.1-rc.2 | 无，已由 1.5.5 取代 |
 | 1.5.3 | 0.2.0-rc.1 至 0.2.1-alpha.1 | 0.2.1-alpha.1 | 无，已由 1.5.4 取代 |
 | 1.5.2 | 0.2.0-rc.1 至 0.2.0-rc.2 | 0.2.0-rc.2 | 无，已由 1.5.3 取代 |
-| 1.4.2 | 0.1.5-rc.1 至 0.1.7-rc.2 | 0.1.7-rc.2 | `dsh-0.1.7` |
 | 1.4.1 | 0.1.5-rc.1 至 0.1.7-rc.2 | 0.1.7-rc.2 | 无，已由 1.4.2 取代 |
 | 1.4.0 | 0.1.5-rc.1 至 0.1.7-rc.2 | 0.1.7-rc.2 | 无，已由 1.4.1 取代 |
-| 1.3.1 | 0.1.5-rc.1 至 0.1.6-alpha.2 | 0.1.6-alpha.2 | `dsh-0.1.6` |
-| 1.2.1 | 0.1.5-rc.1 至 0.1.6-alpha.2 | 0.1.6-alpha.2 | `dsh-0.1.5` |
+
+</details>
 
 ## 你能得到什么
 
@@ -149,7 +161,7 @@ dsh 只发布预发行版，客户端 API 也会在版本之间变动，所以�
 6. 一个 ✻ 按钮打开记忆、回溯、改动、MCP 等十余个标签，全部可以用键盘操作。[The panel](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md)
 7. 费用和缓存 token 显示在 dsh 底部，超过设定额度时标签变橙。[Cost pill](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#cost-pill)
 8. 套餐用量（5 小时、每周、额外用量）显示在 dsh 的上下文圆环里，接近上限时变琥珀色，达到上限时变红，并在输入框上方提示。只统计会话所用模型计入的额度，由 Anthropic 判定，所以新模型无需更新插件。[Plan usage](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#plan-usage)
-9. 恢复或导入任何过去的 Claude 记录，无论来自 dsh 还是终端，并可在其中搜索说过的内容。[Session browser](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#session-browser)
+9. 恢复或导入任何过去的 Claude 记录，无论来自 dsh 还是终端，并可在其中搜索说过的内容。在一台有 2,000 多份记录的机器上，列表约 25 毫秒打开，搜索不到 50 毫秒就有结果。[Session browser](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#session-browser)
 10. Claude 的斜杠命令和技能以原名出现在 dsh 的斜杠菜单里，dsh 已占用的名字改为 `/claude-<name>`。dsh 自己也提供的技能在任何模型上都能运行；只有 Claude Code 才有的技能也一样：在其他模型的会话中输入时，会连同其指令一起交给该模型（可在设置中关闭）。[Command bridge](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/how-it-works.md#command-bridge)
 11. Claude 可以通过 MCP 使用 dsh 的子智能体、后台任务、目标和网页搜索。它还能新开一个 dsh 会话，向它发送后续消息并读取回复（`open_session`、`prompt_session`、`wait_session`）。[dsh tools over MCP](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/how-it-works.md#dsh-tools-over-mcp)
 12. 在面板里编辑本机或远程主机上的 CLAUDE.md、settings.json 和 MCP 服务器，并登录需要登录的 MCP 服务器。[Instructions](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#instructions)、[settings.json editor](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#settingsjson-editor)、[MCP](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#mcp)
@@ -179,10 +191,10 @@ dsh 只发布预发行版，客户端 API 也会在版本之间变动，所以�
 36. 在 Claude 和其他模型（例如 DeepSeek 或本地模型）之间来回切换同一个会话：Claude 能看到其他模型期间的提示、回复和工具调用。[Sessions](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/how-it-works.md#sessions)
 37. 输入框为空时按上箭头调出上一条提示词，再按上箭头调出更早的，下箭头调出更新的直至清空，与 Claude Code 终端一致；输入任意字符即结束回溯。新会话从该工作区最近的记录中回溯。可在设置中关闭（「提示词回溯」）。
 38. 在输入框按 Ctrl+R 搜索之前输入过的提示词：范围可为本会话、本工作区或整台机器（Ctrl+S 或 Ctrl+↑/↓ 切换）。Enter 发送所选行，Tab 填入输入框，Esc 关闭。触屏上没有 Ctrl 键，可在「回溯」标签页点「搜索提示词历史」按钮打开它。可在设置中关闭（「历史搜索」）。
-39. 输入框为空且没有任务运行时按两次 Esc，打开回溯标签页并选中最新一条提示词，与终端按两次 Esc 打开 /rewind 一致；回溯后该提示词会回到输入框，可修改后重新发送。可在设置中关闭（「编辑上一条提示词」）。这三个输入框按键也列在 dsh 的快捷键对话框里。
+39. 输入框为空且没有任务运行时按两次 Esc，打开回溯标签页并选中最新一条提示词，与终端按两次 Esc 打开 /rewind 一致；回溯后该提示词会回到输入框，可修改后重新发送。可在设置中关闭（「编辑上一条提示词」）。这三个输入框按键也列在 dsh 的快捷键对话框里。 [Rewind](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#rewind)
 40. 插件自带三个命令：`/btw <问题>` 向 Claude 提一个旁问，不加入对话；`/temporary` 让该会话不保留 Claude 的对话记录；`/ultracode` 开关 Claude Code 的 ultracode，无需重启进程。[Asides](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#asides)、[Temporary sessions](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/how-it-works.md#temporary-sessions)、[Ultracode](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/how-it-works.md#ultracode)
 41. 环形弹窗会记住此前额度窗口的结束情况：每个窗口下方一排小柱并显示通常的用量，按登录分别记录；指向、轻点或用方向键选中一根小柱即可看到日期。[Plan usage](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#plan-usage)
-42. 第二意见，在设置中选好模型之前不开启：Claude 的某一轮改动了文件后，由 dsh 提供商中的另一个模型审查这一轮的改动，输入框上方的卡片列出它的发现，每条都可以「发给 Claude」。
+42. 第二意见，在设置中选好模型之前不开启：Claude 的某一轮改动了文件后，由 dsh 提供商中的另一个模型审查这一轮的改动，输入框上方的卡片列出它的发现，每条都可以「发给 Claude」。 [Second opinion](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#second-opinion)
 43. 测试门禁，默认关闭，在设置中按工作区开启：Claude 结束一轮前，插件先运行该工作区的测试命令；测试失败时 Claude 会继续修复，最多尝试你设定的次数。[Test gate](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#test-gate)
 44. Claude 完成一轮、一轮因出错而结束或等你回应时，即使没有打开 dsh 标签页，也能通过 Web Push（Apple、Google、Mozilla 或 Microsoft）或 webhook（ntfy、Home Assistant、n8n）通知你的手机。默认关闭；开启后可选择哪些事件发送通知，并可选择附上问题或 Claude 回复的最后一行。设置中会说明发送什么、发给谁。[Phone notices](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#phone-notices)
 45. 诊断标签列出这个 dsh 运行的每个 Claude 进程：所属会话、状态、运行时长、空闲时长、本身和子进程的内存，以及本机可用内存；空闲的进程可以直接结束。[Claude processes](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#claude-processes)
@@ -238,6 +250,8 @@ DSH Web 和 DSH Desktop 使用各自的 dsh profile，因此只会重新接上�
 ## 问题与反馈
 
 发现 bug，或有读起来不对的地方？请在 [github.com/lcestou/dsh-oh-my-claude/issues](https://github.com/lcestou/dsh-oh-my-claude/issues) 提交 issue，附上 dsh 和 Claude Code 的版本（`dsh --version`、`claude --version`）以及你期望看到的结果。设置 → Oh My Claude → 报告问题 会替你写好这份报告。
+
+每个版本的改动见 [CHANGELOG.md](https://github.com/lcestou/dsh-oh-my-claude/blob/main/CHANGELOG.md)。欢迎提交 PR，无论来自人还是 AI 编程智能体，请先阅读 [CONTRIBUTING.md](https://github.com/lcestou/dsh-oh-my-claude/blob/main/CONTRIBUTING.md)。如果 Oh My Claude 对你有用，点个 star 能帮其他 dsh 用户找到它。
 
 ## 许可证
 

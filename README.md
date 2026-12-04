@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <em>Drive your logged-in Claude Code CLI as a first-class dsh provider: no API key, no extra services, no runtime dependencies.</em>
+  <em>Drive your logged-in Claude Code CLI as a first-class provider in dsh, the DeepSeek Harness. It uses the Claude login you already have (a Pro or Max subscription works), with no API key, no extra services and no runtime dependencies.</em>
 </p>
 
 <p align="center">
@@ -27,7 +27,9 @@
 
 ---
 
-Claude Code CLI as an LLM provider for [dsh](https://github.com/deepseek-ai/dsh). Every request drives `claude -p` with stream-json in and out, so it uses whatever login, hooks, CLAUDE.md files, MCP servers and rate limits Claude Code already has. No API key needed. The plugin speaks the CLI's own protocol (the one the Agent SDK wraps) directly, so it has no runtime dependencies.
+Use Claude Code inside [dsh](https://github.com/deepseek-ai/dsh), the DeepSeek Harness, on the login you already have: Claude Code's hooks, CLAUDE.md files, MCP servers and rate limits all carry over, and no API key is needed. Every request drives `claude -p` with stream-json in and out, in the CLI's own protocol (the one the Agent SDK wraps), so the plugin has no runtime dependencies.
+
+**Install:** in dsh, open **Plugins**, press **Add plugin**, enter `dsh-oh-my-claude` and press **Install**. Requirements and the other ways are under [Install](#install).
 
 ## Tour
 
@@ -106,10 +108,22 @@ dsh ships prereleases only and moves client APIs between them, so every release 
 | Plugin | Runs on dsh | Tested on dsh | npm tag |
 | --- | --- | --- | --- |
 | 1.7.3 | 0.2.3-alpha.3 | 0.2.3-alpha.3 | `latest` |
-| 1.7.2 | 0.2.3-alpha.3 | 0.2.3-alpha.3 | none, superseded by 1.7.3 |
 | 1.7.1 | 0.2.2-alpha.2 through 0.2.3-alpha.2 | 0.2.3-alpha.2 | none, install `dsh-oh-my-claude@1.7.1` |
-| 1.7.0 | 0.2.2-alpha.2 through 0.2.3-alpha.2 | 0.2.3-alpha.2 | none, superseded by 1.7.1 |
 | 1.6.10 | 0.2.2-alpha.2 through 0.2.2-rc.5 | 0.2.2-rc.5 | `dsh-0.2.2` |
+| 1.5.14 | 0.2.0-rc.1 through 0.2.2-rc.1 | 0.2.2-rc.1 | `dsh-0.2.1`, `dsh-0.2` |
+| 1.4.2 | 0.1.5-rc.1 through 0.1.7-rc.2 | 0.1.7-rc.2 | `dsh-0.1.7` |
+| 1.3.1 | 0.1.5-rc.1 through 0.1.6-alpha.2 | 0.1.6-alpha.2 | `dsh-0.1.6` |
+| 1.2.1 | 0.1.5-rc.1 through 0.1.6-alpha.2 | 0.1.6-alpha.2 | `dsh-0.1.5` |
+
+<details>
+<summary>Older releases (26)</summary>
+
+Each was replaced by a newer release for the same dsh, in the table above.
+
+| Plugin | Runs on dsh | Tested on dsh | npm tag |
+| --- | --- | --- | --- |
+| 1.7.2 | 0.2.3-alpha.3 | 0.2.3-alpha.3 | none, superseded by 1.7.3 |
+| 1.7.0 | 0.2.2-alpha.2 through 0.2.3-alpha.2 | 0.2.3-alpha.2 | none, superseded by 1.7.1 |
 | 1.6.9 | 0.2.2-alpha.2 through 0.2.2-rc.5 | 0.2.2-rc.5 | none, superseded by 1.6.10 |
 | 1.6.8 | 0.2.2-alpha.2 through 0.2.2-rc.5 | 0.2.2-rc.5 | none, superseded by 1.6.9 |
 | 1.6.7 | 0.2.2-alpha.2 through 0.2.2-rc.5 | 0.2.2-rc.5 | none, superseded by 1.6.8 |
@@ -120,7 +134,6 @@ dsh ships prereleases only and moves client APIs between them, so every release 
 | 1.6.2 | 0.2.2-alpha.2 through 0.2.2-rc.1 | 0.2.2-rc.1 | none, superseded by 1.6.3 |
 | 1.6.1 | 0.2.2-alpha.2 through 0.2.2-rc.1 | 0.2.2-rc.1 | none, superseded by 1.6.2 |
 | 1.6.0 | 0.2.2-alpha.2 through 0.2.2-rc.1 | 0.2.2-rc.1 | none, superseded by 1.6.1 |
-| 1.5.14 | 0.2.0-rc.1 through 0.2.2-rc.1 | 0.2.2-rc.1 | `dsh-0.2.1`, `dsh-0.2` |
 | 1.5.13 | 0.2.0-rc.1 through 0.2.2-rc.1 | 0.2.2-rc.1 | none, superseded by 1.5.14 |
 | 1.5.12 | 0.2.0-rc.1 through 0.2.2-alpha.2 | 0.2.2-alpha.2 | none, superseded by 1.5.13 |
 | 1.5.11 | 0.2.0-rc.1 through 0.2.2-alpha.2 | 0.2.2-alpha.2 | none, superseded by 1.5.12 |
@@ -133,11 +146,10 @@ dsh ships prereleases only and moves client APIs between them, so every release 
 | 1.5.4 | 0.2.0-rc.1 through 0.2.1-rc.2 | 0.2.1-rc.2 | none, superseded by 1.5.5 |
 | 1.5.3 | 0.2.0-rc.1 through 0.2.1-alpha.1 | 0.2.1-alpha.1 | none, superseded by 1.5.4 |
 | 1.5.2 | 0.2.0-rc.1 through 0.2.0-rc.2 | 0.2.0-rc.2 | none, superseded by 1.5.3 |
-| 1.4.2 | 0.1.5-rc.1 through 0.1.7-rc.2 | 0.1.7-rc.2 | `dsh-0.1.7` |
 | 1.4.1 | 0.1.5-rc.1 through 0.1.7-rc.2 | 0.1.7-rc.2 | none, superseded by 1.4.2 |
 | 1.4.0 | 0.1.5-rc.1 through 0.1.7-rc.2 | 0.1.7-rc.2 | none, superseded by 1.4.1 |
-| 1.3.1 | 0.1.5-rc.1 through 0.1.6-alpha.2 | 0.1.6-alpha.2 | `dsh-0.1.6` |
-| 1.2.1 | 0.1.5-rc.1 through 0.1.6-alpha.2 | 0.1.6-alpha.2 | `dsh-0.1.5` |
+
+</details>
 
 ## What you get
 
@@ -149,7 +161,7 @@ dsh ships prereleases only and moves client APIs between them, so every release 
 6. One spark button opens Memory, Rewind, Changes, MCP and seven more tabs, all reachable from the keyboard. [The panel](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md)
 7. Cost and cached tokens in dsh's footer, with a spend line that turns the pill orange. [Cost pill](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#cost-pill)
 8. Plan usage (5-hour, weekly, extra usage) in dsh's context ring, which turns amber near a limit and red at one, with a notice above the composer. Only limits the session's model counts against, graded by Anthropic, so a new model needs no update. [Plan usage](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#plan-usage)
-9. Restore or import any past Claude transcript, from dsh or from a terminal, and search inside them for what was said. [Session browser](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#session-browser)
+9. Restore or import any past Claude transcript, from dsh or from a terminal, and search inside them for what was said. On a box with over 2,000 transcripts the list opens in about 25 ms and a search answers in under 50 ms. [Session browser](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#session-browser)
 10. Claude's slash commands and skills show up in dsh's slash menu under their own names, as `/claude-<name>` where dsh already uses the name. A skill dsh also serves runs on any model, and so does one only Claude Code has: typed in a session on another model, it goes to that model with its instructions (switch it off in Settings). [Command bridge](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/how-it-works.md#command-bridge)
 11. Claude gets dsh's subagents, jobs, goals and web search over MCP. It can also open a new dsh session, send it follow-ups and read its replies (`open_session`, `prompt_session`, `wait_session`). [dsh tools over MCP](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/how-it-works.md#dsh-tools-over-mcp)
 12. Edit CLAUDE.md, settings.json and MCP servers from the panel, on this box or a remote one, and sign in to an MCP server that needs it. [Instructions](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#instructions), [settings.json editor](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#settingsjson-editor), [MCP](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#mcp)
@@ -179,10 +191,10 @@ dsh ships prereleases only and moves client APIs between them, so every release 
 36. Switch a session between Claude and another model, such as DeepSeek or a local one, and back: Claude sees the prompts, replies and tool use the other model had in between. [Sessions](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/how-it-works.md#sessions)
 37. Up in an empty composer brings back your last prompt, Up again older ones, Down newer ones and back to empty, as in the Claude Code terminal; typing a character ends the walk. A new session recalls from the workspace's latest transcript. Switch it off under Settings ("Prompt recall").
 38. Ctrl+R in the composer searches the prompts typed before: this session, the workspace or everywhere on the box (Ctrl+S or Ctrl+Up/Down cycles). Enter sends the row, Tab writes it into the composer, Esc closes. On a touch screen, which has no Ctrl key, the Rewind tab has a "Search prompt history" button that opens it. Switch it off under Settings ("History search").
-39. Esc Esc in an empty composer while nothing runs opens the Rewind tab on the latest prompt, as the terminal's double Escape opens /rewind; after the rewind that prompt is back in the composer to edit and resend. Switch it off under Settings ("Edit last prompt"). The three composer gestures are listed in dsh's Keyboard shortcuts dialog too.
+39. Esc Esc in an empty composer while nothing runs opens the Rewind tab on the latest prompt, as the terminal's double Escape opens /rewind; after the rewind that prompt is back in the composer to edit and resend. Switch it off under Settings ("Edit last prompt"). The three composer gestures are listed in dsh's Keyboard shortcuts dialog too. [Rewind](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#rewind)
 40. Three commands of the plugin's own: `/btw <question>` asks Claude a side question without adding to the conversation, `/temporary` keeps no Claude transcript for the session, and `/ultracode` turns Claude Code's ultracode on or off without a relaunch. [Asides](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#asides), [Temporary sessions](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/how-it-works.md#temporary-sessions), [Ultracode](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/how-it-works.md#ultracode)
 41. The ring popover remembers how earlier plan windows ended: a strip of bars under each window with the typical figure, per login; point at, tap or arrow through a bar for its date. [Plan usage](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#plan-usage)
-42. A second opinion, off until you pick a model in Settings: after a Claude turn that changes files, another model from dsh's providers reviews that turn's changes, and a card above the composer lists what it found, each finding with Send to Claude.
+42. A second opinion, off until you pick a model in Settings: after a Claude turn that changes files, another model from dsh's providers reviews that turn's changes, and a card above the composer lists what it found, each finding with Send to Claude. [Second opinion](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#second-opinion)
 43. A test gate, off by default and set per workspace in Settings: before Claude ends a turn, the plugin runs the workspace's test command, and while it fails Claude keeps fixing, up to the tries you set. [Test gate](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#test-gate)
 44. A notice on your phone when a Claude turn finishes, ends with an error or waits for you, with no dsh tab open, through Web Push (Apple, Google, Mozilla or Microsoft) or a webhook (ntfy, Home Assistant, n8n). Off until you turn it on; then pick which events send one, and opt in to a line with the question or the end of Claude's reply. Settings says what gets sent and to whom. [Phone notices](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#phone-notices)
 45. Every Claude process this dsh runs, in the Diagnostics tab: its session, state, age, idle time and memory with its child processes, the box's free memory, and an End for the idle ones. [Claude processes](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#claude-processes)
@@ -238,6 +250,8 @@ Add a second Claude Code login under Settings → Oh My Claude → Boxes → Add
 ## Bugs and feedback
 
 Found a bug, or something that reads wrong? Open an issue at [github.com/lcestou/dsh-oh-my-claude/issues](https://github.com/lcestou/dsh-oh-my-claude/issues) with the dsh and Claude Code versions (`dsh --version`, `claude --version`) and what you expected to see. Settings → Oh My Claude → Report a problem writes that report for you.
+
+Each release's changes are in [CHANGELOG.md](https://github.com/lcestou/dsh-oh-my-claude/blob/main/CHANGELOG.md). Pull requests are welcome, from people and from AI coding agents; start with [CONTRIBUTING.md](https://github.com/lcestou/dsh-oh-my-claude/blob/main/CONTRIBUTING.md). If Oh My Claude is useful to you, a star helps other dsh users find it.
 
 ## License
 
