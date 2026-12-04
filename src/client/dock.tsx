@@ -458,10 +458,23 @@ export function AsideBubble({
           }
         });
 
+    // A Claude process that ends while the session is idle (the idle reaper, End in the panel)
+    // leaves no live process to ask, and the route then answers `ok: false`, which hides the card.
+    // The process list event says so; it fires for every session's process changes, so the read is
+    // debounced like the one above.
+    const offProcesses =
+      compactOff || running
+        ? undefined
+        : subscribe("processes", () => {
+            clearTimeout(timer);
+            timer = setTimeout(() => void readContext(), 1500);
+          });
+
     return () => {
       live = false;
       clearTimeout(timer);
       offCompacted?.();
+      offProcesses?.();
     };
   }, [sessionId, running, compactOff]);
   const compactBucket = context ? Math.floor(context.percentage / 10) : -1;
