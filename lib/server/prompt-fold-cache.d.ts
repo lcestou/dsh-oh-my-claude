@@ -36,11 +36,16 @@ export declare class StampedLru<V> {
     /** Stores `value`, replacing any entry under `key`, then evicts until both bounds hold. A value
      *  over a quarter of `maxBytes` is not stored (and the old entry under `key` is still dropped). */
     set(key: string, stamp: string, value: V, bytes: number): void;
+    /** Every entry as `[key, stamp, value, bytes]`, least recently used first, so setting them back
+     *  in order rebuilds the same order. */
+    snapshot(): Array<[string, string, V, number]>;
     /** How many entries and estimated bytes are held now; for tests and traces. */
     size(): {
         entries: number;
         bytes: number;
     };
+    /** Drops the entry under `key`, if any. */
+    delete(key: string): void;
     /** Drops every entry. */
     clear(): void;
 }

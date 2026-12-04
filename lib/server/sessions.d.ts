@@ -1144,8 +1144,8 @@ interface SessionIndex {
 /** How long an index answers before the next lookup reads dsh's sessions again, so a session
  *  deleted since stops counting within this long. */
 export declare const SESSION_INDEX_MS = 30000;
-/** Reads every transcript list under `projectsDirs` (and `importedDir`) and dsh's session list, so
- *  the rows and the index they keep are there before the first request asks. Rejects when any of
+/** Reads every transcript list under `projectsDirs` (and `importedDir`), dsh's session list and the
+ *  saved search records, so what they keep is there before the first request asks. Rejects when any of
  *  the reads does; what the others kept stays kept. */
 export declare function warmSessionLists(projectsDirs: Array<string>, importedDir: string | undefined, sessions: SessionPersistence): Promise<void>;
 /** dsh's `list()` answer from the kept index; see `sessionIndex`. Rejects when `list()` does. */

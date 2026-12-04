@@ -60,6 +60,10 @@ function timestampAt(value: unknown): number | undefined {
   return Number.isFinite(when) ? when : undefined;
 }
 
+// What a record counts as searchable is saved: `src/search-cache.ts` writes these records to disk,
+// so a change to what `recordText` keeps bumps `SEARCH_CACHE_VERSION` there, or saved records
+// from before the change keep answering for every transcript that has not changed since.
+
 /** One record's role and the text a reader would see in it, or undefined when the line is not a
  *  user or assistant message with text. Mirrors `textBlocks` in transcript.ts: string content, the
  *  `text` blocks of an array, and `[image]` for an image block. A `tool_result` block is not text

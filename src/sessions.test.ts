@@ -44,6 +44,12 @@ import {
 } from "./sessions.js";
 import { listedFileCount, storedHolds } from "./transcript.js";
 import { pathRuns } from "./routes/transcripts.js";
+import {
+  resetSearchCacheLoad,
+  saveSearchCache,
+  searchCache,
+  searchSavePending,
+} from "./search-cache.js";
 import { projectDirName } from "./adapter.js";
 import { managedDir } from "./instructions.js";
 import type {
@@ -828,6 +834,35 @@ import type {
     rowsOf(r.hits, { id: "string" }).map((h) => h.id),
     [searched],
     "kept records answer",
+  );
+
+  // A search that read a transcript queues a save; one answered from kept records does not.
+  assert.equal(searchSavePending(), true, "the first search queued a save");
+
+  resetSearchCacheLoad();
+
+  r = await respond("GET", find);
+
+  assert.equal(searchSavePending(), false, "a search from kept records queues none");
+
+  // Saved and read back, as after a dsh restart: the records answer from the file alone.
+  await saveSearchCache();
+
+  searchCache.clear();
+  resetSearchCacheLoad();
+
+  await chmod(searchedPath, 0o000);
+
+  try {
+    r = await respond("GET", find);
+  } finally {
+    await chmod(searchedPath, 0o644);
+  }
+
+  assert.deepEqual(
+    rowsOf(r.hits, { id: "string" }).map((h) => h.id),
+    [searched],
+    "records saved before the restart answer",
   );
 
   // A transcript that grew is read again: the appended record counts.

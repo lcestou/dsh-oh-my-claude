@@ -13,12 +13,8 @@ import { readAt } from "../remote-fs.js";
 import { queryWords, searchInRecords, searchRecords } from "../search.js";
 import type { SearchRecord } from "../search.js";
 import { listTranscripts, readTranscript, toMarkdown } from "../transcript.js";
-import {
-  sessionPromptTurns,
-  StampedLru,
-  stringBytes,
-  transcriptPromptTurns,
-} from "../prompt-fold-cache.js";
+import { sessionPromptTurns, stringBytes, transcriptPromptTurns } from "../prompt-fold-cache.js";
+import { loadSearchCache, saveSearchCacheSoon, searchCache } from "../search-cache.js";
 import type { PromptTurn } from "../prompt-fold-cache.js";
 import { HISTORY_MAX_FILES, HISTORY_MAX_PROMPTS, foldHistory } from "../history.js";
 import type { HistoryEntry } from "../history.js";
@@ -102,15 +98,6 @@ export function pathRuns(paths: ReadonlyArray<string>, max: number): Array<Array
 
   return runs;
 }
-
-/**
- * The searchable records of transcripts read by earlier searches, by path, stamped with the
- * listing's mtime and size. A search used to read and parse every transcript grep matched, 780 MB
- * for one word in this checkout's 340 (4.1 s, measured 2026-12-03); the records are about 1% of
- * that, so later searches scan them in memory and read only the files that changed. 64 MB covers
- * every transcript on the owner's box; past it the least recently searched go first.
- */
-const searchCache = new StampedLru<ReadonlyArray<SearchRecord>>(10_000, 64 * 1024 * 1024);
 
 /** The transcripts group of the session routes, built once per registration. Returns `UNHANDLED` when no
  *  block matched, so the dispatch tries the next group; any other return means a block answered. */
@@ -577,6 +564,9 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
         // tool results under each session are never read only to be dropped.
         const stale: Array<string> = [];
 
+        // The records saved before this process started, read on the first search.
+        await loadSearchCache();
+
         for (const path of listed) {
           const item = meta.get(path);
           const kept = item && searchCache.get(path, `${item.modifiedAt}:${item.bytes}`);
@@ -608,6 +598,8 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
           }
         }
 
+        let readAny = false;
+
         // Newest first, so a search with more matches than it reads reads the newest.
         files.sort((a, b) => (meta.get(b)?.modifiedAt ?? 0) - (meta.get(a)?.modifiedAt ?? 0));
 
@@ -629,6 +621,11 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
           );
 
           scan(file, records);
+          readAny = true;
+        }
+
+        if (readAny) {
+          saveSearchCacheSoon();
         }
 
         // Newest first, so the 100-hit cap keeps the sessions the list shows at the top.
