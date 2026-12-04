@@ -604,7 +604,9 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
         for (const chunk of pathRuns(stale, GREP_ARGS_CHARS)) {
           const grep = await run("grep", ["-ilF", "--", grepWord, ...chunk]);
 
-          const found = grep.error?.includes("spawn grep ENOENT")
+          const noGrep = grep.error?.includes("spawn grep ENOENT") === true;
+
+          const found = noGrep
             ? await filesMentioning(chunk, grepWord)
             : grep.out.split("\n").filter((line) => line.length > 0);
 
@@ -612,9 +614,13 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
 
           files.push(...found);
 
-          for (const path of chunk) {
-            if (!hit.has(path)) {
-              markAbsent(path, stampOf(path), grepWord);
+          // Only a grep that ran to the end says a file lacks the word: 0 or 1, every file read. A
+          // timeout's or an unreadable file's short list would hide a match until the file changed.
+          if (noGrep || grep.exit === 0 || grep.exit === 1) {
+            for (const path of chunk) {
+              if (!hit.has(path)) {
+                markAbsent(path, stampOf(path), grepWord);
+              }
             }
           }
         }

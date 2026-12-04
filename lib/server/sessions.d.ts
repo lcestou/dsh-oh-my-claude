@@ -90,10 +90,13 @@ export declare function parseSettingsText(text: unknown): ParsedSettings;
  * which for a timeout is a bare "Command failed"). Stdout is kept on a failure too: `claude auth
  * status` prints its JSON and exits 1 on a logged-out box, and an ssh script exits with its last
  * command's status, so a combined probe that ends in it used to lose every answer before it.
+ * `exit` is the status the command exited with, and absent when it never exited on its own (killed
+ * by the timeout, never started): grep's 1 is "no match", which a timeout's empty stdout is not.
  */
 declare const run: (cmd: string, args: Array<string>, env?: NodeJS.ProcessEnv, cwd?: string, timeout?: number) => Promise<{
     out: string;
     error?: string;
+    exit?: number;
 }>;
 /** A file at the plugin's root. Source runs from src/, the tsc build from lib/server/, so the
  *  root is one or two levels up: try the nearer first and fall back to the farther. */
