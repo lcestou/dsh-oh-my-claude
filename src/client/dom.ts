@@ -162,3 +162,33 @@ export const pageIsDark = (): boolean => {
 
 /** The type a closing line copies off dsh's label, so it reads at the size of the text it replaces. */
 export type Face = { fontSize: string; fontWeight: string; fontFamily: string; lineHeight: string };
+
+/** `Node.TEXT_NODE`, spelled out so `setText` runs where there is no DOM (its test). */
+const TEXT_NODE = 3;
+
+/** Whether `node` is a text node, by its `nodeType` so no DOM global is needed. */
+const isText = (node: Node | null): node is Text => node?.nodeType === TEXT_NODE;
+
+/**
+ * Puts `text` in `node` without swapping text nodes, and writes nothing when it already reads so.
+ * A text node gets its `data` changed; an element holding one text node gets that node's `data`
+ * changed; anything else falls back to `textContent`. `textContent =` replaces the text node, and
+ * Chrome answers a replaced node by re-checking every `:has()` rule above it: on a running turn the
+ * spinner's frames restyled the whole chat item, about 220 elements, several times a second
+ * (measured 2026-12-04, 4.4 s of style work in 10 idle seconds at phone speed).
+ */
+export function setText(node: Node, text: string): void {
+  const inner = isText(node) ? node : node.firstChild;
+
+  if (isText(inner) && (inner === node || inner === node.lastChild)) {
+    if (inner.data !== text) {
+      inner.data = text;
+    }
+
+    return;
+  }
+
+  if (node.textContent !== text) {
+    node.textContent = text;
+  }
+}

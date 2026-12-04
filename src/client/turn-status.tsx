@@ -25,7 +25,7 @@ import type { LiveMode } from "../translator.js";
 import { openStream, pollEvery, subscribe } from "./events.js";
 import type { LiveTurnBody } from "./events.js";
 import { useHintFlag } from "./hints.js";
-import { changedElements, onBodyMutation, pageIsDark } from "./dom.js";
+import { changedElements, onBodyMutation, pageIsDark, setText } from "./dom.js";
 import type { Face } from "./dom.js";
 import type { SettingsFile } from "./boxes.js";
 import { isObj } from "./boxes.js";
@@ -432,13 +432,13 @@ const wireTurnStatus = (
     } // still running: keep this verb for the next remount
 
     if (prefersReducedMotion()) {
-      spinner.textContent = "✻";
+      setText(spinner, "✻");
 
       return;
     }
 
     // spinnerFrameAt answers an index in [0, frames.length), so the empty fallback never shows.
-    spinner.textContent = frames[spinnerFrameAt(Date.now() - spinStart, frames.length)] ?? "";
+    setText(spinner, frames[spinnerFrameAt(Date.now() - spinStart, frames.length)] ?? "");
   };
 
   // Set below once the gone watcher is registered; a no-op while it runs immediately on a retired
@@ -775,9 +775,16 @@ const wireTurnStatus = (
     spinner.style.fontWeight = ti >= 0.5 ? "bold" : "";
 
     if (word) {
-      detailSpan.textContent = "";
-      detailSpan.append(`\u00A0(${parts.join(" · ")}${parts.length > 0 ? " · " : ""}`);
-      wordNode.textContent = word;
+      const prefix = `\u00A0(${parts.join(" · ")}${parts.length > 0 ? " · " : ""}`;
+
+      // Built once; later beats change its text in place (see setText).
+      if (detailSpan.childNodes.length === 3 && detailSpan.childNodes[1] === wordNode) {
+        setText(detailSpan.childNodes[0] ?? detailSpan, prefix);
+      } else {
+        detailSpan.replaceChildren(prefix, wordNode, ")");
+      }
+
+      setText(wordNode, word);
 
       if (thinking) {
         // The grey pulse, pulled toward the warning shade by the ramp.
@@ -792,15 +799,18 @@ const wireTurnStatus = (
         wordNode.style.setProperty("-webkit-text-fill-color", c, "important");
       }
 
-      detailSpan.append(wordNode, ")");
-
       return;
     }
 
     // A non-breaking space, written as its escape so a rewrite cannot quietly turn it into an
     // ordinary one: at the edge of the element an ordinary space collapses away, which ran the
     // bracket straight into the verb.
-    detailSpan.textContent = parts.length > 0 ? `\u00A0(${parts.join(" · ")})` : "";
+    // A span left holding the word's three nodes is cleared first, so setText has one text node.
+    if (detailSpan.childNodes.length > 1) {
+      detailSpan.replaceChildren();
+    }
+
+    setText(detailSpan, parts.length > 0 ? `\u00A0(${parts.join(" · ")})` : "");
   };
 
   /**

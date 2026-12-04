@@ -113,9 +113,35 @@ export type ContextOptions = {
   permissions?: Array<"clipboard-read" | "clipboard-write">;
 };
 
+/** One Chrome trace event, the fields `restyle-count.ts` reads. */
+export type TraceEvent = {
+  name: string;
+  ph?: string;
+  args?: {
+    elementCount?: number;
+    data?: { changedPseudo?: string; stackTrace?: Array<{ functionName: string }> };
+  };
+};
+
+/** A Chrome DevTools Protocol session on one page, the tracing slice `restyle-count.ts` uses. */
+export type CdpSession = {
+  send(
+    method: "Tracing.start",
+    params: { traceConfig: { includedCategories: Array<string> } },
+  ): Promise<void>;
+  send(method: "Tracing.end"): Promise<void>;
+  on(
+    event: "Tracing.dataCollected",
+    listener: (payload: { value: Array<TraceEvent> }) => void,
+  ): void;
+  once(event: "Tracing.tracingComplete", listener: () => void): void;
+};
+
 export type Context = {
   newPage(): Promise<Page>;
   close(): Promise<void>;
+  /** Chromium only, which is what `launch` starts. */
+  newCDPSession(page: Page): Promise<CdpSession>;
 };
 
 export type Browser = {
