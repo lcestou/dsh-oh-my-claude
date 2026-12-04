@@ -1159,7 +1159,10 @@ export function DockStatus({ sessionId, ctx }: { sessionId: string; ctx: ClientC
         // reads as the line floating, and a shadow on top drew a second, harder edge; a tall fade
         // opened too big a gap (owner, 2026-09-23). The colour is dsh's base layer, which fills the
         // composer area, so it holds in either theme. The strip fades in with `data-omc-arrived`.
-        padding: "14px 0 4px",
+        // The 10px below puts the line 16px above the composer, where dsh's own running row sits at
+        // the bottom of the chat, so scrolling between the two does not shift it (4px left it 6px
+        // lower at 390, 900 and 1400 px; owner, 2026-12-04).
+        padding: "14px 0 10px",
         background:
           "linear-gradient(to top, var(--dsw-alias-bg-base, transparent) 0%, var(--dsw-alias-bg-base, transparent) 55%, transparent 100%)",
       }}

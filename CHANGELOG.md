@@ -19,6 +19,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Fixed
 
+- The working line that stands in above the composer once you scroll up now sits at the same height as dsh's own working line at the bottom of the chat. It was 6px lower, so the line jumped a little each time one replaced the other.
 - The context card above the composer goes away as soon as the session's context is compacted. dsh compacts either after a turn or at the start of the next one, before its first step, and in both cases the card kept the full figure it had read before: after a turn until the next one, and at a turn's start until that turn ended, however long it ran. The plugin now tells the session's tabs when a compaction finishes, and the card drops at once, mid-turn included.
 
 ## [1.7.3] - 2026-12-03
