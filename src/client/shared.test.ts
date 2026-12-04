@@ -240,6 +240,41 @@ assert.equal(openSessionId(listCtx({ byId: {} })), undefined);
   );
 }
 
+// A new snapshot whose last open row still holds the main view answers that row without walking
+// the others: a running turn changes the list several times a second over thousands of rows.
+// Once the main view moves, the walk finds the new row.
+{
+  assert.equal(
+    openSessionId(listCtx({ byId: { b: { id: "b", retainedBy: { mainView: 1 } } } })),
+    "b",
+  );
+  let touched = 0;
+
+  const other = {
+    id: "z",
+    get retainedBy() {
+      touched++;
+
+      return {};
+    },
+  };
+
+  assert.equal(
+    openSessionId(listCtx({ byId: { z: other, b: { id: "b", retainedBy: { mainView: 1 } } } })),
+    "b",
+  );
+  assert.equal(touched, 0, "the other rows are not read");
+  assert.equal(
+    openSessionId(
+      listCtx({
+        byId: { b: { id: "b", retainedBy: {} }, c: { id: "c", retainedBy: { mainView: 1 } } },
+      }),
+    ),
+    "c",
+    "a switch walks the list",
+  );
+}
+
 // A throw that is not a disposed context answers undefined and leaves the bundle live: the next
 // read still works. It used to retire everything until a refresh (owner, 2026-09-22: new sessions
 // lost the Claude look after switching languages back and forth).

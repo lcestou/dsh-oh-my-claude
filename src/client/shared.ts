@@ -926,8 +926,8 @@ let openCache: OpenCache = { snap: undefined, id: undefined };
 /**
  * The session the main view is showing. The main view retains its session through the Session
  * Controller, which shows up on the row as `retainedBy.mainView`. Exactly one row carries it, so
- * the scan is over a handful of sessions. Undefined when none does, when the bundle is retired, or
- * when the read throws.
+ * the row found last is checked first and the list is walked only when it lost the main view.
+ * Undefined when none does, when the bundle is retired, or when the read throws.
  */
 export const openSessionId = (ctx: ClientCtx): string | undefined => {
   if (gone) {
@@ -946,9 +946,15 @@ export const openSessionId = (ctx: ClientCtx): string | undefined => {
       return openCache.id;
     }
 
-    let found: string | undefined;
+    // A running turn changes the list several times a second, and the open session rarely
+    // changes with it: since only one row carries the main view, the last one found still
+    // carrying it is the answer, and the walk is left for a switch.
+    const last = openCache.id;
 
-    for (const [id, summary] of Object.entries(snap?.byId ?? {})) {
+    let found =
+      last !== undefined && (snap?.byId[last]?.retainedBy?.mainView ?? 0) > 0 ? last : undefined;
+
+    for (const [id, summary] of found === undefined ? Object.entries(snap?.byId ?? {}) : []) {
       if ((summary.retainedBy?.mainView ?? 0) > 0) {
         found = id;
         break;
