@@ -25,7 +25,13 @@
     "stream-json",
     "cli",
     "typescript",
-    "bun"
+    "bun",
+    "subagents",
+    "multi-agent",
+    "agentic-coding",
+    "ai-coding-assistant",
+    "claude-code-plugin",
+    "anthropic-claude"
   ],
   "main": "lib/server/adapter.js",
   "exports": {
