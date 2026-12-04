@@ -2,7 +2,16 @@
 import assert from "node:assert/strict";
 import type { Row } from "./session-repair.js";
 import { execFileSync } from "node:child_process";
-import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  access,
+  appendFile,
+  chmod,
+  mkdir,
+  readFile,
+  rm,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { FetchLike, RouteHost } from "./sessions.js";
@@ -29,8 +38,12 @@ import {
   knownCwd,
   sessionCwd,
   SESSION_INDEX_MS,
+  cachedSessionList,
+  forgetSessionList,
+  warmSessionLists,
 } from "./sessions.js";
-import { storedHolds } from "./transcript.js";
+import { listedFileCount, storedHolds } from "./transcript.js";
+import { pathRuns } from "./routes/transcripts.js";
 import { projectDirName } from "./adapter.js";
 import { managedDir } from "./instructions.js";
 import type {
@@ -798,6 +811,39 @@ import type {
     rowsOf(r.hits, { id: "string" }).map((h) => h.id),
     [searched],
   );
+
+  // A transcript an earlier search read answers from its kept records while its mtime and size
+  // hold: unreadable now, it is still found, which a fresh read could not do.
+  const searchedPath = join(tmp, "claude", "projects", projectDirName(cwd), `${searched}.jsonl`);
+
+  await chmod(searchedPath, 0o000);
+
+  try {
+    r = await respond("GET", find);
+  } finally {
+    await chmod(searchedPath, 0o644);
+  }
+
+  assert.deepEqual(
+    rowsOf(r.hits, { id: "string" }).map((h) => h.id),
+    [searched],
+    "kept records answer",
+  );
+
+  // A transcript that grew is read again: the appended record counts.
+  await appendFile(
+    searchedPath,
+    `\n${line({
+      type: "assistant",
+      uuid: "a-s",
+      timestamp: "2026-09-05T11:01:00Z",
+      message: {
+        role: "assistant",
+        content: [{ type: "text", text: "the quokka enclosure is here" }],
+      },
+    })}`,
+  );
+
   const realPath = process.env.PATH;
   process.env.PATH = "";
 
@@ -808,9 +854,9 @@ import type {
   }
 
   assert.deepEqual(
-    rowsOf(r.hits, { id: "string" }).map((h) => h.id),
-    [searched],
-    "no grep on the box",
+    rowsOf(r.hits, { id: "string", count: "number" }).map((h) => [h.id, h.count]),
+    [[searched, 2]],
+    "no grep on the box, and the grown transcript read again",
   );
 
   // A save carries the mtime the tab read. The CLI writes settings.json itself while a tab sits
@@ -2134,6 +2180,24 @@ console.log("sessions ok");
   assert.deepStrictEqual(await readHints(hintsPath), { a: true, n: 3.5 });
   const emptyPath = join(dir, "missing.json");
   assert.deepStrictEqual(await readHints(emptyPath), {});
+
+  // A write in the same clock tick as the last read keeps that read's mtime; the size moves, so
+  // the new answer is read.
+  const tick = 1_788_000_000;
+
+  await writeFile(hintsPath, "{}");
+  await utimes(hintsPath, tick, tick);
+
+  assert.deepStrictEqual(await readHints(hintsPath), {});
+
+  await writeFile(hintsPath, '{"memoryGateOn":true}');
+  await utimes(hintsPath, tick, tick);
+
+  assert.deepStrictEqual(
+    await readHints(hintsPath),
+    { memoryGateOn: true },
+    "same mtime, new size",
+  );
 }
 
 // GET /side-questions carries the session's fallback record in the `fallback` field, and a session
@@ -3172,5 +3236,330 @@ console.log("sessions ok");
     Date.now = realNow;
   }
 
+  // The session routes read the same kept list; a made session drops it, and a failed list() is
+  // neither kept nor read as "no sessions" by the list's callers.
+  const before = lists;
+  const entries = await cachedSessionList(store);
+
+  assert.deepEqual(
+    entries.map((e) => ("header" in e ? e.header.id : e.id)),
+    ["s2"],
+    "the list the index was built from",
+  );
+
+  assert.equal(lists, before, "served from the index");
+
+  forgetSessionList(store);
+  stored.push(header("s3", "/work/c"));
+
+  assert.equal((await cachedSessionList(store)).length, 2, "a forgotten list is read again");
+  assert.equal(lists, before + 1);
+
+  const broken = {
+    ...store,
+    list: async (): Promise<typeof stored> => {
+      throw new Error("store down");
+    },
+  };
+
+  // A list() already running when the list is forgotten answers its caller but is not kept: it may
+  // lack the session the forget was for.
+  let release: () => void = () => {};
+  let slowLists = 0;
+
+  const slow = {
+    ...store,
+    list: async (): Promise<typeof stored> => {
+      slowLists += 1;
+
+      if (slowLists === 1) {
+        await new Promise<void>((done) => {
+          release = done;
+        });
+      }
+
+      return [...stored];
+    },
+  };
+
+  const inFlight = cachedSessionList(slow);
+
+  forgetSessionList(slow);
+  release();
+
+  assert.equal((await inFlight).length, 2, "the caller still gets its answer");
+
+  await cachedSessionList(slow);
+
+  assert.equal(slowLists, 2, "the answer from before the forget was not kept");
+
+  await cachedSessionList(slow);
+
+  assert.equal(slowLists, 2, "the next one was");
+
+  await assert.rejects(cachedSessionList(broken), /store down/);
+  assert.equal(await knownCwd("/work/c", broken), null, "a failed list refuses the cwd");
+  assert.equal(await knownCwd("/work/c", store), "/work/c", "the working store is unaffected");
+
   console.log("session index ok");
+}
+
+// dsh's `session/created` drops the kept session list, so a transcript a new dsh session owns is
+// listed with that session on the next Sessions request rather than once the list expires.
+{
+  const root = tempDir("omc-owned-");
+  const cwd = "/work/owned";
+  const tid = "55555555-5555-4555-8555-555555555555";
+  const dir = join(root, "projects", projectDirName(cwd));
+
+  await mkdir(dir, { recursive: true });
+
+  await writeFile(
+    join(dir, `${tid}.jsonl`),
+    [
+      {
+        type: "user",
+        uuid: "u",
+        timestamp: "2026-12-03T08:00:00.000Z",
+        message: { role: "user", content: "hello owned" },
+      },
+      {
+        type: "assistant",
+        message: { role: "assistant", content: [{ type: "text", text: "hi" }] },
+      },
+    ]
+      .map((r) => JSON.stringify(r))
+      .join("\n"),
+  );
+
+  const persisted = [{ id: "other", cwd }];
+  const routes = fakeRouteHost({ persisted });
+  const created: Array<() => void> = [];
+
+  routes.ctx.on = (event, cb) => {
+    if (event === "session/created") {
+      created.push(() => cb());
+    }
+  };
+
+  registerSessionRoutes(routes.ctx, {
+    log: () => {},
+    projectDir: (c: string) => [join(root, "projects", projectDirName(c))],
+    projectsDir: [join(root, "projects")],
+    startedIds: async () => [],
+    claudeIdOf: (id: string) => id,
+    configDir: join(root, "claude"),
+  });
+
+  const { send } = await serveRoutes(routes.handler);
+
+  /** The dsh session the Sessions list names as the transcript's owner, if any. */
+  const owner = async (): Promise<string | undefined> => {
+    const url = `/dsh-oh-my-claude/sessions?cwd=${encodeURIComponent(cwd)}`;
+
+    const body: { sessions: Array<{ id: string; dsh?: { id: string } }> } = JSON.parse(
+      (await send("GET", url)).text,
+    );
+
+    return body.sessions.find((s) => s.id === tid)?.dsh?.id;
+  };
+
+  assert.equal(await owner(), undefined, "no dsh session owns it yet");
+
+  persisted.push({ id: tid, cwd });
+
+  assert.equal(await owner(), undefined, "the kept list answers until dsh says otherwise");
+  assert.equal(created.length, 1, "registration listens for session/created");
+
+  created[0]?.();
+
+  assert.equal(await owner(), tid, "session/created drops the kept list");
+  console.log("owned list follows session/created ok");
+}
+
+// Search keys each transcript by its path: one id in two homes' project dirs (the mirror and the
+// real one) is stamped with its own row, so the copy that grows is read again. Hits come newest
+// first, which is the order the cap keeps.
+{
+  const root = tempDir("omc-search-homes-");
+  const cwd = "/work/homes";
+  const dup = "66666666-6666-4666-8666-666666666666";
+  const older = "77777777-7777-4777-8777-777777777777";
+  const dirA = join(root, "a", "projects", projectDirName(cwd));
+  const dirB = join(root, "b", "projects", projectDirName(cwd));
+
+  /** One user record saying `text`, at `at`. */
+  const said = (text: string, at: string) =>
+    JSON.stringify({
+      type: "user",
+      uuid: `u-${at}`,
+      timestamp: at,
+      message: { role: "user", content: [{ type: "text", text }] },
+    });
+
+  await mkdir(dirA, { recursive: true });
+  await mkdir(dirB, { recursive: true });
+  // The id's matching copy sits in the first dir listed and its twin in the second, whose row the
+  // listing sees last. The oldest match is in the first dir and the newest in the second, so only
+  // the sort puts the newest first.
+  const newest = "88888888-8888-4888-8888-888888888888";
+
+  await writeFile(join(dirA, `${dup}.jsonl`), said("alpha wombat in a", "2026-12-01T00:00:00Z"));
+  await writeFile(join(dirA, `${older}.jsonl`), said("an old wombat", "2026-01-01T00:00:00Z"));
+  await utimes(join(dirA, `${older}.jsonl`), 1_700_000_000, 1_700_000_000);
+  await writeFile(join(dirB, `${dup}.jsonl`), said("beta in b", "2026-12-01T00:00:00Z"));
+  await writeFile(join(dirB, `${newest}.jsonl`), said("a fresh wombat", "2026-12-03T00:00:00Z"));
+  await utimes(join(dirB, `${newest}.jsonl`), 1_900_000_000, 1_900_000_000);
+
+  const routes = fakeRouteHost({ persisted: [{ id: "owner", cwd }] });
+
+  registerSessionRoutes(routes.ctx, {
+    log: () => {},
+    projectDir: () => [dirA, dirB],
+    projectsDir: [join(root, "a", "projects"), join(root, "b", "projects")],
+    startedIds: async () => [],
+    claudeIdOf: (id: string) => id,
+    configDir: join(root, "claude"),
+  });
+
+  const { send } = await serveRoutes(routes.handler);
+
+  /** The hits for `q` in the workspace, as [id, count] pairs in answer order. */
+  const hitsFor = async (q: string): Promise<Array<[string, number]>> => {
+    const url = `/dsh-oh-my-claude/search?q=${q}&cwd=${encodeURIComponent(cwd)}`;
+
+    const body: { hits: Array<{ id: string; count: number }> } = JSON.parse(
+      (await send("GET", url)).text,
+    );
+
+    return body.hits.map((h) => [h.id, h.count]);
+  };
+
+  assert.deepEqual(await hitsFor("wombat"), [
+    [newest, 1],
+    [dup, 1],
+    [older, 1],
+  ]);
+
+  await appendFile(join(dirA, `${dup}.jsonl`), `\n${said("wombat again", "2026-12-02T00:00:00Z")}`);
+
+  assert.deepEqual(
+    await hitsFor("wombat"),
+    [
+      [newest, 1],
+      [dup, 2],
+      [older, 1],
+    ],
+    "the copy that grew is read again, though its twin did not change",
+  );
+
+  console.log("search by path, newest first ok");
+}
+
+// The boot warm-up leaves every project dir's rows and dsh's session list kept, so the first
+// Sessions request reads neither.
+{
+  const root = tempDir("omc-warm-");
+  const dir = join(root, "projects", "-work-warm");
+  const id = "99999999-9999-4999-8999-999999999999";
+
+  await mkdir(dir, { recursive: true });
+
+  await writeFile(
+    join(dir, `${id}.jsonl`),
+    JSON.stringify({
+      type: "user",
+      uuid: "u",
+      timestamp: "2026-12-04T00:00:00Z",
+      message: { role: "user", content: "warm me" },
+    }),
+  );
+
+  let lists = 0;
+
+  const store = {
+    list: async () => {
+      lists += 1;
+
+      return [];
+    },
+    open: notFaked("sessionPersistence.open"),
+    create: notFaked("sessionPersistence.create"),
+  };
+
+  const held = listedFileCount();
+
+  await warmSessionLists([join(root, "projects")], undefined, store);
+
+  assert.equal(listedFileCount(), held + 1, "the transcript's row is kept");
+  assert.equal(lists, 1);
+
+  await cachedSessionList(store);
+
+  assert.equal(lists, 1, "the session list is kept");
+  console.log("warm-up ok");
+}
+
+// pathRuns cuts a long file list into grep calls a command line can hold, in order, each run's
+// characters (plus a separator per path) within the bound; one path over the bound runs alone.
+{
+  assert.deepEqual(pathRuns([], 10), []);
+  assert.deepEqual(pathRuns(["aaaa", "bbbb", "cccc"], 10), [["aaaa", "bbbb"], ["cccc"]]);
+  assert.deepEqual(pathRuns(["a".repeat(20), "b"], 10), [["a".repeat(20)], ["b"]]);
+
+  const many = Array.from({ length: 5000 }, (_, i) => `/home/u/.claude/projects/p/${i}.jsonl`);
+  const runs = pathRuns(many, 24_000);
+
+  assert.deepEqual(runs.flat(), many, "every path, in order");
+  assert.ok(runs.every((r) => r.reduce((n, p) => n + p.length + 1, 0) <= 24_000));
+  console.log("pathRuns ok");
+}
+
+// A search with more matching transcripts than it reads reads the newest: 400 old matches in the
+// first dir listed and the newest in the second, which grep's order puts past the cap.
+{
+  const root = tempDir("omc-search-cap-");
+  const cwd = "/work/cap";
+  const dirA = join(root, "a", projectDirName(cwd));
+  const dirB = join(root, "b", projectDirName(cwd));
+  const newest = "aaaaaaaa-0000-4000-8000-000000000000";
+
+  await mkdir(dirA, { recursive: true });
+  await mkdir(dirB, { recursive: true });
+
+  /** One user record saying `text`. */
+  const said = (text: string) =>
+    JSON.stringify({
+      type: "user",
+      uuid: "u",
+      timestamp: "2026-12-01T00:00:00Z",
+      message: { role: "user", content: [{ type: "text", text }] },
+    });
+
+  for (let i = 0; i < 400; i++) {
+    const path = join(dirA, `bbbbbbbb-0000-4000-8000-${String(i).padStart(12, "0")}.jsonl`);
+
+    await writeFile(path, said("an old numbat"));
+    await utimes(path, 1_700_000_000 + i, 1_700_000_000 + i);
+  }
+
+  await writeFile(join(dirB, `${newest}.jsonl`), said("the newest numbat"));
+
+  const routes = fakeRouteHost({ persisted: [{ id: "owner", cwd }] });
+
+  registerSessionRoutes(routes.ctx, {
+    log: () => {},
+    projectDir: () => [dirA, dirB],
+    projectsDir: [join(root, "a"), join(root, "b")],
+    startedIds: async () => [],
+    claudeIdOf: (id: string) => id,
+    configDir: join(root, "claude"),
+  });
+
+  const { send } = await serveRoutes(routes.handler);
+  const url = `/dsh-oh-my-claude/search?q=numbat&cwd=${encodeURIComponent(cwd)}`;
+  const body: { hits: Array<{ id: string }> } = JSON.parse((await send("GET", url)).text);
+
+  assert.equal(body.hits[0]?.id, newest, "the newest match was read and leads");
+  console.log("search reads the newest first ok");
 }

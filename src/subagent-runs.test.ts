@@ -1,6 +1,9 @@
 // subagentRunsOf: files described from the parent's Task calls, strays under their own id, newest first.
 import assert from "node:assert/strict";
-import { subagentRunsOf } from "./subagent-runs.js";
+import { chmod, mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { listSubagentRuns, subagentRunsOf } from "./subagent-runs.js";
+import { tempDir } from "./test-tmp.js";
 import type { FoldedTranscript } from "./transcript.js";
 
 const folded: FoldedTranscript = {
@@ -57,4 +60,32 @@ const folded: FoldedTranscript = {
   assert.deepEqual(subagentRunsOf(undefined, ["agent-x.jsonl"]), [
     { agentId: "x", description: "x", time: 0 },
   ]);
+}
+
+// listSubagentRuns reads the transcript only when the session's folder holds a run, so a session
+// that never ran one answers without reading its whole transcript: an unreadable one still
+// answers empty. With a run file the transcript is read and the run listed; a missing first id
+// falls through to the next.
+{
+  const dir = tempDir("omc-subagent-runs-");
+  const box = {};
+  const transcript = join(dir, "s1.jsonl");
+
+  await writeFile(transcript, `${JSON.stringify({ type: "summary", summary: "x" })}\n`);
+  await chmod(transcript, 0o000);
+
+  try {
+    assert.deepEqual(await listSubagentRuns(box, dir, ["missing", "s1"]), []);
+  } finally {
+    await chmod(transcript, 0o644);
+  }
+
+  await mkdir(join(dir, "s1", "subagents"), { recursive: true });
+  await writeFile(join(dir, "s1", "subagents", "agent-zz9.jsonl"), "");
+
+  assert.deepEqual(await listSubagentRuns(box, dir, ["missing", "s1"]), [
+    { agentId: "zz9", description: "zz9", time: 0 },
+  ]);
+
+  console.log("listSubagentRuns ok");
 }

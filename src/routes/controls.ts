@@ -29,15 +29,12 @@ import { stringOf } from "../decode.js";
 import { parseLocaleTag, saveClientLocale } from "../client-locale.js";
 import { typedPrompt } from "../transcript.js";
 import { sessionPrompts, withoutImageNote, withoutImageNotes } from "../recall-prompts.js";
-import { memoizedList, sessionPromptTurns } from "../prompt-fold-cache.js";
+import { sessionPromptTurns } from "../prompt-fold-cache.js";
 import type { AsideEntry, RewindPrompt } from "../adapter/types.js";
 
 /** The controls group of the session routes, built once per registration. Returns `UNHANDLED` when no
  *  block matched, so the dispatch tries the next group; any other return means a block answered. */
 export function controlsRoutes(ctx: RouteCtx): RouteHandler {
-  // One `list()` answer shared by a burst of recalls; see `memoizedList`.
-  const listSessions = memoizedList(() => ctx.sessionPersistence.list());
-
   return async (req: IncomingMessage, res: ServerResponse, url: URL) => {
     const {
       ROUTE_PREFIX,
@@ -947,7 +944,7 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
       // transcript id, and the session behind that transcript has a log too.
       // A dsh id `list()` did not return is still tried as itself.
       const owner = recall
-        ? (dshSessionsFor(await listSessions().catch(() => []), null, claudeIdOf).get(sid)?.id ??
+        ? (dshSessionsFor(await ctx.sessionList().catch(() => []), null, claudeIdOf).get(sid)?.id ??
           (validDshId(sid) ? sid : undefined))
         : undefined;
 

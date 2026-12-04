@@ -45,11 +45,8 @@ export interface SearchHit {
 declare const SEARCH_MAX_FILES = 400;
 /** Maximum hits returned per search; more matches are dropped and the reply flags this via `truncated`. */
 declare const SEARCH_LIMIT = 100;
-/** The basename of a path: everything after its last `/` or `\\`, so a Windows path splits too. A
- *  transcript id is the basename without `.jsonl`, and this joins a search hit to its listing. */
-declare const baseName: (path: string) => string;
 /**
- * The files among `files` that mention `word`, case-insensitively: what `grep -rilF` answers, for
+ * The files among `files` that mention `word`, case-insensitively: what `grep -ilF` answers, for
  * a box that has no grep (a Windows host). A file that cannot be read is left out.
  *
  * ponytail: reads every listed transcript whole, one at a time, and the scan after it reads the
@@ -569,7 +566,6 @@ export interface RouteCtx {
     applyReloadSkills: (session: JsonValue | undefined) => Promise<boolean>;
     askAside: SessionRouteOptions["askAside"];
     awaiting: SessionRouteOptions["awaiting"];
-    baseName: typeof baseName;
     boxOf: (url: URL) => MountBox;
     boxTranscripts: (ws: RemoteWorkspace, hidden: Set<string>) => Promise<Array<TranscriptListItem>>;
     cacheBoxTranscript: (ws: RemoteWorkspace, id: string) => Promise<void>;
@@ -598,6 +594,8 @@ export interface RouteCtx {
     json: typeof json;
     knownCwd: typeof knownCwd;
     listAllTranscripts: typeof listAllTranscripts;
+    /** dsh's sessions from the kept index (`cachedSessionList`). */
+    sessionList: () => ReturnType<SessionPersistence["list"]>;
     liveCount: SessionRouteOptions["liveCount"];
     liveTasks: SessionRouteOptions["liveTasks"];
     taskTokens: SessionRouteOptions["taskTokens"];
@@ -1135,7 +1133,23 @@ export declare function knownCwd(cwd: JsonValue | undefined | null, sessions: Se
  * never the directory, so nothing it posts can point the CLI at a project it has no session in.
  */
 export declare function sessionCwd(session: JsonValue | undefined, sessions: SessionPersistence): Promise<string | null>;
+/** One `list()` of dsh's sessions as it answered, with the cwds they are in and each one's cwd. */
+interface SessionIndex {
+    entries: Awaited<ReturnType<SessionPersistence["list"]>>;
+    cwds: Set<string>;
+    byId: Map<string, string>;
+    /** When the `list()` behind it was asked for. */
+    builtAt: number;
+}
 /** How long an index answers before the next lookup reads dsh's sessions again, so a session
  *  deleted since stops counting within this long. */
 export declare const SESSION_INDEX_MS = 30000;
+/** Reads every transcript list under `projectsDirs` (and `importedDir`) and dsh's session list, so
+ *  the rows and the index they keep are there before the first request asks. Rejects when any of
+ *  the reads does; what the others kept stays kept. */
+export declare function warmSessionLists(projectsDirs: Array<string>, importedDir: string | undefined, sessions: SessionPersistence): Promise<void>;
+/** dsh's `list()` answer from the kept index; see `sessionIndex`. Rejects when `list()` does. */
+export declare function cachedSessionList(sessions: SessionPersistence): Promise<SessionIndex["entries"]>;
+/** Drops the kept index, so the next lookup reads dsh's sessions again: a session was made. */
+export declare function forgetSessionList(sessions: SessionPersistence): void;
 export {};

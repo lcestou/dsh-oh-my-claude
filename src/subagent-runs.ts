@@ -4,7 +4,7 @@
 // can be opened later.
 import { join } from "node:path";
 import z from "@deepseek-ai/schemastery";
-import { listNamesAt, readAt } from "./remote-fs.js";
+import { listNamesAt, readAt, sizeAt } from "./remote-fs.js";
 import type { FsBox } from "./remote-fs.js";
 import { foldTranscript, subagentsDir, toMarkdown } from "./transcript.js";
 import type { FoldedTranscript } from "./transcript.js";
@@ -86,14 +86,25 @@ export async function listSubagentRuns(
 ): Promise<Array<SubagentRun>> {
   for (const id of ids) {
     const path = join(dir, `${id}.jsonl`);
-    const file = await readAt(box, path);
 
-    if (file === null) {
+    if ((await sizeAt(box, path)) === null) {
       continue;
     }
 
     // A session that never ran a subagent has no folder; over SSH that read fails, so it reads as none.
     const names = await listNamesAt(box, subagentsDir(path)).catch(() => []);
+
+    // No run to describe, so the transcript is not read: folding a long session's whole
+    // transcript to learn that took 60 ms on every Tasks tab open (2026-12-03).
+    if (!names.some((name) => AGENT_FILE.test(name))) {
+      return [];
+    }
+
+    const file = await readAt(box, path);
+
+    if (file === null) {
+      continue;
+    }
 
     return subagentRunsOf(foldTranscript(file.text), names);
   }

@@ -10,9 +10,15 @@ import type { Opened, RouteCtx, SearchHit } from "../sessions.js";
 import { serverText } from "../locale.js";
 import { errorText } from "../process.js";
 import { readAt } from "../remote-fs.js";
-import { queryWords, searchTranscript } from "../search.js";
+import { queryWords, searchInRecords, searchRecords } from "../search.js";
+import type { SearchRecord } from "../search.js";
 import { listTranscripts, readTranscript, toMarkdown } from "../transcript.js";
-import { memoizedList, sessionPromptTurns, transcriptPromptTurns } from "../prompt-fold-cache.js";
+import {
+  sessionPromptTurns,
+  StampedLru,
+  stringBytes,
+  transcriptPromptTurns,
+} from "../prompt-fold-cache.js";
 import type { PromptTurn } from "../prompt-fold-cache.js";
 import { HISTORY_MAX_FILES, HISTORY_MAX_PROMPTS, foldHistory } from "../history.js";
 import type { HistoryEntry } from "../history.js";
@@ -69,18 +75,51 @@ const historyInFlight = new Map<string, Promise<{ prompts: Array<HistoryEntry>; 
  *  loop that serves every live turn, so the second is refused with 429 rather than run. */
 let searching = false;
 
+/** The most path characters one grep call is handed; see `pathRuns`. */
+const GREP_ARGS_CHARS = 24_000;
+
+/** `paths` in order, cut into runs whose lengths (plus a separator each) stay within `max`; a path
+ *  longer than `max` on its own is a run by itself. */
+export function pathRuns(paths: ReadonlyArray<string>, max: number): Array<Array<string>> {
+  const runs: Array<Array<string>> = [];
+  let current: Array<string> = [];
+  let size = 0;
+
+  for (const path of paths) {
+    if (current.length > 0 && size + path.length + 1 > max) {
+      runs.push(current);
+      current = [];
+      size = 0;
+    }
+
+    current.push(path);
+    size += path.length + 1;
+  }
+
+  if (current.length > 0) {
+    runs.push(current);
+  }
+
+  return runs;
+}
+
+/**
+ * The searchable records of transcripts read by earlier searches, by path, stamped with the
+ * listing's mtime and size. A search used to read and parse every transcript grep matched, 780 MB
+ * for one word in this checkout's 340 (4.1 s, measured 2026-12-03); the records are about 1% of
+ * that, so later searches scan them in memory and read only the files that changed. 64 MB covers
+ * every transcript on the owner's box; past it the least recently searched go first.
+ */
+const searchCache = new StampedLru<ReadonlyArray<SearchRecord>>(10_000, 64 * 1024 * 1024);
+
 /** The transcripts group of the session routes, built once per registration. Returns `UNHANDLED` when no
  *  block matched, so the dispatch tries the next group; any other return means a block answered. */
 export function transcriptsRoutes(c: RouteCtx): RouteHandler {
-  // One `list()` answer shared by a burst of history requests; see `memoizedList`.
-  const listSessions = memoizedList(() => c.sessionPersistence.list());
-
   return async (req: IncomingMessage, res: ServerResponse, url: URL) => {
     const {
       ROUTE_PREFIX,
       SEARCH_LIMIT,
       SEARCH_MAX_FILES,
-      baseName,
       boxTranscripts,
       cacheBoxTranscript,
       claudeIdOf,
@@ -138,7 +177,7 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
 
       if (all) {
         const owned = dshSessionsFor(
-          await sessionPersistence.list(),
+          await c.sessionList(),
           null,
           claudeIdOf,
           new Set(workspaceRegistry()?.archivedSessionIds ?? []),
@@ -173,7 +212,7 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
       // their dsh id so the panel opens the existing session. Ones the adapter started
       // for a dsh session that no longer exists are hidden.
       const owned = dshSessionsFor(
-        await sessionPersistence.list(),
+        await c.sessionList(),
         cwd,
         claudeIdOf,
         new Set(workspaceRegistry()?.archivedSessionIds ?? []),
@@ -345,7 +384,7 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
         // A transcript a dsh session owns is read from that session's log instead, at every
         // scope: the log holds messages sent mid-turn that the transcript does not (see
         // `recall-prompts.ts`). A transcript no dsh session owns (a terminal run) is folded.
-        const owners = dshSessionsFor(await listSessions().catch(() => []), null, claudeIdOf);
+        const owners = dshSessionsFor(await c.sessionList().catch(() => []), null, claudeIdOf);
 
         /** The prompts of the dsh session `id` names (a dsh or transcript id), read from its
          *  log with the terminal-only ones of `turns` (its transcript's); those turns' own when
@@ -488,56 +527,28 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
 
         for (const dir of dirs) {
           for (const item of withoutSubagents(await listTranscripts(dir).catch(() => []))) {
-            meta.set(`${item.id}.jsonl`, item);
-            listed.push(join(dir, `${item.id}.jsonl`));
+            // By path: one id can sit in two project dirs (the mirror home and the real one), and
+            // each copy is stamped with its own row.
+            const path = join(dir, `${item.id}.jsonl`);
+            meta.set(path, item);
+            listed.push(path);
           }
         }
 
-        // grep narrows the file list with a literal word before any transcript is read:
-        // `-F` keeps a regex-heavy query literal, `-i` case-insensitive, `-l` lists names.
-        // The longest word is the most selective. A non-zero exit with empty output is
-        // "nothing matched", a normal empty answer rather than an error.
         const words = queryWords(trimmed);
-
-        const grepWord = words.reduce(
-          (longest, w) => (w.length > longest.length ? w : longest),
-          "",
-        );
-
-        // A box with no grep to run (a Windows host) narrows the listed transcripts here
-        // instead; a file with no listing row is dropped below either way.
-        const grep = await run("grep", ["-rilF", "--", grepWord, ...dirs]);
-
-        const files = grep.error?.includes("spawn grep ENOENT")
-          ? await filesMentioning(listed, grepWord)
-          : grep.out.split("\n").filter((line) => line.length > 0);
-
-        // One file is one session, so `searchTranscript` already yields one hit per
-        // session; reading only grep's narrowed set is what keeps this fast.
-        const filesToSearch = files.slice(0, SEARCH_MAX_FILES);
         const hits: Array<SearchHit> = [];
         let scanned = 0;
 
-        for (const file of filesToSearch) {
-          const text = await readFile(file, "utf8").catch(() => "");
-
-          if (!text) {
-            continue;
-          }
-
+        /** Adds `path`'s hit, if its records hold one; a file with no listing row is not shown. */
+        const scan = (path: string, records: ReadonlyArray<SearchRecord>) => {
           scanned += 1;
-          const hit = searchTranscript(text, words);
+          const hit = searchInRecords(records, words);
+          // No listing row means the browser would not show this session either: a subagent's
+          // own transcript, or a file outside the directories it lists.
+          const listing = meta.get(path);
 
-          if (!hit) {
-            continue;
-          }
-
-          // No listing row means the browser would not show this session either: a
-          // subagent's own transcript, or a file outside the directories it lists.
-          const listing = meta.get(baseName(file));
-
-          if (listing === undefined) {
-            continue;
+          if (hit === undefined || listing === undefined) {
+            return;
           }
 
           const entry: SearchHit = {
@@ -555,7 +566,73 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
           }
 
           hits.push(entry);
+        };
+
+        // A transcript read for an earlier search answers from its kept records while its mtime
+        // and size, from the listing, still hold. Only the rest are read, and grep narrows those
+        // with a literal word first: `-F` keeps a regex-heavy query literal, `-i`
+        // case-insensitive, `-l` lists names. The longest word is the most selective. A non-zero
+        // exit with empty output is "nothing matched", a normal empty answer rather than an
+        // error. Named files rather than `-r` over the dirs, so the subagent transcripts and
+        // tool results under each session are never read only to be dropped.
+        const stale: Array<string> = [];
+
+        for (const path of listed) {
+          const item = meta.get(path);
+          const kept = item && searchCache.get(path, `${item.modifiedAt}:${item.bytes}`);
+
+          if (kept) {
+            scan(path, kept);
+          } else {
+            stale.push(path);
+          }
         }
+
+        const grepWord = words.reduce(
+          (longest, w) => (w.length > longest.length ? w : longest),
+          "",
+        );
+
+        const files: Array<string> = [];
+
+        // In runs short enough for any command line (Windows takes 32,767 characters), since a
+        // box-wide first search names every transcript. A box with no grep to run (a Windows
+        // host) narrows the files here instead.
+        for (const chunk of pathRuns(stale, GREP_ARGS_CHARS)) {
+          const grep = await run("grep", ["-ilF", "--", grepWord, ...chunk]);
+
+          if (grep.error?.includes("spawn grep ENOENT")) {
+            files.push(...(await filesMentioning(chunk, grepWord)));
+          } else {
+            files.push(...grep.out.split("\n").filter((line) => line.length > 0));
+          }
+        }
+
+        // Newest first, so a search with more matches than it reads reads the newest.
+        files.sort((a, b) => (meta.get(b)?.modifiedAt ?? 0) - (meta.get(a)?.modifiedAt ?? 0));
+
+        for (const file of files.slice(0, SEARCH_MAX_FILES)) {
+          const item = meta.get(file);
+          const text = await readFile(file, "utf8").catch(() => "");
+
+          if (!text || item === undefined) {
+            continue;
+          }
+
+          const records = searchRecords(text);
+
+          searchCache.set(
+            file,
+            `${item.modifiedAt}:${item.bytes}`,
+            records,
+            stringBytes(records.map((r) => r.text)),
+          );
+
+          scan(file, records);
+        }
+
+        // Newest first, so the 100-hit cap keeps the sessions the list shows at the top.
+        hits.sort((a, b) => b.modifiedAt - a.modifiedAt);
 
         return json(res, 200, {
           hits: hits.slice(0, SEARCH_LIMIT),

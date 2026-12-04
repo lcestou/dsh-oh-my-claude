@@ -7,7 +7,6 @@ import { join } from "node:path";
 import {
   StampedLru,
   clearTranscriptCache,
-  memoizedList,
   promptTurnsOf,
   sessionPromptTurns,
   transcriptCacheSize,
@@ -249,38 +248,6 @@ const box = {};
   await sessionPrompts(plain, "dsh-1");
   await sessionPrompts(plain, "dsh-1");
   assert.equal(bare.reads, 2);
-}
-
-// 5. The sessions list is shared for `LIST_MEMO_MS`, asked again after, and a failure is not kept.
-{
-  let now = 0;
-  let calls = 0;
-  let fail = false;
-
-  const list = memoizedList(
-    async () => {
-      calls += 1;
-
-      if (fail) {
-        throw new Error("down");
-      }
-
-      return [calls];
-    },
-    () => now,
-  );
-
-  assert.deepEqual(await list(), [1]);
-  now = 1999;
-  assert.deepEqual(await list(), [1]);
-  now = 2000;
-  assert.deepEqual(await list(), [2]);
-
-  fail = true;
-  now = 5000;
-  await assert.rejects(list());
-  fail = false;
-  assert.deepEqual(await list(), [4]);
 }
 
 console.log("prompt-fold-cache: ok");
