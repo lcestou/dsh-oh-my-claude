@@ -3503,23 +3503,26 @@ console.log("sessions ok");
   assert.equal(grepped, 1, "only the copy that changed is grepped again");
 
   // A grep that could not read every file (exit 2, here an unreadable transcript) proves nothing
-  // about the files it did not list, so a repeat greps them again rather than skipping them.
-  const locked = join(dirB, "99999999-0000-4000-8000-000000000001.jsonl");
+  // about the files it did not list, so a repeat greps them again rather than skipping them. Root
+  // and Windows read a mode-000 file anyway, so there the grep cannot be made to fail this way.
+  if (process.getuid?.() !== 0 && process.platform !== "win32") {
+    const locked = join(dirB, "99999999-0000-4000-8000-000000000001.jsonl");
 
-  await writeFile(locked, said("nothing to see", "2026-12-01T00:00:00Z"));
+    await writeFile(locked, said("nothing to see", "2026-12-01T00:00:00Z"));
 
-  await hitsFor("wombat");
+    await hitsFor("wombat");
 
-  await chmod(locked, 0o000);
+    await chmod(locked, 0o000);
 
-  try {
-    await hitsFor("platypus");
-    await hitsFor("platypus");
-  } finally {
-    await chmod(locked, 0o644);
+    try {
+      await hitsFor("platypus");
+      await hitsFor("platypus");
+    } finally {
+      await chmod(locked, 0o644);
+    }
+
+    assert.ok(grepped > 0, "a grep that failed on a file marked nothing absent");
   }
-
-  assert.ok(grepped > 0, "a grep that failed on a file marked nothing absent");
 
   console.log("search by path, newest first ok");
 }
