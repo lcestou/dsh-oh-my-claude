@@ -26,6 +26,8 @@ const row = name
   : rows.filter({ hasText: /Running|运行中/ }).first();
 
 if ((await row.count()) === 0) {
+  await b.close();
+
   throw new Error("no running Claude session to trace");
 }
 

@@ -415,8 +415,9 @@ export function watchUltrathink(ctx: ClientCtx) {
   // the session ever sent on every key cost about 4 ms a key at phone speed on a long session
   // (2026-12-04), more the longer it ran.
   let sentChars: Array<RainbowChar> = [];
-  // Whether the next pass reads every host: the first one does, and so does one after a pass
-  // that drew nothing.
+  // Whether the next pass reads every host: the first one does, and so does the one after a pass
+  // that returned early (a hidden tab, no Claude session, the rainbow off), whose kept characters
+  // may be stale by then.
   let whole = true;
 
   /** One pass: every host when `whole`, else only the composer, with the sent messages' kept. */
@@ -545,7 +546,8 @@ export function watchUltrathink(ctx: ClientCtx) {
         touched = "composer";
       }
 
-      for (const n of r.addedNodes) {
+      // A sent prompt added or taken away changes the kept characters.
+      for (const n of [...r.addedNodes, ...r.removedNodes]) {
         if (isElement(n) && (n.matches(HOSTS) || n.querySelector(HOSTS))) {
           return "all";
         }
