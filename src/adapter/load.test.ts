@@ -199,6 +199,12 @@ const ctx = fakePluginContext({ on() {} });
   assert.deepEqual(reaped({}, 2 * 60_000), ["child"], "a child idle 2 min goes, the rest stay");
   assert.deepEqual(reaped({ subagentIdleMin: 5 }, 2 * 60_000), [], "a longer setting keeps it");
   assert.deepEqual(reaped({}, 31 * 60_000), ["child", "top"], "past 30 min both go");
+
+  // The sweep's hints read is one at a time: a sweep that comes while it is out shares it.
+  const adapter = new ClaudeCodeAdapter(ctx, Config({}));
+
+  assert.equal(adapter.refreshBoxHints(), adapter.refreshBoxHints(), "one read in flight");
+  await adapter.refreshBoxHints();
 }
 
 {

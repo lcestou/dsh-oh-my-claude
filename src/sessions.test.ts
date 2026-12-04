@@ -3404,6 +3404,33 @@ console.log("sessions ok");
   assert.equal(await again, "/work/late");
   assert.equal(sharedLists, before9, "and its read was kept");
 
+  // A shared read that fails fails its builder only: a joiner reads for itself.
+  let flakyLists = 0;
+  let fail: () => void = () => {};
+
+  const flaky = {
+    ...store,
+    list: async (): Promise<typeof stored> => {
+      flakyLists += 1;
+
+      if (flakyLists === 1) {
+        await new Promise<void>((_, reject) => {
+          fail = () => reject(new Error("store busy"));
+        });
+      }
+
+      return [...stored];
+    },
+  };
+
+  const builder = cachedSessionList(flaky);
+  const joiner = cachedSessionList(flaky);
+
+  fail();
+  await assert.rejects(builder, /store busy/);
+  assert.equal((await joiner).length > 0, true, "the joiner got its own answer");
+  assert.equal(flakyLists, 2);
+
   await assert.rejects(cachedSessionList(broken), /store down/);
   assert.equal(await knownCwd("/work/c", broken), null, "a failed list refuses the cwd");
   assert.equal(await knownCwd("/work/c", store), "/work/c", "the working store is unaffected");

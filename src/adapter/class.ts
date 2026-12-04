@@ -7749,10 +7749,25 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
   }
 
+  /** The `refreshBoxHints` read in flight, so a sweep that comes while a slow read is still out
+   *  waits on that one instead of starting another. */
+  private hintsRead: Promise<void> | undefined;
+
   /** Read the box's hints again into `boxHintsSeen`, so the sweep's reap follows a Settings change
-   *  within one tick rather than at the next turn's `prepare`. Rejects when the read does. */
-  async refreshBoxHints(): Promise<void> {
-    this.boxHintsSeen = await readHints(join(STATE_DIR, "hints.json"));
+   *  within one tick rather than at the next turn's `prepare`. One read at a time; rejects when
+   *  the read does. */
+  refreshBoxHints(): Promise<void> {
+    this.hintsRead ??= readHints(join(STATE_DIR, "hints.json"))
+      .then((hints) => {
+        this.boxHintsSeen = hints;
+
+        return undefined;
+      })
+      .finally(() => {
+        this.hintsRead = undefined;
+      });
+
+    return this.hintsRead;
   }
 
   /** Reap the idle, then kill the longest-idle settled processes until a spawn fits under
