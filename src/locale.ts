@@ -419,6 +419,30 @@ const ZH = {
 
 let reader: LocaleSettingsReader | undefined;
 
+/** How long one read of dsh's settings answers for the stored language. */
+const PREFERENCE_KEEP_MS = 1000;
+
+/** The last stored language each reader gave, and when. */
+const preferences = new WeakMap<LocaleSettingsReader, { at: number; tag: string | undefined }>();
+
+/** `preferenceOf`, read at most once a second per reader. `describe` walks every plugin's settings
+ *  (about 25 ms a call in a scratch dsh, 2026-12-04), and a dsh no tab has reported a language to
+ *  asks for it on every server string: three of them for each command the plugin registers. A
+ *  language picked in Settings shows within the second. */
+const keptPreference = (read: LocaleSettingsReader): string | undefined => {
+  const now = Date.now();
+  const kept = preferences.get(read);
+
+  if (kept !== undefined && now - kept.at < PREFERENCE_KEEP_MS) {
+    return kept.tag;
+  }
+
+  const tag = preferenceOf(read);
+  preferences.set(read, { at: now, tag });
+
+  return tag;
+};
+
 /** The language tag a client last reported, box-wide; undefined until one has. */
 let clientTag: string | undefined;
 
@@ -456,7 +480,7 @@ export function serverIsChinese(
       return false;
     }
 
-    return preferenceOf(read)?.toLowerCase().startsWith("zh") ?? false;
+    return keptPreference(read)?.toLowerCase().startsWith("zh") ?? false;
   } catch {
     return false;
   }

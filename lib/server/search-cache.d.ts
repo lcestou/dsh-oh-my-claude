@@ -21,6 +21,23 @@ export declare function saveSearchCacheSoon(file?: string, delayMs?: number): vo
 /** Writes `searchCache` to `file` now, for this user only. A transcript deleted since it was
  *  searched is dropped first, from memory and from the file, so its text does not outlive it. */
 export declare function saveSearchCache(file?: string): Promise<void>;
+/** Whether grep found `word` absent from `path` while it had `stamp`. */
+export declare function knownAbsent(path: string, stamp: string, word: string): boolean;
+/** Records that grep found `word` absent from `path` at `stamp`, dropping the oldest word and the
+ *  oldest transcript past their caps, and every word for a transcript that changed. */
+export declare function markAbsent(path: string, stamp: string, word: string): void;
+/**
+ * Reads the records of `files` a search left unread past its cap, one file at a time and yielding
+ * between files, so the next search over them answers from memory. One fill runs at a time; a
+ * second asked while it runs is dropped, and the next search asks again for whatever is still
+ * unread. Saves when done.
+ */
+export declare function fillSearchCache(files: Array<{
+    path: string;
+    stamp: string;
+}>): void;
+/** The fill running now, if any; for tests. */
+export declare const searchFill: () => Promise<void> | undefined;
 /** Whether a save is waiting on its timer; for tests. */
 export declare const searchSavePending: () => boolean;
 /** Forgets the one read of the file and any pending save; for tests. */
