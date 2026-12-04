@@ -608,6 +608,9 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
           }
         }
 
+        // Newest first, so a search with more matches than it reads reads the newest.
+        files.sort((a, b) => (meta.get(b)?.modifiedAt ?? 0) - (meta.get(a)?.modifiedAt ?? 0));
+
         for (const file of files.slice(0, SEARCH_MAX_FILES)) {
           const item = meta.get(file);
           const text = await readFile(file, "utf8").catch(() => "");
@@ -628,7 +631,7 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
           scan(file, records);
         }
 
-        // Newest first, so the cap keeps the sessions the list shows at the top.
+        // Newest first, so the 100-hit cap keeps the sessions the list shows at the top.
         hits.sort((a, b) => b.modifiedAt - a.modifiedAt);
 
         return json(res, 200, {

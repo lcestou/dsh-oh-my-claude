@@ -3514,3 +3514,52 @@ console.log("sessions ok");
   assert.ok(runs.every((r) => r.reduce((n, p) => n + p.length + 1, 0) <= 24_000));
   console.log("pathRuns ok");
 }
+
+// A search with more matching transcripts than it reads reads the newest: 400 old matches in the
+// first dir listed and the newest in the second, which grep's order puts past the cap.
+{
+  const root = tempDir("omc-search-cap-");
+  const cwd = "/work/cap";
+  const dirA = join(root, "a", projectDirName(cwd));
+  const dirB = join(root, "b", projectDirName(cwd));
+  const newest = "aaaaaaaa-0000-4000-8000-000000000000";
+
+  await mkdir(dirA, { recursive: true });
+  await mkdir(dirB, { recursive: true });
+
+  /** One user record saying `text`. */
+  const said = (text: string) =>
+    JSON.stringify({
+      type: "user",
+      uuid: "u",
+      timestamp: "2026-12-01T00:00:00Z",
+      message: { role: "user", content: [{ type: "text", text }] },
+    });
+
+  for (let i = 0; i < 400; i++) {
+    const path = join(dirA, `bbbbbbbb-0000-4000-8000-${String(i).padStart(12, "0")}.jsonl`);
+
+    await writeFile(path, said("an old numbat"));
+    await utimes(path, 1_700_000_000 + i, 1_700_000_000 + i);
+  }
+
+  await writeFile(join(dirB, `${newest}.jsonl`), said("the newest numbat"));
+
+  const routes = fakeRouteHost({ persisted: [{ id: "owner", cwd }] });
+
+  registerSessionRoutes(routes.ctx, {
+    log: () => {},
+    projectDir: () => [dirA, dirB],
+    projectsDir: [join(root, "a"), join(root, "b")],
+    startedIds: async () => [],
+    claudeIdOf: (id: string) => id,
+    configDir: join(root, "claude"),
+  });
+
+  const { send } = await serveRoutes(routes.handler);
+  const url = `/dsh-oh-my-claude/search?q=numbat&cwd=${encodeURIComponent(cwd)}`;
+  const body: { hits: Array<{ id: string }> } = JSON.parse((await send("GET", url)).text);
+
+  assert.equal(body.hits[0]?.id, newest, "the newest match was read and leads");
+  console.log("search reads the newest first ok");
+}

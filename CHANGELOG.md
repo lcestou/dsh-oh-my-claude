@@ -8,8 +8,8 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Changed
 
-- The Sessions tab, the Restore list and prompt recall in a new session come up faster. Listing transcripts used to read the start of every transcript on each open; it now reads only the ones that changed since the last list, and reads the rest in the background shortly after dsh starts, so the first open after a restart is quick too. Measured on a box with 2,125 transcripts: the Sessions tab's list in about 20 ms instead of 1.5 s, one project's in a few milliseconds instead of 310 ms.
-- Searching transcripts in the Sessions tab answers in about 20 ms after the first search in a workspace, instead of about 4 seconds every time. A search keeps the searchable text of the transcripts it read, about 1% of their size, and reads again only the ones that changed since.
+- The Sessions tab, the Restore list and prompt recall in a new session come up faster. Listing transcripts used to read the start of every transcript on each open; it now reads only the ones that changed since the last list, and reads them all in the background 20 seconds after dsh starts, so an open after that is quick even right after a restart. Measured on a box with 2,125 transcripts: the Sessions tab's list in about 20 ms instead of 1.5 s, one project's in a few milliseconds instead of 310 ms.
+- Searching transcripts in the Sessions tab answers in about 15 ms after the first search in a workspace, instead of about 4 seconds every time. A search keeps the searchable text of the transcripts it read, about 1% of their size, and reads again only the ones that changed since; the others are only checked with grep for the word, which across every project on a box with 4.9 GB of transcripts takes about 1.5 s.
 - Settings, files, tasks, status, history and recall requests that name a project or session answer about 90 ms sooner. Each one used to read every dsh session record; that list is now kept until dsh makes a session, or for up to 30 seconds.
 - The Tasks tab's list of earlier subagents opens without reading the session's whole transcript when the session never ran a subagent.
 
