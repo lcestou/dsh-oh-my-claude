@@ -990,13 +990,12 @@ export function DirectoryBrowser({
                 />
               )}
             </div>
-            {loading &&
-              slowScan && (
-                // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a live notice, not a form result, which is what <output> is for
-                <div className={cls(`${P}-status`, `${P}-loadingFloat`)} role="status">
-                  {t("browser.loading")}
-                </div>
-              )}
+            {loading && slowScan && (
+              // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a live notice, not a form result, which is what <output> is for
+              <div className={cls(`${P}-status`, `${P}-loadingFloat`)} role="status">
+                {t("browser.loading")}
+              </div>
+            )}
             {(parent?.truncated === true || child?.truncated === true) && (
               // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a live notice, not a form result, which is what <output> is for
               <div className={`${P}-status`} role="status">

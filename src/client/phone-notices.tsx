@@ -528,6 +528,8 @@ export function watchPhoneOpen(ctx: ClientCtx): void {
       if (++tries < 100) {
         setTimeout(tick, 100);
       }
+
+      return undefined;
     };
 
     tick();

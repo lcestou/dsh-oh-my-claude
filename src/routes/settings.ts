@@ -392,8 +392,8 @@ export function settingsRoutes(c: RouteCtx): RouteHandler {
       const { box, cwd: at } = targetOf(url, cwd);
 
       const [files, texts] = await Promise.all([
-        listInstructions(at, await claudeHomeOf(box), box),
-        settingsTexts(box, (await userSettingsPathOf(box)) ?? settingsPath, at),
+        claudeHomeOf(box).then((home) => listInstructions(at, home, box)),
+        userSettingsPathOf(box).then((path) => settingsTexts(box, path ?? settingsPath, at)),
       ]);
 
       const state: ClaudeMdState = {

@@ -620,6 +620,8 @@ function McpAddForm({
     } finally {
       setBusy(false);
     }
+
+    return undefined;
   };
 
   const fillFromConnector = (picked: string) => {

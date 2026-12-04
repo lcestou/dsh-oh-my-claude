@@ -2881,6 +2881,8 @@ export class ClaudeProcess {
       this.queuedIndexes.push(index);
       this.queue.push(line);
       this.noteIdleResult(line);
+
+      return undefined;
     });
     this.child.done.then(
       (outcome) => this.closed(outcome?.exitCode ?? -1, onExit),
