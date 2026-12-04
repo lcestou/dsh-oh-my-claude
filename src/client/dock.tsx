@@ -410,16 +410,21 @@ export function AsideBubble({
   const [compactDismissed, setCompactDismissed] = useState(-1);
   useEffect(() => {
     let live = true;
+    // Each compaction is pushed: a read sent before one answers with the figure it replaced.
+    const order = newestWins();
 
     /** One read of the session's context use; never rejects, a failed read changes nothing. The
-     *  route answers 200 with `ok: false` when there is no live process to ask. */
+     *  route answers 200 with `ok: false` when there is no live process to ask. A reply to a read
+     *  sent before the latest compaction is dropped. */
     const readContext = async () => {
+      const fresh = order.ask();
+
       try {
         const r = await readJson<ContextReply>(
           await fetch(`${ROUTE}/context?session=${encodeURIComponent(sessionId)}`),
         );
 
-        if (live) {
+        if (live && fresh()) {
           setContext(r.ok ? { percentage: r.percentage, totalTokens: r.totalTokens } : null);
         }
       } catch {
@@ -444,6 +449,7 @@ export function AsideBubble({
             return;
           }
 
+          order.pushed();
           setContext(null);
 
           if (!running) {

@@ -84,6 +84,7 @@ try {
     }
   };
 
+  /** The sessions every `compacted` event so far was sent to, in order. */
   const compacted = () => sent.flatMap((e) => (e.kind === "compacted" ? [e.session] : []));
 
   await turn([]);

@@ -1,10 +1,11 @@
 // Dev-only check, and it spends tokens on Haiku: the context card above the composer goes away
-// once dsh's own compaction of the session has run.
+// as soon as dsh's own compaction of the session has run.
 //
 // dsh compacts a Claude session past its threshold by running Claude Code's `/compact`, and when
 // the threshold is crossed mid-turn that compaction waits until the turn ends. The card read the
 // context once, 1.5 s after the turn, while that `/compact` ran and the CLI still reported the old
-// figure, so the card stayed up over a compacted session until the next turn.
+// figure, so the card stayed up over a compacted session until the next turn (2026-12-03). The
+// adapter now sends a `compacted` event when the compaction ends and the card drops on it.
 //
 // It opens a new session in the workspace dsh has open, on Claude Haiku 5.5 with a 200k window
 // (an added model row), which puts dsh's threshold near 134,000 tokens. It sends a short turn, then
@@ -13,7 +14,7 @@
 // the tool call splitting the turn so dsh's check runs mid-turn.
 // It lowers the card's threshold (`compactNudgeAt`) to 50 % for the run and puts back what it found.
 // It samples the card every second and reads the plugin's resume.log for the session's compaction
-// lines, then fails unless the card showed after the turn and was gone within 10 s of the compaction
+// lines, then fails unless the card showed after the turn and was gone within 3 s of the compaction
 // ending. The session stays in the sidebar afterwards.
 // Point PLAYWRIGHT_ROOT at any project with Playwright.
 // Usage: bun tools/playwright/compact-card-live.ts <token> [/tmp/pw/compact-card]
@@ -249,10 +250,10 @@ try {
 
   // No compaction, no verdict on what follows it: with `syncAt` at 0 every sample counted as after.
   const syncRel = syncAt - turnEnd;
-  const after = syncAt > 0 ? samples.filter((s) => s.at > syncRel + 10_000) : [];
+  const after = syncAt > 0 ? samples.filter((s) => s.at > syncRel + 3000) : [];
 
   expect(
-    "card gone within 10 s of the compaction ending",
+    "card gone within 3 s of the compaction ending",
     after.length > 0 && after.every((s) => s.card === ""),
     `${after.length} samples after`,
   );
