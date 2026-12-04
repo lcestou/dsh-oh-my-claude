@@ -4,7 +4,7 @@
 export const en = {
   "subagents.idleTitle": "Finished subagents",
   "subagents.idleDesc":
-    "How long a subagent's Claude keeps running after its last turn. Each one holds about 380 MB, so a short wait gives a finished swarm's memory back. Messaged later, it picks up again from its transcript in a few seconds. Your own sessions are not affected.",
+    "How long a subagent's Claude keeps running after its last turn. Each one holds its own Claude Code and its own copy of your MCP servers, often a few hundred MB, so a short wait gives a finished swarm's memory back. Messaged later, it picks up again from its transcript in a few seconds. Your own sessions are not affected.",
   "subagents.idleLabel": "Minutes",
   "subagents.title": "Lighter subagents",
   "subagents.desc":
@@ -45,7 +45,7 @@ export const en = {
 export const zh = {
   "subagents.idleTitle": "已完成的子智能体",
   "subagents.idleDesc":
-    "子智能体最后一轮结束后，它的 Claude 还保持运行多久。每个约占 380 MB，等待时间短，一批完成的子智能体就能尽快释放内存。之后再给它发消息，它会在几秒内从记录中接着运行。你自己的会话不受影响。",
+    "子智能体最后一轮结束后，它的 Claude 还保持运行多久。每个都有自己的 Claude Code 和一份你的 MCP 服务器，常常占用几百 MB，等待时间短，一批完成的子智能体就能尽快释放内存。之后再给它发消息，它会在几秒内从记录中接着运行。你自己的会话不受影响。",
   "subagents.idleLabel": "分钟",
   "subagents.title": "更轻的子智能体",
   "subagents.desc":
