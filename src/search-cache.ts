@@ -12,6 +12,7 @@ import { join } from "node:path";
 import z from "@deepseek-ai/schemastery";
 import { parsedWith } from "./schema-fits.js";
 import { StampedLru, stringBytes } from "./prompt-fold-cache.js";
+import { searchRecords } from "./search.js";
 import type { SearchRecord } from "./search.js";
 import { STATE_DIR, writeJson } from "./state.js";
 
@@ -156,12 +157,97 @@ export async function saveSearchCache(file = SEARCH_CACHE_FILE): Promise<void> {
   ).catch(() => {});
 }
 
+/** How many words a transcript remembers grep not finding in it, and how many transcripts. */
+const ABSENT_WORDS_MAX = 16;
+const ABSENT_PATHS_MAX = 20_000;
+
+/** Per transcript, the words grep found it does not hold, at the stamp it was grepped at. A search
+ *  across every project greps each transcript it has no records for, about 175 ms over 4.9 GB on
+ *  the owner's box (2026-12-04), so a repeat of the same word skips the ones that did not have it.
+ *  Kept in memory only: it is a small speed-up, not worth a file. */
+const absent = new Map<string, { stamp: string; words: Set<string> }>();
+
+/** Whether grep found `word` absent from `path` while it had `stamp`. */
+export function knownAbsent(path: string, stamp: string, word: string): boolean {
+  const seen = absent.get(path);
+
+  return seen?.stamp === stamp && seen.words.has(word);
+}
+
+/** Records that grep found `word` absent from `path` at `stamp`, dropping the oldest word and the
+ *  oldest transcript past their caps, and every word for a transcript that changed. */
+export function markAbsent(path: string, stamp: string, word: string): void {
+  const seen = absent.get(path);
+  const words = seen?.stamp === stamp ? seen.words : new Set<string>();
+
+  words.delete(word);
+  words.add(word);
+
+  if (words.size > ABSENT_WORDS_MAX) {
+    words.delete(words.values().next().value ?? "");
+  }
+
+  absent.delete(path);
+  absent.set(path, { stamp, words });
+
+  if (absent.size > ABSENT_PATHS_MAX) {
+    absent.delete(absent.keys().next().value ?? "");
+  }
+}
+
+/** The background read of matches a search left unread, if one is running. */
+let filling: Promise<void> | undefined;
+
+/**
+ * Reads the records of `files` a search left unread past its cap, one file at a time and yielding
+ * between files, so the next search over them answers from memory. One fill runs at a time; a
+ * second asked while it runs is dropped, and the next search asks again for whatever is still
+ * unread. Saves when done.
+ */
+export function fillSearchCache(files: Array<{ path: string; stamp: string }>): void {
+  if (filling !== undefined || files.length === 0) {
+    return;
+  }
+
+  // Nothing in the read throws today, but an unhandled rejection takes dsh down with it, so a
+  // failed fill is dropped: the next search reads what is still missing.
+  filling = readRest(files)
+    .catch(() => {})
+    .finally(() => {
+      filling = undefined;
+    });
+}
+
+/** The reads `fillSearchCache` runs, in order, with a turn of the event loop between files. */
+async function readRest(files: Array<{ path: string; stamp: string }>): Promise<void> {
+  for (const { path, stamp } of files) {
+    if (searchCache.get(path, stamp) === undefined) {
+      const text = await readFile(path, "utf8").catch(() => "");
+
+      if (text) {
+        const records = searchRecords(text);
+        searchCache.set(path, stamp, records, stringBytes(records.map((r) => r.text)));
+      }
+    }
+
+    await new Promise<void>((done) => {
+      setImmediate(done);
+    });
+  }
+
+  saveSearchCacheSoon();
+}
+
+/** The fill running now, if any; for tests. */
+export const searchFill = (): Promise<void> | undefined => filling;
+
 /** Whether a save is waiting on its timer; for tests. */
 export const searchSavePending = (): boolean => saveTimer !== undefined;
 
 /** Forgets the one read of the file and any pending save; for tests. */
 export function resetSearchCacheLoad(): void {
   loaded = undefined;
+  absent.clear();
 
   if (saveTimer !== undefined) {
     clearTimeout(saveTimer);

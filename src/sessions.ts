@@ -318,6 +318,8 @@ export function parseSettingsText(text: unknown): ParsedSettings {
  * which for a timeout is a bare "Command failed"). Stdout is kept on a failure too: `claude auth
  * status` prints its JSON and exits 1 on a logged-out box, and an ssh script exits with its last
  * command's status, so a combined probe that ends in it used to lose every answer before it.
+ * `exit` is the status the command exited with, and absent when it never exited on its own (killed
+ * by the timeout, never started): grep's 1 is "no match", which a timeout's empty stdout is not.
  */
 const run = (
   cmd: string,
@@ -325,11 +327,21 @@ const run = (
   env?: NodeJS.ProcessEnv,
   cwd?: string,
   timeout = 8000,
-): Promise<{ out: string; error?: string }> =>
+): Promise<{ out: string; error?: string; exit?: number }> =>
   new Promise((resolve) => {
-    execFile(cmd, args, { timeout, windowsHide: true, env, cwd }, (e, out, err) =>
-      resolve(e ? { out, error: (err || e.message).trim().slice(0, 300) } : { out }),
-    );
+    execFile(cmd, args, { timeout, windowsHide: true, env, cwd }, (e, out, err) => {
+      if (!e) {
+        resolve({ out, exit: 0 });
+
+        return;
+      }
+
+      const error = (err || e.message).trim().slice(0, 300);
+
+      resolve(
+        typeof e.code === "number" && !e.killed ? { out, error, exit: e.code } : { out, error },
+      );
+    });
   });
 
 /** A file at the plugin's root. Source runs from src/, the tsc build from lib/server/, so the

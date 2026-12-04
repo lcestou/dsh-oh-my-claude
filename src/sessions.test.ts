@@ -48,6 +48,7 @@ import {
   resetSearchCacheLoad,
   saveSearchCache,
   searchCache,
+  searchFill,
   searchSavePending,
 } from "./search-cache.js";
 import { projectDirName } from "./adapter.js";
@@ -3459,13 +3460,18 @@ console.log("sessions ok");
 
   const { send } = await serveRoutes(routes.handler);
 
+  // How many transcripts the last search grepped.
+  let grepped = -1;
+
   /** The hits for `q` in the workspace, as [id, count] pairs in answer order. */
   const hitsFor = async (q: string): Promise<Array<[string, number]>> => {
     const url = `/dsh-oh-my-claude/search?q=${q}&cwd=${encodeURIComponent(cwd)}`;
 
-    const body: { hits: Array<{ id: string; count: number }> } = JSON.parse(
+    const body: { hits: Array<{ id: string; count: number }>; grepped: number } = JSON.parse(
       (await send("GET", url)).text,
     );
+
+    grepped = body.grepped;
 
     return body.hits.map((h) => [h.id, h.count]);
   };
@@ -3475,6 +3481,12 @@ console.log("sessions ok");
     [dup, 1],
     [older, 1],
   ]);
+
+  assert.equal(grepped, 4, "every transcript grepped the first time");
+
+  await hitsFor("wombat");
+
+  assert.equal(grepped, 0, "a repeat greps neither the read ones nor the one without the word");
 
   await appendFile(join(dirA, `${dup}.jsonl`), `\n${said("wombat again", "2026-12-02T00:00:00Z")}`);
 
@@ -3487,6 +3499,30 @@ console.log("sessions ok");
     ],
     "the copy that grew is read again, though its twin did not change",
   );
+
+  assert.equal(grepped, 1, "only the copy that changed is grepped again");
+
+  // A grep that could not read every file (exit 2, here an unreadable transcript) proves nothing
+  // about the files it did not list, so a repeat greps them again rather than skipping them. Root
+  // and Windows read a mode-000 file anyway, so there the grep cannot be made to fail this way.
+  if (process.getuid?.() !== 0 && process.platform !== "win32") {
+    const locked = join(dirB, "99999999-0000-4000-8000-000000000001.jsonl");
+
+    await writeFile(locked, said("nothing to see", "2026-12-01T00:00:00Z"));
+
+    await hitsFor("wombat");
+
+    await chmod(locked, 0o000);
+
+    try {
+      await hitsFor("platypus");
+      await hitsFor("platypus");
+    } finally {
+      await chmod(locked, 0o644);
+    }
+
+    assert.ok(grepped > 0, "a grep that failed on a file marked nothing absent");
+  }
 
   console.log("search by path, newest first ok");
 }
@@ -3596,5 +3632,16 @@ console.log("sessions ok");
   const body: { hits: Array<{ id: string }> } = JSON.parse((await send("GET", url)).text);
 
   assert.equal(body.hits[0]?.id, newest, "the newest match was read and leads");
+
+  // The one match past the cap is read in the background; the next search answers from memory.
+  await searchFill();
+
+  const again: { scanned: number; grepped: number } = JSON.parse((await send("GET", url)).text);
+
+  assert.deepEqual(
+    [again.scanned, again.grepped],
+    [401, 0],
+    "every match kept after the fill, none grepped",
+  );
   console.log("search reads the newest first ok");
 }

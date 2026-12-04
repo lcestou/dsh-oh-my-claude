@@ -27,6 +27,38 @@ assert.equal(serverIsChinese(reader("en")), false);
 
 assert.equal(serverIsChinese(reader()), false, "no stored pick");
 
+// One read of dsh's settings answers for a second: a burst of server strings walks them once, and
+// a language picked since shows once the second is up.
+{
+  let reads = 0;
+  let tag = "en";
+
+  const counted = {
+    describe: () => {
+      reads += 1;
+
+      return [{ ns: "locale", value: { preference: tag } }];
+    },
+  };
+
+  assert.equal(serverIsChinese(counted), false);
+  assert.equal(serverIsChinese(counted), false);
+  assert.equal(reads, 1, "the second call reused the first read");
+
+  tag = "zh";
+
+  const realNow = Date.now;
+  Date.now = () => realNow() + 1000;
+
+  try {
+    assert.equal(serverIsChinese(counted), true, "read again once the second is up");
+  } finally {
+    Date.now = realNow;
+  }
+
+  assert.equal(reads, 2);
+}
+
 assert.equal(
   serverIsChinese({
     describe: () => {
