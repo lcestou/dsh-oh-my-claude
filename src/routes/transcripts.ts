@@ -75,6 +75,34 @@ const historyInFlight = new Map<string, Promise<{ prompts: Array<HistoryEntry>; 
  *  loop that serves every live turn, so the second is refused with 429 rather than run. */
 let searching = false;
 
+/** The most path characters one grep call is handed; see `pathRuns`. */
+const GREP_ARGS_CHARS = 24_000;
+
+/** `paths` in order, cut into runs whose lengths (plus a separator each) stay within `max`; a path
+ *  longer than `max` on its own is a run by itself. */
+export function pathRuns(paths: ReadonlyArray<string>, max: number): Array<Array<string>> {
+  const runs: Array<Array<string>> = [];
+  let current: Array<string> = [];
+  let size = 0;
+
+  for (const path of paths) {
+    if (current.length > 0 && size + path.length + 1 > max) {
+      runs.push(current);
+      current = [];
+      size = 0;
+    }
+
+    current.push(path);
+    size += path.length + 1;
+  }
+
+  if (current.length > 0) {
+    runs.push(current);
+  }
+
+  return runs;
+}
+
 /**
  * The searchable records of transcripts read by earlier searches, by path, stamped with the
  * listing's mtime and size. A search used to read and parse every transcript grep matched, 780 MB
@@ -565,16 +593,20 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
           "",
         );
 
-        // A box with no grep to run (a Windows host) narrows the files here instead.
-        const grep =
-          stale.length === 0 ? undefined : await run("grep", ["-ilF", "--", grepWord, ...stale]);
+        const files: Array<string> = [];
 
-        const files =
-          grep === undefined
-            ? []
-            : grep.error?.includes("spawn grep ENOENT")
-              ? await filesMentioning(stale, grepWord)
-              : grep.out.split("\n").filter((line) => line.length > 0);
+        // In runs short enough for any command line (Windows takes 32,767 characters), since a
+        // box-wide first search names every transcript. A box with no grep to run (a Windows
+        // host) narrows the files here instead.
+        for (const chunk of pathRuns(stale, GREP_ARGS_CHARS)) {
+          const grep = await run("grep", ["-ilF", "--", grepWord, ...chunk]);
+
+          if (grep.error?.includes("spawn grep ENOENT")) {
+            files.push(...(await filesMentioning(chunk, grepWord)));
+          } else {
+            files.push(...grep.out.split("\n").filter((line) => line.length > 0));
+          }
+        }
 
         for (const file of files.slice(0, SEARCH_MAX_FILES)) {
           const item = meta.get(file);

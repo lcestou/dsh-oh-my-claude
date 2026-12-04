@@ -43,6 +43,7 @@ import {
   warmSessionLists,
 } from "./sessions.js";
 import { listedFileCount, storedHolds } from "./transcript.js";
+import { pathRuns } from "./routes/transcripts.js";
 import { projectDirName } from "./adapter.js";
 import { managedDir } from "./instructions.js";
 import type {
@@ -3497,4 +3498,19 @@ console.log("sessions ok");
 
   assert.equal(lists, 1, "the session list is kept");
   console.log("warm-up ok");
+}
+
+// pathRuns cuts a long file list into grep calls a command line can hold, in order, each run's
+// characters (plus a separator per path) within the bound; one path over the bound runs alone.
+{
+  assert.deepEqual(pathRuns([], 10), []);
+  assert.deepEqual(pathRuns(["aaaa", "bbbb", "cccc"], 10), [["aaaa", "bbbb"], ["cccc"]]);
+  assert.deepEqual(pathRuns(["a".repeat(20), "b"], 10), [["a".repeat(20)], ["b"]]);
+
+  const many = Array.from({ length: 5000 }, (_, i) => `/home/u/.claude/projects/p/${i}.jsonl`);
+  const runs = pathRuns(many, 24_000);
+
+  assert.deepEqual(runs.flat(), many, "every path, in order");
+  assert.ok(runs.every((r) => r.reduce((n, p) => n + p.length + 1, 0) <= 24_000));
+  console.log("pathRuns ok");
 }
