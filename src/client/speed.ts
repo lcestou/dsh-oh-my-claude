@@ -8,6 +8,8 @@
 // that did read above 150 tok/s, one of them 812 tokens over 0.3 s of a 17 s step. The CLI reports
 // the time it spent waiting on the API for each turn, so output over that is the honest figure.
 
+import { isElement } from "./dom-guards.js";
+
 /** The part of a turn record the speed is read from. */
 interface SpeedTurn {
   output: number;
@@ -22,6 +24,30 @@ const SPEED = /\d+(?:\.\d+)? tok\/s/;
 /** Where dsh writes the reading: the activity pill in the composer dock, and the rows of the
  *  dialog it opens, which is portaled to the body. */
 const SPEED_ROOTS = '[data-composer-stat="activity"], [data-session-stats-details]';
+
+/** Whether a burst of mutations reached a place `paintSpeed` writes: inside one of its roots, or
+ *  one added. Undefined records (a burst too big to keep) count as yes. */
+export function touchesSpeed(records: ReadonlyArray<MutationRecord> | undefined): boolean {
+  if (records === undefined) {
+    return true;
+  }
+
+  for (const rec of records) {
+    const el = isElement(rec.target) ? rec.target : rec.target.parentElement;
+
+    if (el?.closest(SPEED_ROOTS)) {
+      return true;
+    }
+
+    for (const node of rec.addedNodes) {
+      if (isElement(node) && (node.matches(SPEED_ROOTS) || node.querySelector(SPEED_ROOTS))) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
 
 /**
  * Output tokens per second of API time over a session's turns, or undefined when no turn can say.

@@ -12,6 +12,8 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - Searching transcripts in the Sessions tab answers in about 15 ms after the first search in a workspace, instead of about 4 seconds every time. A search keeps the searchable text of the transcripts it read, about 1% of their size, and reads again only the ones that changed since; the others are only checked with grep for the word, which across every project on a box with 4.9 GB of transcripts takes about 1.5 s.
 - Settings, files, tasks, status, history and recall requests that name a project or session answer about 90 ms sooner. Each one used to read every dsh session record; that list is now kept until dsh makes a session, or for up to 30 seconds.
 - The Tasks tab's list of earlier subagents opens without reading the session's whole transcript when the session never ran a subagent.
+- A running Claude turn costs the browser far less. The working line's spinner and figures replaced their text nodes on every frame, and Chrome answered each one by restyling the whole chat item; they now change the text in place. At phone speed a running session went from about 8.9 s of work in 10 idle seconds to 4.1 s (3.3 s without the plugin), and typing 60 characters from 9.1 s to 4.0 s (3.1 s without it).
+- Typing in the composer no longer re-reads every prompt the session has sent to colour `ultrathink`, and no longer looks up the speed figure on every keystroke.
 
 ### Fixed
 

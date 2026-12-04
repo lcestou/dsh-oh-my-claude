@@ -21,7 +21,7 @@ import {
 import type { ClientCtx } from "./shared.js";
 import { pollEvery, subscribe } from "./events.js";
 import type { TurnRecord, TurnsReply } from "./events.js";
-import { paintSpeed, tokensPerSecond } from "./speed.js";
+import { paintSpeed, touchesSpeed, tokensPerSecond } from "./speed.js";
 import { Spark, sparkNode } from "./spark.js";
 import { useHintValue, useHintFlag } from "./hints.js";
 import { onBodyMutation } from "./dom.js";
@@ -811,11 +811,19 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
     // One pass per frame however many mutations dsh made: the observer watches the whole body, and
     // a streaming turn changes it many times a frame.
     let queued = false;
+    // Whether the speed figure needs going over: dsh rewrote near it, or the fallback tick came.
+    // Every keystroke mutates the page, and a whole-page lookup for the figure on each one cost
+    // about 3 ms a key at phone speed (2026-12-04).
+    let speedDirty = true;
 
     const sync = () => {
       queued = false;
-      // dsh rewrites its own reading whenever its figure changes, so ours goes over it each pass.
-      paintSpeed(tokensPerSecond(turnsRef.current));
+
+      // dsh rewrites its own reading whenever its figure changes, so ours goes over it each time.
+      if (speedDirty) {
+        speedDirty = false;
+        paintSpeed(tokensPerSecond(turnsRef.current));
+      }
 
       if (!textRef.current) {
         if (inline) {
@@ -840,10 +848,19 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
     // The one shared body observer, not a second one of its own: every observer on `document.body`
     // is handed its own copy of each mutation record, and a streaming turn makes hundreds a second.
     // The shared one already coalesces to one pass per frame, which is what `sync` wanted.
-    const off = onBodyMutation(() => syncRef.current());
+    const off = onBodyMutation((records) => {
+      speedDirty ||= touchesSpeed(records);
+      syncRef.current();
+    });
+
     sync();
-    // Fallback for a change no mutation reports at all (a row moved by CSS, a bubble reused).
-    const timer = setInterval(sync, 1000);
+
+    // Fallback for a change no mutation reports at all (a row moved by CSS, a bubble reused), and
+    // for a new speed while dsh's figure stays put.
+    const timer = setInterval(() => {
+      speedDirty = true;
+      sync();
+    }, 1000);
 
     return () => {
       clearInterval(timer);

@@ -410,14 +410,28 @@ export function watchUltrathink(ctx: ClientCtx) {
     }
   };
 
-  const scan = () => {
+  // The sent messages' characters from the last pass that read them. Typing changes only the
+  // composer, so a keystroke's pass reads the composer and keeps these: reading every message
+  // the session ever sent on every key cost about 4 ms a key at phone speed on a long session
+  // (2026-12-04), more the longer it ran.
+  let sentChars: Array<RainbowChar> = [];
+  // Whether the next pass reads every host: the first one does, and so does the one after a pass
+  // that returned early (a hidden tab, no Claude session, the rainbow off), whose kept characters
+  // may be stale by then.
+  let whole = true;
+
+  /** One pass: every host when `whole`, else only the composer, with the sent messages' kept. */
+  const scan = (all: boolean) => {
     if (document.hidden) {
       stopSweep();
+      // The kept message characters may be stale by the time a pass draws again.
+      whole = true;
 
       return;
     }
 
     if (activeClaudeSession(ctx) === undefined) {
+      whole = true;
       stopSweep();
       clear();
       registry.delete("omc-quote");
@@ -429,6 +443,7 @@ export function watchUltrathink(ctx: ClientCtx) {
     paintQuotes();
 
     if (!hasTheme("rainbow")) {
+      whole = true;
       stopSweep();
       clear();
 
@@ -438,17 +453,25 @@ export function watchUltrathink(ctx: ClientCtx) {
     const buckets: Array<Array<RainbowChar>> = names.map(() => []);
     composer = [];
 
-    for (const host of document.querySelectorAll<HTMLElement>(HOSTS)) {
+    if (all) {
+      sentChars = [];
+    }
+
+    for (const host of document.querySelectorAll<HTMLElement>(
+      all ? HOSTS : "[data-composer-input]",
+    )) {
       const isComposer = host.hasAttribute("data-composer-input");
       const cs = charsIn(host, isComposer);
 
       if (isComposer) {
         composer.push(...cs);
+      } else {
+        sentChars.push(...cs);
       }
+    }
 
-      for (const c of cs) {
-        buckets[c.colour]?.push(c);
-      }
+    for (const c of [...composer, ...sentChars]) {
+      buckets[c.colour]?.push(c);
     }
 
     names.forEach((key, i) => {
@@ -490,7 +513,10 @@ export function watchUltrathink(ctx: ClientCtx) {
   // pass; the rest is dropped before any walking happens.
   let queued = false;
 
-  const request = () => {
+  /** Asks for one pass on the next frame; `all` when more than the composer may have changed. */
+  const request = (all: boolean) => {
+    whole ||= all;
+
     if (queued) {
       return;
     }
@@ -498,44 +524,65 @@ export function watchUltrathink(ctx: ClientCtx) {
     queued = true;
     requestAnimationFrame(() => {
       queued = false;
-      guard(scan)();
+      const reads = whole;
+      whole = false;
+      guard(() => scan(reads))();
     });
   };
 
-  const touchesHost = (records: Array<MutationRecord>): boolean => {
+  /** What a burst touched: nothing a pass reads, only the composer, or a sent message too. */
+  const touchesHost = (records: Array<MutationRecord>): "none" | "composer" | "all" => {
+    let touched: "none" | "composer" = "none";
+
     for (const r of records) {
       const el = isElement(r.target) ? r.target : r.target.parentElement;
+      const host = el?.closest(HOSTS);
 
-      if (el?.closest(HOSTS)) {
-        return true;
+      if (host) {
+        if (!host.hasAttribute("data-composer-input")) {
+          return "all";
+        }
+
+        touched = "composer";
       }
 
-      for (const n of r.addedNodes) {
+      // A sent prompt added or taken away changes the kept characters.
+      for (const n of [...r.addedNodes, ...r.removedNodes]) {
         if (isElement(n) && (n.matches(HOSTS) || n.querySelector(HOSTS))) {
-          return true;
+          return "all";
         }
       }
     }
 
-    return false;
+    return touched;
   };
 
   const obs = new MutationObserver((records) => {
-    if (touchesHost(records)) {
-      request();
+    const touched = touchesHost(records);
+
+    if (touched !== "none") {
+      request(touched === "all");
     }
   });
 
   obs.observe(document.body, { childList: true, subtree: true, characterData: true });
-  document.addEventListener("input", request, true);
-  document.addEventListener("visibilitychange", request);
-  request();
+
+  /** Typing in the composer asks for a composer pass; input anywhere else, for a whole one. */
+  const onInput = (e: Event) =>
+    request(!(isElement(e.target) && e.target.closest("[data-composer-input]")));
+
+  /** A tab shown again reads every host. */
+  const onVisible = () => request(true);
+
+  document.addEventListener("input", onInput, true);
+  document.addEventListener("visibilitychange", onVisible);
+  request(true);
   // On teardown, disconnect the sweep observer and listeners and stop the shimmer, so an unmounted
   // ultrathink sweep makes no more queries.
   whenContextGone(() => {
     obs.disconnect();
-    document.removeEventListener("input", request, true);
-    document.removeEventListener("visibilitychange", request);
+    document.removeEventListener("input", onInput, true);
+    document.removeEventListener("visibilitychange", onVisible);
     stopSweep();
     clear();
     registry.delete("omc-quote");
