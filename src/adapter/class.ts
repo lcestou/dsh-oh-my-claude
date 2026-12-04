@@ -1778,6 +1778,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     hub.coalesce("processes", () => ({ kind: "processes", session: null, data: {} }), 300);
   }
 
+  /** Tell the session's tabs its Claude context was just compacted, so the context nudge drops the
+   *  figure it read before. dsh's own compaction runs inside a turn (its check before the step),
+   *  when the card cannot read the CLI again, so without this the old figure stayed up until the
+   *  turn ended. */
+  publishCompacted(sessionId: string): void {
+    hub.publish({ kind: "compacted", session: sessionId, data: {} });
+  }
+
   /** End one session's process the way the reaper does (kill, drop, forget). Anything not idle is
    *  refused with "busy" unless `force`, which the panel sends only after a person confirmed. The
    *  session resumes from its transcript on its next message. */
@@ -8885,6 +8893,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // The generator below is a plain function, so the adapter is reached through this closure.
     const noteLogin = (r: ResultFrame) => this.noteTurnLogin(options.sessionId, r);
     const publishAsidesFor = () => this.publishAsides(options.sessionId);
+    /** Tell this session's tabs its context was just compacted (`publishCompacted`). */
+    const publishCompacted = () => this.publishCompacted(options.sessionId);
 
     // Bound here: `dispatch` is a plain generator function, so `this` is not the adapter inside it.
     const compactSummary = async (preTokens: number | undefined) => {
@@ -8961,6 +8971,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // the boundary frame lands, or a moment after. Folded under the ✓ line the way dsh's own
       // compaction row expands to its summary.
       if (event.type === "system" && event.subtype === "compact_boundary") {
+        publishCompacted();
         const pre = event.compact_metadata?.pre_tokens;
         const summary = await compactSummary(Number.isFinite(pre) ? Number(pre) : undefined);
 
@@ -9865,6 +9876,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     if (compacted && !failed) {
       this.compactedSinceRequest.add(sessionId);
+      this.publishCompacted(sessionId);
     }
 
     if (!compacted || failed || signal?.aborted) {

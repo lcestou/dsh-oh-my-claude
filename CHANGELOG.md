@@ -19,7 +19,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Fixed
 
-- The context card above the composer goes away once dsh's own compaction of the session has run. dsh runs Claude Code's `/compact` after the turn ends, and the card's one read landed while it ran, when Claude Code still reports the full figure, so the card stayed up over a compacted session until the next turn. It now reads again when that compaction finishes.
+- The context card above the composer goes away as soon as the session's context is compacted. dsh compacts either after a turn or at the start of the next one, before its first step, and in both cases the card kept the full figure it had read before: after a turn until the next one, and at a turn's start until that turn ended, however long it ran. The plugin now tells the session's tabs when a compaction finishes, and the card drops at once, mid-turn included.
 
 ## [1.7.3] - 2026-12-03
 

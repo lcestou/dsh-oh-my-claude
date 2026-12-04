@@ -36,8 +36,10 @@ import { KINDS, SLOW_MS, dispatch, newestWins, pollEvery, streamUp, subscribe } 
   assert.equal(pollEvery(false, 1000, 3000), 3000, "stream down, at rest: the slow rate");
   assert.equal(SLOW_MS, 30_000, "the fallback period while the stream is up");
   assert.ok(SLOW_MS < 60_000, "under HOLD_IDLE_MS, so a fallback read still re-arms a steer hold");
-  assert.equal(KINDS.length, 16, "fifteen kinds and the ping");
+  assert.equal(KINDS.length, 17, "sixteen kinds and the ping");
   assert.ok(KINDS.includes("ping"), "the heartbeat is an event the listener hears");
+  // The context nudge drops its old figure on this one; a kind missing here is never listened for.
+  assert.ok(KINDS.includes("compacted"), "a compaction reaches the tab");
 }
 
 // Newest wins: a read sent before an event and answered after it is stale; one sent after is not.

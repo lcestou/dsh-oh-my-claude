@@ -230,6 +230,8 @@ export interface EventData {
   /** A Claude process spawned, exited, was ended, or started or finished a turn, on any session;
    *  the Claude processes section reads its route again. */
   processes: Record<string, never>;
+  /** The session's Claude context was compacted; the context nudge drops its old figure. */
+  compacted: Record<string, never>;
   ping: Record<string, never>;
 }
 
@@ -250,6 +252,7 @@ export const KINDS = [
   "boxes",
   "notify",
   "processes",
+  "compacted",
   "ping",
 ] as const;
 
@@ -275,6 +278,7 @@ const subscribers = {
   boxes: new Set(),
   notify: new Set(),
   processes: new Set(),
+  compacted: new Set(),
   ping: new Set(),
 } satisfies Registry;
 
