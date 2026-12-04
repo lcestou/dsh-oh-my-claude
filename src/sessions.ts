@@ -4504,7 +4504,7 @@ export function settingsScopePath(
  * A directory only counts when a dsh session is open in it. Without this a browser could name
  * any directory on the box and have `.claude/settings.json` written into it.
  */
-async function knownCwd(
+export async function knownCwd(
   cwd: JsonValue | undefined | null,
   sessions: SessionPersistence,
 ): Promise<string | null> {
@@ -4512,16 +4512,14 @@ async function knownCwd(
     return null;
   }
 
-  const headers = (await sessions.list().catch(() => [])).map(headerOf);
-
-  return headers.some((h) => h.cwd === cwd) ? cwd : null;
+  return (await sessionIndex(sessions, (i) => i.cwds.has(cwd))).cwds.has(cwd) ? cwd : null;
 }
 
 /**
  * The directory a session is open in, from dsh's own record of it. The browser names the session,
  * never the directory, so nothing it posts can point the CLI at a project it has no session in.
  */
-async function sessionCwd(
+export async function sessionCwd(
   session: JsonValue | undefined,
   sessions: SessionPersistence,
 ): Promise<string | null> {
@@ -4529,7 +4527,52 @@ async function sessionCwd(
     return null;
   }
 
-  const headers = (await sessions.list().catch(() => [])).map(headerOf);
+  return (await sessionIndex(sessions, (i) => i.byId.has(session))).byId.get(session) ?? null;
+}
 
-  return headers.find((h) => h.id === session)?.cwd ?? null;
+/** The cwds dsh has sessions in, and each session's cwd, as of one `list()`. */
+interface SessionIndex {
+  cwds: Set<string>;
+  byId: Map<string, string>;
+  /** When the `list()` behind it was asked for. */
+  builtAt: number;
+}
+
+/** How long an index answers before the next lookup reads dsh's sessions again, so a session
+ *  deleted since stops counting within this long. */
+export const SESSION_INDEX_MS = 30_000;
+
+/** The last index built from each session store; see `sessionIndex`. */
+const sessionIndexes = new WeakMap<SessionPersistence, SessionIndex>();
+
+/**
+ * dsh's sessions by cwd and by id, for `knownCwd` and `sessionCwd`. `list()` reads every session
+ * header, 90 ms for about 3,000 sessions on the owner's box (2026-12-03), and the settings, files,
+ * tasks and status routes each check a cwd or a session through it, so the index is kept and built
+ * again when `has` says it lacks what the caller asks about, or once it is `SESSION_INDEX_MS` old.
+ * A session made since is found on that rebuild at once; one deleted since counts for at most
+ * `SESSION_INDEX_MS`, since `knownCwd` guards where a browser may write settings.
+ */
+async function sessionIndex(
+  sessions: SessionPersistence,
+  has: (index: SessionIndex) => boolean,
+): Promise<SessionIndex> {
+  const kept = sessionIndexes.get(sessions);
+
+  if (kept !== undefined && has(kept) && Date.now() - kept.builtAt < SESSION_INDEX_MS) {
+    return kept;
+  }
+
+  const index: SessionIndex = { cwds: new Set(), byId: new Map(), builtAt: Date.now() };
+
+  for (const h of (await sessions.list().catch(() => [])).map(headerOf)) {
+    if (h.cwd) {
+      index.cwds.add(h.cwd);
+      index.byId.set(h.id, h.cwd);
+    }
+  }
+
+  sessionIndexes.set(sessions, index);
+
+  return index;
 }

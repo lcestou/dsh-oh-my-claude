@@ -44,6 +44,8 @@ export interface TranscriptListItem {
     /** Brought in from a file rather than written by a CLI run on this box. */
     imported?: boolean;
 }
+/** How many files `listTranscripts` holds a row for; for tests. */
+export declare const listedFileCount: () => number;
 /**
  * Transcripts in one project dir, newest first. `exclude` holds Claude session ids that already
  * belong to dsh sessions the plugin started itself (their dsh side is the source of truth).

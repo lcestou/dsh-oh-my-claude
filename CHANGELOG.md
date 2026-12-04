@@ -6,6 +6,11 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ## [Unreleased]
 
+### Changed
+
+- The Sessions tab, the Restore list and prompt recall in a new session come up faster. Listing transcripts used to read the start of every transcript on each open; it now reads only the ones that changed since the last list. Measured on a box with 2,125 transcripts: the Sessions tab's list in about 140 ms instead of 1.5 s, one project's in about 105 ms instead of 310 ms. The first list after dsh starts still reads them all.
+- Settings, files, tasks and status requests that name a project or session answer about 90 ms sooner. Each one used to read every dsh session record to check the project; that answer is now kept for up to 30 seconds and read again sooner for a project or session it does not know.
+
 ### Fixed
 
 - The context card above the composer goes away once dsh's own compaction of the session has run. dsh runs Claude Code's `/compact` after the turn ends, and the card's one read landed while it ran, when Claude Code still reports the full figure, so the card stayed up over a compacted session until the next turn. It now reads again when that compaction finishes.

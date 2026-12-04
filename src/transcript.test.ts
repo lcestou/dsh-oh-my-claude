@@ -1,7 +1,7 @@
 // Offline check for the Claude Code transcript → dsh events conversion.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { serverText } from "./locale.js";
 import {
@@ -10,6 +10,7 @@ import {
   foldTranscript,
   lastModelOf,
   listTranscripts,
+  listedFileCount,
   settingsEvents,
   subagentText,
   subagentsDir,
@@ -501,6 +502,52 @@ assert.ok(big, "long first line still lists");
 assert.equal(big.title, "what is in this image");
 
 assert.equal(big.turns, 1);
+
+// A listing reuses what it read of a file while the file's mtime and size hold, and reads it again
+// once the CLI appends to it.
+const cPath = join(dir, `${idC}.jsonl`);
+const cText = await readFile(cPath, "utf8");
+
+// A whole second, so the time set back after the rewrite is the exact one the listing saw.
+const cTime = 1_788_000_000;
+
+await utimes(cPath, cTime, cTime);
+
+await listTranscripts(dir);
+
+await writeFile(cPath, cText.replace("hello there", "HELLO THERE"));
+
+await utimes(cPath, cTime, cTime);
+
+assert.equal(
+  (await listTranscripts(dir)).find((s) => s.id === idC)?.title,
+  "hello there",
+  "unchanged mtime and size: the earlier read stands",
+);
+
+await appendFile(
+  cPath,
+  `\n${line({ type: "user", uuid: "u2", timestamp: T, message: { role: "user", content: "and again" } })}`,
+);
+
+const grown = (await listTranscripts(dir)).find((s) => s.id === idC);
+
+assert.equal(grown?.turns, 2, "an appended turn is read");
+
+assert.equal(grown.title, "HELLO THERE", "a changed file is read again from the top");
+
+// A dir named with a trailing slash lists, and forgets a removed file, the same as without one.
+const heldBefore = listedFileCount();
+
+await rm(cPath);
+
+assert.equal(
+  (await listTranscripts(`${dir}/`)).some((s) => s.id === idC),
+  false,
+  "a removed file is gone from the listing",
+);
+
+assert.equal(listedFileCount(), heldBefore - 1, "and its kept row is dropped");
 
 // dsh sessions of a workspace map both their own id and their Claude transcript id; archived flag
 // rides along; other workspaces are ignored.
