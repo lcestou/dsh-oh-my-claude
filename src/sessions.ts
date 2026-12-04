@@ -2,6 +2,7 @@
 // one into a cold dsh session whose id is the Claude session id, so the adapter resumes it as-is.
 // Served under /dsh-oh-my-claude/*, guarded by dsh's own request policy (trusted host + login cookie).
 // This is an I/O boundary: HTTP bodies, probe output and JSON files are decoded here.
+import { loadSearchCache } from "./search-cache.js";
 import type { SteerEditReply, TurnRecord } from "./adapter.js";
 import type { SpawnModeInfo } from "./adapter/spawn-mode.js";
 import { stringOf, isRec } from "./decode.js";
@@ -4627,8 +4628,8 @@ async function sessionIndex(
   return index;
 }
 
-/** Reads every transcript list under `projectsDirs` (and `importedDir`) and dsh's session list, so
- *  the rows and the index they keep are there before the first request asks. Rejects when any of
+/** Reads every transcript list under `projectsDirs` (and `importedDir`), dsh's session list and the
+ *  saved search records, so what they keep is there before the first request asks. Rejects when any of
  *  the reads does; what the others kept stays kept. */
 export async function warmSessionLists(
   projectsDirs: Array<string>,
@@ -4639,6 +4640,7 @@ export async function warmSessionLists(
     listAllTranscripts(projectsDirs, new Set()),
     importedDir ? listTranscripts(importedDir) : [],
     cachedSessionList(sessions),
+    loadSearchCache(),
   ]);
 }
 

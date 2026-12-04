@@ -96,6 +96,12 @@ export class StampedLru<V> {
     }
   }
 
+  /** Every entry as `[key, stamp, value, bytes]`, least recently used first, so setting them back
+   *  in order rebuilds the same order. */
+  snapshot(): Array<[string, string, V, number]> {
+    return [...this.entries.entries()].map(([k, e]) => [k, e.stamp, e.value, e.bytes]);
+  }
+
   /** How many entries and estimated bytes are held now; for tests and traces. */
   size() {
     return { entries: this.entries.size, bytes: this.total };
