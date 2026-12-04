@@ -132,6 +132,9 @@ export async function saveSearchCache(file = SEARCH_CACHE_FILE): Promise<void> {
   ).catch(() => {});
 }
 
+/** Whether a save is waiting on its timer; for tests. */
+export const searchSavePending = (): boolean => saveTimer !== undefined;
+
 /** Forgets the one read of the file and any pending save; for tests. */
 export function resetSearchCacheLoad(): void {
   loaded = undefined;

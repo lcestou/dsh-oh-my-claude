@@ -20,5 +20,7 @@ export declare function loadSearchCache(file?: string): Promise<void>;
 export declare function saveSearchCacheSoon(file?: string, delayMs?: number): void;
 /** Writes `searchCache` to `file` now, for this user only. */
 export declare function saveSearchCache(file?: string): Promise<void>;
+/** Whether a save is waiting on its timer; for tests. */
+export declare const searchSavePending: () => boolean;
 /** Forgets the one read of the file and any pending save; for tests. */
 export declare function resetSearchCacheLoad(): void;

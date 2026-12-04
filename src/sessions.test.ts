@@ -44,7 +44,12 @@ import {
 } from "./sessions.js";
 import { listedFileCount, storedHolds } from "./transcript.js";
 import { pathRuns } from "./routes/transcripts.js";
-import { resetSearchCacheLoad, saveSearchCache, searchCache } from "./search-cache.js";
+import {
+  resetSearchCacheLoad,
+  saveSearchCache,
+  searchCache,
+  searchSavePending,
+} from "./search-cache.js";
 import { projectDirName } from "./adapter.js";
 import { managedDir } from "./instructions.js";
 import type {
@@ -830,6 +835,15 @@ import type {
     [searched],
     "kept records answer",
   );
+
+  // A search that read a transcript queues a save; one answered from kept records does not.
+  assert.equal(searchSavePending(), true, "the first search queued a save");
+
+  resetSearchCacheLoad();
+
+  r = await respond("GET", find);
+
+  assert.equal(searchSavePending(), false, "a search from kept records queues none");
 
   // Saved and read back, as after a dsh restart: the records answer from the file alone.
   await saveSearchCache();
