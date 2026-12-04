@@ -188,6 +188,7 @@ dsh 只发布预发行版，客户端 API 也会在版本之间变动，所以�
 45. 诊断标签列出这个 dsh 运行的每个 Claude 进程：所属会话、状态、运行时长、空闲时长、本身和子进程的内存，以及本机可用内存；空闲的进程可以直接结束。[Claude processes](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#claude-processes)
 46. 等待空闲内存，默认关闭：在设置中开启后，本机内存不足时新的 Claude Code 进程会先等待，避免大量会话或子智能体同时启动超出本机承受能力的进程。[Wait for free memory](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#wait-for-free-memory)
 47. 更轻的子智能体，默认关闭：在设置中，让每个 dsh 子智能体的 Claude 只加载 dsh 工具或你勾选的 MCP 服务器，在子智能体中关闭选定的 Claude Code 插件；在带 systemd 的 Linux 上，还可以让子智能体的 keeper 在你设了限制的 slice 中启动。你自己的会话保持不变。[Subagents](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#subagents)
+48. 已完成的子智能体会释放内存：dsh 子智能体或团队成员的 Claude 在最后一轮结束一分钟后退出，而不是 30 分钟（分钟数可在设置中修改）；之后再给它发消息，它会从记录中接着运行。[Subagents](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#subagents)
 
 一些你永远不必动的默认行为，比如工具结果中的密钥脱敏和挺过 CLI 自身的更新，见 [How it works](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/how-it-works.md)。
 
