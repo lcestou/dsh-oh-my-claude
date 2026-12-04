@@ -26,6 +26,8 @@ import {
   SETTINGS_SCOPES,
   SSH_TRANSCRIPT_LISTER,
   readHints,
+  knownCwd,
+  sessionCwd,
 } from "./sessions.js";
 import { storedHolds } from "./transcript.js";
 import { projectDirName } from "./adapter.js";
@@ -3116,4 +3118,41 @@ console.log("sessions ok");
   setClientLocale(undefined);
   f.dispose();
   console.log("route auth on old and new dsh ok");
+}
+
+// knownCwd and sessionCwd share one `list()` of dsh's sessions, and ask dsh again only about a
+// cwd or session that list did not hold.
+{
+  let lists = 0;
+
+  const header = (id: string, cwd: string) => ({
+    header: { version: 0, id: asSessionId(id), cwd, createdAt: 0, isSeeded: false },
+  });
+
+  const stored = [header("s1", "/work/a")];
+
+  const store = {
+    list: async () => {
+      lists += 1;
+
+      return [...stored];
+    },
+    open: notFaked("sessionPersistence.open"),
+    create: notFaked("sessionPersistence.create"),
+  };
+
+  assert.equal(await knownCwd("/work/a", store), "/work/a");
+  assert.equal(await sessionCwd("s1", store), "/work/a");
+  assert.equal(lists, 1, "one list serves both lookups");
+
+  stored.push(header("s2", "/work/b"));
+
+  assert.equal(await knownCwd("/work/b", store), "/work/b", "a session made since is found");
+  assert.equal(await sessionCwd("s2", store), "/work/b");
+  assert.equal(lists, 2, "only the miss asked dsh again");
+
+  assert.equal(await knownCwd("/elsewhere", store), null, "a cwd with no session stays refused");
+  assert.equal(await sessionCwd("s9", store), null);
+  assert.equal(lists, 4);
+  console.log("session index ok");
 }

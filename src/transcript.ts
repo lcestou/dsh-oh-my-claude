@@ -6,7 +6,7 @@ import { stringOf, isJsonValue } from "./decode.js";
 import { open, readdir, stat } from "node:fs/promises";
 import { readAt } from "./remote-fs.js";
 import type { FsBox } from "./remote-fs.js";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { JsonValue } from "./dsh.js";
 import { nativeToolName } from "./adapter/cli.js";
 import { formatToolCall, formatToolResult } from "./translator.js";
@@ -296,6 +296,23 @@ export interface TranscriptListItem {
 /** How many transcripts to stat and peek at once. Two descriptors each; see `listTranscripts`. */
 const LIST_BATCH = 32;
 
+/** What a listing made of one transcript file, kept while the file's mtime and size stay the same.
+ *  `item` is undefined for a file the listing drops (no turns, commands only). */
+interface ListedFile {
+  mtimeMs: number;
+  size: number;
+  item: TranscriptListItem | undefined;
+}
+
+/**
+ * Listed transcripts by path. A listing used to peek and parse 256 KB of every transcript on every
+ * call, though only the one or two live sessions had changed since the last: 300 ms for this
+ * checkout's 331 transcripts and 1.5 s for `?all=1` over 47 project dirs (measured 2026-12-03). The
+ * CLI only appends to a transcript, so an unchanged mtime and size mean an unchanged head. One small
+ * entry per file on disk; `listTranscripts` drops entries for files gone from a dir it lists.
+ */
+const listedFiles = new Map<string, ListedFile>();
+
 // Head bound for the retry in `listTranscripts` when the first peek found no turn at all. Sized
 // against the worst dir on this box (194 transcripts): 2 MB recovers every one of them, and a
 // batch of 32 retries at once is 64 MB of transient buffer rather than the 128 MB 4 MB would cost.
@@ -427,6 +444,24 @@ export async function listTranscripts(
 
     const path = join(dir, name);
     const info = await stat(path);
+    const known = listedFiles.get(path);
+
+    if (known?.mtimeMs === info.mtimeMs && known.size === info.size) {
+      return known.item;
+    }
+
+    const item = await listFile(id, path, info);
+    listedFiles.set(path, { mtimeMs: info.mtimeMs, size: info.size, item });
+
+    return item;
+  };
+
+  /** Peeks and scans one transcript, or undefined when the listing drops it. */
+  const listFile = async (
+    id: string,
+    path: string,
+    info: { mtimeMs: number; size: number },
+  ): Promise<TranscriptListItem | undefined> => {
     let head = await peek(path);
     let found = scan(head.lines, info.mtimeMs);
 
@@ -477,6 +512,14 @@ export async function listTranscripts(
       if (item) {
         out.push(item);
       }
+    }
+  }
+
+  const present = new Set(names.map((name) => join(dir, name)));
+
+  for (const path of listedFiles.keys()) {
+    if (dirname(path) === dir && !present.has(path)) {
+      listedFiles.delete(path);
     }
   }
 

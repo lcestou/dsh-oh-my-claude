@@ -1129,10 +1129,10 @@ export declare function settingsScopePath(scope: SettingsScope, userPath: string
  * A directory only counts when a dsh session is open in it. Without this a browser could name
  * any directory on the box and have `.claude/settings.json` written into it.
  */
-declare function knownCwd(cwd: JsonValue | undefined | null, sessions: SessionPersistence): Promise<string | null>;
+export declare function knownCwd(cwd: JsonValue | undefined | null, sessions: SessionPersistence): Promise<string | null>;
 /**
  * The directory a session is open in, from dsh's own record of it. The browser names the session,
  * never the directory, so nothing it posts can point the CLI at a project it has no session in.
  */
-declare function sessionCwd(session: JsonValue | undefined, sessions: SessionPersistence): Promise<string | null>;
+export declare function sessionCwd(session: JsonValue | undefined, sessions: SessionPersistence): Promise<string | null>;
 export {};
