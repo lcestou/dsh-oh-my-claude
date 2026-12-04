@@ -4,9 +4,10 @@
 import { TYPED_META, isTypedSteerUuid } from "./typed-steers.js";
 import { stringOf, isJsonValue } from "./decode.js";
 import { open, readdir, stat } from "node:fs/promises";
+import type { Stats } from "node:fs";
 import { readAt } from "./remote-fs.js";
 import type { FsBox } from "./remote-fs.js";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import type { JsonValue } from "./dsh.js";
 import { nativeToolName } from "./adapter/cli.js";
 import { formatToolCall, formatToolResult } from "./translator.js";
@@ -305,16 +306,18 @@ interface ListedFile {
 }
 
 /**
- * Listed transcripts by path. A listing used to peek and parse 256 KB of every transcript on every
- * call, though only the one or two live sessions had changed since the last: 300 ms for this
- * checkout's 331 transcripts and 1.5 s for `?all=1` over 47 project dirs (measured 2026-12-03). The
- * CLI only appends to a transcript, so an unchanged mtime and size mean an unchanged head. One small
- * entry per file on disk; `listTranscripts` drops entries for files gone from a dir it lists.
+ * Listed transcripts, by resolved dir and then file name. A listing used to peek and parse 256 KB of
+ * every transcript on every call, though only the one or two live sessions had changed since the
+ * last: 300 ms for this checkout's 331 transcripts and 1.5 s for `?all=1` over 47 project dirs
+ * (measured 2026-12-03). The CLI only appends to a transcript, so an unchanged mtime and size mean
+ * an unchanged head. Each listing replaces its dir's map with the names on disk, so a removed file's
+ * row goes with it.
  */
-const listedFiles = new Map<string, ListedFile>();
+const listedFiles = new Map<string, Map<string, ListedFile>>();
 
 /** How many files `listTranscripts` holds a row for; for tests. */
-export const listedFileCount = (): number => listedFiles.size;
+export const listedFileCount = (): number =>
+  [...listedFiles.values()].reduce((sum, rows) => sum + rows.size, 0);
 
 // Head bound for the retry in `listTranscripts` when the first peek found no turn at all. Sized
 // against the worst dir on this box (194 transcripts): 2 MB recovers every one of them, and a
@@ -414,6 +417,53 @@ const scan = (lines: Array<string>, fallbackTime: number): Scan => {
   return found;
 };
 
+/** Peeks and scans one transcript, or undefined when the listing drops it. */
+async function listFile(
+  id: string,
+  path: string,
+  info: { mtimeMs: number; size: number },
+): Promise<TranscriptListItem | undefined> {
+  let head = await peek(path);
+  let found = scan(head.lines, info.mtimeMs);
+
+  // A SECOND LOOK, ONLY WHEN THE FIRST ONE FOUND NOTHING. A transcript can open with a single
+  // enormous record, a pasted image or a dumped file, and push its first real user turn past the
+  // head bound, which makes a real session look empty and drops it from the list entirely. Nine
+  // of 194 transcripts on this box do exactly that. Re-reading a larger head costs nothing in
+  // the common case because the common case never reaches this line.
+  if (found.turns === 0 && head.partial) {
+    head = await peek(path, DEEP_PEEK_BYTES);
+    found = scan(head.lines, info.mtimeMs);
+  }
+
+  if (found.turns === 0) {
+    return undefined;
+  }
+
+  // Commands only and no reply anywhere in a file read whole: `/usage` and nothing else. Opening
+  // one fails with "no completed turn", so the row was a dead end. A capped head proves nothing
+  // about the rest of the file, and a typed prompt still waiting for its answer stays listed.
+  if (!found.typed && !found.summary && !found.answered && !head.partial) {
+    return undefined;
+  }
+
+  const item: TranscriptListItem = {
+    id,
+    title: found.summary ?? (found.title || found.command),
+    createdAt: found.createdAt,
+    modifiedAt: info.mtimeMs,
+    bytes: info.size,
+    turns: found.turns,
+    turnsPartial: head.partial,
+  };
+
+  if (found.cwd) {
+    item.cwd = found.cwd;
+  }
+
+  return item;
+}
+
 /**
  * Transcripts in one project dir, newest first. `exclude` holds Claude session ids that already
  * belong to dsh sessions the plugin started itself (their dsh side is the source of truth).
@@ -433,103 +483,75 @@ export async function listTranscripts(
   // ONE FILE AT A TIME WAS THE WHOLE COST HERE. Every transcript needs a `stat` and a bounded
   // `peek`, and awaiting them in a plain loop made 187 files into 374 sequential round-trips.
   // That is 160 ms on a warm cache for one project dir, and `listAllTranscripts` pays it per dir.
-  // work per file is independent, so it runs in batches instead. BATCHED rather than one big
-  // `Promise.all`: the caller already fans out across every project dir at once, and an
-  // unbounded map would multiply that into hundreds of open descriptors for no extra speed.
+  // The stats all go at once: they hold no descriptor, and 2,127 of them take about 5 ms where
+  // batches of 32 took 60 ms (2026-12-03). The peeks run in batches: the caller already fans out
+  // across every project dir at once, and an unbounded map would multiply that into hundreds of
+  // open descriptors for no extra speed.
+  const here = resolve(dir);
+  const known = listedFiles.get(here);
+  // Rebuilt from the names on disk, so a removed file's row goes with it.
+  const kept = new Map<string, ListedFile>();
+  const wanted: Array<{ name: string; id: string; path: string }> = [];
 
-  /** The listing row for one entry of `dir`, or undefined for a name that is not a transcript, an
-   *  excluded id or a file the listing drops. Reuses the kept row while the file's mtime and size
-   *  hold; a `stat` that fails rejects the whole listing, as it did before the row was kept. */
-  const read = async (name: string): Promise<TranscriptListItem | undefined> => {
-    const m = UUID_FILE.exec(name);
-    const id = m?.[1];
+  for (const name of names) {
+    const id = UUID_FILE.exec(name)?.[1];
+    const was = known?.get(name);
 
-    if (!id || exclude.has(id)) {
-      return undefined;
+    if (!id) {
+      continue;
     }
 
-    const path = join(dir, name);
-    const info = await stat(path);
-    const known = listedFiles.get(path);
+    // An excluded file keeps its row for a listing that does not exclude it.
+    if (exclude.has(id)) {
+      if (was) {
+        kept.set(name, was);
+      }
 
-    if (known?.mtimeMs === info.mtimeMs && known.size === info.size) {
-      return known.item;
+      continue;
     }
 
-    const item = await listFile(id, path, info);
-    listedFiles.set(path, { mtimeMs: info.mtimeMs, size: info.size, item });
+    wanted.push({ name, id, path: join(dir, name) });
+  }
 
-    return item;
-  };
-
-  /** Peeks and scans one transcript, or undefined when the listing drops it. */
-  const listFile = async (
-    id: string,
-    path: string,
-    info: { mtimeMs: number; size: number },
-  ): Promise<TranscriptListItem | undefined> => {
-    let head = await peek(path);
-    let found = scan(head.lines, info.mtimeMs);
-
-    // A SECOND LOOK, ONLY WHEN THE FIRST ONE FOUND NOTHING. A transcript can open with a single
-    // enormous record, a pasted image or a dumped file, and push its first real user turn past the
-    // head bound, which makes a real session look empty and drops it from the list entirely. Nine
-    // of 194 transcripts on this box do exactly that. Re-reading a larger head costs nothing in
-    // the common case because the common case never reaches this line.
-    if (found.turns === 0 && head.partial) {
-      head = await peek(path, DEEP_PEEK_BYTES);
-      found = scan(head.lines, info.mtimeMs);
-    }
-
-    if (found.turns === 0) {
-      return undefined;
-    }
-
-    // Commands only and no reply anywhere in a file read whole: `/usage` and nothing else. Opening
-    // one fails with "no completed turn", so the row was a dead end. A capped head proves nothing
-    // about the rest of the file, and a typed prompt still waiting for its answer stays listed.
-    if (!found.typed && !found.summary && !found.answered && !head.partial) {
-      return undefined;
-    }
-
-    const item: TranscriptListItem = {
-      id,
-      title: found.summary ?? (found.title || found.command),
-      createdAt: found.createdAt,
-      modifiedAt: info.mtimeMs,
-      bytes: info.size,
-      turns: found.turns,
-      turnsPartial: head.partial,
-    };
-
-    if (found.cwd) {
-      item.cwd = found.cwd;
-    }
-
-    return item;
-  };
-
+  // A `stat` that fails rejects the whole listing, as it always has.
+  const infos = await Promise.all(wanted.map((w) => stat(w.path)));
   const out: Array<TranscriptListItem> = [];
+  const changed: Array<{ name: string; id: string; path: string; info: Stats }> = [];
 
-  for (let i = 0; i < names.length; i += LIST_BATCH) {
-    const batch = await Promise.all(names.slice(i, i + LIST_BATCH).map(read));
+  for (const [i, w] of wanted.entries()) {
+    const info = infos[i];
+    const was = known?.get(w.name);
 
-    for (const item of batch) {
+    if (info === undefined) {
+      continue;
+    }
+
+    if (was?.mtimeMs === info.mtimeMs && was.size === info.size) {
+      kept.set(w.name, was);
+
+      if (was.item) {
+        out.push(was.item);
+      }
+    } else {
+      changed.push({ ...w, info });
+    }
+  }
+
+  for (let i = 0; i < changed.length; i += LIST_BATCH) {
+    const batch = changed.slice(i, i + LIST_BATCH);
+    const items = await Promise.all(batch.map((c) => listFile(c.id, c.path, c.info)));
+
+    for (const [j, c] of batch.entries()) {
+      const item = items[j];
+      kept.set(c.name, { mtimeMs: c.info.mtimeMs, size: c.info.size, item });
+
       if (item) {
         out.push(item);
       }
     }
   }
 
-  const present = new Set(names.map((name) => join(dir, name)));
-  // Both sides resolved: a trailing slash or a relative `dir` names the same directory.
-  const here = resolve(dir);
-
-  for (const path of listedFiles.keys()) {
-    if (resolve(dirname(path)) === here && !present.has(path)) {
-      listedFiles.delete(path);
-    }
-  }
+  listedFiles.set(here, kept);
 
   return out.toSorted((a, b) => b.modifiedAt - a.modifiedAt);
 }

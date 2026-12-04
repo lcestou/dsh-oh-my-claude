@@ -598,6 +598,8 @@ export interface RouteCtx {
     json: typeof json;
     knownCwd: typeof knownCwd;
     listAllTranscripts: typeof listAllTranscripts;
+    /** dsh's sessions from the kept index (`cachedSessionList`). */
+    sessionList: () => ReturnType<SessionPersistence["list"]>;
     liveCount: SessionRouteOptions["liveCount"];
     liveTasks: SessionRouteOptions["liveTasks"];
     taskTokens: SessionRouteOptions["taskTokens"];
@@ -1135,7 +1137,19 @@ export declare function knownCwd(cwd: JsonValue | undefined | null, sessions: Se
  * never the directory, so nothing it posts can point the CLI at a project it has no session in.
  */
 export declare function sessionCwd(session: JsonValue | undefined, sessions: SessionPersistence): Promise<string | null>;
+/** One `list()` of dsh's sessions as it answered, with the cwds they are in and each one's cwd. */
+interface SessionIndex {
+    entries: Awaited<ReturnType<SessionPersistence["list"]>>;
+    cwds: Set<string>;
+    byId: Map<string, string>;
+    /** When the `list()` behind it was asked for. */
+    builtAt: number;
+}
 /** How long an index answers before the next lookup reads dsh's sessions again, so a session
  *  deleted since stops counting within this long. */
 export declare const SESSION_INDEX_MS = 30000;
+/** dsh's `list()` answer from the kept index; see `sessionIndex`. Rejects when `list()` does. */
+export declare function cachedSessionList(sessions: SessionPersistence): Promise<SessionIndex["entries"]>;
+/** Drops the kept index, so the next lookup reads dsh's sessions again: a session was made. */
+export declare function forgetSessionList(sessions: SessionPersistence): void;
 export {};

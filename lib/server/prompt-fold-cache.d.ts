@@ -70,14 +70,3 @@ export declare const transcriptCacheSize: () => {
     entries: number;
     bytes: number;
 };
-/** How long one `list()` answer serves the requests after it. A burst (a second tab, Ctrl+S cycled
- *  through scopes, recall right after a turn) shares one; a session made since is seen within this
- *  long. */
-export declare const LIST_MEMO_MS = 2000;
-/**
- * `list` wrapped so the calls within `LIST_MEMO_MS` of the one that asked share its answer. History
- * and recall use it for the owners map, which only maps transcript ids to sessions; a log's own
- * changes are seen through `stat`, not through this. A call that rejects is not kept: the next
- * call asks again. `now` is injectable for tests.
- */
-export declare function memoizedList<T>(list: () => Promise<T>, now?: () => number): () => Promise<T>;

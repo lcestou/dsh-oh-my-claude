@@ -154,6 +154,12 @@ const HEAL_SWEEP = Symbol.for("dsh-oh-my-claude.healSweep");
  *  path's heal for the one session the sweep cannot reach. */
 const HEAL_SWEEP_DELAY_MS = 15_000;
 
+/** This plugin's own key on globalThis, so a second registration does not warm the lists again. */
+const LIST_WARM = Symbol.for("dsh-oh-my-claude.listWarm");
+
+/** After the heal sweep has started, so a boot's wakes and the sweep go first. */
+const LIST_WARM_DELAY_MS = 20_000;
+
 /** How long a thinking figure counts as current. The CLI sends one frame per delta while the model
  *  thinks, so anything older than a beat or two means it stopped and the status row should stop
  *  saying so. Generous enough to survive a slow delta, short enough that the word does not linger. */
@@ -1927,6 +1933,8 @@ export interface RouteCtx {
   json: typeof json;
   knownCwd: typeof knownCwd;
   listAllTranscripts: typeof listAllTranscripts;
+  /** dsh's sessions from the kept index (`cachedSessionList`). */
+  sessionList: () => ReturnType<SessionPersistence["list"]>;
   liveCount: SessionRouteOptions["liveCount"];
   liveTasks: SessionRouteOptions["liveTasks"];
   taskTokens: SessionRouteOptions["taskTokens"];
@@ -2420,16 +2428,19 @@ export async function openTranscriptOnce(
   let handle: Awaited<ReturnType<typeof ctx.sessionPersistence.create>>;
 
   try {
-    handle = await ctx.sessionPersistence.create({
-      // The version the installed dsh reads: since 0.1.7 dsh writes v4 files and refuses one whose
-      // header says 3 ("session generation filename identifies v4, but its header identifies v3"),
-      // which would make every adopted transcript unreadable there.
-      version: logVersion,
-      id: asSessionId(id),
-      createdAt: folded.createdAt,
-      cwd,
-      isSeeded: false,
-    });
+    handle = await ctx.sessionPersistence
+      .create({
+        // The version the installed dsh reads: since 0.1.7 dsh writes v4 files and refuses one whose
+        // header says 3 ("session generation filename identifies v4, but its header identifies v3"),
+        // which would make every adopted transcript unreadable there.
+        version: logVersion,
+        id: asSessionId(id),
+        createdAt: folded.createdAt,
+        cwd,
+        isSeeded: false,
+      })
+      // Once the create settles, either way, the kept session list may lack this one.
+      .finally(() => forgetSessionList(ctx.sessionPersistence));
   } catch (error) {
     // create() scans the disk and throws SessionAlreadyExistsError when the log is already there,
     // even though neither ctx.sessions nor the persistence list this route read had it loaded: a
@@ -3337,6 +3348,25 @@ export function registerSessionRoutes(
       }, HEAL_SWEEP_DELAY_MS).unref?.();
     }
 
+    // A session dsh makes or loads may own a transcript the kept session list does not know.
+    ctx.on?.("session/created", () => forgetSessionList(sessionPersistence));
+
+    // Once per process, read every transcript list and dsh's sessions ahead of the first Sessions
+    // tab open, which otherwise pays the whole read itself: 1.3 s on the owner's box (2026-12-03)
+    // against about 170 ms once the rows are kept.
+    const warmFlag: typeof globalThis & { [LIST_WARM]?: true } = globalThis;
+
+    if (!warmFlag[LIST_WARM]) {
+      warmFlag[LIST_WARM] = true;
+      setTimeout(() => {
+        void Promise.all([
+          listAllTranscripts(projectsDir, new Set()),
+          importedDir ? listTranscripts(importedDir) : [],
+          cachedSessionList(sessionPersistence),
+        ]).catch((cause: unknown) => log("warn", `list warm-up: ${errorText(cause)}`));
+      }, LIST_WARM_DELAY_MS).unref?.();
+    }
+
     // Shared by the plugin-manager routes: check the scope and resolve the session's directory,
     // which is where a `project` or `local` write lands (a `user` write goes to configDir).
     const pluginScopeCwd = async (
@@ -3432,6 +3462,7 @@ export function registerSessionRoutes(
       json,
       knownCwd,
       listAllTranscripts,
+      sessionList: () => cachedSessionList(sessionPersistence),
       liveCount,
       liveTasks,
       taskTokens,
@@ -3533,7 +3564,9 @@ export function registerSessionRoutes(
         json,
         spawnMode,
         cwds: async () =>
-          (await sessionPersistence.list()).map(headerOf).flatMap((h) => (h.cwd ? [h.cwd] : [])),
+          (await cachedSessionList(sessionPersistence))
+            .map(headerOf)
+            .flatMap((h) => (h.cwd ? [h.cwd] : [])),
       }),
     ];
 
@@ -4256,7 +4289,7 @@ export function registerSessionRoutes(
               const listed = await Promise.all(boxes.map((b) => sshTranscripts(b.host)));
 
               const owned = dshSessionsFor(
-                await sessionPersistence.list(),
+                await cachedSessionList(sessionPersistence),
                 null,
                 claudeIdOf,
                 new Set(workspaceRegistry()?.archivedSessionIds ?? []),
@@ -4512,7 +4545,9 @@ export async function knownCwd(
     return null;
   }
 
-  return (await sessionIndex(sessions, (i) => i.cwds.has(cwd))).cwds.has(cwd) ? cwd : null;
+  const index = await sessionIndex(sessions, (i) => i.cwds.has(cwd)).catch(() => undefined);
+
+  return index?.cwds.has(cwd) === true ? cwd : null;
 }
 
 /**
@@ -4527,11 +4562,14 @@ export async function sessionCwd(
     return null;
   }
 
-  return (await sessionIndex(sessions, (i) => i.byId.has(session))).byId.get(session) ?? null;
+  const index = await sessionIndex(sessions, (i) => i.byId.has(session)).catch(() => undefined);
+
+  return index?.byId.get(session) ?? null;
 }
 
-/** The cwds dsh has sessions in, and each session's cwd, as of one `list()`. */
+/** One `list()` of dsh's sessions as it answered, with the cwds they are in and each one's cwd. */
 interface SessionIndex {
+  entries: Awaited<ReturnType<SessionPersistence["list"]>>;
   cwds: Set<string>;
   byId: Map<string, string>;
   /** When the `list()` behind it was asked for. */
@@ -4546,12 +4584,14 @@ export const SESSION_INDEX_MS = 30_000;
 const sessionIndexes = new WeakMap<SessionPersistence, SessionIndex>();
 
 /**
- * dsh's sessions by cwd and by id, for `knownCwd` and `sessionCwd`. `list()` reads every session
- * header, 90 ms for about 3,000 sessions on the owner's box (2026-12-03), and the settings, files,
- * tasks and status routes each check a cwd or a session through it, so the index is kept and built
- * again when `has` says it lacks what the caller asks about, or once it is `SESSION_INDEX_MS` old.
- * A session made since is found on that rebuild at once; one deleted since counts for at most
- * `SESSION_INDEX_MS`, since `knownCwd` guards where a browser may write settings.
+ * dsh's sessions, kept between requests. `list()` reads every session header, 90 ms for about 3,000
+ * sessions on the owner's box (2026-12-03), and the settings, files, tasks, status, session-list,
+ * history and recall routes each need it. The index is built again when `has` says it lacks what
+ * the caller asks about, once it is `SESSION_INDEX_MS` old, and after `forgetSessionList` (dsh's
+ * `session/created`, and the plugin's own write of a session log). dsh has no way to delete a
+ * session, only to archive it, so a session gone since (a log removed by hand) counts for at most
+ * `SESSION_INDEX_MS`; `knownCwd` guards where a browser may write settings. A `list()` that rejects
+ * is not kept, and the rejection reaches the caller.
  */
 async function sessionIndex(
   sessions: SessionPersistence,
@@ -4563,9 +4603,11 @@ async function sessionIndex(
     return kept;
   }
 
-  const index: SessionIndex = { cwds: new Set(), byId: new Map(), builtAt: Date.now() };
+  const builtAt = Date.now();
+  const entries = await sessions.list();
+  const index: SessionIndex = { entries, cwds: new Set(), byId: new Map(), builtAt };
 
-  for (const h of (await sessions.list().catch(() => [])).map(headerOf)) {
+  for (const h of entries.map(headerOf)) {
     if (h.cwd) {
       index.cwds.add(h.cwd);
       index.byId.set(h.id, h.cwd);
@@ -4575,4 +4617,16 @@ async function sessionIndex(
   sessionIndexes.set(sessions, index);
 
   return index;
+}
+
+/** dsh's `list()` answer from the kept index; see `sessionIndex`. Rejects when `list()` does. */
+export async function cachedSessionList(
+  sessions: SessionPersistence,
+): Promise<SessionIndex["entries"]> {
+  return (await sessionIndex(sessions, () => true)).entries;
+}
+
+/** Drops the kept index, so the next lookup reads dsh's sessions again: a session was made. */
+export function forgetSessionList(sessions: SessionPersistence): void {
+  sessionIndexes.delete(sessions);
 }

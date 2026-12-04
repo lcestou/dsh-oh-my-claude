@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import type { Row } from "./session-repair.js";
 import { execFileSync } from "node:child_process";
-import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, appendFile, chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { FetchLike, RouteHost } from "./sessions.js";
@@ -29,6 +29,8 @@ import {
   knownCwd,
   sessionCwd,
   SESSION_INDEX_MS,
+  cachedSessionList,
+  forgetSessionList,
 } from "./sessions.js";
 import { storedHolds } from "./transcript.js";
 import { projectDirName } from "./adapter.js";
@@ -798,6 +800,39 @@ import type {
     rowsOf(r.hits, { id: "string" }).map((h) => h.id),
     [searched],
   );
+
+  // A transcript an earlier search read answers from its kept records while its mtime and size
+  // hold: unreadable now, it is still found, which a fresh read could not do.
+  const searchedPath = join(tmp, "claude", "projects", projectDirName(cwd), `${searched}.jsonl`);
+
+  await chmod(searchedPath, 0o000);
+
+  try {
+    r = await respond("GET", find);
+  } finally {
+    await chmod(searchedPath, 0o644);
+  }
+
+  assert.deepEqual(
+    rowsOf(r.hits, { id: "string" }).map((h) => h.id),
+    [searched],
+    "kept records answer",
+  );
+
+  // A transcript that grew is read again: the appended record counts.
+  await appendFile(
+    searchedPath,
+    `\n${line({
+      type: "assistant",
+      uuid: "a-s",
+      timestamp: "2026-09-05T11:01:00Z",
+      message: {
+        role: "assistant",
+        content: [{ type: "text", text: "the quokka enclosure is here" }],
+      },
+    })}`,
+  );
+
   const realPath = process.env.PATH;
   process.env.PATH = "";
 
@@ -808,9 +843,9 @@ import type {
   }
 
   assert.deepEqual(
-    rowsOf(r.hits, { id: "string" }).map((h) => h.id),
-    [searched],
-    "no grep on the box",
+    rowsOf(r.hits, { id: "string", count: "number" }).map((h) => [h.id, h.count]),
+    [[searched, 2]],
+    "no grep on the box, and the grown transcript read again",
   );
 
   // A save carries the mtime the tab read. The CLI writes settings.json itself while a tab sits
@@ -3172,5 +3207,108 @@ console.log("sessions ok");
     Date.now = realNow;
   }
 
+  // The session routes read the same kept list; a made session drops it, and a failed list() is
+  // neither kept nor read as "no sessions" by the list's callers.
+  const before = lists;
+  const entries = await cachedSessionList(store);
+
+  assert.deepEqual(
+    entries.map((e) => ("header" in e ? e.header.id : e.id)),
+    ["s2"],
+    "the list the index was built from",
+  );
+
+  assert.equal(lists, before, "served from the index");
+
+  forgetSessionList(store);
+  stored.push(header("s3", "/work/c"));
+
+  assert.equal((await cachedSessionList(store)).length, 2, "a forgotten list is read again");
+  assert.equal(lists, before + 1);
+
+  const broken = {
+    ...store,
+    list: async (): Promise<typeof stored> => {
+      throw new Error("store down");
+    },
+  };
+
+  await assert.rejects(cachedSessionList(broken), /store down/);
+  assert.equal(await knownCwd("/work/c", broken), null, "a failed list refuses the cwd");
+  assert.equal(await knownCwd("/work/c", store), "/work/c", "the working store is unaffected");
+
   console.log("session index ok");
+}
+
+// dsh's `session/created` drops the kept session list, so a transcript a new dsh session owns is
+// listed with that session on the next Sessions request rather than once the list expires.
+{
+  const root = tempDir("omc-owned-");
+  const cwd = "/work/owned";
+  const tid = "55555555-5555-4555-8555-555555555555";
+  const dir = join(root, "projects", projectDirName(cwd));
+
+  await mkdir(dir, { recursive: true });
+
+  await writeFile(
+    join(dir, `${tid}.jsonl`),
+    [
+      {
+        type: "user",
+        uuid: "u",
+        timestamp: "2026-12-03T08:00:00.000Z",
+        message: { role: "user", content: "hello owned" },
+      },
+      {
+        type: "assistant",
+        message: { role: "assistant", content: [{ type: "text", text: "hi" }] },
+      },
+    ]
+      .map((r) => JSON.stringify(r))
+      .join("\n"),
+  );
+
+  const persisted = [{ id: "other", cwd }];
+  const routes = fakeRouteHost({ persisted });
+  const created: Array<() => void> = [];
+
+  routes.ctx.on = (event, cb) => {
+    if (event === "session/created") {
+      created.push(() => cb());
+    }
+  };
+
+  registerSessionRoutes(routes.ctx, {
+    log: () => {},
+    projectDir: (c: string) => [join(root, "projects", projectDirName(c))],
+    projectsDir: [join(root, "projects")],
+    startedIds: async () => [],
+    claudeIdOf: (id: string) => id,
+    configDir: join(root, "claude"),
+  });
+
+  const { send } = await serveRoutes(routes.handler);
+
+  /** The dsh session the Sessions list names as the transcript's owner, if any. */
+  const owner = async (): Promise<string | undefined> => {
+    const url = `/dsh-oh-my-claude/sessions?cwd=${encodeURIComponent(cwd)}`;
+
+    const body: { sessions: Array<{ id: string; dsh?: { id: string } }> } = JSON.parse(
+      (await send("GET", url)).text,
+    );
+
+    return body.sessions.find((s) => s.id === tid)?.dsh?.id;
+  };
+
+  assert.equal(await owner(), undefined, "no dsh session owns it yet");
+
+  persisted.push({ id: tid, cwd });
+
+  assert.equal(await owner(), undefined, "the kept list answers until dsh says otherwise");
+  assert.equal(created.length, 1, "registration listens for session/created");
+
+  created[0]?.();
+
+  assert.equal(await owner(), tid, "session/created drops the kept list");
+  console.log("owned list follows session/created ok");
 }
