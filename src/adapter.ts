@@ -245,8 +245,13 @@ export function apply(ctx: PluginContext, config: Schemastery.TypeT<typeof Confi
       void a
         .watchLoadedSessions()
         .catch((cause: unknown) => a.log("warn", `watch sweep: ${errorText(cause)}`));
-      // The idle reaper rides the same tick; before #241 it ran only when a session spawned.
-      a.reapIdle();
+      // The idle reaper rides the same tick; before #241 it ran only when a session spawned. The
+      // hints are read first, so a changed Finished subagents time applies at this tick; a failed
+      // read reaps with the ones seen last.
+      void a
+        .refreshBoxHints()
+        .catch((cause: unknown) => a.log("warn", `hints for the reaper: ${errorText(cause)}`))
+        .finally(() => a.reapIdle());
     }
   };
 

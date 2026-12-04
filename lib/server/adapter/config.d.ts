@@ -66,7 +66,6 @@ export type Config = {
     debug: boolean;
     approvals: boolean;
     processIdleMs: number;
-    subagentIdleMs: number;
     maxProcesses: number;
     providerId: string;
     providerName: string;
@@ -136,7 +135,6 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     debug: z<boolean, boolean, "defined">;
     approvals: z<boolean, boolean, "defined">;
     processIdleMs: z<number, number, "defined">;
-    subagentIdleMs: z<number, number, "defined">;
     maxProcesses: z<number, number, "defined">;
     configDir: z<string, string, "defined">;
     ownTranscripts: z<boolean, boolean, "defined">;
@@ -192,7 +190,6 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     debug: z<boolean, boolean, "defined">;
     approvals: z<boolean, boolean, "defined">;
     processIdleMs: z<number, number, "defined">;
-    subagentIdleMs: z<number, number, "defined">;
     maxProcesses: z<number, number, "defined">;
     configDir: z<string, string, "defined">;
     ownTranscripts: z<boolean, boolean, "defined">;

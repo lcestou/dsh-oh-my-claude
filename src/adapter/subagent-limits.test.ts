@@ -15,8 +15,10 @@ import {
   MCP_SERVER_KEY,
   PLUGIN_OFF_KEY,
   SLICE_KEY,
+  subagentIdleMs,
   subagentLimitsFrom,
   LIMITS_ON_KEY,
+  SUBAGENT_IDLE_KEY,
 } from "../subagent-hints.js";
 import { fakePluginContext, fakeSession, userTurn } from "../test-context.js";
 import { tempDir } from "../test-tmp.js";
@@ -324,5 +326,15 @@ assert.equal(answer.status, 200);
 assert.match(JSON.stringify(answer.value), /"name":"svelte"/, "a workspace's project server");
 
 assert.equal(await hit("POST"), UNHANDLED, "choices are written through /hints, not here");
+
+// Finished subagents: minutes from the box's hints, 1 when unset, and a stored 0 or `true` (which
+// the store can hold) reads as unset rather than ending a child at once.
+assert.equal(subagentIdleMs({}), 60_000, "unset is one minute");
+
+assert.equal(subagentIdleMs({ [SUBAGENT_IDLE_KEY]: 15 }), 15 * 60_000);
+
+assert.equal(subagentIdleMs({ [SUBAGENT_IDLE_KEY]: 0 }), 60_000, "0 is unset");
+
+assert.equal(subagentIdleMs({ [SUBAGENT_IDLE_KEY]: true }), 60_000, "a flag is unset");
 
 console.log("subagent-limits ok");

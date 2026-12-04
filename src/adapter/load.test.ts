@@ -167,13 +167,15 @@ const ctx = fakePluginContext({ on() {} });
 }
 
 {
-  // A dsh child agent is done once idle: its process ends after `subagentIdleMs` (1 min by
-  // default), while a top-level session idle as long keeps its own for `processIdleMs`. A swarm of
-  // 20 finished workers held about 6 GB for the full 30 minutes before (2026-12-04).
+  // A dsh child agent is done once idle: its process ends after the Finished subagents minutes (1
+  // by default), while a top-level session idle as long keeps its own for `processIdleMs`. A swarm
+  // of 20 finished workers held about 6 GB for the full 30 minutes before (2026-12-04).
   /** The sessions `reapIdle` ends among a child and a top-level session idle `idleMs`, plus a
-   *  child idle 30 s, under `config`. */
-  const reaped = (config: Parameters<typeof Config>[0], idleMs: number) => {
-    const adapter = new ClaudeCodeAdapter(ctx, Config(config));
+   *  child idle 30 s, with the box's hints `hints`. */
+  const reaped = (hints: Record<string, boolean | number>, idleMs: number) => {
+    const adapter = new ClaudeCodeAdapter(ctx, Config({}));
+
+    adapter.boxHintsSeen = hints;
     const ended: Array<string> = [];
 
     for (const [id, idle] of [
@@ -195,11 +197,7 @@ const ctx = fakePluginContext({ on() {} });
   };
 
   assert.deepEqual(reaped({}, 2 * 60_000), ["child"], "a child idle 2 min goes, the rest stay");
-  assert.deepEqual(
-    reaped({ subagentIdleMs: 5 * 60_000 }, 2 * 60_000),
-    [],
-    "a longer setting keeps it",
-  );
+  assert.deepEqual(reaped({ subagentIdleMin: 5 }, 2 * 60_000), [], "a longer setting keeps it");
   assert.deepEqual(reaped({}, 31 * 60_000), ["child", "top"], "past 30 min both go");
 }
 
