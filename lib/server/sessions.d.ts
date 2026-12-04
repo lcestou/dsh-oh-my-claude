@@ -1135,4 +1135,7 @@ export declare function knownCwd(cwd: JsonValue | undefined | null, sessions: Se
  * never the directory, so nothing it posts can point the CLI at a project it has no session in.
  */
 export declare function sessionCwd(session: JsonValue | undefined, sessions: SessionPersistence): Promise<string | null>;
+/** How long an index answers before the next lookup reads dsh's sessions again, so a session
+ *  deleted since stops counting within this long. */
+export declare const SESSION_INDEX_MS = 30000;
 export {};

@@ -28,6 +28,7 @@ import {
   readHints,
   knownCwd,
   sessionCwd,
+  SESSION_INDEX_MS,
 } from "./sessions.js";
 import { storedHolds } from "./transcript.js";
 import { projectDirName } from "./adapter.js";
@@ -3154,5 +3155,22 @@ console.log("sessions ok");
   assert.equal(await knownCwd("/elsewhere", store), null, "a cwd with no session stays refused");
   assert.equal(await sessionCwd("s9", store), null);
   assert.equal(lists, 4);
+
+  // A deleted session's cwd counts until the index is SESSION_INDEX_MS old, then it is refused.
+  stored.splice(0, 1);
+
+  assert.equal(await knownCwd("/work/a", store), "/work/a", "within the window the index answers");
+  assert.equal(lists, 4);
+
+  const realNow = Date.now;
+  Date.now = () => realNow() + SESSION_INDEX_MS;
+
+  try {
+    assert.equal(await knownCwd("/work/a", store), null, "an old index is read again");
+    assert.equal(lists, 5);
+  } finally {
+    Date.now = realNow;
+  }
+
   console.log("session index ok");
 }

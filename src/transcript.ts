@@ -6,7 +6,7 @@ import { stringOf, isJsonValue } from "./decode.js";
 import { open, readdir, stat } from "node:fs/promises";
 import { readAt } from "./remote-fs.js";
 import type { FsBox } from "./remote-fs.js";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { JsonValue } from "./dsh.js";
 import { nativeToolName } from "./adapter/cli.js";
 import { formatToolCall, formatToolResult } from "./translator.js";
@@ -313,6 +313,9 @@ interface ListedFile {
  */
 const listedFiles = new Map<string, ListedFile>();
 
+/** How many files `listTranscripts` holds a row for; for tests. */
+export const listedFileCount = (): number => listedFiles.size;
+
 // Head bound for the retry in `listTranscripts` when the first peek found no turn at all. Sized
 // against the worst dir on this box (194 transcripts): 2 MB recovers every one of them, and a
 // batch of 32 retries at once is 64 MB of transient buffer rather than the 128 MB 4 MB would cost.
@@ -516,9 +519,11 @@ export async function listTranscripts(
   }
 
   const present = new Set(names.map((name) => join(dir, name)));
+  // `resolve` drops a trailing slash, which `dirname` of a joined path never carries.
+  const here = resolve(dir);
 
   for (const path of listedFiles.keys()) {
-    if (dirname(path) === dir && !present.has(path)) {
+    if (dirname(path) === here && !present.has(path)) {
       listedFiles.delete(path);
     }
   }

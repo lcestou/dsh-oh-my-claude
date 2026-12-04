@@ -4534,7 +4534,13 @@ export async function sessionCwd(
 interface SessionIndex {
   cwds: Set<string>;
   byId: Map<string, string>;
+  /** When the `list()` behind it was asked for. */
+  builtAt: number;
 }
+
+/** How long an index answers before the next lookup reads dsh's sessions again, so a session
+ *  deleted since stops counting within this long. */
+export const SESSION_INDEX_MS = 30_000;
 
 /** The last index built from each session store; see `sessionIndex`. */
 const sessionIndexes = new WeakMap<SessionPersistence, SessionIndex>();
@@ -4543,9 +4549,9 @@ const sessionIndexes = new WeakMap<SessionPersistence, SessionIndex>();
  * dsh's sessions by cwd and by id, for `knownCwd` and `sessionCwd`. `list()` reads every session
  * header, 90 ms for about 3,000 sessions on the owner's box (2026-12-03), and the settings, files,
  * tasks and status routes each check a cwd or a session through it, so the index is kept and built
- * again only when `has` says it lacks what the caller asks about. A session made since is found on
- * that rebuild. A session deleted since still counts until the next rebuild: its cwd stays one a
- * dsh session was opened in, which is all the check guards.
+ * again when `has` says it lacks what the caller asks about, or once it is `SESSION_INDEX_MS` old.
+ * A session made since is found on that rebuild at once; one deleted since counts for at most
+ * `SESSION_INDEX_MS`, since `knownCwd` guards where a browser may write settings.
  */
 async function sessionIndex(
   sessions: SessionPersistence,
@@ -4553,11 +4559,11 @@ async function sessionIndex(
 ): Promise<SessionIndex> {
   const kept = sessionIndexes.get(sessions);
 
-  if (kept !== undefined && has(kept)) {
+  if (kept !== undefined && has(kept) && Date.now() - kept.builtAt < SESSION_INDEX_MS) {
     return kept;
   }
 
-  const index: SessionIndex = { cwds: new Set(), byId: new Map() };
+  const index: SessionIndex = { cwds: new Set(), byId: new Map(), builtAt: Date.now() };
 
   for (const h of (await sessions.list().catch(() => [])).map(headerOf)) {
     if (h.cwd) {
