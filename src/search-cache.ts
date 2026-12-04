@@ -209,9 +209,13 @@ export function fillSearchCache(files: Array<{ path: string; stamp: string }>): 
     return;
   }
 
-  filling = readRest(files).finally(() => {
-    filling = undefined;
-  });
+  // Nothing in the read throws today, but an unhandled rejection takes dsh down with it, so a
+  // failed fill is dropped: the next search reads what is still missing.
+  filling = readRest(files)
+    .catch(() => {})
+    .finally(() => {
+      filling = undefined;
+    });
 }
 
 /** The reads `fillSearchCache` runs, in order, with a turn of the event loop between files. */
