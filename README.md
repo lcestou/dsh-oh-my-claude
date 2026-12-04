@@ -106,10 +106,22 @@ dsh ships prereleases only and moves client APIs between them, so every release 
 | Plugin | Runs on dsh | Tested on dsh | npm tag |
 | --- | --- | --- | --- |
 | 1.7.3 | 0.2.3-alpha.3 | 0.2.3-alpha.3 | `latest` |
-| 1.7.2 | 0.2.3-alpha.3 | 0.2.3-alpha.3 | none, superseded by 1.7.3 |
 | 1.7.1 | 0.2.2-alpha.2 through 0.2.3-alpha.2 | 0.2.3-alpha.2 | none, install `dsh-oh-my-claude@1.7.1` |
-| 1.7.0 | 0.2.2-alpha.2 through 0.2.3-alpha.2 | 0.2.3-alpha.2 | none, superseded by 1.7.1 |
 | 1.6.10 | 0.2.2-alpha.2 through 0.2.2-rc.5 | 0.2.2-rc.5 | `dsh-0.2.2` |
+| 1.5.14 | 0.2.0-rc.1 through 0.2.2-rc.1 | 0.2.2-rc.1 | `dsh-0.2.1`, `dsh-0.2` |
+| 1.4.2 | 0.1.5-rc.1 through 0.1.7-rc.2 | 0.1.7-rc.2 | `dsh-0.1.7` |
+| 1.3.1 | 0.1.5-rc.1 through 0.1.6-alpha.2 | 0.1.6-alpha.2 | `dsh-0.1.6` |
+| 1.2.1 | 0.1.5-rc.1 through 0.1.6-alpha.2 | 0.1.6-alpha.2 | `dsh-0.1.5` |
+
+<details>
+<summary>Older releases (26)</summary>
+
+Each was replaced by a newer release for the same dsh, in the table above.
+
+| Plugin | Runs on dsh | Tested on dsh | npm tag |
+| --- | --- | --- | --- |
+| 1.7.2 | 0.2.3-alpha.3 | 0.2.3-alpha.3 | none, superseded by 1.7.3 |
+| 1.7.0 | 0.2.2-alpha.2 through 0.2.3-alpha.2 | 0.2.3-alpha.2 | none, superseded by 1.7.1 |
 | 1.6.9 | 0.2.2-alpha.2 through 0.2.2-rc.5 | 0.2.2-rc.5 | none, superseded by 1.6.10 |
 | 1.6.8 | 0.2.2-alpha.2 through 0.2.2-rc.5 | 0.2.2-rc.5 | none, superseded by 1.6.9 |
 | 1.6.7 | 0.2.2-alpha.2 through 0.2.2-rc.5 | 0.2.2-rc.5 | none, superseded by 1.6.8 |
@@ -120,7 +132,6 @@ dsh ships prereleases only and moves client APIs between them, so every release 
 | 1.6.2 | 0.2.2-alpha.2 through 0.2.2-rc.1 | 0.2.2-rc.1 | none, superseded by 1.6.3 |
 | 1.6.1 | 0.2.2-alpha.2 through 0.2.2-rc.1 | 0.2.2-rc.1 | none, superseded by 1.6.2 |
 | 1.6.0 | 0.2.2-alpha.2 through 0.2.2-rc.1 | 0.2.2-rc.1 | none, superseded by 1.6.1 |
-| 1.5.14 | 0.2.0-rc.1 through 0.2.2-rc.1 | 0.2.2-rc.1 | `dsh-0.2.1`, `dsh-0.2` |
 | 1.5.13 | 0.2.0-rc.1 through 0.2.2-rc.1 | 0.2.2-rc.1 | none, superseded by 1.5.14 |
 | 1.5.12 | 0.2.0-rc.1 through 0.2.2-alpha.2 | 0.2.2-alpha.2 | none, superseded by 1.5.13 |
 | 1.5.11 | 0.2.0-rc.1 through 0.2.2-alpha.2 | 0.2.2-alpha.2 | none, superseded by 1.5.12 |
@@ -133,11 +144,10 @@ dsh ships prereleases only and moves client APIs between them, so every release 
 | 1.5.4 | 0.2.0-rc.1 through 0.2.1-rc.2 | 0.2.1-rc.2 | none, superseded by 1.5.5 |
 | 1.5.3 | 0.2.0-rc.1 through 0.2.1-alpha.1 | 0.2.1-alpha.1 | none, superseded by 1.5.4 |
 | 1.5.2 | 0.2.0-rc.1 through 0.2.0-rc.2 | 0.2.0-rc.2 | none, superseded by 1.5.3 |
-| 1.4.2 | 0.1.5-rc.1 through 0.1.7-rc.2 | 0.1.7-rc.2 | `dsh-0.1.7` |
 | 1.4.1 | 0.1.5-rc.1 through 0.1.7-rc.2 | 0.1.7-rc.2 | none, superseded by 1.4.2 |
 | 1.4.0 | 0.1.5-rc.1 through 0.1.7-rc.2 | 0.1.7-rc.2 | none, superseded by 1.4.1 |
-| 1.3.1 | 0.1.5-rc.1 through 0.1.6-alpha.2 | 0.1.6-alpha.2 | `dsh-0.1.6` |
-| 1.2.1 | 0.1.5-rc.1 through 0.1.6-alpha.2 | 0.1.6-alpha.2 | `dsh-0.1.5` |
+
+</details>
 
 ## What you get
 
