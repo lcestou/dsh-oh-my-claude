@@ -3,7 +3,8 @@
 // (default oh-my-claude); PW_SESSION names its sidebar row, else the first row dsh labels Running.
 // Reads the dockStatusOff hint and reports it: with the switch off the dock never shows.
 // Point PLAYWRIGHT_ROOT at any project with Playwright installed; arg 1 is the dsh launch token;
-// arg 2 an optional screenshot path.
+// arg 2 an optional screenshot path. Exits 1 when the dock line does not sit where dsh's running
+// row's line sat at the bottom of the chat (same left edge and bottom, within 1px).
 import z from "@deepseek-ai/schemastery";
 import { dshUrl, fetchJson, launch } from "./pw.js";
 
@@ -77,10 +78,23 @@ const drawn = (await headerLine.count()) > 0;
 
 console.log("header line drawn:", drawn);
 
+/** Where one working line's box sits in the viewport, rounded to the pixel; null when none. */
+const lineBox = async (selector: string) => {
+  const line = p.locator(selector).first();
+  const box = (await line.count()) > 0 ? await line.boundingBox() : null;
+
+  return box === null ? null : { left: Math.round(box.x), bottom: Math.round(box.y + box.height) };
+};
+
+let rowBox: Awaited<ReturnType<typeof lineBox>> = null;
+
 if (drawn) {
   await headerLine.first().scrollIntoViewIfNeeded();
   await p.waitForTimeout(1200);
   console.log("dock with header visible:", await dock.count(), "(expect 0)");
+  // dsh's running row at the bottom of the chat: where the dock line has to sit once it scrolls
+  // away, so the line does not jump between the two (6px lower before 2026-12-04).
+  rowBox = await lineBox("[data-chat-running] [data-omc-turn-line]");
   // Scroll the header out of view: past it to the bottom when it heads the turn (dsh 0.1.7), to
   // the top when it is dsh 0.2's running row, which sits under the turn's content.
   const below = (await p.locator("[data-chat-running] [data-omc-turn-line]").count()) > 0;
@@ -115,4 +129,18 @@ if (n > 0) {
 
 await p.screenshot({ path: out });
 
+const dockBox = n > 0 ? await lineBox("[data-omc-dock-status] [data-omc-turn-line]") : null;
+
+// A card dsh or the plugin puts above the composer moves both lines, so only the pair counts.
+const apart =
+  rowBox !== null && dockBox !== null
+    ? Math.max(Math.abs(rowBox.bottom - dockBox.bottom), Math.abs(rowBox.left - dockBox.left))
+    : 0;
+
+console.log("running row line:", rowBox, "dock line:", dockBox, `(apart ${apart}px, expect 0)`);
+
 await b.close();
+
+if (apart > 1) {
+  process.exit(1);
+}
