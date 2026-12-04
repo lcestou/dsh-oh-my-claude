@@ -798,7 +798,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       }
 
       if (!isSpliceEvent(event)) {
-        return;
+        return undefined;
       }
 
       if (event.data?.target === "next-turn") {
@@ -806,13 +806,13 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       }
 
       if (event.data?.target !== "next-step") {
-        return;
+        return undefined;
       }
 
       const proc = this.processes.get(registryKey(this.providerId, sessionId));
 
       if (!proc?.alive) {
-        return;
+        return undefined;
       }
 
       // A relay pending means the CLI is inside a dsh tool: dsh keeps the message and staples it to
@@ -825,7 +825,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
       // During dsh's own `/compact` the message stays in dsh's inbox and goes with the next prompt.
       if (proc.compacting || (!toolPending && !proc.busy)) {
-        return;
+        return undefined;
       }
 
       for (const m of event.data?.inserted ?? []) {
@@ -993,6 +993,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       if (sessionId) {
         this.publishAsides(sessionId);
       }
+
+      return undefined;
     });
   }
 
@@ -6335,6 +6337,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       join(this.stateDir, "resume.log"),
       `reload ${sessionId}: no live instance mounted, left for the next boot`,
     );
+
+    return undefined;
   }
 
   /**
@@ -8126,6 +8130,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         proc.idleKilled = true;
         proc.idleKilledAfterMs = timeoutMs;
         proc.kill();
+
+        return undefined;
       }, timeoutMs),
     );
 
@@ -8811,7 +8817,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       );
 
       if (!interrupt) {
-        return;
+        return undefined;
       }
 
       // Ask the CLI to stop; it answers with a result and stays alive for the next turn. Kill only
@@ -8830,7 +8836,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // there the idle watchdog already ends a hung process, and a kill here cost a respawn on
       // every model switch (2026-09-06 21:08: abort kind=none, kill at +5 s, "claude exited 143").
       if (!killAfterGrace(spawnMode)) {
-        return;
+        return undefined;
       }
 
       // `interruptOwed` and not this step's `tr.finished` alone: dsh can close the step before the
@@ -8844,6 +8850,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       }, INTERRUPT_GRACE_MS);
 
       fallback.unref?.();
+
+      return undefined;
     };
 
     options.signal?.addEventListener("abort", onAbort, { once: true });

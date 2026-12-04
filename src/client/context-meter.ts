@@ -689,7 +689,7 @@ export function watchContextMeter(ctx: ClientCtx) {
 
     // Only sessions on a Claude mount: a local-model session's meter stays dsh's own.
     if (!activeClaudeSession(ctx)) {
-      return;
+      return undefined;
     }
 
     const block = document.createElement("div");
@@ -777,6 +777,8 @@ export function watchContextMeter(ctx: ClientCtx) {
       loginEnds.hidden = loginEnds.textContent === "";
       renderUsage(rows, reply);
     })();
+
+    return undefined;
   };
 
   // The hover tooltip can sit between the button and the dialog at insertion time, so the
@@ -790,7 +792,7 @@ export function watchContextMeter(ctx: ClientCtx) {
     }
 
     if (!activeClaudeSession(ctx)) {
-      return;
+      return undefined;
     }
 
     const block = document.createElement("div");
@@ -869,6 +871,8 @@ export function watchContextMeter(ctx: ClientCtx) {
         hideNativeContext(tip, block);
       })();
     }
+
+    return undefined;
   };
 
   // The ring's filled arc, its geometry, the occupancy last read for it, and when that was asked for.

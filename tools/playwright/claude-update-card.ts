@@ -81,6 +81,8 @@ for (const box of [
         ? { ...state, installed: to, busy: false, log: [entry] }
         : { ...state, busy: posted > 0 },
     });
+
+    return undefined;
   });
   await p.goto(dshUrl(token), { waitUntil: "networkidle" });
   await p.waitForTimeout(2500);

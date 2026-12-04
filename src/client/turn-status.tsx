@@ -1485,7 +1485,7 @@ export function watchTurnStatus(ctx: ClientCtx) {
 
   onBodyMutation((records) => {
     if (!activeClaudeSession(ctx)) {
-      return;
+      return undefined;
     }
 
     refreshNewest();
@@ -1498,6 +1498,8 @@ export function watchTurnStatus(ctx: ClientCtx) {
     for (const node of changedElements(records)) {
       scan(node);
     }
+
+    return undefined;
   });
   refreshNewest();
   closeFinished();

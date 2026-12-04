@@ -114,6 +114,8 @@ export function UpdatePill({
       () => say("copied"),
       () => say("blocked"),
     );
+
+    return undefined;
   };
 
   if (needsDsh || (!command && !openPlugins)) {

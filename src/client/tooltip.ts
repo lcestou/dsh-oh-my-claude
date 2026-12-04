@@ -73,7 +73,7 @@ const pendingFor = new WeakMap<HTMLElement, () => void>();
  *  pointer (the cost pill mid-turn) is not shown stale until the pointer leaves and comes back. */
 export function refreshTip(anchor: HTMLElement, text: string): void {
   if (tipOpen?.anchor !== anchor) {
-    return;
+    return undefined;
   }
 
   if (text === "") {
@@ -85,6 +85,8 @@ export function refreshTip(anchor: HTMLElement, text: string): void {
   if (label && label.textContent !== text) {
     label.textContent = text;
   }
+
+  return undefined;
 }
 
 /** Give an element a dsh-style tooltip in place of the browser's `title`, timed the way dsh's own

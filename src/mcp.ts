@@ -1247,7 +1247,7 @@ export function registerMcpBridge(
           const { webServer, tools, agents, sessions, sessionController, workspaceRegistry } = host;
 
           if (!webServer || !tools || !sessionController) {
-            return;
+            return undefined;
           }
 
           const openHost: OpenHost = { sessions, workspaceRegistry, sessionController };
@@ -1455,7 +1455,7 @@ export function registerMcpBridge(
             loopback?.close();
             reject(error instanceof Error ? error : new Error(errorText(error)));
 
-            return;
+            return undefined;
           }
 
           const webBase = webServerBase(webServer);
@@ -1480,7 +1480,7 @@ export function registerMcpBridge(
           resolve(bridge);
 
           if (loopback) {
-            return;
+            return undefined;
           }
 
           // The mount runs before dsh's web server listens, so the probe retries until something
@@ -1492,7 +1492,7 @@ export function registerMcpBridge(
             }
 
             if (disposed) {
-              return;
+              return undefined;
             }
 
             const reach = await probeRoute(webBase, key);
@@ -1502,7 +1502,7 @@ export function registerMcpBridge(
             }
 
             if (reach === "open" || disposed) {
-              return;
+              return undefined;
             }
 
             const started = await listen();
@@ -1513,7 +1513,7 @@ export function registerMcpBridge(
                 `mcp bridge: ${webBase}${MCP_PATH} is gated and no loopback listener started`,
               );
 
-              return;
+              return undefined;
             }
 
             if (disposed) {
@@ -1528,12 +1528,14 @@ export function registerMcpBridge(
               `mcp bridge: ${webBase}${MCP_PATH} is gated; loopback listener on ${started.url}`,
             );
 
-            return;
+            return undefined;
           }
 
           if (!disposed) {
             log("warn", `mcp bridge: ${webBase}${MCP_PATH} never answered; staying on it`);
           }
+
+          return undefined;
         })(),
     );
   });

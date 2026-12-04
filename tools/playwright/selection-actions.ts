@@ -201,6 +201,8 @@ const stubSends = async (reply: (route: Route) => Promise<void>): Promise<Sent> 
 
     seen.body = route.request().postData();
     await reply(route);
+
+    return undefined;
   });
 
   return seen;

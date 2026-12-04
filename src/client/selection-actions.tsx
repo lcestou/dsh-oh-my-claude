@@ -253,10 +253,12 @@ export function SelectionActions(props: SelectionActionsProps) {
     }
 
     if (inputActions?.insertQuote?.(text) !== true) {
-      return;
+      return undefined;
     }
 
     close();
+
+    return undefined;
   };
 
   const openAsk = (e: React.MouseEvent<HTMLButtonElement>) => {
@@ -271,11 +273,13 @@ export function SelectionActions(props: SelectionActionsProps) {
     // Read while the buttons stand where dsh put them, before the panel grows and dsh re-places it.
     anchor.current = passageAnchor(range, e.currentTarget.closest(SURFACE), text);
     setPassage(text.slice(0, QUOTE_MAX));
+
+    return undefined;
   };
 
   const ask = async () => {
     if (passage === null || asking) {
-      return;
+      return undefined;
     }
 
     setAsking(true);
@@ -291,7 +295,7 @@ export function SelectionActions(props: SelectionActionsProps) {
       // dsh's clearSelection and dismiss act on whatever selection and popover are current: once
       // this popover is gone (a click elsewhere), a late answer must leave the next one alone.
       if (!mounted.current) {
-        return;
+        return undefined;
       }
 
       if (r.ok) {
@@ -308,6 +312,8 @@ export function SelectionActions(props: SelectionActionsProps) {
         setAsking(false);
       }
     }
+
+    return undefined;
   };
 
   // The composer's keys: Enter sends, Shift+Enter breaks the line, and Enter while an input method
@@ -467,16 +473,18 @@ export function TouchSelectionDock({
       }
 
       if (pressedInside.current) {
-        return;
+        return undefined;
       }
 
       // A question being typed survives a stray tap; anything else outside the chat, a sidebar or
       // header selection among them, drops the passage so Quote never inserts a stale one.
       if (dockRef.current?.querySelector("textarea")?.value.trim()) {
-        return;
+        return undefined;
       }
 
       setPicked(null);
+
+      return undefined;
     };
 
     const onChange = () => {
