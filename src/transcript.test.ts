@@ -1,7 +1,7 @@
 // Offline check for the Claude Code transcript → dsh events conversion.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { appendFile, mkdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { serverText } from "./locale.js";
 import {
@@ -548,6 +548,24 @@ assert.equal(
 );
 
 assert.equal(listedFileCount(), heldBefore - 1, "and its kept row is dropped");
+
+// A listing that excludes a file keeps its row for the next listing that does not: unreadable by
+// then, the file still lists from that row.
+const aPath = join(dir, `${idA}.jsonl`);
+
+await listTranscripts(dir, new Set([idA]));
+
+await chmod(aPath, 0o000);
+
+try {
+  assert.equal(
+    (await listTranscripts(dir)).find((s) => s.id === idA)?.title,
+    "Fix the widget",
+    "the excluded file's row was kept",
+  );
+} finally {
+  await chmod(aPath, 0o644);
+}
 
 // dsh sessions of a workspace map both their own id and their Claude transcript id; archived flag
 // rides along; other workspaces are ignored.

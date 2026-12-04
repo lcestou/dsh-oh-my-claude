@@ -92,7 +92,6 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
       ROUTE_PREFIX,
       SEARCH_LIMIT,
       SEARCH_MAX_FILES,
-      baseName,
       boxTranscripts,
       cacheBoxTranscript,
       claudeIdOf,
@@ -500,8 +499,11 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
 
         for (const dir of dirs) {
           for (const item of withoutSubagents(await listTranscripts(dir).catch(() => []))) {
-            meta.set(`${item.id}.jsonl`, item);
-            listed.push(join(dir, `${item.id}.jsonl`));
+            // By path: one id can sit in two project dirs (the mirror home and the real one), and
+            // each copy is stamped with its own row.
+            const path = join(dir, `${item.id}.jsonl`);
+            meta.set(path, item);
+            listed.push(path);
           }
         }
 
@@ -515,7 +517,7 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
           const hit = searchInRecords(records, words);
           // No listing row means the browser would not show this session either: a subagent's
           // own transcript, or a file outside the directories it lists.
-          const listing = meta.get(baseName(path));
+          const listing = meta.get(path);
 
           if (hit === undefined || listing === undefined) {
             return;
@@ -548,7 +550,7 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
         const stale: Array<string> = [];
 
         for (const path of listed) {
-          const item = meta.get(baseName(path));
+          const item = meta.get(path);
           const kept = item && searchCache.get(path, `${item.modifiedAt}:${item.bytes}`);
 
           if (kept) {
@@ -575,7 +577,7 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
               : grep.out.split("\n").filter((line) => line.length > 0);
 
         for (const file of files.slice(0, SEARCH_MAX_FILES)) {
-          const item = meta.get(baseName(file));
+          const item = meta.get(file);
           const text = await readFile(file, "utf8").catch(() => "");
 
           if (!text || item === undefined) {
