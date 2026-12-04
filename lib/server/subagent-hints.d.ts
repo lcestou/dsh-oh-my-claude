@@ -1,3 +1,13 @@
+/** Settings → Oh My Claude → Finished subagents: minutes a dsh subagent's or team member's Claude
+ *  process stays after its last turn. Its own key, outside the Lighter subagents switch: it
+ *  applies to every box, with or without the other limits. */
+export declare const SUBAGENT_IDLE_KEY = "subagentIdleMin";
+/** The minutes when the field was never set. A swarm of 20 finished workers held about 6 GB for
+ *  the 30 minutes a session you work in keeps its process (2026-12-04). */
+export declare const SUBAGENT_IDLE_DEFAULT_MIN = 1;
+/** How long a finished child's process stays, in milliseconds, from the box's hints. The store
+ *  keeps only `true` and non-negative numbers, so anything but a number above 0 reads as unset. */
+export declare function subagentIdleMs(hints: Record<string, boolean | number>): number;
 /** The Subagents switch. Off (absent) ignores every choice below, which stay stored so switching
  *  back on finds them as they were. */
 export declare const LIMITS_ON_KEY = "subagentLimitsOn";

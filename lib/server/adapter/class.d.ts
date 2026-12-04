@@ -1476,8 +1476,18 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  forget their sessions. Runs before each spawn and on every WATCH_SWEEP_MS tick of `apply`'s
      *  sweep; before #241 it ran only before a spawn, so an idle process lived until another session
      *  started one. A process mid-turn, waiting on a relayed tool, parked for a steer, running a
-     *  background task, or whose CLI wrote turn output within processIdleMs is never idle. */
+     *  background task, or whose CLI wrote turn output within its idle time is never idle. A dsh
+     *  child agent (subagent or team member) gets the minutes set under Settings → Finished
+     *  subagents instead (1 by default, read from `boxHintsSeen`): it is done once idle, and a swarm
+     *  of 20 finished workers held about 6 GB for the full 30 minutes (2026-12-04). */
     reapIdle(): void;
+    /** The `refreshBoxHints` read in flight, so a sweep that comes while a slow read is still out
+     *  waits on that one instead of starting another. */
+    private hintsRead;
+    /** Read the box's hints again into `boxHintsSeen`, so the sweep's reap follows a Settings change
+     *  within one tick rather than at the next turn's `prepare`. One read at a time; rejects when
+     *  the read does. */
+    refreshBoxHints(): Promise<void>;
     /** Reap the idle, then kill the longest-idle settled processes until a spawn fits under
      *  maxProcesses. Before each spawn only: the cap is room for the next process, not a target. */
     evict(): void;

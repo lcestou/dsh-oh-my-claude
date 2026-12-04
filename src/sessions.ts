@@ -3363,9 +3363,15 @@ export function registerSessionRoutes(
 
     // A session dsh makes or loads may own a transcript the kept session list does not know. It
     // is dropped again a moment later in case dsh announces the session before its log is on disk.
+    // One later drop covers a burst: each new session pushes it back, so 20 subagents spawned at
+    // once drop the list once more after the last, not 20 more times.
+    let graceTimer: ReturnType<typeof setTimeout> | undefined;
+
     ctx.on?.("session/created", () => {
       forgetSessionList(sessionPersistence);
-      setTimeout(() => forgetSessionList(sessionPersistence), SESSION_LOG_GRACE_MS).unref?.();
+      clearTimeout(graceTimer);
+      graceTimer = setTimeout(() => forgetSessionList(sessionPersistence), SESSION_LOG_GRACE_MS);
+      graceTimer.unref?.();
     });
 
     // Once per process, read every transcript list and dsh's sessions ahead of the first Sessions
@@ -4601,6 +4607,15 @@ const sessionIndexes = new WeakMap<SessionPersistence, SessionIndex>();
  *  forget answers its caller but is not kept: it may lack the session the forget was for. */
 const sessionForgets = new WeakMap<SessionPersistence, number>();
 
+/** The build in flight for each store and the forget count it started under. A caller that finds
+ *  one started since the latest forget shares it rather than reading every session header again:
+ *  20 subagents spawned at once forgot the index 20 times, and each request that came in between
+ *  ran its own `list()` (the session list took 205 ms instead of 25 ms, 2026-12-04). */
+const sessionBuilds = new WeakMap<
+  SessionPersistence,
+  { forgets: number; index: Promise<SessionIndex> }
+>();
+
 /**
  * dsh's sessions, kept between requests. `list()` reads every session header, 90 ms for about 3,000
  * sessions on the owner's box (2026-12-03), and the settings, files, tasks, status, session-list,
@@ -4621,8 +4636,39 @@ async function sessionIndex(
     return kept;
   }
 
-  const builtAt = Date.now();
+  const running = sessionBuilds.get(sessions);
+
+  if (running !== undefined && running.forgets === (sessionForgets.get(sessions) ?? 0)) {
+    // A shared read that failed is the builder's to report; a joiner reads for itself below.
+    const shared = await running.index.catch(() => undefined);
+
+    if (shared !== undefined && has(shared)) {
+      return shared;
+    }
+  }
+
+  // Counted after any wait above: a forget that came during it must not leave this read unkept.
   const forgets = sessionForgets.get(sessions) ?? 0;
+  const index = buildSessionIndex(sessions, forgets);
+
+  sessionBuilds.set(sessions, { forgets, index });
+
+  try {
+    return await index;
+  } finally {
+    if (sessionBuilds.get(sessions)?.index === index) {
+      sessionBuilds.delete(sessions);
+    }
+  }
+}
+
+/** One read of dsh's sessions into an index, kept unless a forget came while it read (`forgets`
+ *  is the count it started under). Rejects when `list()` does, and then keeps nothing. */
+async function buildSessionIndex(
+  sessions: SessionPersistence,
+  forgets: number,
+): Promise<SessionIndex> {
+  const builtAt = Date.now();
   const entries = await sessions.list();
   const index: SessionIndex = { entries, cwds: new Set(), byId: new Map(), builtAt };
 

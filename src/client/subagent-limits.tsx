@@ -15,10 +15,13 @@ import {
   SLICE_NAME,
   hintNames,
   LIMITS_ON_KEY,
+  SUBAGENT_IDLE_DEFAULT_MIN,
+  SUBAGENT_IDLE_KEY,
 } from "../subagent-hints.js";
 import { HINTS_EVENT, loadHints, writeHints } from "./hints.js";
 import { t, useLocale } from "./i18n.js";
 import type { OmcKey } from "./i18n.js";
+import { NumberField } from "./hint-number-field.js";
 import { Switch } from "./switch.js";
 import { ACCENT, ROUTE, T, code, inputStyle, nested, readJson, select } from "./shared.js";
 
@@ -494,5 +497,42 @@ export function SubagentLimitsBlock() {
         </details>
       )}
     </>
+  );
+}
+
+/**
+ * Settings → Finished subagents: the minutes a dsh subagent's or team member's Claude process stays
+ * after its last turn (1 when unset). No switch: it always applies, so the field is the whole
+ * control. Box-wide; the server's 30 s sweep reads it, so a change from any tab applies within
+ * that. The field follows a change made in another tab (`useHintValue`).
+ */
+export function SubagentIdleField() {
+  useLocale();
+
+  return (
+    <div
+      data-omc-subagent-idle=""
+      style={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: 12,
+        fontSize: 13,
+        marginBottom: 12,
+      }}
+    >
+      <div>
+        <div>{t("subagents.idleTitle")}</div>
+        <div style={{ color: T.faint, fontSize: 12 }}>{t("subagents.idleDesc")}</div>
+      </div>
+      <NumberField
+        hint={SUBAGENT_IDLE_KEY}
+        fallback={SUBAGENT_IDLE_DEFAULT_MIN}
+        min={1}
+        label="subagents.idleLabel"
+        attr="data-omc-subagent-idle-field"
+        field="minutes"
+      />
+    </div>
   );
 }

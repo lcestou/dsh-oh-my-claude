@@ -444,7 +444,7 @@ import type {
 } from "./turn.js";
 import { subagentLinkOf } from "./wake-subagent.js";
 import { mcpAllowSettings, mcpPluginIds, withPluginsOff } from "./mcp-allow.js";
-import { subagentLimitsFrom } from "../subagent-hints.js";
+import { subagentIdleMs, subagentLimitsFrom } from "../subagent-hints.js";
 import { loadState } from "./load.js";
 import type { LoadSource } from "./load.js";
 import { lastLine, maskedDetail, Notifier, questionOf } from "./notify.js";
@@ -7717,7 +7717,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    *  forget their sessions. Runs before each spawn and on every WATCH_SWEEP_MS tick of `apply`'s
    *  sweep; before #241 it ran only before a spawn, so an idle process lived until another session
    *  started one. A process mid-turn, waiting on a relayed tool, parked for a steer, running a
-   *  background task, or whose CLI wrote turn output within processIdleMs is never idle. */
+   *  background task, or whose CLI wrote turn output within its idle time is never idle. A dsh
+   *  child agent (subagent or team member) gets the minutes set under Settings → Finished
+   *  subagents instead (1 by default, read from `boxHintsSeen`): it is done once idle, and a swarm
+   *  of 20 finished workers held about 6 GB for the full 30 minutes (2026-12-04). */
   reapIdle() {
     const now = Date.now();
 
@@ -7729,17 +7732,42 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // A background task (a `run_in_background` Bash, a background subagent) runs while the CLI
       // writes nothing, and ending the process ends it. Wrong for a task whose end frame never
       // reached a turn: it holds the process until the spawn cap or a turn clears it.
-      const tasks = this.liveTasksFor(this.ownSessionId(key));
+      const id = this.ownSessionId(key);
+      const tasks = this.liveTasksFor(id);
       const working = tasks.some((t) => t.endedAt === undefined);
+      // `childKinds` is recorded at spawn, so a child dsh has already disposed still counts.
+      const child = this.childKinds.has(id) || this.isSubagentSession(id);
+      const idleMs = child ? subagentIdleMs(this.boxHintsSeen) : this.config.processIdleMs;
 
-      if (!p.alive || (isSettled(p) && !working && now - p.lastUsed > this.config.processIdleMs)) {
+      if (!p.alive || (isSettled(p) && !working && now - p.lastUsed > idleMs)) {
         p.kill();
         this.processes.delete(key);
-        this.noteExitStopped(this.ownSessionId(key));
-        this.forgetSession(this.ownSessionId(key));
+        this.noteExitStopped(id);
+        this.forgetSession(id);
         this.publishProcesses();
       }
     }
+  }
+
+  /** The `refreshBoxHints` read in flight, so a sweep that comes while a slow read is still out
+   *  waits on that one instead of starting another. */
+  private hintsRead: Promise<void> | undefined;
+
+  /** Read the box's hints again into `boxHintsSeen`, so the sweep's reap follows a Settings change
+   *  within one tick rather than at the next turn's `prepare`. One read at a time; rejects when
+   *  the read does. */
+  refreshBoxHints(): Promise<void> {
+    this.hintsRead ??= readHints(join(STATE_DIR, "hints.json"))
+      .then((hints) => {
+        this.boxHintsSeen = hints;
+
+        return undefined;
+      })
+      .finally(() => {
+        this.hintsRead = undefined;
+      });
+
+    return this.hintsRead;
   }
 
   /** Reap the idle, then kill the longest-idle settled processes until a spawn fits under
