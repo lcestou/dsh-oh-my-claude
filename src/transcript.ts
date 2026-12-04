@@ -437,6 +437,9 @@ export async function listTranscripts(
   // `Promise.all`: the caller already fans out across every project dir at once, and an
   // unbounded map would multiply that into hundreds of open descriptors for no extra speed.
 
+  /** The listing row for one entry of `dir`, or undefined for a name that is not a transcript, an
+   *  excluded id or a file the listing drops. Reuses the kept row while the file's mtime and size
+   *  hold; a `stat` that fails rejects the whole listing, as it did before the row was kept. */
   const read = async (name: string): Promise<TranscriptListItem | undefined> => {
     const m = UUID_FILE.exec(name);
     const id = m?.[1];
@@ -519,11 +522,11 @@ export async function listTranscripts(
   }
 
   const present = new Set(names.map((name) => join(dir, name)));
-  // `resolve` drops a trailing slash, which `dirname` of a joined path never carries.
+  // Both sides resolved: a trailing slash or a relative `dir` names the same directory.
   const here = resolve(dir);
 
   for (const path of listedFiles.keys()) {
-    if (dirname(path) === here && !present.has(path)) {
+    if (resolve(dirname(path)) === here && !present.has(path)) {
       listedFiles.delete(path);
     }
   }
