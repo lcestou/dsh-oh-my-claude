@@ -247,8 +247,13 @@ function clock() {
   adapter.memoryGate = new MemoryGate(async () => 100, 20);
   const ctl = new AbortController();
   const held = adapter.admitSpawn("s1", ctl.signal);
-  await delay(5);
-  // The row names the wait.
+
+  // The row names the wait. Polled rather than one fixed beat: under the parallel suite the
+  // gate's first memory read took longer than 5 ms and the check failed now and then (2026-12-04).
+  for (let i = 0; i < 200 && !("memoryWaitMs" in adapter.liveTurnReply("s1")); i++) {
+    await delay(10);
+  }
+
   assert.ok("memoryWaitMs" in adapter.liveTurnReply("s1"));
   ctl.abort();
   await assert.rejects(held, (e: Error & { failure?: { code?: string } }) => {
