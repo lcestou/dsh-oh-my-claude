@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <em>Drive your logged-in Claude Code CLI as a first-class dsh provider: no API key, no extra services, no runtime dependencies.</em>
+  <em>Drive your logged-in Claude Code CLI as a first-class provider in dsh, the DeepSeek Harness. It uses the Claude login you already have (a Pro or Max subscription works), with no API key, no extra services and no runtime dependencies.</em>
 </p>
 
 <p align="center">
@@ -27,7 +27,9 @@
 
 ---
 
-Claude Code CLI as an LLM provider for [dsh](https://github.com/deepseek-ai/dsh). Every request drives `claude -p` with stream-json in and out, so it uses whatever login, hooks, CLAUDE.md files, MCP servers and rate limits Claude Code already has. No API key needed. The plugin speaks the CLI's own protocol (the one the Agent SDK wraps) directly, so it has no runtime dependencies.
+Use Claude Code inside [dsh](https://github.com/deepseek-ai/dsh), the DeepSeek Harness, on the login you already have: Claude Code's hooks, CLAUDE.md files, MCP servers and rate limits all carry over, and no API key is needed. Every request drives `claude -p` with stream-json in and out, in the CLI's own protocol (the one the Agent SDK wraps), so the plugin has no runtime dependencies.
+
+**Install:** in dsh, open **Plugins**, press **Add plugin**, enter `dsh-oh-my-claude` and press **Install**. Requirements and the other ways are under [Install](#install).
 
 ## Tour
 
@@ -248,6 +250,8 @@ Add a second Claude Code login under Settings → Oh My Claude → Boxes → Add
 ## Bugs and feedback
 
 Found a bug, or something that reads wrong? Open an issue at [github.com/lcestou/dsh-oh-my-claude/issues](https://github.com/lcestou/dsh-oh-my-claude/issues) with the dsh and Claude Code versions (`dsh --version`, `claude --version`) and what you expected to see. Settings → Oh My Claude → Report a problem writes that report for you.
+
+Each release's changes are in [CHANGELOG.md](https://github.com/lcestou/dsh-oh-my-claude/blob/main/CHANGELOG.md). Pull requests are welcome, from people and from AI coding agents; start with [CONTRIBUTING.md](https://github.com/lcestou/dsh-oh-my-claude/blob/main/CONTRIBUTING.md). If Oh My Claude is useful to you, a star helps other dsh users find it.
 
 ## License
 

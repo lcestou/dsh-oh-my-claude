@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <em>把你已登录的 Claude Code CLI 作为 dsh 的一等模型提供方：无需 API key，无需额外服务，没有运行时依赖。</em>
+  <em>把你已登录的 Claude Code CLI 作为 dsh（DeepSeek Harness）的一等模型提供方。它使用你已有的 Claude 登录（Pro 或 Max 订阅也可以），无需 API key，无需额外服务，没有运行时依赖。</em>
 </p>
 
 <p align="center">
@@ -27,7 +27,9 @@
 
 ---
 
-把 Claude Code CLI 作为 [dsh](https://github.com/deepseek-ai/dsh) 的 LLM 提供方。每次请求都以 stream-json 输入输出驱动 `claude -p`，因此沿用 Claude Code 已有的登录、hooks、CLAUDE.md、MCP 服务器和速率限制。无需 API key。插件直接使用 CLI 自己的协议（Agent SDK 封装的就是它），所以没有运行时依赖。
+在 [dsh](https://github.com/deepseek-ai/dsh)（DeepSeek Harness）里使用 Claude Code，用的是你已有的登录：Claude Code 的 hooks、CLAUDE.md、MCP 服务器和速率限制全部沿用，无需 API key。每次请求都以 stream-json 输入输出驱动 `claude -p`，直接使用 CLI 自己的协议（Agent SDK 封装的就是它），所以插件没有运行时依赖。
+
+**安装：**在 dsh 中打开 **插件**，点击 **添加插件**，输入 `dsh-oh-my-claude`，点击 **安装**。环境要求和其他安装方式见[安装](#安装)。
 
 插件界面跟随 dsh 的语言设置（设置 → 通用设置 → 语言）。详细文档目前只有英文版，下方链接均指向英文文档。
 
@@ -248,6 +250,8 @@ DSH Web 和 DSH Desktop 使用各自的 dsh profile，因此只会重新接上�
 ## 问题与反馈
 
 发现 bug，或有读起来不对的地方？请在 [github.com/lcestou/dsh-oh-my-claude/issues](https://github.com/lcestou/dsh-oh-my-claude/issues) 提交 issue，附上 dsh 和 Claude Code 的版本（`dsh --version`、`claude --version`）以及你期望看到的结果。设置 → Oh My Claude → 报告问题 会替你写好这份报告。
+
+每个版本的改动见 [CHANGELOG.md](https://github.com/lcestou/dsh-oh-my-claude/blob/main/CHANGELOG.md)。欢迎提交 PR，无论来自人还是 AI 编程智能体，请先阅读 [CONTRIBUTING.md](https://github.com/lcestou/dsh-oh-my-claude/blob/main/CONTRIBUTING.md)。如果 Oh My Claude 对你有用，点个 star 能帮其他 dsh 用户找到它。
 
 ## 许可证
 
