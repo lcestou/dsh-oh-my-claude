@@ -6,6 +6,10 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ## [Unreleased]
 
+## [1.7.4] - 2026-12-04
+
+dsh: runs on 0.2.3-alpha.3; built and tested on 0.2.3-alpha.3.
+
 ### Changed
 
 - A finished dsh subagent or team member gives its Claude process back a minute after its last turn, instead of holding it for 30 minutes like a session you work in. Each one keeps its own Claude Code and MCP servers running; on the box this was measured on, that came to about 380 MB each, so 20 finished workers held about 6 GB. Messaged again later, it resumes from its transcript in a few seconds. The minutes are a new field, Settings → Oh My Claude → Finished subagents (1 by default).
