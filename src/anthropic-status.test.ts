@@ -3,15 +3,10 @@ import { strict as assert } from "node:assert";
 import { anthropicStatus, degradedNote, forgetStatus, peekStatus } from "./anthropic-status.js";
 import { setTimeout as sleep } from "node:timers/promises";
 
-const makeFetch = (doc: unknown, status = 200) => {
-  let calls = 0;
-
-  return async (_url: string, _init: { signal: AbortSignal }) => {
-    calls += 1;
-
-    return new Response(JSON.stringify(doc), { status });
-  };
-};
+const makeFetch =
+  (doc: unknown, status = 200) =>
+  async (_url: string, _init: { signal: AbortSignal }) =>
+    new Response(JSON.stringify(doc), { status });
 
 // a `minor` document with description "Degraded performance" gives the right shape and note
 {
