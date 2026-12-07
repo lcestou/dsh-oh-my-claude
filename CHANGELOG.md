@@ -6,6 +6,10 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ## [Unreleased]
 
+## [1.7.5] - 2026-12-07
+
+dsh: runs on 0.2.3-alpha.3 through 0.2.3-alpha.4; built and tested on 0.2.3-alpha.4.
+
 ### Fixed
 
 - A turn Claude starts on its own, when a background task it launched finishes, now shows while it runs: the session is marked running in the sidebar and its output streams. dsh used to show the session idle for the whole turn and then the reply all at once.
