@@ -2677,9 +2677,21 @@ export class ClaudeProcess {
   child: SubprocessHandle;
   key?: string;
   resuming?: boolean;
-  /** The adapter's wake for a reply that arrived with no turn reading; its answer (whether a turn
-   *  opened) is not read here. */
+  /** The adapter's wake for a turn Claude runs on its own with no dsh turn reading: called at that
+   *  turn's first output and, when that wake opened no turn, again at its `result`. Its answer
+   *  says whether a dsh turn took it. */
   onIdleResult?(): Promise<boolean> | void;
+  /** The wake sent at the first output of the turn Claude is running on its own: "pending" until
+   *  the adapter answers, then "sent" when a dsh turn took it or "failed" when none did. Cleared at
+   *  that turn's `result`, so each such turn wakes at most once, and again at its end only if the
+   *  early wake opened nothing. */
+  idleWake: "pending" | "sent" | "failed" | undefined = undefined;
+  /** That turn's `result` came while its early wake was still pending: if the wake then opens no
+   *  turn, it wakes again for the result instead, so the reply is never left for the next prompt. */
+  idleResultOwed = false;
+  /** Counts early wakes, so the answer of one that settles after its turn ended (and the next
+   *  turn's wake began) touches nothing of the next turn's. */
+  idleWakeSeq = 0;
   /** An interrupt was written and the CLI has not answered it yet. dsh ends the turn's generator
    *  on a user Stop before that answer lands, so the answer reaches an idle process; a stopped
    *  turn answers with an error, which the wake filter drops, but a stopped `/compact` answers
@@ -3032,12 +3044,26 @@ export class ClaudeProcess {
     return true;
   }
 
-  /** A `result` line while no turn is reading: Claude just finished a turn of its own. Tell the
-   *  adapter (`onIdleResult`) so it can open a dsh turn and show the reply now. */
+  /** A turn Claude runs on its own (a background task finished) with no turn reading: wake the
+   *  adapter (`onIdleResult`) at its first output, so dsh opens a turn while Claude still works,
+   *  the session shows as running and the output streams. Until 2026-12-07 the wake waited for the
+   *  `result`, and dsh showed the session idle for the whole turn, then the reply all at once. The
+   *  `result` still wakes when that early wake opened no turn (the agent was not up yet). */
   noteIdleResult(line: string) {
     if (!line.includes('"result"')) {
+      this.noteIdleStart(line);
+
       return;
     }
+
+    if (!isResultLine(line)) {
+      this.noteIdleStart(line);
+
+      return;
+    }
+
+    const early = this.idleWake;
+    this.idleWake = undefined;
 
     if (this.interruptOwed && isResultLine(line)) {
       this.interruptOwed = false;
@@ -3073,6 +3099,18 @@ export class ClaudeProcess {
       return;
     }
 
+    // The dsh turn the early wake opened reads this result itself; one still being opened finds it
+    // queued and reads it then. A pending wake owes this result a wake if it ends up opening none.
+    if (early === "sent") {
+      return;
+    }
+
+    if (early === "pending") {
+      this.idleResultOwed = true;
+
+      return;
+    }
+
     try {
       // A throw here is inside readline's data handler: it would take the whole host down.
       // The adapter behind the callback may have been hot-reloaded away (dead cordis scope).
@@ -3082,6 +3120,103 @@ export class ClaudeProcess {
     } catch {
       // logged by the adapter when it can; nothing else to do here
     }
+  }
+
+  /** The first `assistant` or `stream_event` frame of a turn Claude started on its own while no
+   *  turn reads: wake once, early. Not while an interrupt's answer is owed, whose tail frames are
+   *  the end of a stopped turn, not a new one; and not while the CLI is mid-turn with no dsh step
+   *  reading (held on relayed dsh calls, or parked on a steer), where `busy` is false but the
+   *  frames are the dsh turn's own and its next step reads them. */
+  noteIdleStart(line: string) {
+    if (
+      this.busy ||
+      this.relays.size > 0 ||
+      this.parked !== undefined ||
+      !this.onIdleResult ||
+      this.idleWake !== undefined ||
+      this.interruptOwed
+    ) {
+      return;
+    }
+
+    if (!line.includes('"assistant"') && !line.includes('"stream_event"')) {
+      return;
+    }
+
+    try {
+      const parsed: unknown = JSON.parse(line);
+
+      if (!isRec(parsed) || (parsed.type !== "assistant" && parsed.type !== "stream_event")) {
+        return;
+      }
+    } catch {
+      return; // not JSON: nextEvent() files it under `stray`
+    }
+
+    this.idleWake = "pending";
+    this.idleResultOwed = false;
+    const seq = ++this.idleWakeSeq;
+
+    /** The early wake's answer: a turn took it, or none did, in which case a result that already
+     *  went by unwoken is woken for now. Ignored once a later turn's wake has begun. */
+    const settle = (took: boolean) => {
+      if (seq !== this.idleWakeSeq) {
+        return;
+      }
+
+      if (this.idleWake === "pending") {
+        this.idleWake = took ? "sent" : "failed";
+      }
+
+      if (this.idleResultOwed) {
+        this.idleResultOwed = false;
+
+        if (!took && !this.busy && this.onIdleResult) {
+          void Promise.resolve(this.onIdleResult()).catch(() => {});
+        }
+      }
+    };
+
+    try {
+      // Fire and forget, as at the result: this runs in readline's data handler.
+      void Promise.resolve(this.onIdleResult()).then(
+        (took) => settle(took === true),
+        () => settle(false),
+      );
+    } catch {
+      settle(false);
+    }
+  }
+
+  /** Whether the queue ends inside a turn Claude is running on its own: output after the last
+   *  queued `result`. A turn that opens now has that turn's `result` still to come, and must read
+   *  up to it before the queue is its own. */
+  idleTurnOpen(): boolean {
+    let open = false;
+
+    for (const line of this.queue.lines) {
+      if (typeof line !== "string") {
+        continue;
+      }
+
+      try {
+        const parsed: unknown = JSON.parse(line);
+
+        if (!isRec(parsed)) {
+          continue;
+        }
+
+        if (parsed.type === "result") {
+          open = false;
+        } else if (parsed.type === "assistant" || parsed.type === "stream_event") {
+          open = true;
+        }
+      } catch {
+        // not JSON: no turn frame
+      }
+    }
+
+    return open;
   }
 
   /** Count buffered `result` events with no turn reading them, so the loop can tell a real reply

@@ -9254,8 +9254,16 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       }
 
       // A fresh prompt: anything already queued is output from a turn Claude ran while dsh was
-      // idle (background task finished). Relay/steer modes are mid-turn; their queue is live.
-      proc.staleResults = cont.mode === "prompt" ? (proc.countStaleResults?.() ?? 0) : 0;
+      // idle (background task finished). Relay/steer modes are mid-turn; their queue is live. On a
+      // wake-only turn, a turn Claude is still running on its own counts too: the early wake
+      // (`noteIdleStart`) opened this turn to stream it, nothing is written, and it reads up to
+      // that turn's result. Never under a typed prompt: written mid-turn, the CLI folds the
+      // prompt into the running turn at a tool result and ends both with one result, which an
+      // extra count would take as stale and then wait for a second one that never comes.
+      proc.staleResults =
+        cont.mode === "prompt"
+          ? (proc.countStaleResults?.() ?? 0) + (wakeOnly && proc.idleTurnOpen?.() ? 1 : 0)
+          : 0;
 
       // Our own wake notice opened this turn: nothing to send, only that queued output to show.
       // If a user prompt already drained it, there is nothing to do at all.
