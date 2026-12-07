@@ -6423,7 +6423,7 @@ console.log("approval outcomes ok");
   });
 
   const a = new ClaudeCodeAdapter(guarded, Config({ commandBridge: true }));
-  a.bridgeCommands(["compact", "model"], undefined);
+  await a.bridgeCommands(["compact", "model"], undefined);
   assert.deepEqual(
     registered,
     ["claude-model", "temporary", "btw", "ultracode"],
@@ -6434,7 +6434,7 @@ console.log("approval outcomes ok");
   // did) must not bridge them to Claude: the real handler would then find the name taken.
   const again = new ClaudeCodeAdapter(guarded, Config({ commandBridge: true }));
   registered.length = 0;
-  again.bridgeCommands(["btw", "temporary", "ultracode", "verify"], undefined);
+  await again.bridgeCommands(["btw", "temporary", "ultracode", "verify"], undefined);
   assert.deepEqual(
     registered,
     ["verify", "temporary", "btw", "ultracode"],
@@ -6469,9 +6469,34 @@ console.log("approval outcomes ok");
   };
 
   const a = new ClaudeCodeAdapter(fakePluginContext(base), Config({ commandBridge: true }));
-  a.bridgeCommands(["verify"], undefined);
+  await a.bridgeCommands(["verify"], undefined);
   assert.ok(registered.includes("claude-verify"), "fell back to the prefixed name");
   assert.equal(a.bridged.has("verify"), true, "and the command is bridged either way");
+}
+
+// Each registration makes dsh emit `commands/change`, and a tab refetches every session's command
+// list per event; a whole catalog at once made React refuse the nested updates (#185). So the
+// bridge spaces its registrations, and two bridges running at once claim each name once.
+{
+  const registered: Array<string> = [];
+
+  const commands = {
+    register: (d: { name: string }) => (registered.push(d.name), () => {}),
+    find: () => undefined,
+  };
+
+  const base = { on() {}, logger: { info() {}, warn() {} }, services: { commands } };
+  const a = new ClaudeCodeAdapter(fakePluginContext(base), Config({ commandBridge: true }));
+  const first = a.bridgeCommands(["mint", "llama", "wish"], undefined);
+  assert.equal(registered.length, 0, "nothing registers in the calling tick");
+  await sleep(35);
+  assert.deepEqual(registered, ["mint"], "the next name waits its turn");
+  const second = a.bridgeCommands(["mint", "llama", "wish"], undefined);
+  await Promise.all([first, second]);
+
+  for (const name of ["mint", "llama", "wish"]) {
+    assert.equal(registered.filter((n) => n === name).length, 1, `${name} registered once`);
+  }
 }
 
 // mountCompactOverride: a child plugin under the agent's context registers an agent-scoped
@@ -6604,8 +6629,8 @@ console.log("approval outcomes ok");
 
   const a = new ClaudeCodeAdapter(fakePluginContext(base), Config({ commandBridge: true }));
   a.stateDir = dir;
-  a.bridgeCommands(["llama", "mint"], undefined);
-  a.bridgeCommands(["verify"], undefined);
+  await a.bridgeCommands(["llama", "mint"], undefined);
+  await a.bridgeCommands(["verify"], undefined);
   await sleep(50);
   assert.deepEqual(
     (await loadCommandCatalog(dir)).filter((n) => ["llama", "mint", "verify"].includes(n)),
@@ -6616,7 +6641,7 @@ console.log("approval outcomes ok");
   // apply at boot — adds to the file rather than replacing it with its own short catalog.
   const b = new ClaudeCodeAdapter(fakePluginContext(base), Config({ commandBridge: true }));
   b.stateDir = dir;
-  b.bridgeCommands(["compact"], undefined);
+  await b.bridgeCommands(["compact"], undefined);
   await sleep(50);
   const after = await loadCommandCatalog(dir);
   assert.ok(
@@ -13880,7 +13905,7 @@ console.log("approval beside relay ok");
   };
 
   const a = new ClaudeCodeAdapter(fakePluginContext(ctx), Config({ commandBridge: true }));
-  a.bridgeCommands(["mint", "verify"], undefined);
+  await a.bridgeCommands(["mint", "verify"], undefined);
   const sent: Array<Message> = [];
 
   const target = fakeAgent({
@@ -13939,7 +13964,7 @@ console.log("approval beside relay ok");
   );
 
   await rm(joinPath(own.stateDir, "hints.json"), { force: true });
-  own.bridgeCommands(["wish", "probe", "verify"], undefined);
+  await own.bridgeCommands(["wish", "probe", "verify"], undefined);
   sent.length = 0;
 
   const wish = await handlers.get("wish")!({
@@ -14007,7 +14032,7 @@ console.log("approval beside relay ok");
     Config({ commandBridge: true, configDir: home, sshHost: "far" }),
   );
 
-  remote.bridgeCommands(["wish"], undefined);
+  await remote.bridgeCommands(["wish"], undefined);
   const far = await handlers.get("wish")!({ agent: target, rawInput: "", attachments: [], signal });
   assert.equal(far.kind, "error", "an ssh box does not read this box's skill files");
   assert.equal(sent.length, 0);
