@@ -6,6 +6,11 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ## [Unreleased]
 
+### Fixed
+
+- On dsh 0.2.3-alpha.4, which replaced the session panel button's running dot with a glow circling the button, the glow takes the Claude look's accent in a Claude session, as the dot did. The dot keeps the accent on 0.2.3-alpha.3.
+- Claude is no longer told that dsh's subagent tools take `run_in_background: false` for an inline answer when they have no such field. With dsh's default subagent rows the guidance now says the tool returns the child's name at once and the answer arrives as a completion notice; a subagent tool that does declare the field keeps the old sentence.
+
 ## [1.7.4] - 2026-12-04
 
 dsh: runs on 0.2.3-alpha.3; built and tested on 0.2.3-alpha.3.

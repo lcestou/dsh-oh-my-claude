@@ -1030,6 +1030,14 @@ assert.ok(
   }
 
   assert.ok(!windows.includes("provider"), "no route arguments without a selection policy");
+  // dsh's continuable subagent rows take no run_in_background: the hint says how the answer
+  // really comes back instead of naming a switch the tool lacks.
+  assert.ok(!windows.includes("run_in_background: false"), "the subagent tool has no such switch");
+  assert.ok(windows.includes("its answer arrives as a completion notice."));
+  // A subagent tool that does declare the switch keeps the inline/background hint.
+  const switchable = dshToolsGuidance([bridgedTool("subagent_local", "run_in_background")]);
+  assert.ok(switchable.includes("run_in_background: false returns the answer inline"));
+  assert.ok(!switchable.includes("its answer arrives as a completion notice"));
   // A persistent shell takes no run_in_background, so nothing sends background work to it.
   const persistent = dshToolsGuidance([bridgedTool("bash"), bridgedTool("open_session")]);
   assert.ok(!persistent.includes("run_in_background"));
