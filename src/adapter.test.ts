@@ -3559,12 +3559,16 @@ console.log("ok");
     onIdleResult: () => {
       woke++;
     },
+    noteIdleStart: ClaudeProcess.prototype.noteIdleStart,
+    relays: new Map(),
+    parked: undefined,
+    idleWakeSeq: 0,
   };
 
   const note = (line: string) => ClaudeProcess.prototype.noteIdleResult.call(fake, line);
-  note('{"type":"assistant","message":{"content":[{"type":"text","text":"result"}]}}');
+  note('{"type":"system","subtype":"status","text":"result"}');
   note("plain result text");
-  assert.equal(woke, 0, "assistant text and junk do not wake");
+  assert.equal(woke, 0, "a notice that mentions a result, and junk, do not wake");
   note('{"type":"result","subtype":"success"}');
   assert.equal(woke, 1, "an idle result wakes once");
   fake.busy = true;
@@ -3604,6 +3608,147 @@ console.log("ok");
   fake.onIdleResult = undefined;
   note('{"type":"result","subtype":"success"}');
   assert.equal(woke, 2, "no callback, no throw");
+}
+
+{
+  // A turn Claude starts on its own wakes at its first output, so dsh opens a turn while Claude
+  // still works (2026-12-07: dsh showed the session idle until the result, then all at once).
+  const assistant = '{"type":"assistant","message":{"content":[{"type":"text","text":"working"}]}}';
+  const result = '{"type":"result","subtype":"success"}';
+  let woke = 0;
+  let answer: boolean = true;
+
+  const fake: Partial<ClaudeProcess> = {
+    busy: false,
+    interruptOwed: false,
+    idleWake: undefined,
+    idleResultOwed: false,
+    onIdleResult: async () => {
+      woke++;
+
+      return answer;
+    },
+    noteIdleStart: ClaudeProcess.prototype.noteIdleStart,
+    relays: new Map(),
+    parked: undefined,
+    idleWakeSeq: 0,
+  };
+
+  const note = (line: string) => ClaudeProcess.prototype.noteIdleResult.call(fake, line);
+
+  note(assistant);
+  note('{"type":"stream_event","event":{"type":"content_block_delta"}}');
+  assert.equal(woke, 1, "the first output wakes, once per turn");
+  await sleep(0);
+  assert.equal(fake.idleWake, "sent", "a dsh turn took it");
+  note(result);
+  assert.equal(woke, 1, "the turn it opened reads the result: no second wake");
+  assert.equal(fake.idleWake, undefined, "the next turn of its own wakes afresh");
+
+  // The early wake opened nothing (dsh's agent not up yet): the result wakes as before.
+  answer = false;
+  note(assistant);
+  await sleep(0);
+  assert.equal(fake.idleWake, "failed");
+  note(result);
+  assert.equal(woke, 3, "the result wakes again when the early wake opened no turn");
+
+  // The result lands while the early wake is still pending, and that wake opens nothing: the
+  // result is woken for once the answer comes, never left for the next prompt.
+  woke = 0;
+  note(assistant);
+  note(result);
+  assert.equal(woke, 1, "still pending at the result: no second wake yet");
+  await sleep(0);
+  assert.equal(woke, 2, "the owed result wakes once the early wake opened no turn");
+
+  // Pending at the result, then a turn takes it: nothing more.
+  woke = 0;
+  answer = true;
+  note(assistant);
+  note(result);
+  await sleep(0);
+  assert.equal(woke, 1, "a pending wake that opened a turn owes nothing");
+
+  // No early wake while a turn reads, or while an interrupt's answer is owed (the stopped turn's
+  // tail, not a new one).
+  woke = 0;
+  fake.busy = true;
+  note(assistant);
+  fake.busy = false;
+  fake.interruptOwed = true;
+  note(assistant);
+  assert.equal(woke, 0, "a live turn's output and an interrupted turn's tail wake nobody");
+
+  // Nor while the CLI is mid-turn between dsh steps: held on relayed dsh calls, or parked on a
+  // steer. `busy` is false there, but the frames are the dsh turn's own.
+  fake.interruptOwed = false;
+  // Only its size is read; a relay entry's own fields do not matter here.
+  Object.assign(fake, { relays: new Map([["r1", {}]]) });
+  note(assistant);
+  fake.relays = new Map();
+  fake.parked = "steer";
+  note(assistant);
+  fake.parked = undefined;
+  assert.equal(woke, 0, "a relay or a parked steer is the dsh turn's, not one of Claude's own");
+}
+
+{
+  // A wake that answers after its turn ended and the next turn's wake began changes nothing of
+  // the next turn's: the next turn's own failed wake still leaves its result to wake.
+  const resolvers: Array<(took: boolean) => void> = [];
+  let woke = 0;
+
+  const fake: Partial<ClaudeProcess> = {
+    busy: false,
+    interruptOwed: false,
+    idleWake: undefined,
+    idleResultOwed: false,
+    idleWakeSeq: 0,
+    relays: new Map(),
+    parked: undefined,
+    noteIdleStart: ClaudeProcess.prototype.noteIdleStart,
+    onIdleResult: () => {
+      woke++;
+
+      return new Promise<boolean>((resolve) => {
+        resolvers.push(resolve);
+      });
+    },
+  };
+
+  const note = (line: string) => ClaudeProcess.prototype.noteIdleResult.call(fake, line);
+  const first = '{"type":"assistant","message":{"content":[]}}';
+  const end = '{"type":"result","subtype":"success"}';
+
+  note(first); // turn A wakes, still pending
+  note(end); // A ends while its wake is pending
+  note(first); // turn B wakes
+  resolvers[0]?.(true); // A's wake answers late: a turn took it
+  await sleep(0);
+  assert.equal(fake.idleWake, "pending", "A's late answer leaves B's wake alone");
+  resolvers[1]?.(false); // B's wake opened no turn
+  await sleep(0);
+  note(end);
+  assert.equal(woke, 3, "so B's result wakes");
+}
+
+{
+  // idleTurnOpen: the queue ends inside a turn Claude runs on its own (output after the last
+  // result), so a turn opening now reads up to that turn's result.
+  const open = (lines: Array<string>) => {
+    const fake: Partial<ClaudeProcess> = {};
+    Object.assign(fake, { queue: { lines } });
+
+    return ClaudeProcess.prototype.idleTurnOpen.call(fake);
+  };
+
+  const a = '{"type":"assistant","message":{"content":[]}}';
+  const r = '{"type":"result","subtype":"success"}';
+  assert.equal(open([]), false, "nothing queued");
+  assert.equal(open([a, r]), false, "a finished turn is counted by its result");
+  assert.equal(open([a, r, a]), true, "output after the last result: a turn still running");
+  assert.equal(open(['{"type":"system","subtype":"task_notification"}']), false, "a notice alone");
 }
 
 {
@@ -5113,6 +5258,26 @@ console.log("ok");
   ClaudeProcess.prototype.noteIdleResult.call(fake, '{"type":"result"}'); // must not throw
   fake.onIdleResult = () => Promise.reject(new Error("async boom"));
   ClaudeProcess.prototype.noteIdleResult.call(fake, '{"type":"result"}'); // no unhandled rejection
+
+  // The early wake at a turn's first output runs in the same data handler: same rules.
+  const early: Partial<ClaudeProcess> = {
+    busy: false,
+    onIdleResult: boom,
+    noteIdleStart: ClaudeProcess.prototype.noteIdleStart,
+    relays: new Map(),
+    parked: undefined,
+    idleWakeSeq: 0,
+  };
+
+  const first = '{"type":"assistant","message":{"content":[]}}';
+
+  ClaudeProcess.prototype.noteIdleResult.call(early, first); // must not throw
+  assert.equal(early.idleWake, "failed", "a wake that threw opened no turn");
+  early.idleWake = undefined;
+  early.onIdleResult = () => Promise.reject(new Error("async boom"));
+  ClaudeProcess.prototype.noteIdleResult.call(early, first); // no unhandled rejection
+  await sleep(0);
+  assert.equal(early.idleWake, "failed", "nor did one that rejected");
 
   // A disposed scope: reading `agents` or `logger` throws, the way cordis does once it is gone.
   const deadCtx = Object.defineProperties(bareCtx(), {
@@ -12633,6 +12798,129 @@ console.log("watch-save-race ok");
   await turn([wake, team]);
   assert.equal(opened.length, 1, "a wake with a pending Team notice opens a turn");
   console.log("wake-with-team-notice ok");
+}
+
+// Through the real stream() loop: a wake-only turn opened while Claude still runs a turn of its own
+// (idleTurnOpen) reads up to that turn's result instead of closing empty, and a typed prompt does
+// not count the open turn, since the CLI folds a prompt written mid-turn into it with one result.
+{
+  const session = fakeSession({
+    header: { version: 0 },
+    snapshotEvents: () => [],
+    append: (type, data) => sessionEvent(type, loggedData(data), 1),
+  });
+
+  const a = new ClaudeCodeAdapter(
+    bareCtx({ sessions: { get: () => session } }),
+    Config({ resume: true, dshTools: false }),
+  );
+
+  a.stateDir = joinPath(tmpdir(), "omc-wake-open-nowrite");
+  const opened: Array<string> = [];
+  let read = 0;
+  let open = true;
+  let stale = -1;
+  let frames: Array<ClaudeEvent | null> = [];
+
+  const proc = fakeProc({
+    alive: true,
+    busy: false,
+    parked: undefined,
+    steerPending: false,
+    relays: new Map<string, RelayEvent>(),
+    dshIds: new Set(),
+    relayed: new Set(),
+    sent: new Set(),
+    queue: new LineQueue(),
+    queuedIndexes: [],
+    idleKilled: false,
+    exitCode: 0,
+    stderr: "",
+    stray: "",
+    staleResults: 0,
+    // Nothing finished is queued yet: the turn Claude runs on its own is still going.
+    countStaleResults: () => 0,
+    idleTurnOpen: () => open,
+    write: () => true,
+    nextEvent: async () => {
+      read++;
+
+      if (read === 1) {
+        stale = proc.staleResults;
+      }
+
+      return frames.shift() ?? null;
+    },
+    kill: () => {},
+  });
+
+  const prep: TurnPrep = { input: "go", spec: { ...emptySpec, model: "m" }, cwd: "/tmp", args: [] };
+  a.acquire = async () => ({ prep, proc: fakeProc(proc) });
+  a.reconnectIfStale = async () => {};
+
+  a.watchTranscript = async () => {};
+
+  a.pumpMirror = async () => {};
+
+  a.openTurn = async (_cont, _proc, p) => {
+    opened.push(p.input ?? "");
+  };
+
+  const wake = {
+    role: "user",
+    source: { kind: "plugin:dsh-oh-my-claude", form: "notice" },
+    content: [{ type: "text", text: WAKE_TEXT }],
+  };
+
+  const typed = { role: "user", source: { kind: "user" }, content: [{ type: "text", text: "hi" }] };
+
+  const history = [
+    { role: "user", source: { kind: "user" }, content: [{ type: "text", text: "start" }] },
+    { role: "assistant", content: [{ type: "text", text: "on it" }] },
+  ];
+
+  /** Runs one turn over `extra`; the process ending after the queued frames is expected. */
+  const turn = async (extra: Array<object>) => {
+    read = 0;
+    stale = -1;
+
+    try {
+      await drain(
+        a.stream({
+          sessionId: asSessionId("s-open"),
+          model: "m",
+          provider: "claude-code",
+          messages: wireMessages([...history, ...extra]),
+          signal: new AbortController().signal,
+        }),
+      );
+    } catch {
+      // the frames run out with null, which the loop reads as the process ending
+    }
+  };
+
+  const frame = (text: string): ClaudeEvent => ({
+    type: "assistant",
+    message: { content: [{ type: "text", text }] },
+  });
+
+  frames = [frame("still working"), { type: "result", subtype: "success" }];
+  await turn([wake]);
+  assert.deepEqual(opened, [], "the wake writes nothing to the CLI");
+  assert.equal(stale, 1, "the running turn counts, so the wake turn reads up to its result");
+  assert.equal(read, 2, "it read the output and the result, then ended");
+
+  open = false;
+  frames = [frame("unrelated")];
+  await turn([wake]);
+  assert.equal(read, 0, "with no turn running and nothing queued, the wake turn ends at once");
+
+  open = true;
+  frames = [];
+  await turn([typed]);
+  assert.equal(opened.length, 1, "a typed prompt goes out");
+  assert.equal(stale, 0, "and does not count the running turn: the CLI folds it in, one result");
+  console.log("wake-open-turn ok");
 }
 
 // Regression: Claude calls wait_session and a subagent in one message. wait_session answers inside

@@ -8,6 +8,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Fixed
 
+- A turn Claude starts on its own, when a background task it launched finishes, now shows while it runs: the session is marked running in the sidebar and its output streams. dsh used to show the session idle for the whole turn and then the reply all at once.
 - On dsh 0.2.3-alpha.4, which replaced the session panel button's running dot with a glow circling the button, the glow takes the Claude look's accent in a Claude session, as the dot did. The running spinner beside a Claude session in the sidebar and in the conversation, which 0.2.3-alpha.4 draws differently, is in the accent again too. 0.2.3-alpha.3 keeps both as before.
 - The first Claude turn after dsh starts no longer logs React error #185 in an open tab. The plugin adds Claude Code's slash commands to dsh's menu one at a time, 25 ms apart, instead of about 200 in one go: each one made the tab reload every session's command list, and the burst overran React. The full list reaches the menu within about five seconds.
 - `mcp__dsh__wait_agent` called from a Claude session answers again on dsh 0.2.3-alpha.4 instead of failing with `Cannot read properties of undefined (reading 'ids')`. The bridge now gives each tool call it runs itself the root call id dsh's tool expects.
