@@ -335,10 +335,9 @@ export function dshToolsGuidance(
       );
     }
 
-    out.push(
-      "run_in_background: false returns the answer inline; background returns an id and the",
-      "notice arrives next turn.",
-    );
+    // dsh's subagent tools take no `run_in_background`: each returns the child's name at once and
+    // the answer comes back as a completion notice, so the switch is not named.
+    out.push("Each returns the child's name at once; its answer arrives as a completion notice.");
   }
 
   // Code mode: dsh offers only run_code, so subagents and jobs live inside its programs and the

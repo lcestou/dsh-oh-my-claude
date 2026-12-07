@@ -59,8 +59,13 @@ const echo = {
       { type: "text", text: `ran:${fieldsOf(r, { output: "string?" }).output}` },
     ],
   },
-  execute: async (args: Record<string, JsonValue>, exec: { agent: unknown }) => {
+  execute: async (
+    args: Record<string, JsonValue>,
+    exec: { agent: unknown; callId?: string; rootCallId?: string },
+  ) => {
     assert.equal(exec.agent, agent, "tool sees the session agent");
+    // dsh's wait_agent threw without it; a bridged call is its own root.
+    assert.ok(exec.callId !== undefined && exec.rootCallId === exec.callId, "call is its own root");
 
     return { output: typeof args.prompt === "string" ? args.prompt : "" };
   },

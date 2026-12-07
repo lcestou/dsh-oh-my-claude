@@ -937,7 +937,10 @@ export async function handleRpc(
           return errorReply(msg.id, `${RUN_CODE} needs a live dsh turn`);
         }
 
-        const exec = { agent, signal, name, arguments: args, callId: randomUUID() };
+        // Its own root: dsh's `wait_agent` reads `rootCallId` to tell one model call's waits apart
+        // and threw on a call without one ("reading 'ids'", dsh 0.2.3-alpha.4).
+        const callId = randomUUID();
+        const exec = { agent, signal, name, arguments: args, callId, rootCallId: callId };
         const returned = await tool.execute(args, exec);
         const rendered = tool.output?.render ? tool.output.render(args, returned) : returned;
 

@@ -710,8 +710,17 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * Register Claude Code's slash commands (from the CLI's init frame) as dsh `/commands`. The
      * handler hands the line to Claude as the next prompt, where the CLI expands the skill or
      * custom command the way the terminal does; dsh keeps its own command of the same name.
+     *
+     * Registrations go 25 ms apart. Every `commands.register` makes dsh emit `commands/change`, and
+     * each one has an open tab refetch every session's command list and write its store as each
+     * fetch settles. Some 200 registrations in one tick made React refuse the nested updates
+     * (error #185, every first Claude turn on a freshly booted dsh with a tab open, 2026-12-07);
+     * one tick apart was not enough, since the refetches still settled together. 25 ms lets each
+     * round settle first, so a full catalog takes about five seconds to reach the menu. The
+     * `bridged` check runs after the wait, in the same slice as the register, so an init frame and
+     * a `commands_changed` bridging at once cannot both claim a name.
      */
-    bridgeCommands(names: Array<string>, agent: Agent | undefined): void;
+    bridgeCommands(names: Array<string>, agent: Agent | undefined): Promise<void>;
     /** The effective mode for a session and the stored override, for the header chip. */
     /**
      * The session's dsh access mode right now: the shield's current preset from dsh's own service
