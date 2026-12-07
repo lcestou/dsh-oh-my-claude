@@ -2982,6 +2982,24 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     this.registerAsideCommand(commands);
     this.registerUltracodeCommand(commands);
 
+    // globalThis carries the catalog across a hot reload; the file carries it across a restart,
+    // which adopts the running Claude and so never sees a second init frame. It is written now,
+    // from the frame's names, not after the spaced loop below, so a restart or reload inside the
+    // loop's five seconds still finds the whole catalog.
+    //
+    // The file is the union of what it already held and what this frame named, never one frame's
+    // own list: `commands_changed` re-sends the catalog mid-session, and a temporary session's
+    // Claude carries a catalog of its own; either can name one command, and both once wrote a
+    // menu of one over a menu of 152.
+    void loadCommandCatalog(this.stateDir).then((saved) =>
+      saveCommandCatalog(
+        this.stateDir,
+        [...new Set([...saved, ...names])].filter(
+          (cmd) => !ClaudeCodeAdapter.OWN_COMMANDS.has(cmd),
+        ),
+      ),
+    );
+
     for (const cmd of names) {
       if (ClaudeCodeAdapter.OWN_COMMANDS.has(cmd) || this.bridged.has(cmd)) {
         continue;
@@ -3153,23 +3171,6 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         `command bridge: ${failed.length} of ${names.length} not registered (first: ${failed[0]})`,
       );
     }
-
-    // globalThis carries the catalog across a hot reload; the file carries it across a restart,
-    // which adopts the running Claude and so never sees a second init frame.
-    //
-    // The file is the union of what it already held and what this instance bridged, never one
-    // frame's own list. Two things write it: `commands_changed` re-sends the catalog mid-session,
-    // and a temporary session's Claude carries a catalog of its own, either can name one command,
-    // and dsh re-instantiates this plugin at boot, so a second instance starts with an empty
-    // `bridged` map. Both wrote a menu of one over a menu of 152.
-    void loadCommandCatalog(this.stateDir).then((saved) =>
-      saveCommandCatalog(
-        this.stateDir,
-        [...new Set([...saved, ...this.bridged.keys()])].filter(
-          (cmd) => !ClaudeCodeAdapter.OWN_COMMANDS.has(cmd),
-        ),
-      ),
-    );
   }
 
   /** The effective mode for a session and the stored override, for the header chip. */

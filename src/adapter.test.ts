@@ -6499,6 +6499,26 @@ console.log("approval outcomes ok");
   }
 }
 
+// A reload or toggle that disposes the instance mid-bridge stops its loop: the rest would throw on
+// the dead scope, and the instance mounted next bridges for itself.
+{
+  const registered: Array<string> = [];
+  const fiber: { uid: number | null } = { uid: 1 };
+
+  const commands = {
+    register: (d: { name: string }) => (registered.push(d.name), () => {}),
+    find: () => undefined,
+  };
+
+  const base = { on() {}, logger: { info() {}, warn() {} }, services: { commands }, fiber };
+  const a = new ClaudeCodeAdapter(fakePluginContext(base), Config({ commandBridge: true }));
+  const run = a.bridgeCommands(["mint", "llama", "wish"], undefined);
+  await sleep(35);
+  fiber.uid = null;
+  await run;
+  assert.deepEqual(registered.slice(3), ["mint"], "nothing registers after the scope is gone");
+}
+
 // mountCompactOverride: a child plugin under the agent's context registers an agent-scoped
 // `compact`; on Claude the handler sends `/compact` to the session as a user message, an argument
 // is refused, and a second mount on the same agent is a no-op.
