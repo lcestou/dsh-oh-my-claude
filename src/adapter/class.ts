@@ -2976,6 +2976,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const g: typeof globalThis & { [COMMAND_CATALOG]?: Array<string> } = globalThis;
     g[COMMAND_CATALOG] = names;
     const failed: Array<string> = [];
+    // The plugin's own three first: three registrations cannot overrun the tab, and spaced behind
+    // a full catalog they would reach the menu seconds after a restart.
+    this.registerTemporaryCommand(commands);
+    this.registerAsideCommand(commands);
+    this.registerUltracodeCommand(commands);
 
     for (const cmd of names) {
       if (ClaudeCodeAdapter.OWN_COMMANDS.has(cmd) || this.bridged.has(cmd)) {
@@ -2983,6 +2988,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       }
 
       await sleep(25);
+
+      // A reload or toggle during the wait leaves this instance dead: its registrations would
+      // throw on the inactive scope, and the instance mounted now bridges for itself.
+      if (!this.scopeActive()) {
+        return;
+      }
 
       // Another bridge call may have claimed it while this one yielded.
       if (this.bridged.has(cmd)) {
@@ -3159,9 +3170,6 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         ),
       ),
     );
-    this.registerTemporaryCommand(commands);
-    this.registerAsideCommand(commands);
-    this.registerUltracodeCommand(commands);
   }
 
   /** The effective mode for a session and the stored override, for the header chip. */

@@ -1034,10 +1034,6 @@ assert.ok(
   // really comes back instead of naming a switch the tool lacks.
   assert.ok(!windows.includes("run_in_background: false"), "the subagent tool has no such switch");
   assert.ok(windows.includes("its answer arrives as a completion notice."));
-  // A subagent tool that does declare the switch keeps the inline/background hint.
-  const switchable = dshToolsGuidance([bridgedTool("subagent_local", "run_in_background")]);
-  assert.ok(switchable.includes("run_in_background: false returns the answer inline"));
-  assert.ok(!switchable.includes("its answer arrives as a completion notice"));
   // A persistent shell takes no run_in_background, so nothing sends background work to it.
   const persistent = dshToolsGuidance([bridgedTool("bash"), bridgedTool("open_session")]);
   assert.ok(!persistent.includes("run_in_background"));
@@ -6426,7 +6422,7 @@ console.log("approval outcomes ok");
   await a.bridgeCommands(["compact", "model"], undefined);
   assert.deepEqual(
     registered,
-    ["claude-model", "temporary", "btw", "ultracode"],
+    ["temporary", "btw", "ultracode", "claude-model"],
     "Claude's own names, prefixed where dsh's client half owns one, plus the plugin's three; compact is the override's",
   );
   assert.equal(a.bridged.size, 4, "model, temporary, btw and ultracode");
@@ -6437,7 +6433,7 @@ console.log("approval outcomes ok");
   await again.bridgeCommands(["btw", "temporary", "ultracode", "verify"], undefined);
   assert.deepEqual(
     registered,
-    ["verify", "temporary", "btw", "ultracode"],
+    ["temporary", "btw", "ultracode", "verify"],
     "own names skipped by the bridge, registered by their own handlers",
   );
 }
@@ -6488,9 +6484,13 @@ console.log("approval outcomes ok");
   const base = { on() {}, logger: { info() {}, warn() {} }, services: { commands } };
   const a = new ClaudeCodeAdapter(fakePluginContext(base), Config({ commandBridge: true }));
   const first = a.bridgeCommands(["mint", "llama", "wish"], undefined);
-  assert.equal(registered.length, 0, "nothing registers in the calling tick");
+  assert.deepEqual(
+    registered,
+    ["temporary", "btw", "ultracode"],
+    "the plugin's own three register at once; the catalog waits",
+  );
   await sleep(35);
-  assert.deepEqual(registered, ["mint"], "the next name waits its turn");
+  assert.deepEqual(registered.slice(3), ["mint"], "then one catalog name per wait");
   const second = a.bridgeCommands(["mint", "llama", "wish"], undefined);
   await Promise.all([first, second]);
 

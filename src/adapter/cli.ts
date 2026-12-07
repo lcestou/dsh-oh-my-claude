@@ -335,19 +335,9 @@ export function dshToolsGuidance(
       );
     }
 
-    // Only a tool whose schema has the switch gets told about it. A `continuable` subagent row
-    // (dsh's default) takes no `run_in_background`: it returns the child's name at once and the
-    // answer comes back as a completion notice, so naming the switch sent Claude looking for it.
-    const children = [subagent, ...presets.map((name) => byName.get(name))];
-
-    if (children.some((t) => takes(t, "run_in_background"))) {
-      out.push(
-        "run_in_background: false returns the answer inline; background returns an id and the",
-        "notice arrives next turn.",
-      );
-    } else {
-      out.push("Each returns the child's name at once; its answer arrives as a completion notice.");
-    }
+    // dsh's subagent tools take no `run_in_background`: each returns the child's name at once and
+    // the answer comes back as a completion notice, so the switch is not named.
+    out.push("Each returns the child's name at once; its answer arrives as a completion notice.");
   }
 
   // Code mode: dsh offers only run_code, so subagents and jobs live inside its programs and the
