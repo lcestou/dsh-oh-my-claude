@@ -2678,13 +2678,15 @@ export class ClaudeProcess {
   key?: string;
   resuming?: boolean;
   /** The adapter's wake for a turn Claude runs on its own with no dsh turn reading: called at that
-   *  turn's first output and, when that wake opened no turn, again at its `result`. Its answer
-   *  says whether a dsh turn took it. */
+   *  turn's first output and, when that wake queued nothing, again at its `result`. Its answer says
+   *  whether a notice went into the session's inbox, which dsh opens a turn for. */
   onIdleResult?(): Promise<boolean> | void;
   /** The wake sent at the first output of the turn Claude is running on its own: "pending" until
-   *  the adapter answers, then "sent" when a dsh turn took it or "failed" when none did. Cleared at
-   *  that turn's `result`, so each such turn wakes at most once, and again at its end only if the
-   *  early wake opened nothing. */
+   *  the adapter answers, then "sent" when its notice is in the session's inbox (the turn dsh opens
+   *  for it reads the result) or "failed" when nothing was queued. Cleared at that turn's `result`,
+   *  so each such turn wakes at most once, and again at its end only if the early wake queued
+   *  nothing. A queued notice that dsh never opens a turn for leaves the reply to the next prompt,
+   *  as the wake at the result always did. */
   idleWake: "pending" | "sent" | "failed" | undefined = undefined;
   /** That turn's `result` came while its early wake was still pending: if the wake then opens no
    *  turn, it wakes again for the result instead, so the reply is never left for the next prompt. */
@@ -3099,8 +3101,8 @@ export class ClaudeProcess {
       return;
     }
 
-    // The dsh turn the early wake opened reads this result itself; one still being opened finds it
-    // queued and reads it then. A pending wake owes this result a wake if it ends up opening none.
+    // The turn dsh opens for the early wake's notice reads this result, now or once it starts and
+    // finds it queued. A pending wake owes this result a wake if it ends up queuing nothing.
     if (early === "sent") {
       return;
     }
@@ -3157,8 +3159,8 @@ export class ClaudeProcess {
     this.idleResultOwed = false;
     const seq = ++this.idleWakeSeq;
 
-    /** The early wake's answer: a turn took it, or none did, in which case a result that already
-     *  went by unwoken is woken for now. Ignored once a later turn's wake has begun. */
+    /** The early wake's answer: its notice was queued, or nothing was, in which case a result that
+     *  already went by unwoken is woken for now. Ignored once a later turn's wake has begun. */
     const settle = (took: boolean) => {
       if (seq !== this.idleWakeSeq) {
         return;

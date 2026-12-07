@@ -12800,6 +12800,129 @@ console.log("watch-save-race ok");
   console.log("wake-with-team-notice ok");
 }
 
+// Through the real stream() loop: a wake-only turn opened while Claude still runs a turn of its own
+// (idleTurnOpen) reads up to that turn's result instead of closing empty, and a typed prompt does
+// not count the open turn, since the CLI folds a prompt written mid-turn into it with one result.
+{
+  const session = fakeSession({
+    header: { version: 0 },
+    snapshotEvents: () => [],
+    append: (type, data) => sessionEvent(type, loggedData(data), 1),
+  });
+
+  const a = new ClaudeCodeAdapter(
+    bareCtx({ sessions: { get: () => session } }),
+    Config({ resume: true, dshTools: false }),
+  );
+
+  a.stateDir = joinPath(tmpdir(), "omc-wake-open-nowrite");
+  const opened: Array<string> = [];
+  let read = 0;
+  let open = true;
+  let stale = -1;
+  let frames: Array<ClaudeEvent | null> = [];
+
+  const proc = fakeProc({
+    alive: true,
+    busy: false,
+    parked: undefined,
+    steerPending: false,
+    relays: new Map<string, RelayEvent>(),
+    dshIds: new Set(),
+    relayed: new Set(),
+    sent: new Set(),
+    queue: new LineQueue(),
+    queuedIndexes: [],
+    idleKilled: false,
+    exitCode: 0,
+    stderr: "",
+    stray: "",
+    staleResults: 0,
+    // Nothing finished is queued yet: the turn Claude runs on its own is still going.
+    countStaleResults: () => 0,
+    idleTurnOpen: () => open,
+    write: () => true,
+    nextEvent: async () => {
+      read++;
+
+      if (read === 1) {
+        stale = proc.staleResults;
+      }
+
+      return frames.shift() ?? null;
+    },
+    kill: () => {},
+  });
+
+  const prep: TurnPrep = { input: "go", spec: { ...emptySpec, model: "m" }, cwd: "/tmp", args: [] };
+  a.acquire = async () => ({ prep, proc: fakeProc(proc) });
+  a.reconnectIfStale = async () => {};
+
+  a.watchTranscript = async () => {};
+
+  a.pumpMirror = async () => {};
+
+  a.openTurn = async (_cont, _proc, p) => {
+    opened.push(p.input ?? "");
+  };
+
+  const wake = {
+    role: "user",
+    source: { kind: "plugin:dsh-oh-my-claude", form: "notice" },
+    content: [{ type: "text", text: WAKE_TEXT }],
+  };
+
+  const typed = { role: "user", source: { kind: "user" }, content: [{ type: "text", text: "hi" }] };
+
+  const history = [
+    { role: "user", source: { kind: "user" }, content: [{ type: "text", text: "start" }] },
+    { role: "assistant", content: [{ type: "text", text: "on it" }] },
+  ];
+
+  /** Runs one turn over `extra`; the process ending after the queued frames is expected. */
+  const turn = async (extra: Array<object>) => {
+    read = 0;
+    stale = -1;
+
+    try {
+      await drain(
+        a.stream({
+          sessionId: asSessionId("s-open"),
+          model: "m",
+          provider: "claude-code",
+          messages: wireMessages([...history, ...extra]),
+          signal: new AbortController().signal,
+        }),
+      );
+    } catch {
+      // the frames run out with null, which the loop reads as the process ending
+    }
+  };
+
+  const frame = (text: string): ClaudeEvent => ({
+    type: "assistant",
+    message: { content: [{ type: "text", text }] },
+  });
+
+  frames = [frame("still working"), { type: "result", subtype: "success" }];
+  await turn([wake]);
+  assert.deepEqual(opened, [], "the wake writes nothing to the CLI");
+  assert.equal(stale, 1, "the running turn counts, so the wake turn reads up to its result");
+  assert.equal(read, 2, "it read the output and the result, then ended");
+
+  open = false;
+  frames = [frame("unrelated")];
+  await turn([wake]);
+  assert.equal(read, 0, "with no turn running and nothing queued, the wake turn ends at once");
+
+  open = true;
+  frames = [];
+  await turn([typed]);
+  assert.equal(opened.length, 1, "a typed prompt goes out");
+  assert.equal(stale, 0, "and does not count the running turn: the CLI folds it in, one result");
+  console.log("wake-open-turn ok");
+}
+
 // Regression: Claude calls wait_session and a subagent in one message. wait_session answers inside
 // the bridge, up to four minutes later, and never relays; the subagent relays at once. The batch
 // used to count both as relays to come, wait out its window for the second, then give the oldest
