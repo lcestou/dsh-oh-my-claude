@@ -335,28 +335,34 @@ export async function loadCommandCatalog(dir: string, now = Date.now()): Promise
   );
 }
 
+/** One catalog save at a time: two init frames at boot would otherwise each read both files and
+ *  write them interleaved, leaving `commands.json` from one and `commands-seen.json` from the other. */
+const catalogQueue = serialQueue();
+
 /** Stamp `names` as named by an init frame at `now`, keep the other saved names, and drop every
  *  name no frame has named for `COMMAND_UNSEEN_MS`. Writes the names to `commands.json` and their
  *  stamps to `commands-seen.json`. A write that fails leaves the menu to the next init frame, not
  *  an error. */
-export async function saveCommandCatalog(
+export function saveCommandCatalog(
   dir: string,
   names: Array<string>,
   now = Date.now(),
 ): Promise<void> {
-  const stamps = await commandStamps(dir, now);
+  return catalogQueue(async () => {
+    const stamps = await commandStamps(dir, now);
 
-  for (const name of names) {
-    stamps.set(name, now);
-  }
+    for (const name of names) {
+      stamps.set(name, now);
+    }
 
-  const kept = [...stamps].filter(([, at]) => now - at < COMMAND_UNSEEN_MS);
+    const kept = [...stamps].filter(([, at]) => now - at < COMMAND_UNSEEN_MS);
 
-  await writeJson(COMMANDS_SEEN_FILE(dir), Object.fromEntries(kept)).catch(() => {});
-  await writeJson(
-    COMMANDS_FILE(dir),
-    kept.map(([name]) => name),
-  ).catch(() => {});
+    await writeJson(COMMANDS_SEEN_FILE(dir), Object.fromEntries(kept)).catch(() => {});
+    await writeJson(
+      COMMANDS_FILE(dir),
+      kept.map(([name]) => name),
+    ).catch(() => {});
+  });
 }
 
 /**

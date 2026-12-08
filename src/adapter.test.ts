@@ -6897,6 +6897,29 @@ console.log("command-catalog-live ok");
   // downgraded plugin still restores the menu at boot.
   const saved: unknown = JSON.parse(await readFile(joinPath(dir, "commands.json"), "utf8"));
   assert.deepEqual(saved, ["llama"], "commands.json holds the names as a list");
+
+  // Two init frames saving at once both land: each save reads both files before writing them.
+  const both = tempDir("omc-catalog-both-");
+
+  await Promise.all([
+    saveCommandCatalog(both, ["from-a"], now),
+    saveCommandCatalog(both, ["from-b"], now),
+  ]);
+  assert.deepEqual(
+    (await loadCommandCatalog(both, now)).toSorted(),
+    ["from-a", "from-b"],
+    "neither concurrent save drops the other's name",
+  );
+
+  const seenBoth: unknown = JSON.parse(
+    await readFile(joinPath(both, "commands-seen.json"), "utf8"),
+  );
+
+  assert.deepEqual(
+    Object.keys(isRec(seenBoth) ? seenBoth : {}).toSorted(),
+    ["from-a", "from-b"],
+    "stamps agree",
+  );
   console.log("command catalog ageing ok");
 }
 
