@@ -30,8 +30,9 @@ export interface DeliveryReport {
  *  never translated. What leaves the box is the session title (dsh often writes it from the
  *  first message) and this one event line, plus `detail` when given: the caller passes it only
  *  when the person opted in. Detail is folded to one line and cut at DETAIL_MAX characters; an
- *  empty one is dropped. */
-export declare function noteFor(event: NotifyEvent, session: string | null, title: string | undefined, tool?: string, detail?: string): Note;
+ *  empty one is dropped. Token shapes in the title and the detail read as `<token>`. `cwd` adds the workspace's last folder name to the title, so a phone
+ *  with several workspaces says where; the rest of the path never leaves the box. */
+export declare function noteFor(event: NotifyEvent, session: string | null, title: string | undefined, tool?: string, detail?: string, cwd?: string): Note;
 /** The last non-blank line of a reply, Markdown list and heading marks stripped, or undefined
  *  for no text. A reply that ends in a code block gives the block's last line (the fence marks are
  *  skipped), which is still the last thing the person would have read. */
@@ -39,9 +40,9 @@ export declare function lastLine(text: string | undefined): string | undefined;
 /** The first question of an AskUserQuestion input (`{ questions: [{ question }] }`), or undefined
  *  for any other shape: the input comes straight off the CLI's wire. */
 export declare function questionOf(input: Readonly<Record<string, JsonValue>>): string | undefined;
-/** `detail` read through the secret mask when masking is on, the question as much as the reply:
- *  the line leaves the box for a push service, a webhook and a lock screen. Unchanged when masking
- *  is off or there is no detail. */
+/** `detail` read through the env-value mask when `redactSecrets` is on, the question as much as
+ *  the reply: the line leaves the box for a push service, a webhook and a lock screen. Unchanged
+ *  when that switch is off or there is no detail; `noteFor` masks token shapes either way. */
 export declare function maskedDetail(detail: (() => string | undefined) | undefined, redact: ((s: string) => string) | undefined): (() => string | undefined) | undefined;
 /** The link a notice opens: the saved origin with the session the plugin's client opens on load,
  *  or null when no form was ever saved (the box cannot know the address a phone reaches it by). */
@@ -70,6 +71,8 @@ export interface NotifyRequest {
     detail?: () => string | undefined;
     still: () => boolean;
     title: () => string | undefined;
+    /** The session's workspace path; only its last folder name reaches the notice. */
+    cwd: () => string | undefined;
     isChild: () => Promise<boolean>;
     log: (level: "info" | "warn", msg: string) => void;
 }
