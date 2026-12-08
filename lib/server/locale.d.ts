@@ -26,15 +26,13 @@ declare const EN: {
     readonly loggedOutError: "not logged in on {host}. Log in under Settings, Oh My Claude, Boxes";
     readonly notInstalled: "Claude Code not found";
     readonly cliBroken: "Claude Code cannot start";
-    readonly cliBrokenError: "Claude Code is installed on {host} but cannot start: {detail}. An npm install needs `node` on the PATH dsh runs with; the native installer (`curl -fsSL https://claude.ai/install.sh | bash`) does not. Then press Retry.";
-    readonly notInstalledError: "Claude Code is not installed on {host}, or not where dsh can find it. Install it with `curl -fsSL https://claude.ai/install.sh | bash` (on Windows, `irm https://claude.ai/install.ps1 | iex` in PowerShell), then press Retry.";
-    readonly loginFailureTerminal: "Claude Code is not logged in on {host}. Run `claude auth login` in a terminal there, then send your message again. ({detail})";
-    readonly loginNoTerminal: "Log in from dsh is not available on Windows. Run `claude auth login` in a terminal, then refresh.";
+    readonly cliBrokenError: "Claude Code is installed on {host} but cannot start: {detail}. An npm install needs `node` on the PATH dsh runs with. Settings → Oh My Claude → Boxes has the native installer command to copy, which does not; run it once, then press Refresh there.";
+    readonly notInstalledError: "Claude Code is not installed on {host}, or not where dsh can find it. Open Settings → Oh My Claude → Boxes, copy the install command shown there, run it once, then press Refresh there.";
     readonly loginNotStarted: "login did not start";
     readonly loginNotCompleted: "login did not complete";
     readonly loginNotRunning: "no login in progress; start again";
     readonly loginBadCode: "invalid code";
-    readonly acceptProgram: "Claude Code will not run a program that moved or was newly installed until someone accepts it. In a terminal on {host}, run `claude accept-program` to see what changed, then `claude accept-program <path>` for each copy you installed, and restart dsh. ({detail})";
+    readonly acceptProgram: "Claude Code will not run a program that moved or was newly installed until it is accepted. Press Accept on the card above the composer to accept it on {host}, then send your message again. ({detail})";
     readonly accountName: "Give the account a name of up to 40 characters, with a letter or digit in it.";
     readonly accountTaken: "{name} is already the name of a box or an account.";
     readonly accountProfile: "{provider} is already set up in cordis.patch.yml. Use that row, or remove it there first.";

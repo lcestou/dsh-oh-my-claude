@@ -55,6 +55,13 @@ export interface LoginNeed {
     label: string;
     provider?: string;
 }
+/** A session whose last turn Claude Code refused over a moved or newly installed program: the
+ *  path the CLI named (null when it named none) and the machine it runs on, for the card whose
+ *  button runs `claude accept-program`. */
+export interface AcceptNeed {
+    path: string | null;
+    label: string;
+}
 /** Keys the shared process registry by instance so two mounts never see each other's processes. */
 /** Outcome of a control request this plugin sent to the CLI; `response` is the CLI's payload. */
 export type ControlReply = {
@@ -284,6 +291,7 @@ export interface TurnTotals {
 export interface AsidesReply {
     items: Array<AsideEntry>;
     loginNeeded: LoginNeed | null;
+    acceptNeeded: AcceptNeed | null;
     fallback: FallbackRecord | null;
     /** Background tasks the last process exit took with it, until the next prompt; null for none. */
     stoppedTasks: StoppedTasks | null;

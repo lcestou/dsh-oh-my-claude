@@ -1,4 +1,5 @@
 import type { Spawner, SubprocessHandle, CliModel } from "../process.js";
+import type { AcceptReply } from "./accept-program.js";
 import type { CliProblem } from "../cli-problem.js";
 import type { PluginLoadError } from "../plugins.js";
 import { LlmAdapter } from "@deepseek-ai/dsh-llm";
@@ -26,7 +27,7 @@ import type { Config } from "./config.js";
 import type { CustomModel } from "./config.js";
 import type { Route } from "./routing.js";
 import type { Continuation, ControlledProcess, ControlRequestEvent } from "./types.js";
-import type { AsideEntry, AsidesReply, AwaitingRow, ControlReply, ContextUsageReply, Decision, HeldSteer, HoldReply, IdleReply, LoginNeed, LiveTurnReply, McpAuthReply, McpStatusReply, PermissionModeInfo, PermissionModeReply, PermissionModeState, PermissionReadoutReply, RewindReply, SessionOptions, SkillDoctorReply, SteerCardState, SteerEditReply, WorkspaceDiffReply } from "./types.js";
+import type { AsideEntry, AsidesReply, AwaitingRow, ControlReply, ContextUsageReply, Decision, HeldSteer, HoldReply, IdleReply, AcceptNeed, LoginNeed, LiveTurnReply, McpAuthReply, McpStatusReply, PermissionModeInfo, PermissionModeReply, PermissionModeState, PermissionReadoutReply, RewindReply, SessionOptions, SkillDoctorReply, SteerCardState, SteerEditReply, WorkspaceDiffReply } from "./types.js";
 import type { MirrorQueue, StreamState, TranscriptWatch } from "./transcript-watch.js";
 import type { LoadedImage, LooseMessage, NativeCopies } from "./prompt.js";
 import { CommandRows } from "./lane.js";
@@ -155,6 +156,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  card reads this beside the asides; a turn that succeeds, or a panel login on that box, clears it.
      *  Memory only: after a restart the next failed turn writes it again. */
     readonly loginNeeded: Map<string, LoginNeed>;
+    /** Sessions whose last turn Claude Code refused over a moved or new program (`accept-program`):
+     *  the card's button runs the command. A turn that succeeds clears it. Memory only. */
+    readonly acceptNeeded: Map<string, AcceptNeed>;
     /** Saved opening prompts: one per session id, plus `default` for the one a session without its own
      *  is offered. Loaded from disk on construct and written through on every save. */
     readonly starters: Map<string, string>;
@@ -360,6 +364,16 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * out, since it is never hidden.
      */
     pickerModels(): Promise<Array<PickerRow>>;
+    /** A turn that failed with `text`: when it is Claude Code's accept-program refusal, remember the
+     *  program it named for the card. Anything else leaves the card as it is. */
+    noteAcceptProgram(sessionId: string | undefined, text: string): void;
+    /**
+     * The card's button: run `claude accept-program` on the machine the session's turns run on, with
+     * the path the CLI named (bare with `list`, or when it named none, to list what changed). A
+     * program accepted clears the card and retires the session's process, so the next message starts
+     * a fresh one, which is the restart the CLI asks for. Refused when no refusal is on record.
+     */
+    runAcceptProgram(sessionId: string, list: boolean): Promise<AcceptReply | undefined>;
     /** After a `result` frame: remember a login failure for the card, and name the box's providers
      *  logged out so the picker stops offering them; a turn that succeeded clears both. */
     noteTurnLogin(sessionId: string, result: ResultFrame): void;
