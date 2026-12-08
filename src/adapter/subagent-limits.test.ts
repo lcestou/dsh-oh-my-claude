@@ -156,12 +156,12 @@ const settings = JSON.parse(args[args.indexOf("--settings") + 1] ?? "{}");
 
 assert.deepEqual(settings, { fastMode: true, enabledPlugins: { "svelte@svelte": false } });
 
-assert.ok(
-  !buildArgs({ model: "m", config: new Config({}), mcpAllow, purpose: "session-title" }).includes(
-    "--settings",
-  ),
-  "a side call keeps its plugins",
-);
+const side = buildArgs({ model: "m", config: new Config({}), mcpAllow, purpose: "session-title" });
+
+// A side call keeps its plugins; its only setting turns off the CLI's own session title.
+assert.deepEqual(JSON.parse(side[side.indexOf("--settings") + 1] ?? "{}"), {
+  env: { CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "1" },
+});
 
 // prepare: the hints are read at each spawn, for a subagent's session only. The store is the test's
 // own (DSH_OMC_STATE_DIR), never the live box's.

@@ -497,6 +497,13 @@ export function buildArgs({
     Object.assign(settings, mcpAllow);
   }
 
+  // Under the plugin's own entrypoint the CLI asks the model for a session title on the first turn
+  // (an extra request with source=generate_session_title, probed on 2.1.339). A side call keeps no
+  // session, so that title is never shown. The variable is read from a --settings `env` too.
+  if (purpose) {
+    settings.env = { CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "1" };
+  }
+
   if (Object.keys(settings).length > 0 && supports(flags, "--settings")) {
     args.push("--settings", JSON.stringify(settings));
   }
