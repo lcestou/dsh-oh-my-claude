@@ -138,7 +138,6 @@ import {
   modesUpTo,
   noteBoot,
   PERMISSION_MODES,
-  loadCommandCatalog,
   rememberStarted,
   CLAUDE_HOME,
   resolveClaudeHome,
@@ -2962,8 +2961,15 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * round settle first, so a full catalog takes about five seconds to reach the menu. The
    * `bridged` check runs after the wait, in the same slice as the register, so an init frame and
    * a `commands_changed` bridging at once cannot both claim a name.
+   *
+   * `fromFrame` is false for a restore (the saved file, or the catalog a hot reload carried): those
+   * names are bridged but not stamped as seen in the saved catalog.
    */
-  async bridgeCommands(names: Array<string>, agent: Agent | undefined): Promise<void> {
+  async bridgeCommands(
+    names: Array<string>,
+    agent: Agent | undefined,
+    fromFrame = true,
+  ): Promise<void> {
     // Optional service: cordis rejects `ctx.commands` unless it is in `inject`; `get` does not.
     const commands = this.ctx?.get("commands");
 
@@ -2989,15 +2995,16 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // The file is the union of what it already held and what this frame named, never one frame's
     // own list: `commands_changed` re-sends the catalog mid-session, and a temporary session's
     // Claude carries a catalog of its own; either can name one command, and both once wrote a
-    // menu of one over a menu of 152.
-    void loadCommandCatalog(this.stateDir).then((saved) =>
-      saveCommandCatalog(
+    // menu of one over a menu of 152. A name no frame has named for a month drops out of it.
+    //
+    // Only a frame stamps its names: a restore from the file or a hot reload re-bridges names no
+    // frame named just now, and stamping them would keep a gone command alive for good.
+    if (fromFrame) {
+      void saveCommandCatalog(
         this.stateDir,
-        [...new Set([...saved, ...names])].filter(
-          (cmd) => !ClaudeCodeAdapter.OWN_COMMANDS.has(cmd),
-        ),
-      ),
-    );
+        names.filter((cmd) => !ClaudeCodeAdapter.OWN_COMMANDS.has(cmd)),
+      );
+    }
 
     for (const cmd of names) {
       if (ClaudeCodeAdapter.OWN_COMMANDS.has(cmd) || this.bridged.has(cmd)) {

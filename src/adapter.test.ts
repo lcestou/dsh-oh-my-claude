@@ -113,6 +113,7 @@ import type { WorkspaceDiff } from "./process.js";
 import {
   buildRedactor,
   CLAUDE_HOME,
+  COMMAND_UNSEEN_MS,
   hasPendingNotice,
   loadCommandCatalog,
   noteBoot,
@@ -6840,6 +6841,41 @@ console.log("approval outcomes ok");
 }
 
 console.log("command-catalog-live ok");
+
+// The saved catalog ages: a name no init frame has named for COMMAND_UNSEEN_MS drops out, a list
+// saved before the stamps counts as seen now, and a restore re-bridges names without stamping them.
+{
+  const dir = tempDir("omc-catalog-age-");
+  const now = 1_800_000_000_000;
+
+  await writeFile(joinPath(dir, "commands.json"), JSON.stringify(["gone-repo-cmd", "llama"]));
+  await saveCommandCatalog(dir, ["llama"], now);
+  assert.deepEqual(await loadCommandCatalog(dir), ["gone-repo-cmd", "llama"], "the old list kept");
+
+  await saveCommandCatalog(dir, ["llama"], now + COMMAND_UNSEEN_MS - 1);
+  assert.deepEqual(await loadCommandCatalog(dir), ["gone-repo-cmd", "llama"], "not yet a month");
+
+  await saveCommandCatalog(dir, ["llama"], now + COMMAND_UNSEEN_MS);
+  assert.deepEqual(await loadCommandCatalog(dir), ["llama"], "a month unseen, dropped");
+
+  const restored = tempDir("omc-catalog-restore-");
+
+  const a = new ClaudeCodeAdapter(
+    fakePluginContext({
+      on() {},
+      logger: { info() {}, warn() {} },
+      services: { commands: { register: () => () => {}, find: () => undefined } },
+    }),
+    Config({ commandBridge: true }),
+  );
+
+  a.stateDir = restored;
+  await a.bridgeCommands(["from-disk"], undefined, false);
+  await a.bridgeCommands(["from-frame"], undefined);
+  await sleep(50);
+  assert.deepEqual(await loadCommandCatalog(restored), ["from-frame"], "only a frame stamps");
+  console.log("command catalog ageing ok");
+}
 
 // /ultracode: flips or sets a session's ultracode, sends it to a live process, and `status` says
 // what the CLI read back. The fake CLI answers the way 2.1.293 did when probed: `success` either

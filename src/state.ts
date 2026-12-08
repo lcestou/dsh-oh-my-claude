@@ -281,21 +281,55 @@ export function pendingSelection(
  */
 const COMMANDS_FILE = (dir: string) => join(dir, "commands.json");
 
-/** The bridged slash-command names, or an empty list when the file is missing, unreadable or not
- *  an array. Never throws. */
-export async function loadCommandCatalog(dir: string): Promise<Array<string>> {
+/** How long a name stays in the saved catalog after the last init frame that named it. The catalog
+ *  is box-wide and unions every frame, so a command from a repo since deleted, or a skill since
+ *  removed, would otherwise stay in every session's menu for good. */
+export const COMMAND_UNSEEN_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** The saved catalog as name to the time (ms) an init frame last named it. The file written before
+ *  the stamps is a plain list; its names count as seen at `now`, so the first prune is a month
+ *  out. Empty when the file is missing or unreadable. Never throws. */
+async function commandStamps(dir: string, now: number): Promise<Map<string, number>> {
   try {
     const parsed: unknown = JSON.parse(await readFile(COMMANDS_FILE(dir), "utf8"));
 
-    return Array.isArray(parsed) ? parsed.filter((n) => typeof n === "string") : [];
+    if (Array.isArray(parsed)) {
+      return new Map(parsed.flatMap((n) => (typeof n === "string" ? [[n, now]] : [])));
+    }
+
+    return isRec(parsed)
+      ? new Map(
+          Object.entries(parsed).flatMap(([n, at]) => (typeof at === "number" ? [[n, at]] : [])),
+        )
+      : new Map();
   } catch {
-    return [];
+    return new Map();
   }
 }
 
-/** Remember the catalog; a write that fails leaves the menu to the next init frame, not an error. */
-export function saveCommandCatalog(dir: string, names: Array<string>): Promise<void> {
-  return writeJson(COMMANDS_FILE(dir), names).catch(() => {});
+/** The bridged slash-command names, or an empty list when the file is missing or unreadable.
+ *  Never throws. */
+export async function loadCommandCatalog(dir: string): Promise<Array<string>> {
+  return [...(await commandStamps(dir, Date.now())).keys()];
+}
+
+/** Stamp `names` as named by an init frame at `now`, keep the other saved names, and drop every
+ *  name no frame has named for `COMMAND_UNSEEN_MS`. A write that fails leaves the menu to the next
+ *  init frame, not an error. */
+export async function saveCommandCatalog(
+  dir: string,
+  names: Array<string>,
+  now = Date.now(),
+): Promise<void> {
+  const stamps = await commandStamps(dir, now);
+
+  for (const name of names) {
+    stamps.set(name, now);
+  }
+
+  const kept = [...stamps].filter(([, at]) => now - at < COMMAND_UNSEEN_MS);
+
+  return writeJson(COMMANDS_FILE(dir), Object.fromEntries(kept)).catch(() => {});
 }
 
 /**
