@@ -8,6 +8,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Fixed
 
+- Log in from Settings works again with Claude Code 2.1.339, which prints its sign-in link on claude.ai instead of claude.com; the button used to wait 15 seconds and then fail.
 - A Claude session whose turn has ended but whose Claude subagents are still working now shows its running spinner in the Claude look's accent in the sidebar, as it does while its own turn runs. The running subagent rows in the session panel's Subagents list take the accent too. A subagent on another provider keeps dsh's grey.
 - Searching Claude transcripts finds a word that holds a quote mark or a backslash, a word with a capital `İ` (as in `İstanbul`), and an accented or Cyrillic word when dsh-web runs under a C locale. The quick file filter in front of the search read these words differently from the transcripts and skipped the files that held them, and a repeat search kept skipping them until the file changed. The filter now runs under a UTF-8 locale when the box has one.
 - Settings → Lighter subagents lists the plugins installed in every account's Claude config dir on this box, not only the default one, and switches off the MCP plugins installed in an extra account's own config dir for that account's subagents. Both used to read the default Claude home only.
