@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { readTextAt } from "./remote-fs.js";
 import type { FsBox } from "./remote-fs.js";
 import type { FoldedTranscript } from "./transcript.js";
-import { CLOCK_SLACK_MS, jobEndsAt, jobIdOf } from "./cron-time.js";
+import { CLOCK_SLACK_MS, durableJob, jobEndsAt, jobIdOf } from "./cron-time.js";
 import type { SessionJob, SessionSchedules, SessionWake } from "./cron-time.js";
 
 /** One scheduled task, from either the durable file or the session transcript. */
@@ -195,10 +195,10 @@ export function sessionSchedulesFrom(folded: FoldedTranscript): SessionSchedules
           }
         } else if (call.name === "CronCreate") {
           // The structured result's id first; its text is the fallback for a record without one.
-          const id = result.resultId ?? jobIdOf(text);
+          const id = result.cron?.id ?? jobIdOf(text);
           const cron = str(input, "cron");
 
-          if (!id || !cron || (input.durable === true && !/session-only/i.test(text))) {
+          if (!id || !cron || durableJob(input.durable === true, result.cron, text)) {
             continue;
           }
 
@@ -208,6 +208,7 @@ export function sessionSchedulesFrom(folded: FoldedTranscript): SessionSchedules
             prompt: str(input, "prompt"),
             recurring: input.recurring !== false,
             at: result.time,
+            maxAgeMs: result.cron?.maxAgeMs,
           });
         }
       }

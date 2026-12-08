@@ -11,6 +11,16 @@ export interface SessionJob {
   recurring: boolean;
   /** When the create's result came back, in ms. */
   at: number;
+  /** How long the CLI keeps the job, from the create's structured result, when it gave one. */
+  maxAgeMs?: number;
+}
+
+/** The fields of a CronCreate's structured result (`toolUseResult` in a transcript record,
+ *  `tool_use_result` on a stream-json line) that the holds and the Tasks tab read. */
+export interface CronResult {
+  id?: string;
+  maxAgeMs?: number;
+  durable?: boolean;
 }
 
 /** A ScheduleWakeup (a self-paced `/loop`) a transcript shows: when it was asked and its delay. */
@@ -29,8 +39,18 @@ export interface SessionSchedules {
  *  :07)…" on CLI 2.1, or undefined. The fold keeps only a result's text, so the id is read there. */
 export const jobIdOf = (text: string): string | undefined => /\bjob ([\w-]+)/.exec(text)?.[1];
 
+/** Whether a CronCreate made a durable job, kept on disk rather than in the process: what its
+ *  structured result says, else asked as durable and not answered as session-only (CLI 2.1 takes
+ *  `durable` and keeps the job in memory anyway, and says so). */
+export const durableJob = (asked: boolean, result: CronResult | undefined, text: string): boolean =>
+  result?.durable ?? (asked && !/session-only/i.test(text));
+
 /** The CLI deletes a recurring job 30 days after it was made. */
 export const CRON_EXPIRY_MS = 30 * 24 * 60 * 60_000;
+
+/** How many years on a pinned one-shot is looked for: a Feb 29 waits at most eight (1896 to 1904
+ *  skipped a leap year). */
+const LEAP_SPAN = 8;
 
 /** The lowest and highest value of the minute, hour, day-of-month and month fields. */
 const FIELD_RANGES: ReadonlyArray<readonly [number, number]> = [
@@ -41,18 +61,23 @@ const FIELD_RANGES: ReadonlyArray<readonly [number, number]> = [
 ];
 
 /**
- * When a one-shot cron with its minute, hour, day and month all pinned fires, in local time, for a
- * job made at `madeAt`; undefined for any other expression, a field out of range, or a day the
- * month does not have that year (Feb 31, Feb 29 outside a leap year), which `Date` would roll into
- * the next month. The CLI's guidance pins all four for a one-shot ("remind me at 2:30pm"). A
- * pinned time already past when the job was made is next year's.
+ * When a one-shot cron with its minute, hour, day and month all pinned and any day of the week
+ * fires, in local time, for a job made at `madeAt`: the first year from then that has the day
+ * (Feb 29 waits for a leap year), up to LEAP_SPAN years on. Undefined for any other expression: a
+ * field out of range, a day no month has (Feb 31, which `Date` would roll into March), or a
+ * day-of-week (with both day fields set, cron fires on either, so the time is not pinned). The
+ * CLI's guidance pins all four for a one-shot ("remind me at 2:30pm").
  * shortcut: dsh's own timezone stands in for the CLI's; a box over SSH in another zone shifts a
  * one-shot's hold by the offset. Read the box's zone if one-shots on such boxes are ever cut short.
  */
 export function pinnedFireAt(cron: string, madeAt: number): number | undefined {
   const fields = cron.trim().split(/\s+/);
 
-  if (fields.length !== 5 || !fields.slice(0, 4).every((f) => /^\d+$/.test(f))) {
+  if (
+    fields.length !== 5 ||
+    fields[4] !== "*" ||
+    !fields.slice(0, 4).every((f) => /^\d+$/.test(f))
+  ) {
     return undefined;
   }
 
@@ -74,13 +99,16 @@ export function pinnedFireAt(cron: string, madeAt: number): number | undefined {
   };
 
   const year = new Date(madeAt).getFullYear();
-  const thisYear = at(year);
 
-  if (thisYear === undefined) {
-    return undefined;
+  for (let y = year; y <= year + LEAP_SPAN; y++) {
+    const t = at(y);
+
+    if (t !== undefined && t >= madeAt) {
+      return t;
+    }
   }
 
-  return thisYear < madeAt ? at(year + 1) : thisYear;
+  return undefined;
 }
 
 /** How far the CLI's record times may run ahead of or behind dsh's clock and still count as made
@@ -89,6 +117,11 @@ export const CLOCK_SLACK_MS = 60_000;
 
 /** When a job stops existing in the CLI: a pinned one-shot once it fires, anything else at the
  *  30-day expiry (a one-shot on an open expression fires at its next match, which is not worked
- *  out here, so it is kept until then). */
-export const jobEndsAt = (job: Pick<SessionJob, "cron" | "recurring" | "at">): number =>
-  (job.recurring ? undefined : pinnedFireAt(job.cron, job.at)) ?? job.at + CRON_EXPIRY_MS;
+ *  out here, so it is kept until then). Never past the `maxAgeMs` the create's result gave. */
+export const jobEndsAt = (
+  job: Pick<SessionJob, "cron" | "recurring" | "at" | "maxAgeMs">,
+): number =>
+  Math.min(
+    (job.recurring ? undefined : pinnedFireAt(job.cron, job.at)) ?? job.at + CRON_EXPIRY_MS,
+    job.maxAgeMs === undefined ? Infinity : job.at + job.maxAgeMs,
+  );

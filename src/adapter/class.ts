@@ -252,6 +252,7 @@ import type { Acquired, Continuation, ControlledProcess, ControlRequestEvent } f
 import {
   HOLD_IDLE_MS,
   inRelay,
+  CLAIM_HOLD_MS,
   isSettled,
   keepsLiveTurn,
   registryKey,
@@ -5268,6 +5269,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
       return proc ?? undefined;
     } catch (error) {
+      // A turn just took the process (a busy refusal while this revive waited on its spawn): the
+      // side question is asked of that process as it is, not of one switched or respawned for it.
+      const taken = this.processFor(sessionId);
+
+      if (taken?.alive) {
+        return taken;
+      }
+
       this.log("warn", `revive ${sessionId}: ${errorText(error)}`);
 
       return undefined;
@@ -6941,10 +6950,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // context stops where the transcript did not. Replace it, so the `--resume` below reads the
     // terminal turns back in. Not on a wake turn: that one exists to drain what the live process
     // already holds, and a kill here would lose it.
-    if (proc?.alive && proc.staleContext && !wakeOnlyTurn(options.messages, pendingFilter)) {
-      proc.kill();
-      proc = undefined;
-    }
+    const stale =
+      proc?.alive === true && proc.staleContext && !wakeOnlyTurn(options.messages, pendingFilter);
 
     // A process that still holds output from the gap is not ended for a spec that differs: a wake
     // turn exists only to show that output, so it keeps the process whatever changed since it was
@@ -6953,9 +6960,30 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // with turn frames queued. A respawn here killed an adopted keeper mid-reply and lost what it
     // wrote while dsh was away (#241 review).
     const keepForDrain =
+      !stale &&
       proc?.alive === true &&
       (wakeOnlyTurn(options.messages, pendingFilter) ||
         (flipOnly(proc.key, proc.spec?.child, prep.spec) && proc.hasTurnOutput()));
+
+    // Another caller was just handed this process (it is claimed, its turn not yet marked busy):
+    // replacing it would end that turn before it starts, so this caller is refused as if the turn
+    // were running. A revive that lands here falls back to the live process (see `revive`).
+    if (
+      proc?.alive &&
+      proc.claimed &&
+      Date.now() - proc.claimedAt < CLAIM_HOLD_MS &&
+      (stale || (proc.key !== key && !keepForDrain))
+    ) {
+      throw LlmError.fromFailure({
+        message: serverText("turnAlreadyRunning"),
+        code: "PROVIDER_BUSY",
+      });
+    }
+
+    if (stale) {
+      proc?.kill();
+      proc = undefined;
+    }
 
     // Replacing the process (a model or effort switch, a dead or stale one, none at all) runs one
     // caller at a time per session, like a spawn: a second caller waits and takes what this one
@@ -7008,6 +7036,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         proc.onIdleResult = () => this.wake(options.sessionId, proc);
         this.hookProcess(proc, options.sessionId);
         proc.claimed = true;
+        proc.claimedAt = Date.now();
         this.processes.set(key2, proc);
         this.publishProcesses();
         // Awaited: the write must precede the first prompt's (see sendInitialize).
@@ -7043,6 +7072,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // (a turn whose spawn this one waited on) holds the claim, which only that caller may hand back.
     const claimedBefore = proc.claimed && !spawnedHere;
     proc.claimed = true;
+    proc.claimedAt = Date.now();
     proc.lastUsed = Date.now();
 
     return { prep, proc, claimedBefore };
@@ -7102,6 +7132,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     let folded;
+    // Until the read settles the process counts as holding a wake (bounded), so a sweep that lands
+    // first does not end a process whose schedules are still being read back.
+    proc.schedules.seedStarted();
 
     try {
       const home = box.sshHost ? `${await homeAt(box)}/.claude` : this.claudeHome;
@@ -7113,6 +7146,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       this.log("warn", `seed schedules ${id}: ${errorText(error)}`);
 
       return;
+    } finally {
+      proc.schedules.seedSettled();
     }
 
     if (!folded) {

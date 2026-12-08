@@ -273,3 +273,70 @@ const turn = (id: string): SessionOptions => ({
   assert.equal(one.proc, two.proc);
   a.processes.delete(registryKey("claude-code", "s9"));
 }
+
+{
+  // A caller on another spec finds the process a first caller has just been handed (claimed, its
+  // turn not yet marked busy): it is refused as busy, and the first caller's process lives on.
+  const a = new ClaudeCodeAdapter(bare(), Config({}));
+  let model = "one";
+
+  a.prepare = async () => fakePrep({ input: "{}", spec: fakeSpec({ model }) });
+  a.sendInitialize = async () => {};
+
+  a.admitSpawn = async () => {};
+
+  a.retarget = async () => false;
+  a.spawnerFor = () => () => fakeSubprocessHandle();
+
+  const first = await a.acquire(turn("s10"));
+  let killed = 0;
+
+  if (first.proc) {
+    first.proc.kill = () => {
+      killed++;
+    };
+  }
+
+  model = "two";
+  await assert.rejects(a.acquire(turn("s10")), /already running|PROVIDER_BUSY/);
+  assert.equal(killed, 0, "the first caller's process is not killed under it");
+  assert.equal(a.processes.get(registryKey("claude-code", "s10")), first.proc);
+  a.processes.delete(registryKey("claude-code", "s10"));
+}
+
+{
+  // A revive on another spec that waited on a turn's spawn takes the turn's process as it is
+  // rather than bailing or replacing it.
+  const a = new ClaudeCodeAdapter(bare(), Config({}));
+  let model = "one";
+  let open = () => {};
+
+  const gate = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+
+  a.prepare = async () => fakePrep({ input: "{}", spec: fakeSpec({ model }) });
+  a.sendInitialize = async () => {};
+
+  a.admitSpawn = async () => gate;
+  a.retarget = async () => false;
+  a.spawnerFor = () => () => fakeSubprocessHandle();
+
+  const turnSide = a.acquire(turn("s11"));
+
+  await new Promise((resolve) => {
+    setTimeout(resolve, 10);
+  });
+  model = "two";
+  const revived = a.revive("s11");
+  await new Promise((resolve) => {
+    setTimeout(resolve, 10);
+  });
+  open();
+
+  const [{ proc }, got] = await Promise.all([turnSide, revived]);
+
+  assert.equal(got, proc, "the revive answers with the turn's process");
+  assert.equal(proc?.alive, true);
+  a.processes.delete(registryKey("claude-code", "s11"));
+}

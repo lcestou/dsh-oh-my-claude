@@ -11,6 +11,7 @@ import { tempDir } from "../test-tmp.js";
 import { ClaudeCodeAdapter } from "./class.js";
 import { Config } from "./config.js";
 import { projectDirName } from "./transcript-watch.js";
+import { registryKey } from "./types.js";
 
 const adapter = new ClaudeCodeAdapter(fakePluginContext({ on() {} }), Config({}));
 const home = tempDir("omc-seed-");
@@ -95,4 +96,24 @@ const adopted = () =>
 
   await adapter.seedSchedules(proc, {}, 0);
   assert.equal(proc.schedules.pending(), false);
+}
+
+{
+  // A sweep that lands while the seed is still reading the transcript does not end the process.
+  const proc = adopted();
+  proc.lastUsed = Date.now() - 3_600_000;
+  let killed = 0;
+
+  proc.kill = () => {
+    killed++;
+  };
+
+  adapter.processes.set(registryKey("claude-code", "seed-race"), proc);
+  const seeding = adapter.seedSchedules(proc, {}, made - 5000);
+  adapter.reapIdle();
+  assert.equal(killed, 0, "not reaped while its schedules are read back");
+  await seeding;
+  adapter.reapIdle();
+  assert.equal(killed, 0, "and held by the seeded job after");
+  adapter.processes.delete(registryKey("claude-code", "seed-race"));
 }

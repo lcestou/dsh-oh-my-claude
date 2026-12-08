@@ -1,6 +1,7 @@
 // Claude Code transcripts (~/.claude/projects/<cwd>/<uuid>.jsonl) → dsh session events, so a
 // session started in the terminal can be opened in dsh with its history and resumed from there.
 // This is an I/O boundary: transcript lines are decoded here and typed shapes leave.
+import type { CronResult } from "./cron-time.js";
 import { TYPED_META, isTypedSteerUuid } from "./typed-steers.js";
 import { stringOf, isJsonValue } from "./decode.js";
 import { open, readdir, stat } from "node:fs/promises";
@@ -677,9 +678,9 @@ export interface FoldedResult {
   content: Array<{ type: "text"; text: string }>;
   isError: boolean;
   time: number;
-  /** The `id` in the record's structured `toolUseResult` (a CronCreate's job id), when the record
-   *  holds this one result only. */
-  resultId?: string;
+  /** The record's structured `toolUseResult` fields a CronCreate carries (job id, `maxAgeMs`,
+   *  `durable`), when the record holds this one result only. */
+  cron?: CronResult;
 }
 
 /** One assistant message of a turn: its blocks, its tool calls, and their results by call id. */
@@ -960,13 +961,15 @@ export function foldTranscript(text: string): FoldedTranscript {
         // than guessing which call the subagent answered.
         const agent = agentIdOf(rec.toolUseResult);
 
-        // Same rule for the structured result's own id: it belongs to the record's only result.
-        const resultId =
-          results.length === 1 &&
-          isRec(rec.toolUseResult) &&
-          typeof rec.toolUseResult.id === "string"
-            ? rec.toolUseResult.id
-            : undefined;
+        // Same rule for a CronCreate's structured result: it belongs to the record's only result.
+        const tur =
+          results.length === 1 && isRec(rec.toolUseResult) ? rec.toolUseResult : undefined;
+
+        const cron: CronResult | undefined = tur && {
+          id: typeof tur.id === "string" ? tur.id : undefined,
+          maxAgeMs: typeof tur.maxAgeMs === "number" ? tur.maxAgeMs : undefined,
+          durable: typeof tur.durable === "boolean" ? tur.durable : undefined,
+        };
 
         for (const r of results) {
           const id = typeof r.tool_use_id === "string" ? r.tool_use_id : String(r.tool_use_id);
@@ -982,8 +985,8 @@ export function foldTranscript(text: string): FoldedTranscript {
           };
 
           // Set only when there is one, so a result without it keeps the shape it always had.
-          if (resultId !== undefined) {
-            folded.resultId = resultId;
+          if (cron && (cron.id ?? cron.maxAgeMs ?? cron.durable) !== undefined) {
+            folded.cron = cron;
           }
 
           step.results.set(id, folded);

@@ -6,11 +6,15 @@
 // CronDelete drops the job it names. A process adopted after a dsh restart is seeded from its
 // transcript instead, since the lines it wrote before the restart are not read again.
 import { isRec, numberValue, stringOf } from "./decode.js";
-import { CRON_EXPIRY_MS, jobEndsAt, jobIdOf, pinnedFireAt } from "./cron-time.js";
-import type { SessionSchedules } from "./cron-time.js";
+import { CRON_EXPIRY_MS, durableJob, jobEndsAt, jobIdOf, pinnedFireAt } from "./cron-time.js";
+import type { CronResult, SessionSchedules } from "./cron-time.js";
 
 /** Slack past a wake's due time, so the turn it starts is under way before the hold lapses. */
 const GRACE_MS = 2 * 60_000;
+
+/** The longest a transcript seed counts as pending: past this one that never settled stops
+ *  keeping the process. */
+const SEED_WAIT_MS = 10_000;
 
 /** The CLI clamps a ScheduleWakeup delay to this range, in seconds. */
 const WAKE_MIN_S = 60;
@@ -23,6 +27,10 @@ interface Hold {
   kind: "cron" | "wake";
   until: number;
   jobId?: string;
+  /** When the create was seen; its result's `maxAgeMs` counts from here. */
+  madeAt?: number;
+  /** The create asked for a durable job. */
+  askedDurable?: boolean;
 }
 
 /** One tool call or result from a stdout line, with the few fields a hold needs. */
@@ -35,8 +43,9 @@ type Block =
       once: boolean;
       delayS?: number;
       jobId?: string;
+      durable: boolean;
     }
-  | { kind: "result"; id: string; failed: boolean; text: string; resultId?: string };
+  | { kind: "result"; id: string; failed: boolean; text: string; cron?: CronResult };
 
 /** The tool calls of an assistant line and the tool results of a user line, decoded; anything
  *  else, a line that is not JSON included, gives none. */
@@ -60,12 +69,15 @@ function blocksOf(line: string): Array<Block> {
     ? content.filter((b) => isRec(b) && b.type === "tool_result").length
     : 0;
 
-  // The line's structured result (`tool_use_result`, CronCreate's `{ id, … }`) belongs to its one
-  // tool result; a line with several leaves it unclaimed.
-  const resultId =
-    results === 1 && isRec(parsed.tool_use_result)
-      ? stringOf(parsed.tool_use_result.id)
-      : undefined;
+  // The line's structured result (`tool_use_result`, CronCreate's `{ id, maxAgeMs, durable, … }`)
+  // belongs to its one tool result; a line with several leaves it unclaimed.
+  const tur = results === 1 && isRec(parsed.tool_use_result) ? parsed.tool_use_result : undefined;
+
+  const cron: CronResult | undefined = tur && {
+    id: stringOf(tur.id),
+    maxAgeMs: numberValue(tur.maxAgeMs),
+    durable: tur.durable === undefined ? undefined : tur.durable === true,
+  };
 
   for (const block of Array.isArray(content) ? content : []) {
     if (!isRec(block)) {
@@ -86,6 +98,7 @@ function blocksOf(line: string): Array<Block> {
         once: input.recurring === false,
         delayS: numberValue(input.delaySeconds),
         jobId: stringOf(input.id),
+        durable: input.durable === true,
       });
     } else if (parsed.type === "user" && block.type === "tool_result" && answers) {
       blocks.push({
@@ -93,7 +106,7 @@ function blocksOf(line: string): Array<Block> {
         id: answers,
         failed: block.is_error === true,
         // The CLI sends a result's content as a string or as text blocks.
-        resultId,
+        cron,
         text: Array.isArray(block.content)
           ? block.content.map((b) => (isRec(b) ? (stringOf(b.text) ?? "") : "")).join("\n")
           : (stringOf(block.content) ?? ""),
@@ -142,7 +155,7 @@ export class ScheduleHolds {
       if (block.kind === "call") {
         this.ask(block, now);
       } else {
-        this.answer(block.id, block.failed, block.resultId ?? jobIdOf(block.text));
+        this.answer(block.id, block.failed, block.cron, block.text);
       }
     }
   }
@@ -191,13 +204,19 @@ export class ScheduleHolds {
       // job until the CLI's 30-day expiry or a CronDelete.
       const pinned = call.once && call.cron ? pinnedFireAt(call.cron, now) : undefined;
       const until = pinned === undefined ? now + CRON_EXPIRY_MS : pinned + GRACE_MS;
-      this.holds.push({ callId, kind: "cron", until });
+      this.holds.push({ callId, kind: "cron", until, madeAt: now, askedDurable: call.durable });
     }
   }
 
-  /** Apply one tool result: a failed schedule is no hold, a create's result names its job (`named`),
-   *  a successful delete drops one. */
-  private answer(callId: string, failed: boolean, named: string | undefined): void {
+  /** Apply one tool result: a failed schedule is no hold, a create's result names its job and may
+   *  shorten or drop its hold (`maxAgeMs`, a durable job the process does not hold), a successful
+   *  delete drops one. */
+  private answer(
+    callId: string,
+    failed: boolean,
+    cron: CronResult | undefined,
+    text: string,
+  ): void {
     if (this.deletes.has(callId)) {
       const jobId = this.deletes.get(callId);
       this.deletes.delete(callId);
@@ -229,8 +248,20 @@ export class ScheduleHolds {
 
     const hold = this.holds.find((h) => h.callId === callId && h.kind === "cron");
 
+    if (hold && durableJob(hold.askedDurable === true, cron, text)) {
+      // Kept on disk by the CLI, not in this process: ending the process does not lose it.
+      this.holds = this.holds.filter((h) => h !== hold);
+
+      return;
+    }
+
     if (hold) {
+      const named = cron?.id ?? jobIdOf(text);
       hold.jobId = named;
+
+      if (cron?.maxAgeMs !== undefined && hold.madeAt !== undefined) {
+        hold.until = Math.min(hold.until, hold.madeAt + cron.maxAgeMs + GRACE_MS);
+      }
 
       // A replayed line after a restart names a job the seed already holds: keep one hold for it.
       if (named !== undefined) {
@@ -239,10 +270,24 @@ export class ScheduleHolds {
     }
   }
 
-  /** Whether a wake is still due at `now`; drops the ones that have lapsed. */
+  /** Until when a transcript seed under way counts as pending; 0 when none is. */
+  private seedingUntil = 0;
+
+  /** A transcript seed has started: until it settles (or SEED_WAIT_MS passes) the process counts
+   *  as holding a wake, so a sweep that lands first does not end it. */
+  seedStarted(now = Date.now()): void {
+    this.seedingUntil = now + SEED_WAIT_MS;
+  }
+
+  /** The seed settled, whether it found anything or not. */
+  seedSettled(): void {
+    this.seedingUntil = 0;
+  }
+
+  /** Whether a wake is still due at `now`, or a seed is still under way; drops the lapsed. */
   pending(now = Date.now()): boolean {
     this.holds = this.holds.filter((h) => h.until > now);
 
-    return this.holds.length > 0;
+    return this.holds.length > 0 || this.seedingUntil > now;
   }
 }

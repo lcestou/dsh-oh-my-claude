@@ -183,3 +183,36 @@ const now = new Date(2026, 11, 8, 10, 0).getTime();
   );
   assert.equal(h.pending(now), false, "the cancelled job stays cancelled");
 }
+
+{
+  // Live: a durable create is kept on disk by the CLI and holds nothing; the structured result's
+  // `maxAgeMs` caps a recurring hold.
+  const h = new ScheduleHolds();
+
+  const answered = (id: string, tur: Record<string, unknown>) =>
+    JSON.stringify({
+      type: "user",
+      tool_use_result: tur,
+      message: { content: [{ type: "tool_result", tool_use_id: id, content: "Done." }] },
+    });
+
+  h.note(call("c20", "CronCreate", { cron: "7 * * * *", prompt: "a", durable: true }), now);
+  h.note(answered("c20", { id: "hh1", durable: true }), now);
+  assert.equal(h.pending(now), false, "a durable job holds nothing");
+
+  h.note(call("c21", "CronCreate", { cron: "7 * * * *", prompt: "a" }), now);
+  h.note(answered("c21", { id: "hh2", durable: false, maxAgeMs: 3_600_000 }), now);
+  assert.equal(h.pending(now + 3_600_000), true, "held through maxAgeMs");
+  assert.equal(h.pending(now + 3_600_000 + 3 * 60_000), false, "not past it");
+}
+
+{
+  // A seed under way counts as pending, for at most ten seconds.
+  const h = new ScheduleHolds();
+  h.seedStarted(now);
+  assert.equal(h.pending(now + 5000), true);
+  assert.equal(h.pending(now + 11_000), false, "a seed that never settles stops counting");
+  h.seedStarted(now);
+  h.seedSettled();
+  assert.equal(h.pending(now), false, "settled with nothing found");
+}
