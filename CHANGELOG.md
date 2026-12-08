@@ -8,16 +8,16 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Fixed
 
+- Log in from Settings works again with Claude Code 2.1.339, which prints its sign-in link on claude.ai instead of claude.com; the button used to wait 15 seconds and then fail.
 - A box with no Claude Code installed is now named `Oh My Claude (Claude Code not found)` in the model picker, and its model list points to Settings → Oh My Claude → Boxes instead of telling you to log in. That row shows the install command for the box's system with a Copy button. A Claude Code that is installed but cannot start, such as an npm install whose `node` is not on the PATH dsh runs with, is named `Oh My Claude (Claude Code cannot start)`, and both the model list and the Boxes row show the shell's error.
 - Claude Code installed after dsh started is found on the next Retry, Settings refresh or turn, without restarting dsh. The same holds when the `claude` that was found moves.
 - A turn whose `claude` cannot start now ends with the reason, such as `spawn /home/you/.local/bin/claude ENOENT`, instead of `claude exited -1: no output`.
 - `claude` installed through pnpm, mise, asdf, fnm or nvm is found when dsh runs without your shell's PATH, as a service or from the macOS Dock.
 - A `claude` path with a space in it no longer reads as "not on PATH" in Settings, and Log in works with it.
 - Log in errors ("login did not start", "invalid code", "no login in progress") are shown in Chinese when dsh is set to Chinese.
-- Log in from dsh finds the sign-in link Claude Code 2.1.339 prints (`https://claude.ai/oauth/...`); it waited for a claude.com link and gave up. On Windows, where there is no `script`, Log in runs `claude auth login` over plain pipes, and on any box whose `script` ends before printing the link (Apple's refuses a socket stdin) it tries plain pipes once.
+- On Windows, where there is no `script`, Log in runs `claude auth login` over plain pipes, and on any box whose `script` ends before printing the link (Apple's refuses a socket stdin) it tries plain pipes once.
 - When Claude Code refuses to run a `git` or `bwrap` that moved or was newly installed, a card above the composer offers Accept, which runs `claude accept-program` with the path Claude Code named on the machine the session runs on, and Show what changed. After Accept, send the message again: it starts a fresh Claude Code process.
 - The README and docs/configuration.md no longer point to `~/.dsh/settings.yaml`, which dsh 0.2.3 imports once and renames. They say where dsh now sets the default model and the subagent models. The terminal install steps no longer name a `dsh-web.service` unit that dsh does not ship.
-
 - A Claude session whose turn has ended but whose Claude subagents are still working now shows its running spinner in the Claude look's accent in the sidebar, as it does while its own turn runs. The running subagent rows in the session panel's Subagents list take the accent too. A subagent on another provider keeps dsh's grey.
 
 ## [1.7.5] - 2026-12-07
