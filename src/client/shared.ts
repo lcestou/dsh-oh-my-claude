@@ -1322,6 +1322,8 @@ export interface ClientCtx {
             running?: boolean;
             completed?: boolean;
             displayTitle?: string;
+            // The session that started this one, on a subagent's row.
+            parentId?: string;
             // Positive local reference counts per source (`SessionRetainInfo.retainedBy`). dsh
             // retains the session the main view shows under the `mainView` source, which is how
             // the open session is read.
@@ -1340,6 +1342,17 @@ export interface ClientCtx {
           }
         >;
         phase?: string;
+        // Each live session's projections (dsh-api-session-controller's `projectionsBySession`).
+        // `subagentCatalog` lists the subagents a session started, the source dsh's own sidebar
+        // counts a row's running children from. `name` is set for continuable and external rows.
+        projectionsBySession?: Record<
+          string,
+          {
+            values?: {
+              subagentCatalog?: Array<{ id: string; mode?: string; name?: string }>;
+            };
+          }
+        >;
       };
     };
     create: (opts: { sessionId: string; workspaceId?: string }) => Promise<void>;
