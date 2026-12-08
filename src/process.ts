@@ -29,6 +29,7 @@ import { SOCKET_PATH_MAX, keeperSocketPath } from "./keeper-socket.js";
 import { isWebUrl } from "./web-url.js";
 import { isJsonValue, isRec } from "./decode.js";
 import { SLICE_NAME } from "./subagent-hints.js";
+import { ScheduleHolds } from "./schedule-hold.js";
 
 export type { JsonValue } from "./dsh.js";
 
@@ -2662,6 +2663,12 @@ export class ClaudeProcess {
    *  turn ended as "claude exited 143: no output" (2026-11-10, eleven subagents started at once
    *  against a cap of four). */
   claimed = false;
+  /** When acquire() last claimed this process, in ms; how old a claim is, apart from `lastUsed`,
+   *  which every caller and every output line refresh. */
+  claimedAt = 0;
+  /** Session cron jobs and `/loop` wakes this CLI holds in memory; the idle reaper spares the
+   *  process while one is pending, since ending it loses them. */
+  readonly schedules = new ScheduleHolds();
   /** When this Claude started, in ms: construction time, or the keeper's own start for a process
    *  adopted after a dsh restart, so the load view's age is the process's, not this object's. */
   startedAt = Date.now();
@@ -2835,6 +2842,8 @@ export class ClaudeProcess {
       if (reported !== undefined) {
         this.liveMode = reported;
       }
+
+      this.schedules.note(line);
 
       // Consumed here, not queued: the frame lands after the result that ended the turn, when no
       // turn is reading, and a queued copy would open the next turn as an unknown event.

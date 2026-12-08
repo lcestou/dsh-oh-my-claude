@@ -24,7 +24,7 @@ import type { ClaudeProcessSpec, RelayResult, TurnPrep } from "../process.js";
 import type { Config } from "./config.js";
 import type { CustomModel } from "./config.js";
 import type { Route } from "./routing.js";
-import type { Continuation, ControlledProcess, ControlRequestEvent } from "./types.js";
+import type { Acquired, Continuation, ControlledProcess, ControlRequestEvent } from "./types.js";
 import type { AsideEntry, AsidesReply, AwaitingRow, ControlReply, ContextUsageReply, Decision, HeldSteer, HoldReply, IdleReply, LoginNeed, LiveTurnReply, McpAuthReply, McpStatusReply, PermissionModeInfo, PermissionModeReply, PermissionModeState, PermissionReadoutReply, RewindReply, SessionOptions, SkillDoctorReply, SteerCardState, SteerEditReply, WorkspaceDiffReply } from "./types.js";
 import type { MirrorQueue, StreamState, TranscriptWatch } from "./transcript-watch.js";
 import type { LoadedImage, LooseMessage, NativeCopies } from "./prompt.js";
@@ -148,6 +148,10 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  idle eviction killed with the spec the next turn would use. Survives eviction on purpose;
      *  lost on a dsh restart, where the keeper normally keeps the process alive anyway. */
     readonly lastTurnOptions: Map<string, SessionOptions>;
+    /** Per registry key, the spawn `acquire` is making for it, settled once that process is
+     *  registered and set up (or the spawn failed). A second caller for the session waits on it and
+     *  then takes the registered process, instead of spawning another over it. */
+    private readonly spawning;
     /** Steers taken back for an edit, per session, keyed by the hold's first message id. */
     readonly heldSteers: Map<string, Map<string, HeldSteer>>;
     /** Sessions whose last turn failed for want of a login, and the box that turn ran on. The composer
@@ -1164,9 +1168,13 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * the idle eviction (or a crash) took it, so a side question does not need a turn first. No
      * prompt is written: the process waits on stdin like any settled one. Undefined when this
      * mount never ran a turn for the session since dsh started, when a turn is running (the live
-     * process answers then), or when the spawn fails; the failure is logged.
+     * process answers then), or when the spawn fails; the failure is logged. `signal` stops a wait
+     * in the memory gate; without one the wait gives up after REVIVE_WAIT_MS.
      */
-    revive(sessionId: string): Promise<ClaudeProcess | undefined>;
+    revive(sessionId: string, signal?: AbortSignal): Promise<ClaudeProcess | undefined>;
+    /** When the session's live Claude process started, in ms; undefined when none is alive. The
+     *  Tasks tab lists only the session crons made since, as the earlier ones died with their process. */
+    processStartedAt(sessionId: string): number | undefined;
     /** The live process for a session, by exact registry key, else by the `:sessionId` suffix so a session survives across mounts; undefined when none is alive. */
     processFor(sessionId: string): ClaudeProcess | undefined;
     /**
@@ -1379,18 +1387,12 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * Hold a local spawn until the memory gate finds room (only while Settings → Memory is switched
      * on; otherwise it returns at once without reading memory), naming the wait on the turn's status row
      * meanwhile. Throws an LlmError naming free memory and the reserve when the longest wait passes,
-     * and an ABORTED one when the turn is stopped while held; either way the status row is cleared,
-     * since no turn started to clear it.
+     * and an ABORTED one when the turn is stopped while held; either way a status row the wait made
+     * is cleared, since no turn started to clear it.
      */
     admitSpawn(id: string, signal?: AbortSignal): Promise<void>;
     /** Reuse the session's process when its spec still matches; otherwise replace it. */
-    acquire(options: SessionOptions, forceFresh?: boolean): Promise<{
-        prep: TurnPrep;
-        proc: null;
-    } | {
-        prep: TurnPrep;
-        proc: ClaudeProcess;
-    }>;
+    acquire(options: SessionOptions, forceFresh?: boolean): Promise<Acquired>;
     /**
      * Start a handle on a CLI process that is already running from the totals its last recorded turn
      * reported. The process kept counting while dsh restarted; a handle that starts from zero reads
@@ -1399,6 +1401,15 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * stored records are loaded, not on return.
      */
     private carryTotals;
+    /**
+     * Give a process adopted after a dsh restart the session crons and `/loop` wakes its transcript
+     * shows it made, so the idle reaper keeps sparing it: the lines it wrote before the restart are
+     * not read again. Only records from `since` on count, the process's own start, since a job made by
+     * an earlier process of the session died with it. `box` is where the CLI runs and `proc.cwd` its
+     * cwd there. Never rejects; a transcript that cannot be read leaves the holds empty, as before.
+     * The adoption paths do not wait on it.
+     */
+    seedSchedules(proc: ClaudeProcess, box: FsBox, since: number): Promise<void>;
     /**
      * Start a newly spawned, resumed process from the totals the CLI reads back: the transcript's
      * last `cost-state` row (see `costStateOf`). Until that is read, and on an SSH box always, the
@@ -1484,11 +1495,20 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     forgetSession(sessionId: string): void;
     /** The session id inside a registry key this adapter owns. */
     private ownSessionId;
+    /**
+     * Whether a settled process still does work no turn shows: a background task (a
+     * `run_in_background` Bash, a background subagent) runs while the CLI writes nothing, and a
+     * pending session cron or `/loop` wake lives only in this process. Ending it ends or loses that
+     * work. Wrong for a task whose end frame never reached a turn: it reads as running until a turn
+     * clears it.
+     */
+    workingFor(sessionId: string, p: ClaudeProcess): boolean;
     /** Kill this adapter's own processes that are dead, or settled and idle past processIdleMs, and
      *  forget their sessions. Runs before each spawn and on every WATCH_SWEEP_MS tick of `apply`'s
      *  sweep; before #241 it ran only before a spawn, so an idle process lived until another session
-     *  started one. A process mid-turn, waiting on a relayed tool, parked for a steer, running a
-     *  background task, or whose CLI wrote turn output within its idle time is never idle. A dsh
+     *  started one. A process mid-turn, claimed by a turn still preparing it, waiting on a relayed
+     *  tool, parked for a steer, running a background task, holding a session cron or `/loop` wake,
+     *  or whose CLI wrote turn output within its idle time is never idle. A dsh
      *  child agent (subagent or team member) gets the minutes set under Settings → Finished
      *  subagents instead (1 by default, read from `boxHintsSeen`): it is done once idle, and a swarm
      *  of 20 finished workers held about 6 GB for the full 30 minutes (2026-12-04). */

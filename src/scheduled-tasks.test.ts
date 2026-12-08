@@ -3,11 +3,28 @@ import assert from "node:assert/strict";
 import { writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { foldTranscript } from "./transcript.js";
-import { dshGoalsFrom, goalFrom, readDurableTasks, sessionTasksFrom } from "./scheduled-tasks.js";
+import { CLOCK_SLACK_MS, CRON_EXPIRY_MS } from "./cron-time.js";
+import {
+  dshGoalsFrom,
+  goalFrom,
+  readDurableTasks,
+  sessionSchedulesFrom,
+  sessionTasksFrom,
+} from "./scheduled-tasks.js";
 import { tempDir } from "./test-tmp.js";
 
-/** A transcript of one prompt and one assistant step making the given tool calls. */
-const transcript = (calls: Array<{ name: string; input: Record<string, unknown> }>) =>
+/** A transcript of one prompt and one assistant step making the given tool calls, then one user
+ *  record carrying the result of each call that has one (`result`, with `failed` for an error). */
+const transcript = (
+  calls: Array<{
+    name: string;
+    input: Record<string, unknown>;
+    result?: string;
+    failed?: true;
+    /** The record's structured `toolUseResult.id`; only meaningful with one call. */
+    resultId?: string;
+  }>,
+) =>
   foldTranscript(
     [
       JSON.stringify({
@@ -30,36 +47,138 @@ const transcript = (calls: Array<{ name: string; input: Record<string, unknown> 
           })),
         },
       }),
+      JSON.stringify({
+        type: "user",
+        uuid: "r1",
+        timestamp: "2026-09-07T02:00:02.000Z",
+        ...(calls[0]?.resultId === undefined ? {} : { toolUseResult: { id: calls[0].resultId } }),
+        message: {
+          content: calls.flatMap((c, i) =>
+            c.result === undefined
+              ? []
+              : [
+                  {
+                    type: "tool_result",
+                    tool_use_id: `call_${i}`,
+                    content: c.result,
+                    is_error: c.failed === true,
+                  },
+                ],
+          ),
+        },
+      }),
     ].join("\n"),
   );
 
-// A delete cancels the create before it, and a durable create belongs to the file, not this list.
+/** CLI 2.1's answer to a CronCreate, which is where the job id is (the input has none). */
+const scheduled = (job: string, every: string) =>
+  `Scheduled recurring job ${job} (${every}). Next run: Sep 7 2:07am. Session-only (not written to disk, dies when Claude exits). Auto-expires after 30 days. Use CronDelete to cancel sooner.`;
+
+const madeAt = Date.parse("2026-09-07T02:00:02.000Z");
+
+// The call shapes of a real CLI 2.1 transcript (2026-12-08, trimmed): two creates, the second
+// cancelled by the id its result named.
 {
   const folded = transcript([
-    { name: "CronCreate", input: { name: "morning", schedule: "0 9 * * 1-5" } },
-    { name: "CronCreate", input: { name: "nightly", schedule: "0 2 * * *", durable: true } },
-    { name: "CronCreate", input: { name: "hourly", schedule: "0 * * * *" } },
-    { name: "CronDelete", input: { name: "hourly" } },
+    {
+      name: "CronCreate",
+      input: { cron: "7 * * * *", prompt: "say hi" },
+      result: scheduled("d582ba0b", "Every hour at :07"),
+    },
+    {
+      name: "CronCreate",
+      input: { cron: "9 * * * *", prompt: "say bye" },
+      result: scheduled("62b34c32", "Every hour at :09"),
+    },
+    { name: "CronDelete", input: { id: "62b34c32" }, result: "Cancelled job 62b34c32." },
   ]);
 
-  const tasks = sessionTasksFrom(folded);
-  assert.deepEqual(
-    tasks.map((t) => t.name),
-    ["morning"],
-    "the deleted one is gone and the durable one is the file's",
-  );
-  assert.equal(tasks[0]?.schedule, "0 9 * * 1-5");
-  assert.equal(tasks[0]?.durable, false);
+  assert.deepEqual(sessionTasksFrom(folded, 0, madeAt), [
+    { name: "d582ba0b", description: "say hi", schedule: "7 * * * *", durable: false },
+  ]);
+
+  const { jobs } = sessionSchedulesFrom(folded);
+  assert.equal(jobs[0]?.at, madeAt, "a job's time is its result's");
+  assert.equal(sessionTasksFrom(folded, 0, madeAt + CRON_EXPIRY_MS + 1).length, 0, "expired");
 }
 
-// A create with no name is not a task anyone can refer to, and a tool of another name is not ours.
+// A create that failed or has no result yet made no job, a failed delete cancelled nothing, and a
+// tool of another name is not ours.
 {
   const folded = transcript([
-    { name: "CronCreate", input: { schedule: "0 9 * * *" } },
-    { name: "Bash", input: { command: "echo not a cron job" } },
+    { name: "CronCreate", input: { cron: "1 * * * *" }, result: "bad cron", failed: true },
+    { name: "CronCreate", input: { cron: "2 * * * *" } },
+    { name: "CronCreate", input: { cron: "3 * * * *" }, result: scheduled("aa11", "hourly") },
+    { name: "CronDelete", input: { id: "aa11" }, result: "no such job", failed: true },
+    { name: "Bash", input: { command: "echo not a cron job" }, result: "job 99" },
   ]);
 
-  assert.deepEqual(sessionTasksFrom(folded), []);
+  assert.deepEqual(
+    sessionTasksFrom(folded, 0, madeAt).map((t) => t.name),
+    ["aa11"],
+  );
+}
+
+// A one-shot at a pinned time is listed until it fires; the CLI deletes it then.
+{
+  const folded = transcript([
+    {
+      name: "CronCreate",
+      input: { cron: "30 3 7 9 *", prompt: "remind", recurring: false },
+      result: "Scheduled one-shot job bb22 (Sep 7 3:30am).",
+    },
+  ]);
+
+  const fires = new Date(2026, 8, 7, 3, 30).getTime();
+
+  assert.equal(sessionTasksFrom(folded, 0, fires - 1).length, 1);
+  assert.equal(sessionTasksFrom(folded, 0, fires + 1).length, 0);
+}
+
+// The record's structured result names the job even when its text does not.
+{
+  const folded = transcript([
+    {
+      name: "CronCreate",
+      input: { cron: "7 * * * *", prompt: "hi" },
+      result: "Done.",
+      resultId: "cc33",
+    },
+  ]);
+
+  assert.deepEqual(
+    sessionTasksFrom(folded, 0, madeAt).map((t) => t.name),
+    ["cc33"],
+  );
+}
+
+// Session jobs live in the CLI process: none without a live one, and only the live one's own.
+{
+  const folded = transcript([
+    { name: "CronCreate", input: { cron: "7 * * * *" }, result: scheduled("dd44", "hourly") },
+  ]);
+
+  assert.deepEqual(sessionTasksFrom(folded, undefined, madeAt), [], "no live process");
+  assert.equal(
+    sessionTasksFrom(folded, madeAt + CLOCK_SLACK_MS + 1, madeAt + CLOCK_SLACK_MS + 2).length,
+    0,
+    "an earlier process's",
+  );
+  assert.equal(
+    sessionTasksFrom(folded, madeAt + 30_000, madeAt + 30_001).length,
+    1,
+    "a box's clock a little ahead of dsh's still counts",
+  );
+  assert.equal(sessionTasksFrom(folded, madeAt - 1, madeAt + 2).length, 1, "the live process's");
+}
+
+// A ScheduleWakeup is kept with its time and delay, for a process adopted after a restart.
+{
+  const folded = transcript([
+    { name: "ScheduleWakeup", input: { delaySeconds: 1200, prompt: "go" }, result: "ok" },
+  ]);
+
+  assert.deepEqual(sessionSchedulesFrom(folded).wakes, [{ at: madeAt, delaySeconds: 1200 }]);
 }
 
 // The last proposal is the goal, and its time is the step that made it.
