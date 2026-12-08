@@ -110,17 +110,31 @@ export function queryWords(q: string): Array<string> {
 }
 
 /**
+ * The characters JS lowercasing makes out of a letter that is not their simple case pair, which
+ * `grep -i` therefore never matches back: `İ` lowercases to `i` plus U+0307, the Kelvin sign to
+ * `k`, the Angstrom sign to `å`, the Ohm sign to `ω`, `ϴ` to `θ`, `ẞ` to `ß`. A query holding one
+ * of them can match such a letter in the scan but not in grep, so it splits a grep piece. Probed
+ * with GNU grep 3.11 under C.UTF-8; `search.test.ts` recomputes the set from Unicode.
+ */
+export const GREP_UNFOLDABLE = new Set([
+  "i",
+  "k",
+  "\u0307",
+  "\u03b8",
+  "\u00df",
+  "\u03c9",
+  "\u00e5",
+]);
+
+/**
  * The literal that `grep -ilF` narrows transcripts with, or "" when no part of the words is safe
  * to grep for. Grep reads raw JSONL, so each piece is JSON-escaped (`"` is `\"` there, `\` is
- * `\\`). A letter with case beyond ASCII splits a word, since `grep -i` folds it only under a
- * UTF-8 locale and dsh-web's may be C; ASCII and caseless letters (CJK) match in any locale.
- * Every hit holds every word, so any piece of any word is a filter that never misses; the
- * longest is the most selective.
- *
- * shortcut: a text letter JS lowercases to ASCII (Kelvin sign to `k`) can match in the scan but
- * not in grep; switch to reading every file if anyone searches for such text.
+ * `\\`). A character in `GREP_UNFOLDABLE` splits a word. Without `utf8` (grep runs under a
+ * locale that folds ASCII only) a letter with case beyond ASCII splits it too; ASCII and caseless
+ * letters (CJK) match in any locale. Every hit holds every word, so a piece of any word is a
+ * filter with no false miss; the longest is the most selective.
  */
-export function grepNeedle(words: ReadonlyArray<string>): string {
+export function grepNeedle(words: ReadonlyArray<string>, utf8 = false): string {
   let best = "";
 
   /** Keeps `piece`, JSON-escaped, when it is the longest so far. */
@@ -136,9 +150,9 @@ export function grepNeedle(words: ReadonlyArray<string>): string {
     let piece = "";
 
     for (const char of word) {
-      const safe = char <= "\u007f" || char.toLowerCase() === char.toUpperCase();
+      const folds = utf8 || char <= "\u007f" || char.toLowerCase() === char.toUpperCase();
 
-      if (safe) {
+      if (folds && !GREP_UNFOLDABLE.has(char)) {
         piece += char;
       } else {
         offer(piece);

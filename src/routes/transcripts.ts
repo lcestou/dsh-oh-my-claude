@@ -10,6 +10,7 @@ import type { Opened, RouteCtx, SearchHit } from "../sessions.js";
 import { serverText } from "../locale.js";
 import { errorText } from "../process.js";
 import { readAt } from "../remote-fs.js";
+import { grepUtf8Env } from "../grep-locale.js";
 import { grepNeedle, queryWords, searchInRecords, searchRecords } from "../search.js";
 import type { SearchRecord } from "../search.js";
 import { listTranscripts, readTranscript, toMarkdown } from "../transcript.js";
@@ -565,14 +566,24 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
         // A transcript read for an earlier search answers from its kept records while its mtime
         // and size, from the listing, still hold. Only the rest are read, and grep narrows those
         // with a literal first: `-F` keeps a regex-heavy query literal, `-i` case-insensitive,
-        // `-l` lists names. `grepNeedle` picks the piece of a word grep can match in raw JSONL in
-        // any locale; with none, every unread file is read and none is marked absent. A non-zero
-        // exit with empty output is "nothing matched", a normal empty answer rather than an
+        // `-l` lists names. Grep runs under a UTF-8 locale when the box has one (`grepUtf8Env`),
+        // so `-i` folds Cyrillic and accents too, and `grepNeedle` picks the piece of a word it
+        // can match in raw JSONL. With no such piece, the longest word filters the files in JS
+        // instead, as on a box with no grep. A non-zero exit with empty output is "nothing matched", a normal empty answer rather than an
         // error. Named files rather than `-r` over the dirs, so the subagent transcripts and
         // tool results under each session are never read only to be dropped.
         const stale: Array<string> = [];
 
-        const grepWord = grepNeedle(words);
+        const grepEnv = await grepUtf8Env(run);
+        const grepWord = grepNeedle(words, grepEnv !== undefined);
+
+        // What the JS filter looks for when grep cannot help, and the key the absent words are
+        // kept under: the JS filter's own, so a grep piece and a JS word never share one.
+        const jsWord = JSON.stringify(
+          words.reduce((longest, w) => (w.length > longest.length ? w : longest), ""),
+        ).slice(1, -1);
+
+        const absentKey = grepWord === "" ? `js:${jsWord}` : grepWord;
 
         /** The stamp the listing gave `path`, which kept records and absent words are keyed on. */
         const stampOf = (path: string): string => {
@@ -589,7 +600,7 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
 
           if (kept) {
             scan(path, kept);
-          } else if (grepWord === "" || !knownAbsent(path, stampOf(path), grepWord)) {
+          } else if (!knownAbsent(path, stampOf(path), absentKey)) {
             stale.push(path);
           }
         }
@@ -599,17 +610,16 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
         // In runs short enough for any command line (Windows takes 32,767 characters), since a
         // box-wide first search names every transcript. A box with no grep to run (a Windows
         // host) narrows the files here instead.
-        if (grepWord === "") {
-          files.push(...stale);
-        }
+        for (const chunk of pathRuns(stale, GREP_ARGS_CHARS)) {
+          const grep =
+            grepWord === ""
+              ? undefined
+              : await run("grep", ["-ilF", "--", grepWord, ...chunk], grepEnv);
 
-        for (const chunk of grepWord === "" ? [] : pathRuns(stale, GREP_ARGS_CHARS)) {
-          const grep = await run("grep", ["-ilF", "--", grepWord, ...chunk]);
-
-          const noGrep = grep.error?.includes("spawn grep ENOENT") === true;
+          const noGrep = grep === undefined || grep.error?.includes("spawn grep ENOENT") === true;
 
           const found = noGrep
-            ? await filesMentioning(chunk, grepWord)
+            ? await filesMentioning(chunk, grepWord === "" ? jsWord : grepWord)
             : grep.out.split("\n").filter((line) => line.length > 0);
 
           const hit = new Set(found);
@@ -621,7 +631,7 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
           if (noGrep || grep.exit === 0 || grep.exit === 1) {
             for (const path of chunk) {
               if (!hit.has(path)) {
-                markAbsent(path, stampOf(path), grepWord);
+                markAbsent(path, stampOf(path), absentKey);
               }
             }
           }

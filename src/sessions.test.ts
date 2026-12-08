@@ -3650,6 +3650,8 @@ console.log("sessions ok");
   const quoted = "aaaaaaaa-1111-4111-8111-111111111111";
   const slashed = "bbbbbbbb-2222-4222-8222-222222222222";
   const accented = "cccccccc-3333-4333-8333-333333333333";
+  const cyrillic = "dddddddd-4444-4444-8444-444444444444";
+  const turkish = "eeeeeeee-5555-4555-8555-555555555555";
 
   /** One user record saying `text`, written as the CLI writes it: one JSON line. */
   const said = (text: string) =>
@@ -3664,6 +3666,8 @@ console.log("sessions ok");
   await writeFile(join(dir, `${quoted}.jsonl`), said('she said "quokka" twice'));
   await writeFile(join(dir, `${slashed}.jsonl`), said(String.raw`open C:\quokka\den now`));
   await writeFile(join(dir, `${accented}.jsonl`), said("ÉCLAIRCISSEMENT at noon"));
+  await writeFile(join(dir, `${cyrillic}.jsonl`), said("ПРИВЕТ from the ik office"));
+  await writeFile(join(dir, `${turkish}.jsonl`), said("İSTANBUL ALİ"));
 
   const routes = fakeRouteHost({ persisted: [{ id: "owner", cwd }] });
 
@@ -3678,10 +3682,18 @@ console.log("sessions ok");
 
   const { send } = await serveRoutes(routes.handler);
 
+  // How many transcripts the last search had no kept records or absent mark for.
+  let grepped = -1;
+
   /** The ids of the transcripts that hold `q`. */
   const idsFor = async (q: string): Promise<Array<string>> => {
     const url = `/dsh-oh-my-claude/search?q=${encodeURIComponent(q)}&cwd=${encodeURIComponent(cwd)}`;
-    const body: { hits: Array<{ id: string }> } = JSON.parse((await send("GET", url)).text);
+
+    const body: { hits: Array<{ id: string }>; grepped: number } = JSON.parse(
+      (await send("GET", url)).text,
+    );
+
+    grepped = body.grepped;
 
     return body.hits.map((h) => h.id);
   };
@@ -3700,7 +3712,16 @@ console.log("sessions ok");
         `a backslash, search ${round}`,
       );
       assert.deepEqual(await idsFor("éclaircissement"), [accented], `accented, search ${round}`);
+      assert.deepEqual(await idsFor("istanbul"), [], `JS does not fold İ to i, search ${round}`);
+      assert.deepEqual(await idsFor("İstanbul ali"), [turkish], `İ and ALİ, search ${round}`);
+      assert.deepEqual(await idsFor("привет"), [cyrillic], `Cyrillic, search ${round}`);
     }
+
+    // A word with no piece grep can match is filtered in JS; the repeat checks no file again, as
+    // each one is either read and kept or marked absent.
+    assert.deepEqual(await idsFor("ik"), [cyrillic], "a word grep cannot narrow");
+    await idsFor("ik");
+    assert.equal(grepped, 0, "and its misses are remembered");
   } finally {
     if (locale === undefined) {
       delete process.env.LC_ALL;
