@@ -63,8 +63,9 @@ export declare const COMMAND_UNSEEN_MS: number;
  *  the age filter is what drops a gone name from the menu. Never throws. */
 export declare function loadCommandCatalog(dir: string, now?: number): Promise<Array<string>>;
 /** Stamp `names` as named by an init frame at `now`, keep the other saved names, and drop every
- *  name no frame has named for `COMMAND_UNSEEN_MS`. A write that fails leaves the menu to the next
- *  init frame, not an error. */
+ *  name no frame has named for `COMMAND_UNSEEN_MS`. Writes the names to `commands.json` and their
+ *  stamps to `commands-seen.json`. A write that fails leaves the menu to the next init frame, not
+ *  an error. */
 export declare function saveCommandCatalog(dir: string, names: Array<string>, now?: number): Promise<void>;
 /** The saved holds keyed by session id, or an empty record when the file is missing, unreadable
  *  or not an object. Never throws. */
