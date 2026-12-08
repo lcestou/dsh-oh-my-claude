@@ -46,6 +46,7 @@ import {
   tookDuration,
 } from "./closing.js";
 import { COST_DIALOG_CSS } from "./cost.js";
+import { claudeWorkOn, markPanelSubagents } from "./subagent-glyphs.js";
 import { SETTINGS_EVENT } from "./picker.js";
 import { isHTMLElement, isStyleElement } from "./dom-guards.js";
 
@@ -141,7 +142,8 @@ const ensureTurnStatusStyle = () => {
   // the ones inside the open conversation (the job-list dot in the session header, the subagent
   // switcher's dropdown, plans, schedules) take the orange while the open session is a Claude
   // mount, and a sidebar row's takes it while that row carries `data-omc-claude`, the mark the
-  // row-action slot paints on a running Claude session's own row. The first rule stops at the
+  // row-action slot paints on a running Claude session's own row (and `markPanelSubagents` on a
+  // session panel subagent row running on Claude, a treeitem too). The first rule stops at the
   // sidebar rows on purpose: it used to reach every row, so a DeepSeek session running in the
   // sidebar went orange whenever a Claude session was open. The colour comes from
   // `--dsh-state-ongoing`, a custom property dsh sets in the glyph's own class up to 0.1.6, so a
@@ -1352,7 +1354,17 @@ export function watchTurnStatus(ctx: ClientCtx) {
   };
 
   markBody();
-  const beat = setInterval(guard(markBody), 1000);
+
+  // The same beat marks the session panel's running Claude subagent rows, whose glyphs dsh draws
+  // grey and which have no slot of their own to mark them from.
+  const beat = setInterval(
+    guard(() => {
+      markBody();
+      markPanelSubagents(ctx);
+    }),
+    1000,
+  );
+
   whenContextGone(() => clearInterval(beat));
 
   window.addEventListener(SETTINGS_EVENT, dropSpinner);
@@ -1525,15 +1537,15 @@ export function watchTurnStatus(ctx: ClientCtx) {
  *  (`data-omc-claude`), so one flag names both the open session and its running rows. */
 const ROW_MARK = "data-omc-claude";
 
-/** displayTitles of the sessions that are both running and on a Claude mount this instant: the
- *  scan's title-match fallback on a dsh without the row-action slot. */
+/** displayTitles of the sessions whose running glyph is Claude's work this instant (their own turn
+ *  or a subagent under them): the scan's title-match fallback on a dsh without the row-action slot. */
 export const claudeRunningTitles = (ctx: ClientCtx): Set<string> => {
   const set = new Set<string>();
   // dsh's SnapshotStore always answers a SessionListState, so there is no missing snapshot to skip.
   const snap = ctx.sessions.list.getSnapshot();
 
   for (const [id, s] of Object.entries(snap.byId)) {
-    if (s.running && s.displayTitle && isClaudeSession(ctx, id)) {
+    if (s.displayTitle && claudeWorkOn(ctx, id)) {
       set.add(s.displayTitle.trim());
     }
   }
@@ -1543,8 +1555,8 @@ export const claudeRunningTitles = (ctx: ClientCtx): Set<string> => {
 
 /**
  * The row-action occupant dsh mounts at the end of every session row (hidden until hover, mounted
- * at rest): it draws nothing and marks its own row with `data-omc-claude` while the session is
- * running on a Claude mount. The row is its nearest treeitem, found from the element it renders,
+ * at rest): it draws nothing and marks its own row with `data-omc-claude` while the glyph dsh spins
+ * there is Claude's work: the session's own turn on a Claude mount, or a Claude subagent under it. The row is its nearest treeitem, found from the element it renders,
  * so the mark follows the session id dsh handed the slot and never a title. Re-read on every list
  * change (running flips, model switches), cleared on unmount and when the session stops qualifying.
  */
@@ -1559,14 +1571,11 @@ export function RowMark({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx 
   return <span ref={ref} hidden data-omc-row-mark={sessionId} />;
 }
 
-/** RowMark's work on the row it found: marks it while the session runs on a Claude mount, follows
+/** RowMark's work on the row it found: marks it while its running glyph is Claude's work, follows
  *  the list store, and returns the cleanup that unsubscribes and clears the mark. */
 function markRunningRow(treeRow: Element, sessionId: string, ctx: ClientCtx): () => void {
   const refresh = () => {
-    const s = ctx.sessions.list.getSnapshot()?.byId[sessionId];
-    const want = s?.running === true && isClaudeSession(ctx, sessionId);
-
-    if (want) {
+    if (claudeWorkOn(ctx, sessionId)) {
       treeRow.setAttribute(ROW_MARK, "1");
     } else {
       treeRow.removeAttribute(ROW_MARK);

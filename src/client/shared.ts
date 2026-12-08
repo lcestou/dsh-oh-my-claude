@@ -1340,6 +1340,17 @@ export interface ClientCtx {
           }
         >;
         phase?: string;
+        // Each live session's projections (dsh-api-session-controller's `projectionsBySession`).
+        // `subagentCatalog` lists the subagents a session started, the source dsh's own sidebar
+        // counts a row's running children from. `name` is set for continuable and external rows.
+        projectionsBySession?: Record<
+          string,
+          {
+            values?: {
+              subagentCatalog?: Array<{ id: string; mode?: string; name?: string }>;
+            };
+          }
+        >;
       };
     };
     create: (opts: { sessionId: string; workspaceId?: string }) => Promise<void>;
