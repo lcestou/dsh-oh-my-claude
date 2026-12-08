@@ -99,18 +99,20 @@ export function TrustCard({
       >
         {untrusted.shown}
       </div>
-      <div style={{ marginTop: 4, color: T.faint, fontSize: 12 }}>{t("main.trustCard.detail")}</div>
-      <ul style={{ margin: "4px 0 0", paddingLeft: 18, color: T.faint, fontSize: 12 }}>
-        {untrusted.ships.map((path) => (
-          // Under the folder named above, the rest of the path is enough; a `.mcp.json` above it
-          // keeps its full path.
-          <li key={path}>
-            {path.startsWith(`${untrusted.folder}/`)
-              ? path.slice(untrusted.folder.length + 1)
-              : path}
-          </li>
-        ))}
-      </ul>
+      <div style={{ marginTop: 4, color: T.faint, fontSize: 12 }}>
+        {t(untrusted.ships.length > 0 ? "main.trustCard.detail" : "main.trustCard.detailEmpty")}
+      </div>
+      {untrusted.ships.length > 0 && (
+        // The server writes each path short: relative inside the folder, `~` for home above it.
+        <ul
+          data-omc-trust-card-ships=""
+          style={{ margin: "4px 0 0", paddingLeft: 18, color: T.faint, fontSize: 12 }}
+        >
+          {untrusted.ships.map((path) => (
+            <li key={path}>{path}</li>
+          ))}
+        </ul>
+      )}
       {error && (
         <div role="alert" data-omc-trust-card-error="" style={{ marginTop: 4, fontSize: 12 }}>
           {error}

@@ -204,7 +204,8 @@ import { buildMirror } from "../claude-home.js";
 import { anthropicStatus, degradedNote, peekStatus } from "../anthropic-status.js";
 import { Translator, HOOK_RUNS_KEPT, applyTaskPatch } from "../translator.js";
 import { mergeStopped, stopLiveTasks } from "./stopped-tasks.js";
-import { addTrusted, folderTrust, shippedConfig, tildePath } from "./trust.js";
+import { addTrusted, folderTrust, shippedConfig, shortPath, tildePath } from "./trust.js";
+import { trustCheckOn } from "../trust-check.js";
 import type { FolderTrust, UntrustedFolder } from "./trust.js";
 import type { StoppedTasks } from "./stopped-tasks.js";
 import type {
@@ -2364,11 +2365,20 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // An untrusted folder's spawn loads the user's settings only (`buildArgs`), so what this turn
     // runs with is read the same way: no address, key or window from the folder's own files. A
     // spawn under `isolate` (the config's or the session's preset's) loads no source at all, so
-    // there is nothing to ask and no card to raise.
-    const trust =
-      options.purpose || engineConfig.isolate
-        ? undefined
-        : await this.untrustedAt(cwd, options.sessionId);
+    // there is nothing to ask and no card to raise. With the Settings switch off (the default) none
+    // of it runs: no trust read, no flag, no card, as before the check existed.
+    // Box-wide hints: the default instance's file, which the Settings route writes; read here once
+    // and kept for the subagent limits below.
+    const boxHints =
+      this.stateDir === STATE_DIR ? hints : await readHints(join(STATE_DIR, "hints.json"));
+
+    const checkTrust = trustCheckOn(boxHints) && !options.purpose && !engineConfig.isolate;
+
+    if (!checkTrust && options.sessionId && !options.purpose) {
+      this.dropTrustCard(options.sessionId);
+    }
+
+    const trust = checkTrust ? await this.untrustedAt(cwd, options.sessionId) : undefined;
 
     const untrusted = trust?.untrusted ?? false;
 
@@ -2529,9 +2539,6 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // Settings → Lighter subagents, read from the box's hints at each spawn. The default instance's file is
     // the one the Settings route writes, so a second instance (an SSH box, a second login) reads it
     // too. Kept for the keeper this turn may start (`keeperSlice`).
-    const boxHints =
-      this.stateDir === STATE_DIR ? hints : await readHints(join(STATE_DIR, "hints.json"));
-
     const limits = subagentLimitsFrom(boxHints);
 
     this.boxHintsSeen = boxHints;
@@ -4353,11 +4360,16 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       const owner = this.ownerFor(sessionId);
       const had = owner.untrustedFolders.get(sessionId);
 
-      const shown =
-        ships.length > 0 ? tildePath(verdict.repo, await homeAt(box).catch(() => "")) : "";
+      const home = verdict.trusted ? "" : await homeAt(box).catch(() => "");
 
-      const next =
-        ships.length > 0 ? { folder: verdict.repo, shown, ships, host: box.sshHost } : undefined;
+      const next = verdict.trusted
+        ? undefined
+        : {
+            folder: verdict.repo,
+            shown: tildePath(verdict.repo, home),
+            ships: ships.map((path) => shortPath(path, verdict.repo, home)),
+            host: box.sshHost,
+          };
 
       if (JSON.stringify(had) !== JSON.stringify(next)) {
         if (next === undefined) {
@@ -4382,7 +4394,55 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return;
     }
 
-    void this.untrustedAt(this.sessionCwd(sessionId) ?? spec.cwd, sessionId).catch(() => {});
+    void readHints(join(STATE_DIR, "hints.json"))
+      .then((hints) =>
+        trustCheckOn(hints)
+          ? this.untrustedAt(this.sessionCwd(sessionId) ?? spec.cwd, sessionId)
+          : undefined,
+      )
+      .catch(() => {});
+  }
+
+  /** Takes a session's trust card down, without reading anything: the switch went off, or the
+   *  session now runs where the check does not apply. */
+  private dropTrustCard(sessionId: string): void {
+    const owner = this.ownerFor(sessionId);
+
+    if (owner.untrustedFolders.delete(sessionId)) {
+      this.publishAsides(sessionId);
+    }
+  }
+
+  /** The session's trust state as the dock asks for it when the session opens, before any turn,
+   *  so a Trust there lets the first turn load everything. Runs the same check a spawn would,
+   *  from the session's cwd and engine config, without spawning; with the switch off, or under
+   *  `isolate`, it only takes a card down. */
+  async checkTrust(sessionId: string): Promise<{ ok: boolean }> {
+    // The switch first: off, the only read is the hints file.
+    if (!trustCheckOn(await readHints(join(STATE_DIR, "hints.json")))) {
+      this.dropTrustCard(sessionId);
+
+      return { ok: true };
+    }
+
+    const cwd = this.sessionCwd(sessionId);
+
+    if (cwd === undefined) {
+      return { ok: false };
+    }
+
+    const targetHost = boxFor(this.config.sshHost, remoteWorkspaceFor(cwd)?.host);
+    const cfg = engineConfigFor(await this.sessionConfigOf(sessionId), targetHost);
+
+    if (cfg.isolate) {
+      this.dropTrustCard(sessionId);
+
+      return { ok: true };
+    }
+
+    await this.untrustedAt(cwd, sessionId);
+
+    return { ok: true };
   }
 
   /** The dock card's Trust action: adds the folder the session's card names to the plugin's
@@ -4902,7 +4962,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // --no-session-persistence when supported); `session-title` is a valid purpose, so no new enum.
     // It runs in the workspace, so an untrusted one loads none of its project settings here either,
     // and a CLI that cannot leave them out is not started there at all (fail closed, as `prepare`).
-    const trust = runCwd === cwd ? await this.untrustedAt(cwd, undefined) : undefined;
+    const trust =
+      runCwd === cwd && trustCheckOn(await readHints(join(STATE_DIR, "hints.json")))
+        ? await this.untrustedAt(cwd, undefined)
+        : undefined;
 
     if (trust?.untrusted && trust.ships.length > 0 && !supports(cli.flags, "--setting-sources")) {
       return {

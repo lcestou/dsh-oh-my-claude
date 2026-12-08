@@ -2653,6 +2653,8 @@ export interface SessionRouteOptions {
   skillDoctor?: (sessionId: string) => Promise<SkillDoctorReply>;
   /** The dock card's Trust action for a session whose folder ran untrusted (`routes/trust.ts`). */
   trustFolder?: (sessionId: string) => Promise<{ ok: boolean; error?: string }>;
+  /** The session's trust state when the dock opens it, before any turn (`routes/trust.ts`). */
+  checkTrust?: (sessionId: string) => Promise<{ ok: boolean }>;
   /** The CLI's working-tree diff for a session with a live process. */
   workspaceDiff?: (sessionId: string) => Promise<WorkspaceDiffReply>;
   /** Permission rules and hooks for a session with a live process. */
@@ -2899,6 +2901,7 @@ export function registerSessionRoutes(
     contextUsage,
     skillDoctor,
     trustFolder,
+    checkTrust,
     workspaceDiff,
     permissionReadout,
     hookRuns,
@@ -3582,7 +3585,7 @@ export function registerSessionRoutes(
       notifyRoutes(routeCtx),
       testGateRoutes({ ROUTE_PREFIX, stateDir: STATE_DIR, json, readBody }),
       memoryRoutes({ ROUTE_PREFIX, json }),
-      trustRoutes({ ROUTE_PREFIX, json, readBody, trustFolder }),
+      trustRoutes({ ROUTE_PREFIX, json, readBody, trustFolder, checkTrust }),
       secondOpinionRoutes(routeCtx),
       subagentLimitsRoutes({
         ROUTE_PREFIX,

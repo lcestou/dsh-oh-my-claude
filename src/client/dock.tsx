@@ -200,6 +200,24 @@ export function AsideBubble({
   // the composer one line each rather than a screen. A click flips a card either way.
   const [toggled, setToggled] = useState<Set<string>>(() => new Set());
   const visibleRef = useRef(true);
+  // Read on every render, so the check below runs once the provider binding (briefly undefined
+  // during a restart) says Claude.
+  const claude = isClaudeSession(ctx, sessionId);
+
+  useEffect(() => {
+    // Ask for this Claude session's folder trust once when it opens, before any message: the
+    // answer arrives as the asides card, so a Trust there lets the first turn load everything.
+    // A no-op on the server while the Settings switch is off.
+    if (!claude) {
+      return;
+    }
+
+    void fetch(`${ROUTE}/trust-folder/check`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ session: sessionId }),
+    }).catch(() => {});
+  }, [claude, sessionId]);
 
   useEffect(() => {
     // Poll this session's asides unconditionally. Do NOT gate on `activeClaudeSession`. That reads

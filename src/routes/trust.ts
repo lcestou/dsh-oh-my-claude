@@ -13,6 +13,8 @@ export interface TrustRouteCtx {
   readBody: typeof readBody;
   /** Absent when no mount can trust a folder; the route then answers 404. */
   trustFolder?: ((sessionId: string) => Promise<{ ok: boolean; error?: string }>) | undefined;
+  /** The session's trust state on open (`checkTrust`); absent, the check answers `ok: false`. */
+  checkTrust?: ((sessionId: string) => Promise<{ ok: boolean }>) | undefined;
 }
 
 /** `POST /trust-folder` with `{ session }`: trusts the folder that session's card names. 409 when
@@ -33,6 +35,17 @@ export function trustRoutes(c: TrustRouteCtx): RouteHandler {
       const reply = await c.trustFolder(session);
 
       return c.json(res, reply.ok ? 200 : 409, reply);
+    }
+
+    // The dock asks once when a session opens, so the card is up before the first message.
+    if (req.method === "POST" && url.pathname === `${c.ROUTE_PREFIX}/trust-folder/check`) {
+      const session = stringOf((await c.readBody(req)).session);
+
+      if (!session) {
+        return c.json(res, 400, { error: serverText("trustSessionRequired") });
+      }
+
+      return c.json(res, 200, c.checkTrust ? await c.checkTrust(session) : { ok: false });
     }
 
     return UNHANDLED;

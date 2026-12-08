@@ -534,6 +534,7 @@ export function apply(ctx: PluginContext, config: Schemastery.TypeT<typeof Confi
       contextUsage: (sessionId: string) => adapter.ownerFor(sessionId).contextUsage(sessionId),
       skillDoctor: (sessionId: string) => adapter.ownerFor(sessionId).skillDoctor(sessionId),
       trustFolder: (sessionId: string) => adapter.ownerFor(sessionId).trustFolder(sessionId),
+      checkTrust: (sessionId: string) => adapter.ownerFor(sessionId).checkTrust(sessionId),
       workspaceDiff: (sessionId: string) => adapter.ownerFor(sessionId).workspaceDiff(sessionId),
       permissionReadout: (sessionId: string) =>
         adapter.ownerFor(sessionId).permissionReadout(sessionId),

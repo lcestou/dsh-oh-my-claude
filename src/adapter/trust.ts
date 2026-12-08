@@ -1,7 +1,8 @@
 // Workspace trust. The plugin always runs `claude -p`, which never shows the CLI's trust dialog:
 // in a folder nobody trusted, a cloned repository's `.mcp.json` servers and its settings hooks run
 // on the first turn (probed on 2.1.339: a SessionStart hook and an `.mcp.json` server both ran).
-// So before a spawn the plugin asks whether the folder is trusted, by the CLI's own record in
+// The check is opt-in (the `trustCheck` hint, default `TRUST_CHECK_DEFAULT`). When it is on, before
+// a spawn the plugin asks whether the folder is trusted, by the CLI's own record in
 // `.claude.json` or by the plugin's list, and starts Claude in an untrusted one with
 // `--setting-sources user` (see `buildArgs`).
 //
@@ -9,7 +10,10 @@
 // - drops the project's `.mcp.json` servers, even one the user approved with
 //   `enableAllProjectMcpServers` or `enabledMcpjsonServers`;
 // - drops the project's and the local settings files, so their hooks, `env`, `apiKeyHelper` and
-//   permission rules; drops the project's `.claude/commands`;
+//   permission rules; drops the project's `.claude/commands`, `.claude/skills` and `.claude/agents`;
+// - drops every project memory file: `CLAUDE.md` and `CLAUDE.local.md` in the folder and the
+//   folders above it, `.claude/CLAUDE.md` and `.claude/rules` (get_context_usage lists only
+//   `~/.claude/CLAUDE.md` and what it imports);
 // - keeps the user's own MCP servers, plugin MCP servers and claude.ai connectors, and anything
 //   passed with `--mcp-config` or `--settings`.
 // `--strict-mcp-config` is not added: it would also drop the user's own servers, and the project's
@@ -19,7 +23,7 @@ import { realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import z from "@deepseek-ai/schemastery";
 import { parsedWith } from "../schema-fits.js";
-import { listNamesAt, readTextAt } from "../remote-fs.js";
+import { homeAt, listNamesAt, readTextAt } from "../remote-fs.js";
 import type { FsBox } from "../remote-fs.js";
 import { checkoutRootOf, projectKey, projectLevels, repoRoot } from "../repo.js";
 import { STATE_DIR, serialQueue, writeJson } from "../state.js";
@@ -51,14 +55,20 @@ export interface UntrustedFolder {
   folder: string;
   /** `folder` as the card shows it: under the home directory, with `~` in its place. */
   shown: string;
-  /** What the folder ships that the untrusted spawn did not load, as paths under `folder`'s
-   *  levels (`.mcp.json`, `.claude/`); never empty, or there is no card. */
+  /** What the folder ships that an untrusted spawn leaves out (`shippedConfig`), as the card shows
+   *  each: relative to `folder` inside it, with `~` for the home directory outside. May be empty:
+   *  the card asks about any untrusted folder, as the terminal does. */
   ships: Array<string>;
 }
 
 /** `path` with the `home` prefix written as `~`; any other path as it is. */
 export const tildePath = (path: string, home: string): string =>
   path === home ? "~" : path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+
+/** One of `shippedConfig`'s paths as the card lists it: relative to `folder` inside it, else with
+ *  `~` for the home directory. */
+export const shortPath = (path: string, folder: string, home: string): string =>
+  path.startsWith(`${folder}/`) ? path.slice(folder.length + 1) : tildePath(path, home);
 
 /**
  * The CLI's trust rule, read from 2.1.337's code (the 2.1.339 binary is compiled and has no
@@ -176,25 +186,56 @@ export async function folderTrust(
   return { trusted, repo };
 }
 
+/** Memory files the CLI reads from a folder and every folder above it. */
+const MEMORY_NAMES = ["CLAUDE.md", "CLAUDE.local.md", ".mcp.json"];
+
+/** The same under a folder's `.claude`, which in the home directory is the user's own and stays. */
+const DOT_MEMORY_NAMES = ["CLAUDE.md", "rules"];
+
+/** Under a project level's `.claude` (`projectLevels`): settings, commands, skills, agents. */
+const DOT_PROJECT_NAMES = ["settings.json", "settings.local.json", "commands", "skills", "agents"];
+
 /**
- * What an untrusted spawn in `cwd` leaves out that the folder actually has: `.mcp.json` in `cwd`
- * or a directory above it (the CLI reads every one), and a `.claude` directory at a project level
- * (`projectLevels`, which stops at the checkout's root and leaves out the home directory's).
- * Empty when the folder ships nothing, so a plain folder gets no card.
+ * What an untrusted spawn in `cwd` leaves out that the folder actually has, nearest first, as
+ * full paths (a directory ends in `/`): `CLAUDE.md`, `CLAUDE.local.md` and `.mcp.json` in `cwd`
+ * and every folder above it, `.claude/CLAUDE.md` and `.claude/rules` there too except in the home
+ * directory, and `.claude` settings, commands, skills and agents at each project level. All of
+ * them are what `--setting-sources user` drops (probed on 2.1.339, see the top of this file).
+ * One listing per folder, one at a time: on an ssh box each is a channel on the shared connection.
  */
-export async function shippedConfig(box: FsBox, cwd: string): Promise<Array<string>> {
+export async function shippedConfig(
+  box: FsBox,
+  cwd: string,
+  home?: string,
+): Promise<Array<string>> {
+  home ??= await homeAt(box).catch(() => "");
+  const levels = new Set(await projectLevels(box, cwd, home));
   const found: Array<string> = [];
+  /** The names in `dir`, or none when it cannot be read. */
+  const names = (dir: string) => listNamesAt(box, dir).catch((): Array<string> => []);
 
-  for (const dir of await projectLevels(box, cwd)) {
-    if ((await listNamesAt(box, dir).catch((): Array<string> => [])).includes(".claude")) {
-      found.push(join(dir, ".claude/"));
-    }
-  }
-
-  // One read at a time: on an ssh box each is a channel on the shared connection.
   for (let dir = cwd; ; dir = dirname(dir)) {
-    if ((await readTextAt(box, join(dir, ".mcp.json")).catch(() => null)) !== null) {
-      found.push(join(dir, ".mcp.json"));
+    const here = await names(dir);
+
+    for (const n of MEMORY_NAMES) {
+      if (here.includes(n)) {
+        found.push(join(dir, n));
+      }
+    }
+
+    if (here.includes(".claude") && dir !== home) {
+      const dot = await names(join(dir, ".claude"));
+
+      const wanted = levels.has(dir)
+        ? [...DOT_MEMORY_NAMES, ...DOT_PROJECT_NAMES]
+        : DOT_MEMORY_NAMES;
+
+      for (const n of wanted) {
+        if (dot.includes(n)) {
+          const path = join(dir, ".claude", n);
+          found.push(n.includes(".") ? path : `${path}/`);
+        }
+      }
     }
 
     if (dir === dirname(dir)) {

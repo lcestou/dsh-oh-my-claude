@@ -12,6 +12,7 @@ import {
   folderTrust,
   readTrustList,
   shippedConfig,
+  shortPath,
   tildePath,
   trustedIn,
 } from "./trust.js";
@@ -94,15 +95,39 @@ try {
     "/d",
   ]);
 
-  // What the untrusted spawn leaves out: the `.claude` at a project level and `.mcp.json` above.
-  assert.deepEqual(await shippedConfig({}, join(repo, "sub")), [
-    join(repo, "sub", ".claude/"),
+  // What the untrusted spawn leaves out, nearest first: memory files at every level up to `/`,
+  // `.claude` settings, commands, skills and agents at project levels only, and nothing from the
+  // home directory's `.claude` (here `tmp` stands in for home), which is the user's own.
+  await mkdir(join(repo, "sub", ".claude"), { recursive: true });
+  await writeFile(join(repo, "sub", ".claude", "CLAUDE.md"), "x");
+  await writeFile(join(repo, "CLAUDE.md"), "x");
+  await mkdir(join(repo, ".claude", "rules"), { recursive: true });
+  await mkdir(join(repo, ".claude", "skills"), { recursive: true });
+  await writeFile(join(repo, ".claude", "settings.json"), "{}");
+  await writeFile(join(tmp, "CLAUDE.md"), "x");
+  await mkdir(join(tmp, ".claude", "rules"), { recursive: true });
+
+  assert.deepEqual(await shippedConfig({}, join(repo, "sub"), tmp), [
+    join(repo, "sub", ".claude", "CLAUDE.md"),
+    join(repo, "CLAUDE.md"),
     join(repo, ".mcp.json"),
+    `${join(repo, ".claude", "rules")}/`,
+    join(repo, ".claude", "settings.json"),
+    `${join(repo, ".claude", "skills")}/`,
+    join(tmp, "CLAUDE.md"),
   ]);
+
+  assert.equal(shortPath(join(repo, "CLAUDE.md"), repo, tmp), "CLAUDE.md");
+
+  assert.equal(shortPath(join(tmp, "CLAUDE.md"), repo, tmp), "~/CLAUDE.md");
 
   const plain = join(tmp, "plain");
   await mkdir(plain);
-  assert.deepEqual(await shippedConfig({}, plain), [], "a plain folder ships nothing");
+  assert.deepEqual(
+    await shippedConfig({}, plain, plain),
+    [join(tmp, "CLAUDE.md"), `${join(tmp, ".claude", "rules")}/`],
+    "a plain folder lists what is above it; a parent's .claude gives only its memory",
+  );
 } finally {
   await rm(tmp, { recursive: true, force: true });
 }

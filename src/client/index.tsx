@@ -93,7 +93,7 @@ import { watchRunButtons } from "./run-button.js";
 import { DraftRelay, StarterSlot } from "./cards.js";
 import { AsideBubble, IdleChip } from "./dock.js";
 import { TestGateCard } from "./test-gate-card.js";
-import { TestGateRow } from "./test-gate-settings.js";
+import { GuardRows } from "./trust-check-switch.js";
 import { mountSelectionActions } from "./selection-actions.js";
 import { startBoxColours } from "./box-colour-swatch.js";
 import { reportError, reportWarning } from "./console-report.js";
@@ -389,7 +389,7 @@ export function apply(ctx: ClientCtx) {
         <SubagentIdleField />
         <ReturnRecapSwitch />
         <SecondOpinionRow />
-        <TestGateRow ctx={ctx} />
+        <GuardRows ctx={ctx} />
         <PhoneNoticesBlock />
         <SpendGuardField />
         <MemoryGateBlock />

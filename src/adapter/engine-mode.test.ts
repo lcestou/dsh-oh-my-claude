@@ -242,10 +242,10 @@ assert.deepEqual(enginePresets({ "enginePreset:a": true, "enginePreset:b": true,
 
     await writeFile(
       join(STATE_DIR, "hints.json"),
-      JSON.stringify({ engineOn: true, "enginePreset:engine": true }),
+      JSON.stringify({ engineOn: true, "enginePreset:engine": true, trustCheck: true }),
     );
 
-    const presets: Record<string, string> = { e1: "engine", n1: "standard" };
+    const presets: Record<string, string> = { e1: "engine", n1: "standard", n2: "standard" };
 
     const ctx = withPresets(
       (s) => presets[s.id] ?? null,
@@ -270,7 +270,25 @@ assert.deepEqual(enginePresets({ "enginePreset:a": true, "enginePreset:b": true,
 
     const normal = await prep("n1");
     assert.equal(normal.spec.untrusted, true, "another mode in the same folder runs untrusted");
-    assert.deepEqual(a.untrustedFolders.get("n1")?.ships, [join(folder, ".mcp.json")]);
+    assert.deepEqual(a.untrustedFolders.get("n1")?.ships, [".mcp.json"]);
+
+    // Asked when a session opens, before any turn: the card is up with no spawn.
+    await a.checkTrust("n2");
+    assert.deepEqual(a.untrustedFolders.get("n2")?.ships, [".mcp.json"]);
+
+    // The switch off (no hint: the default) is the plugin as it was: no flag, no card, and the
+    // card a session already had goes at its next turn or open.
+    await writeFile(
+      join(STATE_DIR, "hints.json"),
+      JSON.stringify({ engineOn: true, "enginePreset:engine": true }),
+    );
+
+    const off = await prep("n1");
+    assert.equal(off.spec.untrusted, undefined);
+    assert.ok(!off.args.includes("--setting-sources"), "no flag with the switch off");
+    assert.equal(a.untrustedFolders.has("n1"), false);
+    await a.checkTrust("n2");
+    assert.equal(a.untrustedFolders.has("n2"), false);
   } finally {
     await writeFile(join(STATE_DIR, "hints.json"), "{}");
     await rm(tmp, { recursive: true, force: true });
@@ -286,7 +304,7 @@ assert.deepEqual(enginePresets({ "enginePreset:a": true, "enginePreset:b": true,
     const folder = join(tmp, "repo");
     await mkdir(join(folder, ".git"), { recursive: true });
     await writeFile(join(folder, ".mcp.json"), "{}");
-    await writeFile(join(STATE_DIR, "hints.json"), "{}");
+    await writeFile(join(STATE_DIR, "hints.json"), JSON.stringify({ trustCheck: true }));
     const command = join(tmp, "no-such-claude");
     denyCliFlag(command, undefined, "--setting-sources");
 
@@ -307,7 +325,20 @@ assert.deepEqual(enginePresets({ "enginePreset:a": true, "enginePreset:b": true,
       }),
       (e: unknown) => String(e).includes(serverText("untrustedNoFlag", { folder: "repo" })),
     );
+
+    // With the switch off the same CLI starts as it always did.
+    await writeFile(join(STATE_DIR, "hints.json"), "{}");
+
+    const prep = await a.prepare({
+      provider: "claude-code",
+      model: "",
+      sessionId: asSessionId("old-cli"),
+      messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+    });
+
+    assert.equal(prep.spec.untrusted, undefined);
   } finally {
+    await writeFile(join(STATE_DIR, "hints.json"), "{}");
     await rm(tmp, { recursive: true, force: true });
   }
 }
