@@ -1990,7 +1990,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    *  its media type calls for: dsh's own stored object has no extension, and Claude Code's Read
    *  decides image-or-text by the name. Written once per attachment; a failure just leaves the
    *  image inline-only, as before. */
-  async keepImageCopy(ref: ImageAttachmentRef, data: ArrayBuffer): Promise<string | undefined> {
+  async keepImageCopy(ref: ImageAttachmentRef, data: Uint8Array): Promise<string | undefined> {
     // dsh's ids read `sha256:<hex>`; the hex alone is the file name, and anything else is refused
     // rather than written under a name the id could steer.
     const ext = IMAGE_EXT.get(ref.mediaType);

@@ -11,13 +11,12 @@
 //   bun tools/probe-notice-source.ts [--dsh <prefix>]
 //
 // Exit 0 when every shape is accepted, 1 with the refusing message otherwise.
-import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { noticeSource, RESTART_TEXT, WAKE_TEXT } from "../src/adapter.js";
 import { rawRowsLog } from "../src/rows-probe.js";
 import type { RawRowsLog } from "../src/rows-probe.js";
+import { dshPrefix } from "./dsh-prefix.ts";
 
 /** A row of the synthetic log, the shape `rawRowsLog` builds. */
 type Row = RawRowsLog["rows"][number];
@@ -32,32 +31,6 @@ interface Catalog {
     header: RawRowsLog["header"],
     options: { recovery: string; validation: string },
   ): { decodeRow(row: Row): void; finish(): void };
-}
-
-/** The value after `flag` on the command line, or undefined when the flag is absent. */
-const opt = (flag: string): string | undefined => {
-  const i = process.argv.indexOf(flag);
-
-  return i === -1 ? undefined : process.argv[i + 1];
-};
-
-/** The npm prefix holding dsh, from `--dsh` or the `dsh` launcher on PATH. Same resolution as
- *  `tools/dsh-session-repair.ts`: a launcher script names the bin.js path inside it; a symlinked
- *  bin.js is that path itself. */
-function dshPrefix(): string {
-  const given = opt("--dsh");
-
-  if (given) {
-    return resolve(given);
-  }
-
-  const bin = execFileSync("sh", ["-c", "command -v dsh"]).toString().trim();
-  const real = execFileSync("readlink", ["-f", bin]).toString().trim();
-  const launcher = readFileSync(real, "utf8").slice(0, 4096);
-  const named = /(\S+)\/lib\/node_modules\/@deepseek-ai\/dsh\/lib\/bin\.js/.exec(launcher)?.[1];
-  const prefix = named?.replace(/^"?\$HOME/, homedir()).replace(/"$/, "") ?? dirname(real);
-
-  return named !== undefined ? resolve(prefix) : resolve(prefix, "..", "..", "..", "..", "..");
 }
 
 /** dsh's catalog module under `prefix`; throws with the path when dsh 0.1.5+ is not there. */

@@ -5894,7 +5894,6 @@ console.log("schema-guard ok");
     stderr: new PassThrough(),
     done: new Promise(() => {}),
     terminate() {},
-    waitForExit: async () => {},
   };
 
   // An empty environment: since #241 dsh's own credential names pass through on purpose, which
@@ -9990,7 +9989,7 @@ const noticeHarness = () => {
     fakePluginContext({
       on() {},
       attachments: {
-        readImage: async (ref) => ({ data: new Uint8Array([0, 1, 2]).buffer, ref }),
+        readImage: async (ref) => ({ data: new Uint8Array([0, 1, 2]), ref }),
       },
     }),
     Config({}),
@@ -10822,7 +10821,7 @@ const noticeHarness = () => {
     fakePluginContext({
       on() {},
       attachments: {
-        readImage: async (ref) => ({ data: new Uint8Array([0, 1, 2]).buffer, ref }),
+        readImage: async (ref) => ({ data: new Uint8Array([0, 1, 2]), ref }),
       },
     }),
     Config({}),
@@ -10956,7 +10955,7 @@ const noticeHarness = () => {
       },
     },
     attachments: {
-      readImage: async (ref) => ({ data: new Uint8Array([0, 1, 2]).buffer, ref }),
+      readImage: async (ref) => ({ data: new Uint8Array([0, 1, 2]), ref }),
     },
   });
 
@@ -11119,7 +11118,7 @@ const noticeHarness = () => {
         handlers.throwing = fn;
       },
       attachments: {
-        readImage: async (ref) => ({ data: new Uint8Array([0]).buffer, ref }),
+        readImage: async (ref) => ({ data: new Uint8Array([0]), ref }),
       },
     }),
     Config({}),
@@ -11241,7 +11240,7 @@ const noticeHarness = () => {
     fakePluginContext({
       on() {},
       attachments: {
-        readImage: async (ref) => ({ data: new Uint8Array([0, 1, 2]).buffer, ref }),
+        readImage: async (ref) => ({ data: new Uint8Array([0, 1, 2]), ref }),
       },
     }),
     Config({ sshHost: "far" }),
