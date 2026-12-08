@@ -12,6 +12,9 @@ export declare function accessModeOf(messages: Array<LooseMessage> | undefined):
 /** dsh's approval-policy line rides in the same runtime-context injection as the file policy, and
  *  only while the policy is "never"; the last snapshot wins, so a switch back to "ask" clears it. */
 export declare function approvalsDisabled(messages: Array<LooseMessage> | undefined): boolean;
+/** The answer Claude reads when auto mode asks about an action its safety check could not judge
+ *  and the session is on dsh's full-access shield, which allows without asking (`decide`). */
+export declare const AUTO_UNCHECKED_REFUSAL: string;
 /** The CLI's permission mode for a turn: the configured one, or the one dsh's access mode maps to. */
 export declare function permissionModeFor(config: Schemastery.TypeT<typeof Config>, accessMode: string | undefined): string;
 /** The mode a session with no override runs in on each of dsh's three shields, keyed by access
@@ -80,7 +83,9 @@ export declare function dshToolsGuidance(tools?: ReadonlyArray<ToolSchema>, buil
  * of its own, and never carries a permission mode, allowed tools, budget or resume. Everything
  * after that early return applies only to a real conversation turn.
  */
-export declare function buildArgs({ model, reasoningEffort, system, purpose, config, session, accessMode, flags, promptText, mcp, temporary, permissionMode, dshSystem, testGate, mcpAllow, }: Pick<GenerateOptions<string>, "reasoningEffort" | "system" | "purpose"> & {
+export declare function buildArgs({ model, reasoningEffort, system, purpose, config, session, accessMode, flags, promptText, mcp, temporary, permissionMode, dshSystem, testGate, mcpAllow, untrusted, }: Pick<GenerateOptions<string>, "reasoningEffort" | "system" | "purpose"> & {
+    /** The run's folder is not trusted (`folderTrust`): its project settings are left out. */
+    untrusted?: boolean;
     /** dsh's own system prompt (`dshSystemPrompt`), passed only under `systemPrompt: dsh`. It
      *  replaces Claude Code's prompt rather than following it. */
     dshSystem?: string | undefined;

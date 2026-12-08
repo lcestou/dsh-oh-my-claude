@@ -17,6 +17,7 @@ import { sshRunner } from "../hold.js";
 import type { HoldRecord } from "../hold.js";
 import type { HealHost } from "../session-heal.js";
 import { Translator } from "../translator.js";
+import type { UntrustedFolder } from "./trust.js";
 import type { StoppedTasks } from "./stopped-tasks.js";
 import type { FallbackRecord, SuggestionRow, LiveTask, LiveTaskPatch, HookRun } from "../translator.js";
 import type { FinishReason } from "@deepseek-ai/dsh-llm";
@@ -650,6 +651,11 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** Per session, the background tasks a process exit took with it, for the dock card. Kept past
      *  `forgetSession` (an eviction is one such exit); cleared when the next prompt goes out. */
     readonly exitStopped: Map<string, StoppedTasks>;
+    /** Per session, the untrusted folder its last spawn ran in, for the dock card's Trust action.
+     *  Set and cleared by each turn's trust check, and by the Trust click. */
+    readonly untrustedFolders: Map<string, UntrustedFolder & {
+        host?: string | undefined;
+    }>;
     /** The last `HOOK_RUNS_KEPT` hook results per session, newest last, for the Diagnostics tab. */
     readonly hookRuns: Map<string, HookRun[]>;
     /** dsh session id → the model switch its last turn reported (a safety refusal, a primary-model
@@ -959,6 +965,26 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** Tokens the session's background tasks and subagents used while this dsh ran, ended rows the
      *  list already dropped included. 0 for a session whose tasks never reported a count. */
     taskTokensFor(sessionId: string): number;
+    /** Where the CLI on `box` keeps `.claude.json`: inside this mount's config dir when one is
+     *  exported (`cliEnvFor`'s rule), else in the home directory.
+     *  shortcut: a far box's own CLAUDE_CONFIG_DIR is not asked for, so its file reads as absent and
+     *  the folder as untrusted; ask the box (as `box-route.ts` does) if that turns up. */
+    private claudeJsonFor;
+    /**
+     * Whether a turn in `cwd` runs untrusted (`folderTrust`), on the box the turn runs on. Keeps the
+     * session's dock card in step: raised when the folder ships project settings the spawn leaves
+     * out (`shippedConfig`), cleared once it is trusted. A check that fails (an ssh box gone)
+     * counts as untrusted, the side that runs nothing from the folder.
+     */
+    private untrustedAt;
+    /** The dock card's Trust action: adds the folder the session's card names to the plugin's
+     *  trust list and clears the card. The folder comes from the card the server raised, never
+     *  from the request. A running process keeps its spawn; the next turn starts one that loads
+     *  the folder's settings. */
+    trustFolder(sessionId: string): Promise<{
+        ok: boolean;
+        error?: string;
+    }>;
     /** A process for `sessionId` ended, or is about to: every task on its list that had not ended
      *  is marked stopped and named on the session's card, since the CLI sends no frame for work its
      *  own exit ends. Idempotent: a second call for the same exit finds nothing live. Publishes only
@@ -1671,9 +1697,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      */
     elicit(request: NonNullable<ControlRequestEvent["request"]>, requestId: string, options: SessionOptions, proc: ClaudeProcess, pending: Map<string, AbortController>, tr: Translator): AsyncGenerator<StreamChunk, void, unknown>;
     /** Answer one of Claude's tool permission requests. AskUserQuestion and ExitPlanMode go to dsh's
-     *  question dialog, full access allows everything else, and the rest go to dsh's approval
-     *  prompt. A dialog that cannot be shown, or is cancelled, answers deny with the reason. */
-    decide({ toolName, input, request, toolUseId, agent, signal, accessMode }: Decision): Promise<{
+     *  question dialog, full access allows everything else (but refuses what auto mode could not
+     *  check), and the rest go to dsh's approval prompt. A dialog that cannot be shown, or is cancelled, answers deny with the reason. */
+    decide({ toolName, input, request, toolUseId, agent, signal, accessMode, liveMode, }: Decision): Promise<{
         behavior: "allow";
         updatedInput: unknown;
         toolUseID: string;
