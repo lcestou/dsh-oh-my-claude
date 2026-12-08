@@ -60,4 +60,16 @@ assert.equal(
   "lastError: <private key>\nnext: line",
 );
 
+// An encrypted PEM keeps its `Proc-Type:` and `DEK-Info:` lines and one blank line before the body;
+// the whole block goes, with or without its END line.
+const encrypted =
+  "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,ABCDEF0123\n\nMIIE\nabc=";
+
+assert.equal(
+  maskSecretText(`${encrypted}\n-----END RSA PRIVATE KEY-----\nnext: line`),
+  "<private key>\nnext: line",
+);
+
+assert.equal(maskSecretText(`${encrypted}\nnext: line`), "<private key>\nnext: line");
+
 console.log("secret-text: ok");

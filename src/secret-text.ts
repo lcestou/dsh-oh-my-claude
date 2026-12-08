@@ -28,12 +28,11 @@ const PRIVATE_KEY_END = String.raw`-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)
 
 /** A private key block. On the header's own line it runs to the END line, or to the end of that
  *  line when the END is missing: a notice folds the block onto one line and may cut it before the
- *  END. Below the header it takes only the base64 lines and the END line, so the rest of a
- *  multi-line text (the problem report) stays.
- *  shortcut: an encrypted PEM's `Proc-Type:` lines end the match early, leaving its body; extend
- *  the line pattern if such keys turn up. */
+ *  END. Below the header it takes an encrypted key's `Proc-Type:` and `DEK-Info:` lines with the
+ *  one blank line after them, then only the base64 lines and the END line, so the rest of a
+ *  multi-line text (the problem report) stays. */
 const PRIVATE_KEY_BLOCK = new RegExp(
-  String.raw`${PRIVATE_KEY.source}(?:[^\n]*?${PRIVATE_KEY_END}|[^\n]*(?:\r?\n[A-Za-z0-9+/=]+(?=\r?\n|$))*(?:\r?\n${PRIVATE_KEY_END})?)`,
+  String.raw`${PRIVATE_KEY.source}(?:[^\n]*?${PRIVATE_KEY_END}|[^\n]*(?:(?:\r?\n(?:Proc-Type|DEK-Info):[^\n]*)+(?:\r?\n(?=\r?\n))?)?(?:\r?\n[A-Za-z0-9+/=]+(?=\r?\n|$))*(?:\r?\n${PRIVATE_KEY_END})?)`,
   "g",
 );
 
