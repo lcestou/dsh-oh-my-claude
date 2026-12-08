@@ -197,10 +197,11 @@ export const DSH_CONTRACT: ReadonlyArray<ContractProbe> = [
     scope: "conversation",
     kind: "class",
     // dsh draws the slot only while the reader is scrolled up, so the probe waits for the button it
-    // holds, found by dsh's own label in the two languages this plugin ships (another language
-    // skips the probe rather than failing it).
+    // holds: a labelled button in a div beside the chat's overscroll container, which is where
+    // dsh puts the slot on 0.2.3-alpha.3 and alpha.4 (measured live on alpha.4, 2026-12-08: zero
+    // at the bottom, one scrolled up). Structure, not the label, so any language is checked.
     selector: '[class*="_toBottomSlot"]',
-    needs: 'button[aria-label="Back to bottom"], button[aria-label="回到底部"]',
+    needs: "[data-conversation-overscroll] ~ div > button[aria-label]",
     detects: "exact",
   },
   {
