@@ -340,3 +340,49 @@ const turn = (id: string): SessionOptions => ({
   assert.equal(proc?.alive, true);
   a.processes.delete(registryKey("claude-code", "s11"));
 }
+
+{
+  // The same, when the turn has already marked its process busy by the time the revive looks:
+  // the side question still gets the live process, as revive's early return gives a busy one.
+  const a = new ClaudeCodeAdapter(bare(), Config({}));
+  let model = "one";
+  let open = () => {};
+
+  const gate = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+
+  a.prepare = async () => fakePrep({ input: "{}", spec: fakeSpec({ model }) });
+  a.sendInitialize = async () => {};
+
+  a.admitSpawn = async () => gate;
+  a.retarget = async () => false;
+  a.spawnerFor = () => () => fakeSubprocessHandle();
+
+  /** The turn's acquire, marking its process busy the moment it has it, as the turn loop does. */
+  const takeAndRun = async () => {
+    const r = await a.acquire(turn("s12"));
+    r.proc.busy = true;
+
+    return r;
+  };
+
+  // oxlint-disable-next-line unicorn/prefer-top-level-await -- the turn must run beside the revive, so it is started here and awaited below.
+  const turnSide = takeAndRun();
+
+  await new Promise((resolve) => {
+    setTimeout(resolve, 10);
+  });
+  model = "two";
+  const revived = a.revive("s12");
+  await new Promise((resolve) => {
+    setTimeout(resolve, 10);
+  });
+  open();
+
+  const [{ proc }, got] = await Promise.all([turnSide, revived]);
+
+  assert.equal(proc.busy, true, "the turn's process is busy");
+  assert.equal(got, proc, "a busy live process still answers the revive");
+  a.processes.delete(registryKey("claude-code", "s12"));
+}

@@ -75,9 +75,11 @@ a.processes.delete(registryKey("claude-code", "cr1"));
     /initialize failed/,
   );
 
-  const left = b.processes.get(registryKey("claude-code", "cr2"));
-  assert.equal(left?.claimed ?? false, false, "no claim left on the process");
-  b.processes.delete(registryKey("claude-code", "cr2"));
+  assert.equal(
+    b.processes.get(registryKey("claude-code", "cr2")),
+    undefined,
+    "a process whose initialize failed is not left in the registry for the next turn to reuse",
+  );
 }
 
 {

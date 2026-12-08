@@ -62,6 +62,23 @@ const claimed = idle();
 
 await cron.say(tool("c1", "CronCreate", { cron: "7 * * * *", prompt: "check" }));
 
+// The create's result names the job, as Claude Code's always does; the delete below names it too.
+await cron.say(
+  JSON.stringify({
+    type: "user",
+    message: {
+      content: [
+        {
+          type: "tool_result",
+          tool_use_id: "c1",
+          content:
+            "Scheduled recurring job job (Every hour at :07). Session-only (not written to disk, dies when Claude exits).",
+        },
+      ],
+    },
+  }),
+);
+
 await wake.say(tool("w1", "ScheduleWakeup", { delaySeconds: 1800, prompt: "go" }));
 
 claimed.proc.claimed = true;

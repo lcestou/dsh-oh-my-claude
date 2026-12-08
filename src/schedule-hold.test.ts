@@ -53,6 +53,7 @@ const now = new Date(2026, 11, 8, 10, 0).getTime();
 {
   const h = new ScheduleHolds();
   h.note(call("c2", "CronCreate", { cron: "7 * * * *", prompt: "check" }), now);
+  h.note(result("c2", false, scheduled("job-1")), now);
   h.note(call("d1", "CronDelete", { id: "job-1" }), now);
   assert.equal(h.pending(now), true, "a delete counts only once it succeeded");
   h.note(result("d1"), now);
@@ -101,6 +102,7 @@ const now = new Date(2026, 11, 8, 10, 0).getTime();
   const line = call("c8", "CronCreate", { cron: "7 * * * *", prompt: "y" });
   h.note(line, now);
   h.note(line, now);
+  h.note(result("c8", false, scheduled("j")), now);
   h.note(call("d4", "CronDelete", { id: "j" }), now);
   h.note(result("d4"), now);
   assert.equal(h.pending(now), false, "one create, one delete");
@@ -218,9 +220,8 @@ const now = new Date(2026, 11, 8, 10, 0).getTime();
 }
 
 {
-  // A delete naming an id no hold carries drops a hold only when exactly one cron hold has no job
-  // id (the create its result never named); with a named live job beside it, or two unnamed ones,
-  // it drops none, so a live job is never let go.
+  // A delete naming an id no hold carries drops no hold: with a named live job beside it, with
+  // one unnamed hold (its create never named the job) or with two, a live job is never let go.
   const named = new ScheduleHolds();
   named.note(call("c30", "CronCreate", { cron: "7 * * * *", prompt: "a" }), now);
   named.note(result("c30", false, scheduled("kk1")), now);
@@ -233,7 +234,7 @@ const now = new Date(2026, 11, 8, 10, 0).getTime();
   one.note(result("c31", false, "Done."), now);
   one.note(call("d31", "CronDelete", { id: "zz8" }), now);
   one.note(result("d31", false, "Cancelled job zz8."), now);
-  assert.equal(one.pending(now), false, "the one unnamed hold is the one deleted");
+  assert.equal(one.pending(now), true, "an unknown id drops no guessed hold");
 
   const two = new ScheduleHolds();
 
