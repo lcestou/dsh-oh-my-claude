@@ -128,6 +128,16 @@ const no = async () => false;
   assert.equal(sshTokenPath(dir, THIS_BOX), "/var/dsh-state/ssh-tokens/.this-box");
 }
 
+// Claude Code 2.1.339 prints the sign-in link on claude.ai; it must be found like the claude.com one.
+{
+  const { spawnFn } = spawner(
+    "If the browser didn't open, visit: https://claude.ai/oauth/authorize?code=true&state=ai1\nPaste code here if prompted >",
+  );
+
+  const start = await startSshLogin("nova-ai", spawnFn, 2000);
+  assert.equal(start.url, "https://claude.ai/oauth/authorize?code=true&state=ai1");
+}
+
 // The paste path: the URL is parsed, the code is typed then submitted with CR, and once the process
 // exits the box's own status decides the outcome.
 {

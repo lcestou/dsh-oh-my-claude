@@ -37,7 +37,9 @@ const logins = new Map<string, LoginProc>();
 
 /** How long a started login may sit unfinished before its process is killed. */
 const LOGIN_TTL_MS = 10 * 60_000;
-const URL_RE = /https:\/\/claude\.com\/[^\s'"]+/;
+
+// Claude Code 2.1.339 prints its sign-in link on claude.ai; older releases used claude.com.
+const URL_RE = /https:\/\/claude\.(?:ai|com)\/[^\s'"]+/;
 
 // A minted token is ~100 chars, so the length floor is what tells a whole token from the first few
 // bytes of one: stdout arrives in chunks, and a prefix like `sk-ant-oat01-P` matches an open-ended
