@@ -8,6 +8,16 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Fixed
 
+- A box with no Claude Code installed is now named `Oh My Claude (Claude Code not found)` in the model picker, and its model list says how to install Claude Code, instead of telling you to log in.
+- Claude Code installed after dsh started is found on the next Retry, Settings refresh or turn, without restarting dsh. The same holds when the `claude` that was found moves.
+- A turn whose `claude` cannot start now ends with the reason, such as `spawn /home/you/.local/bin/claude ENOENT`, instead of `claude exited -1: no output`.
+- `claude` installed through pnpm, mise, asdf, fnm or nvm is found when dsh runs without your shell's PATH, as a service or from the macOS Dock.
+- A `claude` path with a space in it no longer reads as "not on PATH" in Settings, and Log in works with it.
+- Log in errors ("login did not start", "invalid code", "no login in progress") are shown in Chinese when dsh is set to Chinese.
+- On Windows, Log in from dsh answers with the terminal command to run (`claude auth login`) instead of a failed `script` call, and a turn that fails for a missing login names that command too.
+- When Claude Code refuses to run a `git` or `bwrap` that moved or was newly installed, the turn error explains it and names `claude accept-program`, the command to run in a terminal on that machine.
+- The README and docs/configuration.md no longer point to `~/.dsh/settings.yaml`, which dsh 0.2.3 imports once and renames. They say where dsh now sets the default model and the subagent models. The terminal install steps no longer name a `dsh-web.service` unit that dsh does not ship.
+
 - A Claude session whose turn has ended but whose Claude subagents are still working now shows its running spinner in the Claude look's accent in the sidebar, as it does while its own turn runs. The running subagent rows in the session panel's Subagents list take the accent too. A subagent on another provider keeps dsh's grey.
 
 ## [1.7.5] - 2026-12-07

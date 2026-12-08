@@ -303,13 +303,44 @@ for (const h of [h1, h2]) {
 
 await Promise.race([h1.done, wait(3000)]);
 
+// A `claude` that cannot start (not installed, moved) exits -1 with no output; the keeper sends the
+// spawn error as a stderr line first, so the turn names the cause instead of "no output".
+const missingDir = tempDir("omc-keeper-missing-");
+
+const hm = await spawnKeeper(
+  missingDir,
+  {
+    command: join(missingDir, "no-such-claude"),
+    args: [],
+    cwd: missingDir,
+    env: { PATH: process.env.PATH ?? "" },
+    sessionId: "s-missing",
+  },
+  (argv) => {
+    const c = spawn(argv[0]!, argv.slice(1), { detached: true, stdio: "ignore" });
+    c.unref();
+  },
+);
+
+const errMissing = lines(hm.stderr);
+const exitMissing = await hm.done;
+
+await wait(50);
+
+assert.equal(exitMissing.exitCode, -1, "a spawn failure reads as exit -1");
+
+assert.ok(
+  errMissing.some((l) => l.includes("ENOENT")),
+  `the spawn error reaches stderr: ${JSON.stringify(errMissing)}`,
+);
+
 // And prove it. A keeper survives its child by 3 s so an attached client can read the exit, so
 // poll rather than assert once. Without this the leak above was invisible: the suite passed
 // green while every run left a keeper and a `claude` behind for the box to accumulate.
 const pids = [
   oldPid,
   old2Pid,
-  ...[dir, logDir, logDir2, raceDir, raceDir2].map((d) => readKeeperInfo(d)?.pid),
+  ...[dir, logDir, logDir2, raceDir, raceDir2, missingDir].map((d) => readKeeperInfo(d)?.pid),
 ].filter((p): p is number => typeof p === "number");
 
 const deadline = Date.now() + 8000;

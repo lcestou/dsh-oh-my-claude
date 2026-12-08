@@ -5,6 +5,7 @@ import { spawn } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   writeFileSync,
@@ -177,9 +178,26 @@ export function childEnv(base: NodeJS.ProcessEnv, override?: Record<string, stri
 }
 
 /** Where Claude Code's installers put `claude` (the native installer, the old local install, Homebrew,
- *  npm and bun globals, Volta). An app started from the macOS Dock or Finder, DSH Desktop among
- *  them, gets a PATH of `/usr/bin:/bin:/usr/sbin:/sbin`, which holds none of these. */
-export function claudeDirs(home = homedir()): Array<string> {
+ *  npm and bun globals, Volta), and where the usual node managers keep a global `claude`. An app
+ *  started from the macOS Dock or Finder, DSH Desktop among them, gets a PATH of
+ *  `/usr/bin:/bin:/usr/sbin:/sbin`, and a dsh run as a service gets no shell profile, so neither
+ *  holds any of these. The manager folders are each tool's documented default:
+ *  - pnpm global bin, `PNPM_HOME`: `~/.local/share/pnpm`, `~/Library/pnpm` on macOS,
+ *    `%LOCALAPPDATA%\pnpm` on Windows (https://pnpm.io/npmrc#global-bin-dir).
+ *  - mise shims: `~/.local/share/mise/shims` (https://mise.jdx.dev/dev-tools/shims.html).
+ *  - asdf shims: `~/.asdf/shims` (https://asdf-vm.com/guide/getting-started.html).
+ *  - fnm default version: `<fnm dir>/aliases/default/bin`, the dir being `~/.local/share/fnm`,
+ *    the older `~/.fnm`, or on macOS `~/Library/Application Support/fnm` (fnm's
+ *    src/directories.rs and src/config.rs).
+ *  - nvm: `~/.nvm/versions/node/<version>/bin` (https://github.com/nvm-sh/nvm), newest first.
+ *    nvm keeps no fixed bin folder, so this one needs a directory read; `list` stands in for it. */
+export function claudeDirs(
+  home = homedir(),
+  platform: NodeJS.Platform = process.platform,
+  list: (dir: string) => Array<string> = listDir,
+): Array<string> {
+  const nvm = join(home, ".nvm", "versions", "node");
+
   return [
     join(home, ".local", "bin"),
     join(home, ".claude", "local"),
@@ -188,7 +206,32 @@ export function claudeDirs(home = homedir()): Array<string> {
     join(home, ".npm-global", "bin"),
     join(home, ".bun", "bin"),
     join(home, ".volta", "bin"),
+    platform === "darwin"
+      ? join(home, "Library", "pnpm")
+      : platform === "win32"
+        ? join(home, "AppData", "Local", "pnpm")
+        : join(home, ".local", "share", "pnpm"),
+    join(home, ".local", "share", "mise", "shims"),
+    join(home, ".asdf", "shims"),
+    fnmBin(join(home, ".local", "share", "fnm")),
+    fnmBin(join(home, ".fnm")),
+    ...(platform === "darwin" ? [fnmBin(join(home, "Library", "Application Support", "fnm"))] : []),
+    ...list(nvm)
+      .toSorted((a, b) => b.localeCompare(a, undefined, { numeric: true }))
+      .map((v) => join(nvm, v, "bin")),
   ];
+}
+
+/** fnm's default Node's bin folder under an fnm dir: `aliases/default` links to that version. */
+const fnmBin = (base: string): string => join(base, "aliases", "default", "bin");
+
+/** The names in `dir`, or none when it is missing or unreadable. */
+function listDir(dir: string): Array<string> {
+  try {
+    return readdirSync(dir);
+  } catch {
+    return [];
+  }
 }
 
 /** `path` with every folder from `dirs` it lacks appended, so a name found on the caller's PATH
@@ -239,7 +282,8 @@ export interface SubprocessHandle {
   stdin: Writable;
   stdout: Readable;
   stderr: Readable;
-  done: Promise<{ exitCode: number | null; signal: string | null }>;
+  /** `error` is why the child never started (spawn's ENOENT or EACCES text), when that is known. */
+  done: Promise<{ exitCode: number | null; signal: string | null; error?: string }>;
   terminate(): void;
   /** The stdout line at `index` (0 for this handle's first line) was used by a turn, or consumed
    *  on arrival. A keeper keeps a line until then and replays it to the next dsh; a plain child
@@ -599,7 +643,9 @@ export function nodeSpawner(
       // Node emits `error` on the child for ENOENT, EACCES and a failed fork, and an EventEmitter
       // `error` with no listener throws. A `claude` that is not on PATH would take the whole dsh
       // host down with it, every session, not just this one. It reads as an exit here instead.
-      child.on("error", (e: Error) => resolve({ exitCode: -1, signal: e.message }));
+      child.on("error", (e: Error) =>
+        resolve({ exitCode: -1, signal: e.message, error: e.message }),
+      );
       child.on("close", (exitCode, signal) => resolve({ exitCode, signal }));
     }),
     // SIGTERM, then SIGKILL if it is still there. A claude inside an uninterruptible tool, or one
@@ -2899,7 +2945,15 @@ export class ClaudeProcess {
       return undefined;
     });
     this.child.done.then(
-      (outcome) => this.closed(outcome?.exitCode ?? -1, onExit),
+      (outcome) => {
+        // A child that never started printed nothing: its spawn error is the only account of why,
+        // and without it the turn ended "claude exited -1: no output".
+        if (outcome?.error) {
+          this.stderr = `${this.stderr}${outcome.error}\n`.slice(-2000);
+        }
+
+        return this.closed(outcome?.exitCode ?? -1, onExit);
+      },
       () => this.closed(-1, onExit),
     );
   }

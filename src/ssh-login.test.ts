@@ -230,15 +230,34 @@ const no = async () => false;
   const linux = loginInvocation(THIS_BOX, "claude", "linux");
   assert.equal(linux.command, "script");
   assert.deepEqual(linux.args.slice(0, 1), ["-qfc"]);
-  assert.match(linux.args[1] ?? "", /BROWSER=true .*claude auth login$/);
+  assert.match(linux.args[1] ?? "", /BROWSER=true .*'claude' auth login$/);
   assert.equal(linux.args[2], "/dev/null");
   const mac = loginInvocation(THIS_BOX, "claude", "darwin");
   assert.deepEqual(mac.args.slice(0, 4), ["-q", "/dev/null", "sh", "-c"]);
-  assert.match(mac.args[4] ?? "", /claude auth login$/);
+  assert.match(mac.args[4] ?? "", /'claude' auth login$/);
   const box = loginInvocation("nova", "claude", "linux");
   assert.equal(box.command, "ssh");
   assert.equal(box.args[0], "-tt");
-  assert.ok(box.args.some((a) => a.includes("claude auth login")));
+  assert.ok(box.args.some((a) => a.includes("'claude' auth login")));
+  // A path with a space stays one word to the shell.
+  const spaced = loginInvocation(THIS_BOX, "/Users/Jo Doe/.local/bin/claude", "linux");
+  assert.match(spaced.args[1] ?? "", /'\/Users\/Jo Doe\/\.local\/bin\/claude' auth login$/);
+}
+
+// Windows has no `script` for a PTY: a local login answers with the terminal command and spawns
+// nothing; an SSH box from Windows still goes through.
+{
+  let spawned = 0;
+
+  const spawnNone: Parameters<typeof startSshLogin>[1] = () => {
+    spawned++;
+    throw new Error("must not spawn");
+  };
+
+  const win = await startSshLogin(THIS_BOX, spawnNone, 50, "claude", 1000, { platform: "win32" });
+  assert.equal(spawned, 0);
+  assert.match(win.error ?? "", /claude auth login/);
+  assert.equal(win.url, undefined);
 }
 
 console.log("ok ssh-login");

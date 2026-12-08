@@ -14,7 +14,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { sshArgs } from "./process.js";
+import { serverText } from "./locale.js";
+import { shq, sshArgs } from "./process.js";
 
 /** The one `spawn` overload the login uses: piped stdio, so a fake needs only this shape. */
 type SpawnFn = (
@@ -120,7 +121,7 @@ export function loginInvocation(
   platform: NodeJS.Platform = process.platform,
 ): Invocation {
   // Wide `stty` so the sign-in URL prints on one line.
-  const line = `stty cols 400 rows 60 2>/dev/null; ${command} auth login`;
+  const line = `stty cols 400 rows 60 2>/dev/null; ${shq(command)} auth login`;
 
   if (host !== THIS_BOX) {
     return { command: "ssh", args: ["-tt", ...sshArgs(host, line)] };
@@ -142,6 +143,8 @@ export function loginInvocation(
  * key. A prior unfinished login under that key is killed first. `opts.env` replaces the process
  * environment: an account passes its CLAUDE_CONFIG_DIR, so the CLI writes the login into that dir
  * (on macOS, into the Keychain entry named after it) and not into this box's default one.
+ * On Windows this box has no `script` to lend a PTY, so a local login answers with the terminal
+ * command instead of a spawn that can only fail; an SSH box from Windows still works.
  */
 export function startSshLogin(
   host: string,
@@ -149,8 +152,12 @@ export function startSshLogin(
   timeoutMs = 15_000,
   command = "claude",
   ttlMs = LOGIN_TTL_MS,
-  opts: { key?: string; env?: NodeJS.ProcessEnv } = {},
+  opts: { key?: string; env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform } = {},
 ): Promise<{ url?: string; error?: string }> {
+  if (host === THIS_BOX && (opts.platform ?? process.platform) === "win32") {
+    return Promise.resolve({ error: serverText("loginNoTerminal") });
+  }
+
   const key = opts.key ?? host;
   const prev = logins.get(key);
 
@@ -214,7 +221,7 @@ export function startSshLogin(
         resolve({ url: proc.url });
       } else if (proc.done || Date.now() - proc.startedAt > timeoutMs) {
         clearInterval(tick);
-        resolve({ error: lastLine(proc.out) || "login did not start" });
+        resolve({ error: lastLine(proc.out) || serverText("loginNotStarted") });
       }
     }, 250);
   });
@@ -261,7 +268,7 @@ async function loginOutcome(
     const ok = await verify().catch(() => false);
     proc.outcome = ok
       ? { done: true }
-      : { done: false, error: lastLine(proc.out) || "login did not complete" };
+      : { done: false, error: lastLine(proc.out) || serverText("loginNotCompleted") };
   }
 
   return proc.outcome;
@@ -276,7 +283,7 @@ export async function pollSshLogin(host: string, verify: VerifyLogin): Promise<L
   const proc = logins.get(host);
 
   if (!proc) {
-    return { pending: false, done: false, error: "no login in progress; start again" };
+    return { pending: false, done: false, error: serverText("loginNotRunning") };
   }
 
   const out = await loginOutcome(proc, verify);
@@ -299,12 +306,12 @@ export function submitSshLoginCode(
   const proc = logins.get(host);
 
   if (!proc) {
-    return Promise.resolve({ done: false, error: "no login in progress; start again" });
+    return Promise.resolve({ done: false, error: serverText("loginNotRunning") });
   }
 
   // A newline in the code would submit early / inject a second line.
   if (/[\r\n]/.test(code) || code.length > 512) {
-    return Promise.resolve({ done: false, error: "invalid code" });
+    return Promise.resolve({ done: false, error: serverText("loginBadCode") });
   }
 
   return (async () => {

@@ -9,6 +9,7 @@ import { dirname } from "node:path";
 import { hostname, tmpdir, totalmem } from "node:os";
 import { basename, join } from "node:path";
 import type { FarEnv, Spawner, SubprocessHandle, CliModel, WaitingSteer } from "../process.js";
+import { withAcceptProgram } from "./accept-program.js";
 import { boxRouteKnown, boxRouteOf, boxRouteState } from "./box-route.js";
 import { numberOf } from "../plugins.js";
 import type { PluginLoadError } from "../plugins.js";
@@ -1034,6 +1035,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    *  name change reaches the picker without a restart. */
   registration?: { replace: (providers: Array<string>) => void };
   private loggedOut = false;
+  /** Logged out because there is no `claude` to run at all: the picker and the model list then
+   *  say how to install it, where "log in" would send the person to a button that cannot work. */
+  private notInstalled = false;
   /** "(not logged in)" after the provider name while the box's claude has no login: dsh copies the
    *  name at registration, so the route is registered again under the new one. Fed by the mount-time
    *  probe and by every login probe the panel runs, so the picker names a dead box at a glance. */
@@ -1053,13 +1057,17 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
   /** "(not logged in)" after the provider name while the box's claude has no login: dsh copies the
    *  name at registration, so the route is registered again under the new one. Fed by the mount-time
-   *  probe and by every login probe the panel runs, so the picker names a dead box at a glance. */
-  setLoggedIn(loggedIn: boolean) {
-    if (this.loggedOut === !loggedIn) {
+   *  probe and by every login probe the panel runs, so the picker names a dead box at a glance.
+   *  `installed` false (no `claude` found) names the box "not installed" instead. */
+  setLoggedIn(loggedIn: boolean, installed = true) {
+    const missing = !loggedIn && !installed;
+
+    if (this.loggedOut === !loggedIn && this.notInstalled === missing) {
       return;
     }
 
     this.loggedOut = !loggedIn;
+    this.notInstalled = missing;
 
     try {
       this.registration?.replace([this.providerId]);
@@ -1073,7 +1081,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     return {
       id: provider,
       name: this.loggedOut
-        ? `${this.displayName} (${serverText("notLoggedIn")})`
+        ? `${this.displayName} (${serverText(this.notInstalled ? "notInstalled" : "notLoggedIn")})`
         : this.displayName,
     };
   }
@@ -1435,18 +1443,18 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         this.config.command,
         this.claudeHome,
         this.config.sshHost,
-      ).catch(() => ({ loggedIn: false }));
+      ).catch(() => ({ loggedIn: false, installed: undefined }));
 
-      if (who.loggedIn) {
-        this.setLoggedIn(true);
-      }
+      this.setLoggedIn(who.loggedIn, who.installed !== false);
     }
 
     if (this.loggedOut) {
+      const host = this.config.sshHost || (this.loginKey ? this.displayName : hostname());
+
       throw new Error(
-        serverText("loggedOutError", {
-          host: this.config.sshHost || (this.loginKey ? this.displayName : hostname()),
-        }),
+        this.notInstalled
+          ? serverText("notInstalledError", { host })
+          : serverText("loggedOutError", { host }),
       );
     }
 
@@ -8298,10 +8306,13 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     return {
       kind: "error",
       failure: {
-        message: serverText("claudeExited", {
-          code: String(proc.exitCode),
-          detail: (proc.stderr || proc.stray).trim() || serverText("noOutput"),
-        }),
+        message: withAcceptProgram(
+          serverText("claudeExited", {
+            code: String(proc.exitCode),
+            detail: (proc.stderr || proc.stray).trim() || serverText("noOutput"),
+          }),
+          this.hostLabelFor(options.sessionId) ?? hostname(),
+        ),
         code: "PROVIDER_ERROR",
       },
     };
@@ -10741,7 +10752,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
             failure: {
               message: proc.idleKilled
                 ? `claude produced no output for ${Math.round((proc.idleKilledAfterMs ?? this.config.idleTimeoutMs) / 1000)}s and was stopped`
-                : `claude exited ${proc.exitCode}: ${(proc.stderr || proc.stray).trim() || "no output"}`,
+                : withAcceptProgram(
+                    `claude exited ${proc.exitCode}: ${(proc.stderr || proc.stray).trim() || "no output"}`,
+                    this.hostLabelFor(options.sessionId) ?? hostname(),
+                  ),
               code: proc.idleKilled ? "IDLE_TIMEOUT" : "PROVIDER_ERROR",
             },
           };
