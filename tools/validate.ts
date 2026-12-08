@@ -64,9 +64,12 @@ async function step(name: string, ...argv: Array<string>): Promise<boolean> {
   const ok = code === 0;
   results.push({ name, ok, ms: Date.now() - start });
 
-  // Quiet on success, loud on failure — the point of a gate is the failure.
+  // Quiet on success, loud on failure — the point of a gate is the failure. The test runner already
+  // prints only the files that failed, each whole, so its output is shown in full: cutting it to the
+  // last 4000 characters could drop the one assertion that failed.
   if (!ok) {
-    console.error(`\n─── ${name} FAILED ───\n${out.trim().slice(-4000)}\n`);
+    const shown = name === "test" ? out.trim() : out.trim().slice(-4000);
+    console.error(`\n─── ${name} FAILED ───\n${shown}\n`);
   }
 
   return ok;

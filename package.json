@@ -45,7 +45,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "find src -name '*.test.ts' | xargs -P 8 -I{} sh -c 'd=$(mktemp -d /tmp/omc-test.XXXXXX); DSH_OMC_STATE_DIR=$d bun \"$1\"; s=$?; rm -rf \"$d\"; exit $s' _ {}",
+    "test": "bun tools/run-tests.ts",
     "lint": "oxlint src/ tools/ oxlint.config.ts --max-warnings=0",
     "test:rules": "node --test 'tools/oxlint/**/*.test.ts'",
     "format": "oxfmt src/ tools/ oxlint.config.ts",
