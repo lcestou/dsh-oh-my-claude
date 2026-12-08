@@ -29,14 +29,12 @@ const PARALLEL = 8;
 const TIMEOUT_MS = Number(process.env.OMC_TEST_TIMEOUT_MS) || 300_000;
 
 /** Variables from the caller's shell that point a child at a real login, a real config dir or
- *  real CLI behaviour. Matched by prefix or by name. */
-const SCRUB_PREFIXES = ["ANTHROPIC_", "CLAUDE_CODE_"];
+ *  real CLI behaviour. Matched by prefix or by name. `XDG_RUNTIME_DIR` goes too: `process.ts`
+ *  makes its ssh control folder under it at load, which would land in the real login's runtime dir. */
+const SCRUB_PREFIXES = ["ANTHROPIC_", "CLAUDE_CODE_", "XDG_"];
 
 const SCRUB_NAMES = new Set([
   "CLAUDE_CONFIG_DIR",
-  "XDG_CONFIG_HOME",
-  "XDG_DATA_HOME",
-  "XDG_STATE_HOME",
 ]);
 
 /** Every `*.test.ts` under `src/`, as paths relative to the repo root, sorted so runs line up. */
@@ -147,5 +145,6 @@ console.log(`${files.length - failed.length}/${files.length} test files passed`)
 
 if (failed.length > 0) {
   console.error(`failed: ${failed.join(", ")}`);
-  process.exit(1);
+  // exitCode, not exit(): exit() can drop stderr still queued for a pipe, the failure text itself.
+  process.exitCode = 1;
 }
