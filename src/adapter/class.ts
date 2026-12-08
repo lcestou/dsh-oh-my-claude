@@ -5245,7 +5245,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   async revive(sessionId: string, signal?: AbortSignal): Promise<ClaudeProcess | undefined> {
     const live = this.processFor(sessionId);
 
+    // Taken for a side question or a compaction: that is use, as acquire() counts it, so the next
+    // sweep does not end an idle process (a finished subagent's, idle after one minute) under it.
     if (live?.alive) {
+      live.lastUsed = Date.now();
+
       return live;
     }
 
@@ -5273,7 +5277,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // side question is asked of that process as it is, not of one switched or respawned for it.
       const taken = this.processFor(sessionId);
 
-      if (taken?.alive) {
+      if (taken?.alive && !taken.busy) {
         return taken;
       }
 
@@ -7060,6 +7064,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
           await this.seedTotals(proc, options.sessionId, prep.cwd, prep.session?.id);
         }
       }
+    } catch (error) {
+      // The spawn's setup failed after it claimed the process it registered: hand the claim back,
+      // or the reaper and the cap would skip that process and a new turn would be refused.
+      if (spawnedHere && proc) {
+        proc.claimed = false;
+      }
+
+      throw error;
     } finally {
       if (replacing) {
         this.spawning.delete(key2);
@@ -10051,8 +10063,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const proc = await this.revive(sessionId, signal);
 
     // A turn the CLI started on its own (a background task finished) leaves output queued with no
-    // dsh turn reading it; `/compact` would queue behind it and this loop would eat that turn.
-    if (!proc?.alive || cliMidTurn(proc) || proc.hasTurnOutput()) {
+    // dsh turn reading it; `/compact` would queue behind it and this loop would eat that turn. A
+    // process a dsh turn has just claimed (its prompt not yet written) is that turn's too.
+    if (
+      !proc?.alive ||
+      cliMidTurn(proc) ||
+      proc.hasTurnOutput() ||
+      (proc.claimed && Date.now() - proc.claimedAt < CLAIM_HOLD_MS)
+    ) {
       return undefined;
     }
 

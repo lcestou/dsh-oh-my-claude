@@ -133,9 +133,9 @@ export class ScheduleHolds {
 
   /**
    * Read one stdout line. Most lines are skipped on a substring check before any parse. A
-   * successful CronDelete drops the job it names; when no hold carries that id (its create result
-   * did not name it) it drops the cron hold that ends soonest, so a wrong guess keeps a process
-   * longer than needed, never shorter.
+   * successful CronDelete drops the job it names; when no hold carries that id it drops the one
+   * cron hold whose create never named its job, and none when there are several, so a process is
+   * kept longer than needed rather than let go with a live job.
    */
   note(line: string, now = Date.now()): void {
     const asks =
@@ -230,10 +230,13 @@ export class ScheduleHolds {
       }
 
       const crons = this.holds.filter((h) => h.kind === "cron");
+      const unnamed = crons.filter((h) => h.jobId === undefined);
 
+      // The hold naming the job; else, when exactly one hold never learnt its job id, that one
+      // (it is the job deleted); else none, since dropping a guess could let a live job go.
       const target =
         crons.find((h) => jobId !== undefined && h.jobId === jobId) ??
-        crons.toSorted((a, b) => a.until - b.until)[0];
+        (unnamed.length === 1 ? unnamed[0] : undefined);
 
       this.holds = this.holds.filter((h) => h !== target);
 

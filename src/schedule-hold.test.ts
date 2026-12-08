@@ -83,7 +83,7 @@ const now = new Date(2026, 11, 8, 10, 0).getTime();
 }
 
 {
-  // Two jobs, one delete: the hold that ends soonest goes, so the recurring one still holds.
+  // Two unnamed jobs, one delete: which one went is unknown, so both stay held.
   const h = new ScheduleHolds();
   h.note(call("c6", "CronCreate", { cron: "30 10 8 12 *", prompt: "x", recurring: false }), now);
   h.note(call("c7", "CronCreate", { cron: "7 * * * *", prompt: "y" }), now);
@@ -215,4 +215,36 @@ const now = new Date(2026, 11, 8, 10, 0).getTime();
   h.seedStarted(now);
   h.seedSettled();
   assert.equal(h.pending(now), false, "settled with nothing found");
+}
+
+{
+  // A delete naming an id no hold carries drops a hold only when exactly one cron hold has no job
+  // id (the create its result never named); with a named live job beside it, or two unnamed ones,
+  // it drops none, so a live job is never let go.
+  const named = new ScheduleHolds();
+  named.note(call("c30", "CronCreate", { cron: "7 * * * *", prompt: "a" }), now);
+  named.note(result("c30", false, scheduled("kk1")), now);
+  named.note(call("d30", "CronDelete", { id: "zz9" }), now);
+  named.note(result("d30", false, "Cancelled job zz9."), now);
+  assert.equal(named.pending(now), true, "the named live job keeps its hold");
+
+  const one = new ScheduleHolds();
+  one.note(call("c31", "CronCreate", { cron: "7 * * * *", prompt: "a" }), now);
+  one.note(result("c31", false, "Done."), now);
+  one.note(call("d31", "CronDelete", { id: "zz8" }), now);
+  one.note(result("d31", false, "Cancelled job zz8."), now);
+  assert.equal(one.pending(now), false, "the one unnamed hold is the one deleted");
+
+  const two = new ScheduleHolds();
+
+  for (const id of ["c32", "c33"]) {
+    two.note(call(id, "CronCreate", { cron: "7 * * * *", prompt: "a" }), now);
+    two.note(result(id, false, "Done."), now);
+  }
+
+  two.note(call("d32", "CronDelete", { id: "zz7" }), now);
+  two.note(result("d32", false, "Cancelled job zz7."), now);
+  two.note(call("d33", "CronDelete", { id: "zz6" }), now);
+  two.note(result("d33", false, "Cancelled job zz6."), now);
+  assert.equal(two.pending(now), true, "two unnamed holds: which one went is unknown, both stay");
 }
