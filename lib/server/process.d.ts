@@ -1068,6 +1068,9 @@ export declare class ClaudeProcess {
      *  turn ended as "claude exited 143: no output" (2026-11-10, eleven subagents started at once
      *  against a cap of four). */
     claimed: boolean;
+    /** When acquire() last claimed this process, in ms; how old a claim is, apart from `lastUsed`,
+     *  which every caller and every output line refresh. */
+    claimedAt: number;
     /** Session cron jobs and `/loop` wakes this CLI holds in memory; the idle reaper spares the
      *  process while one is pending, since ending it loses them. */
     readonly schedules: ScheduleHolds;

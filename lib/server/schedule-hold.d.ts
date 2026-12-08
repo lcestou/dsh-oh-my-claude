@@ -23,9 +23,17 @@ export declare class ScheduleHolds {
     seed(schedules: SessionSchedules, now?: number): void;
     /** Record one tool call. A call seen twice (a repeated frame) is kept once. */
     private ask;
-    /** Apply one tool result: a failed schedule is no hold, a create's result names its job (`named`),
-     *  a successful delete drops one. */
+    /** Apply one tool result: a failed schedule is no hold, a create's result names its job and may
+     *  shorten or drop its hold (`maxAgeMs`, a durable job the process does not hold), a successful
+     *  delete drops one. */
     private answer;
-    /** Whether a wake is still due at `now`; drops the ones that have lapsed. */
+    /** Until when a transcript seed under way counts as pending; 0 when none is. */
+    private seedingUntil;
+    /** A transcript seed has started: until it settles (or SEED_WAIT_MS passes) the process counts
+     *  as holding a wake, so a sweep that lands first does not end it. */
+    seedStarted(now?: number): void;
+    /** The seed settled, whether it found anything or not. */
+    seedSettled(): void;
+    /** Whether a wake is still due at `now`, or a seed is still under way; drops the lapsed. */
     pending(now?: number): boolean;
 }

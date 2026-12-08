@@ -50,6 +50,10 @@ export interface Decision {
     signal: AbortSignal;
     accessMode: string | undefined;
 }
+/** How long a claim keeps another caller from replacing a process: a turn marks its process busy
+ *  within seconds of acquire() handing it over, so a claim older than this was left by a caller
+ *  that failed without handing it back, and no longer blocks a new turn. */
+export declare const CLAIM_HOLD_MS = 60000;
 /** A live process always carries the prep it was spawned with; acquire() sets it before use. */
 /** A process parked on a relayed tool call or a steer is mid-turn, not idle. */
 export declare const isSettled: (p: ClaudeProcess) => boolean;
