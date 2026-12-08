@@ -2,9 +2,11 @@
 // config, every option applies until skipped, and every other session keeps the plugin's own
 // config object, untouched.
 import { strict as assert } from "node:assert";
-import { writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Session, SessionStore } from "../dsh.js";
+import { asSessionId } from "../dsh.js";
 import { STATE_DIR } from "../state.js";
 import { ClaudeCodeAdapter } from "./class.js";
 import { Config } from "./config.js";
@@ -222,6 +224,55 @@ assert.deepEqual(enginePresets({ "enginePreset:a": true, "enginePreset:b": true,
   assert.equal(a.localEnvOverride(false, undefined, false, true)?.MCP_TOOL_TIMEOUT, "2000000000");
   assert.equal(a.localEnvOverride(false, undefined, false, false)?.MCP_TOOL_TIMEOUT, undefined);
   assert.equal(a.localEnvOverride(false)?.MCP_TOOL_TIMEOUT, undefined, "default: the config's off");
+}
+
+// The trust check is skipped under a preset's isolate: that spawn loads no setting source, so an
+// untrusted folder's card would offer a Trust that changes nothing. A session in another mode in
+// the same folder is checked, runs untrusted and gets the card. The config dir is a temp one, so
+// no transcript or `.claude.json` outside it is read or written.
+{
+  const tmp = await mkdtemp(join(tmpdir(), "omc-engine-trust-"));
+
+  try {
+    const folder = join(tmp, "repo");
+    await mkdir(join(folder, ".git"), { recursive: true });
+    await writeFile(join(folder, ".mcp.json"), "{}");
+
+    await writeFile(
+      join(STATE_DIR, "hints.json"),
+      JSON.stringify({ engineOn: true, "enginePreset:engine": true }),
+    );
+
+    const presets: Record<string, string> = { e1: "engine", n1: "standard" };
+
+    const ctx = withPresets(
+      (s) => presets[s.id] ?? null,
+      (id) => fakeSession({ header: { id, cwd: folder } }),
+    );
+
+    const a = new ClaudeCodeAdapter(ctx, Config({ configDir: join(tmp, "claude"), resume: false }));
+
+    /** One turn's prep for `sessionId`, with a one-line prompt. */
+    const prep = (sessionId: string) =>
+      a.prepare({
+        provider: "claude-code",
+        model: "",
+        sessionId: asSessionId(sessionId),
+        messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+      });
+
+    const engine = await prep("e1");
+    assert.equal(engine.spec.isolate, true);
+    assert.equal(engine.spec.untrusted, undefined, "isolate skips the trust check");
+    assert.equal(a.untrustedFolders.has("e1"), false, "and raises no card");
+
+    const normal = await prep("n1");
+    assert.equal(normal.spec.untrusted, true, "another mode in the same folder runs untrusted");
+    assert.deepEqual(a.untrustedFolders.get("n1")?.ships, [join(folder, ".mcp.json")]);
+  } finally {
+    await writeFile(join(STATE_DIR, "hints.json"), "{}");
+    await rm(tmp, { recursive: true, force: true });
+  }
 }
 
 console.log("engine-mode: ok");

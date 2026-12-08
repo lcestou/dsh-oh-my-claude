@@ -2352,13 +2352,21 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // one's answer would tell the CLI its router is Anthropic.
     // Read for this workspace, not for the mount: its own settings files can set another address.
     const here = this.config.sshHost || remoteWorkspaceFor(cwd) ? undefined : cwd;
+    // Engine mode follows the session's agent preset (engine-mode.ts); a side call (title,
+    // compaction) keeps the plugin's own config.
+    const cfg = options.purpose ? this.config : await this.sessionConfigOf(options.sessionId);
+    // `isolate` covers local spawns only: its environment (no CLAUDE.md, no telemetry) goes into
+    // the local child's env, and a box's claude keeps its own settings and CLAUDE.md, so neither
+    // its flags nor the CLAUDE.md copy apply there. Mixed, a box's CLI read its CLAUDE.md while
+    // dsh's copy was kept as well.
+    const engineConfig = engineConfigFor(cfg, targetHost);
+
     // An untrusted folder's spawn loads the user's settings only (`buildArgs`), so what this turn
     // runs with is read the same way: no address, key or window from the folder's own files. A
-    // local spawn under the config's `isolate` loads no source at all, so there is nothing to ask.
-    const isolated = this.config.isolate && targetHost === undefined;
-
+    // spawn under `isolate` (the config's or the session's preset's) loads no source at all, so
+    // there is nothing to ask and no card to raise.
     const untrusted =
-      !options.purpose && !isolated && (await this.untrustedAt(cwd, options.sessionId));
+      !options.purpose && !engineConfig.isolate && (await this.untrustedAt(cwd, options.sessionId));
 
     const settingsAt = untrusted ? undefined : here;
     const inForce = routeEnvIn(await this.claudeEnv(settingsAt)).baseUrl;
@@ -2388,17 +2396,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       via = farRoute.host;
     }
 
-    // Engine mode follows the session's agent preset (engine-mode.ts); a side call (title,
-    // compaction) keeps the plugin's own config.
-    const cfg = options.purpose ? this.config : await this.sessionConfigOf(options.sessionId);
     const dshMode = cfg.systemPrompt === "dsh" && !options.purpose;
     // Under `systemPrompt: dsh` the prompt dsh wrote replaces Claude Code's (`buildArgs`).
     const dshSystem = dshMode ? dshSystemPrompt(options.messages, options.system) : undefined;
-    // `isolate` covers local spawns only: its environment (no CLAUDE.md, no telemetry) goes into
-    // the local child's env, and a box's claude keeps its own settings and CLAUDE.md, so neither
-    // its flags nor the CLAUDE.md copy apply there. Mixed, a box's CLI read its CLAUDE.md while
-    // dsh's copy was kept as well.
-    const engineConfig = engineConfigFor(cfg, targetHost);
     // Claude Code loads no CLAUDE.md under `isolate` and expands no `/skill` line under
     // `verbatimPrompts`, so dsh's copies of those are then the only ones and are kept.
     const copies = { claudeMd: !engineConfig.isolate, skills: !cfg.verbatimPrompts };
