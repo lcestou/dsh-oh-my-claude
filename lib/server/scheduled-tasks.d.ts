@@ -57,8 +57,9 @@ export declare function readDurableTasks(box: FsBox, cwd: string): Promise<Array
  */
 export declare function sessionSchedulesFrom(folded: FoldedTranscript): SessionSchedules;
 /** The session-only tasks a transcript shows, for the Tasks tab, named by their job id. Session
- *  jobs live in the CLI process, so only the ones made since the live process started (`since`)
- *  count, and none without a live process. A job past its end (a fired one-shot, an expired
+ *  jobs live in the CLI process, so only the ones made since the live process started (`since`,
+ *  dsh's clock against the CLI's record times, with CLOCK_SLACK_MS for a box's skew) count, and
+ *  none without a live process. A job past its end (a fired one-shot, an expired
  *  recurring job) is gone from the CLI and left out too. */
 export declare function sessionTasksFrom(folded: FoldedTranscript, since: number | undefined, now?: number): Array<ScheduledTask>;
 /**

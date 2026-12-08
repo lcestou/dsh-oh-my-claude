@@ -24,7 +24,7 @@ import type { ClaudeProcessSpec, RelayResult, TurnPrep } from "../process.js";
 import type { Config } from "./config.js";
 import type { CustomModel } from "./config.js";
 import type { Route } from "./routing.js";
-import type { Continuation, ControlledProcess, ControlRequestEvent } from "./types.js";
+import type { Acquired, Continuation, ControlledProcess, ControlRequestEvent } from "./types.js";
 import type { AsideEntry, AsidesReply, AwaitingRow, ControlReply, ContextUsageReply, Decision, HeldSteer, HoldReply, IdleReply, LoginNeed, LiveTurnReply, McpAuthReply, McpStatusReply, PermissionModeInfo, PermissionModeReply, PermissionModeState, PermissionReadoutReply, RewindReply, SessionOptions, SkillDoctorReply, SteerCardState, SteerEditReply, WorkspaceDiffReply } from "./types.js";
 import type { MirrorQueue, StreamState, TranscriptWatch } from "./transcript-watch.js";
 import type { LoadedImage, LooseMessage, NativeCopies } from "./prompt.js";
@@ -1169,6 +1169,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * in the memory gate; without one the wait gives up after REVIVE_WAIT_MS.
      */
     revive(sessionId: string, signal?: AbortSignal): Promise<ClaudeProcess | undefined>;
+    /** When the session's live Claude process started, in ms; undefined when none is alive. The
+     *  Tasks tab lists only the session crons made since, as the earlier ones died with their process. */
+    processStartedAt(sessionId: string): number | undefined;
     /** The live process for a session, by exact registry key, else by the `:sessionId` suffix so a session survives across mounts; undefined when none is alive. */
     processFor(sessionId: string): ClaudeProcess | undefined;
     /**
@@ -1386,13 +1389,7 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      */
     admitSpawn(id: string, signal?: AbortSignal): Promise<void>;
     /** Reuse the session's process when its spec still matches; otherwise replace it. */
-    acquire(options: SessionOptions, forceFresh?: boolean): Promise<{
-        prep: TurnPrep;
-        proc: null;
-    } | {
-        prep: TurnPrep;
-        proc: ClaudeProcess;
-    }>;
+    acquire(options: SessionOptions, forceFresh?: boolean): Promise<Acquired>;
     /**
      * Start a handle on a CLI process that is already running from the totals its last recorded turn
      * reported. The process kept counting while dsh restarted; a handle that starts from zero reads
@@ -1495,6 +1492,14 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     forgetSession(sessionId: string): void;
     /** The session id inside a registry key this adapter owns. */
     private ownSessionId;
+    /**
+     * Whether a settled process still does work no turn shows: a background task (a
+     * `run_in_background` Bash, a background subagent) runs while the CLI writes nothing, and a
+     * pending session cron or `/loop` wake lives only in this process. Ending it ends or loses that
+     * work. Wrong for a task whose end frame never reached a turn: it reads as running until a turn
+     * clears it.
+     */
+    workingFor(sessionId: string, p: ClaudeProcess): boolean;
     /** Kill this adapter's own processes that are dead, or settled and idle past processIdleMs, and
      *  forget their sessions. Runs before each spawn and on every WATCH_SWEEP_MS tick of `apply`'s
      *  sweep; before #241 it ran only before a spawn, so an idle process lived until another session

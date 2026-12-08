@@ -25,10 +25,17 @@ export declare const jobIdOf: (text: string) => string | undefined;
 export declare const CRON_EXPIRY_MS: number;
 /**
  * When a one-shot cron with its minute, hour, day and month all pinned fires, in local time, for a
- * job made at `madeAt`; undefined for any other expression. The CLI's guidance pins all four for a
- * one-shot ("remind me at 2:30pm"). A pinned time already past when the job was made is next year's.
+ * job made at `madeAt`; undefined for any other expression, a field out of range, or a day the
+ * month does not have that year (Feb 31, Feb 29 outside a leap year), which `Date` would roll into
+ * the next month. The CLI's guidance pins all four for a one-shot ("remind me at 2:30pm"). A
+ * pinned time already past when the job was made is next year's.
+ * shortcut: dsh's own timezone stands in for the CLI's; a box over SSH in another zone shifts a
+ * one-shot's hold by the offset. Read the box's zone if one-shots on such boxes are ever cut short.
  */
 export declare function pinnedFireAt(cron: string, madeAt: number): number | undefined;
+/** How far the CLI's record times may run ahead of or behind dsh's clock and still count as made
+ *  by a process dsh started at a given time. Same box: no skew; a box over SSH: a little. */
+export declare const CLOCK_SLACK_MS = 60000;
 /** When a job stops existing in the CLI: a pinned one-shot once it fires, anything else at the
  *  30-day expiry (a one-shot on an open expression fires at its next match, which is not worked
  *  out here, so it is kept until then). */
