@@ -138,6 +138,13 @@ const no = async () => false;
   assert.equal(start.url, "https://claude.ai/oauth/authorize?code=true&state=ai1");
 }
 
+// A terminal escape right after the link ends it, as a space would.
+{
+  const { spawnFn } = spawner("visit: https://claude.ai/oauth/authorize?state=esc\u001b[0m\r\n");
+  const start = await startSshLogin("nova-esc", spawnFn, 2000);
+  assert.equal(start.url, "https://claude.ai/oauth/authorize?state=esc");
+}
+
 // Output split in the middle of the link: the link is taken whole, once the rest has arrived.
 {
   const spawnFn = () => {

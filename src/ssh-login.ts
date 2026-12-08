@@ -40,8 +40,9 @@ const LOGIN_TTL_MS = 10 * 60_000;
 
 // Claude Code 2.1.339 prints its sign-in link on claude.ai; older releases used claude.com. The
 // link counts only once the character after it has arrived: output split mid-link would otherwise
-// keep the cut-off half.
-const URL_RE = /https:\/\/claude\.(?:ai|com)\/[^\s'"]+(?=[\s'"])/;
+// keep the cut-off half. A control character (a terminal escape) ends the link too.
+// oxlint-disable-next-line no-control-regex -- the escape and bell bytes are what end a link in terminal output.
+const URL_RE = /https:\/\/claude\.(?:ai|com)\/[^\s'"\u0000-\u001f]+(?=[\s'"\u0000-\u001f])/;
 
 // A minted token is ~100 chars, so the length floor is what tells a whole token from the first few
 // bytes of one: stdout arrives in chunks, and a prefix like `sk-ant-oat01-P` matches an open-ended
