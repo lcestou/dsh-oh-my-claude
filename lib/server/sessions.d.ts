@@ -542,7 +542,7 @@ export interface Opened {
     permissionMode?: string;
 }
 /** The host services the routes read; injected before the route mounts. */
-export type RouteHost = Required<Pick<PluginContext, "webServer" | "connection" | "sessions" | "sessionPersistence">>;
+export type RouteHost = Required<Pick<PluginContext, "webServer" | "sessions" | "sessionPersistence">>;
 /**
  * What a route group needs from this file's scope: the module helpers its blocks call, the closure
  * helpers of `registerSessionRoutes`, and the options it was handed. Built once per registration
