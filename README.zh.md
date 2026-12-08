@@ -71,33 +71,26 @@
 
 无需重启就会加载。刷新页面后，模型选择器里会出现 "Oh My Claude"，列出你的登录可用的模型。选一个就能开始对话。
 
-**通过终端**，然后用你自己的方式重启 dsh：
+**通过终端**，然后用你自己的方式重启 dsh（停止 `dsh web` 再重新启动，或退出并重新打开 DSH Desktop）：
 
 ```sh
 dsh plugin --profile web add dsh-oh-my-claude
-systemctl --user restart dsh-web.service
 ```
 
 想直接从仓库而不是 npm 安装，在两种方式里都把包名换成 `github:lcestou/dsh-oh-my-claude`。
 
-如果选择器里显示 `Oh My Claude (未登录)`，请在运行 dsh 的机器上打开终端运行 `claude auth login`，或在 设置 → Oh My Claude → 主机 中点击登录。
+如果选择器里显示 `Oh My Claude (未登录)`，请在运行 dsh 的机器上打开终端运行 `claude auth login`，或在 设置 → Oh My Claude → 主机 中点击登录。如果显示 `Oh My Claude (未找到 Claude Code)`，请在那台机器上安装 Claude Code（`curl -fsSL https://claude.ai/install.sh | bash`，Windows 上在 PowerShell 里运行 `irm https://claude.ai/install.ps1 | iex`），然后在选择器里点击重试；dsh 不需要重启。
 
 **DSH Desktop**（macOS 和 Windows）按上面插件页面的步骤安装。从 Dock 启动的应用看不到你 shell 的 PATH，所以插件会在常见的安装目录里查找 `claude`。在 Windows 上，插件把 Claude 作为 dsh 的普通子进程运行，因此重启应用会中断正在进行的回合，需要 Unix shell 的功能（在设置里登录、SSH 主机）也不可用。服务端已按 Desktop 的方式在 Linux 上用 Electron 运行过，也在 Windows 11 上配合 npm 安装的 Claude Code 运行过。
 
 npm 上有新版本时，设置和面板的运行环境行会出现一个带版本号的橙色标签。点击它会在 dsh 的插件页面中打开 Oh My Claude，用 dsh 自己的更新按钮安装；标签旁的复制按钮会复制在终端里用的更新命令。DSH Desktop 也会显示这个标签，但没有复制按钮，因为它的命令行没有可复制的命令。详情以及插件在 dsh 升级后自行完成的修复，见 [Plugin updates](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/how-it-works.md#plugin-updates)。
 
-可选，在 `~/.dsh/settings.yaml` 中：
+可选，在 dsh 自己的界面里设置：
 
-```yaml
-agent-default-model:            # 让新会话默认使用 Claude Code
-  provider: claude-code
-  model: claude-fable-5-1       # 模型选择器中列出的任一模型 id
-subagent-model-selection:       # 让 dsh 子智能体也能使用 Claude Code
-  enabled: true
-  allowedModels:
-    - provider: claude-code
-      model: claude-haiku-5-5   # 模型选择器中列出的任一模型 id
-```
+- **让新会话默认使用 Claude Code：** 在会话的模型选择器里选一个 Oh My Claude 模型。dsh 会把你最后选的模型存为下一个新会话的默认模型。
+- **让 dsh 子智能体使用 Claude Code：** 打开 **插件**，再打开 **子智能体**。在 **模型选择** 下，把 **子智能体默认模型** 设为一个 Oh My Claude 模型，或打开 **允许 Agent 为子智能体选择模型**，并在 **Agent 可选择的模型** 里加入 Oh My Claude 模型。
+
+dsh 0.2.3 不再读取 `~/.dsh/settings.yaml`。留在那里的文件会在启动时被一次性移入配置档，并改名为 `settings.yaml.imported`。
 
 想参与开发插件本身？从 [docs/developing.md](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/developing.md) 开始。
 
