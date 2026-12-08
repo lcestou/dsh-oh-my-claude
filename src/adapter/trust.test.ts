@@ -6,7 +6,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildArgs } from "./cli.js";
 import { Config } from "./config.js";
-import { addTrusted, folderTrust, readTrustList, shippedConfig, trustedIn } from "./trust.js";
+import {
+  addTrusted,
+  folderTrust,
+  readTrustList,
+  shippedConfig,
+  tildePath,
+  trustedIn,
+} from "./trust.js";
 
 const yes = { hasTrustDialogAccepted: true };
 
@@ -29,6 +36,15 @@ assert.equal(
 );
 
 assert.equal(trustedIn(undefined, "/h", null, "/h"), false);
+
+// The card's path: the home prefix as `~`, a look-alike prefix and any other path untouched.
+assert.equal(tildePath("/home/u/Projects/x", "/home/u"), "~/Projects/x");
+
+assert.equal(tildePath("/home/u", "/home/u"), "~");
+
+assert.equal(tildePath("/home/user2/x", "/home/u"), "/home/user2/x");
+
+assert.equal(tildePath("/tmp/x", "/home/u"), "/tmp/x");
 
 const tmp = await realpath(await mkdtemp(join(tmpdir(), "omc-trust-")));
 

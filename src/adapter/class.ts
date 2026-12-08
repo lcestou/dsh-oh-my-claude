@@ -204,7 +204,7 @@ import { buildMirror } from "../claude-home.js";
 import { anthropicStatus, degradedNote, peekStatus } from "../anthropic-status.js";
 import { Translator, HOOK_RUNS_KEPT, applyTaskPatch } from "../translator.js";
 import { mergeStopped, stopLiveTasks } from "./stopped-tasks.js";
-import { addTrusted, folderTrust, shippedConfig } from "./trust.js";
+import { addTrusted, folderTrust, shippedConfig, tildePath } from "./trust.js";
 import type { FolderTrust, UntrustedFolder } from "./trust.js";
 import type { StoppedTasks } from "./stopped-tasks.js";
 import type {
@@ -4334,8 +4334,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       const owner = this.ownerFor(sessionId);
       const had = owner.untrustedFolders.get(sessionId);
 
+      const shown =
+        ships.length > 0 ? tildePath(verdict.repo, await homeAt(box).catch(() => "")) : "";
+
       const next =
-        ships.length > 0 ? { folder: verdict.repo, ships, host: box.sshHost } : undefined;
+        ships.length > 0 ? { folder: verdict.repo, shown, ships, host: box.sshHost } : undefined;
 
       if (JSON.stringify(had) !== JSON.stringify(next)) {
         if (next === undefined) {

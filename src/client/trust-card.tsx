@@ -59,7 +59,9 @@ export function TrustCard({
     >
       <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
         <span style={{ flex: 1, minWidth: 0 }}>
-          {t("main.trustCard.title", { folder: untrusted.folder })}
+          {t("main.trustCard.title", {
+            name: untrusted.folder.split(/[\\/]/).findLast(Boolean) ?? untrusted.folder,
+          })}
         </span>
         <button
           type="button"
@@ -80,6 +82,22 @@ export function TrustCard({
         >
           ×
         </button>
+      </div>
+      {/* One line, cut with an ellipsis at phone width; the title and the text itself (which a
+          screen reader reads whole) keep the full path. */}
+      <div
+        data-omc-trust-card-path=""
+        title={untrusted.shown}
+        style={{
+          marginTop: 2,
+          color: T.faint,
+          fontSize: 12,
+          whiteSpace: "nowrap",
+          overflow: "hidden",
+          textOverflow: "ellipsis",
+        }}
+      >
+        {untrusted.shown}
       </div>
       <div style={{ marginTop: 4, color: T.faint, fontSize: 12 }}>{t("main.trustCard.detail")}</div>
       <ul style={{ margin: "4px 0 0", paddingLeft: 18, color: T.faint, fontSize: 12 }}>

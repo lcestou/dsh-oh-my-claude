@@ -49,10 +49,16 @@ export type TrustMap = Record<string, { hasTrustDialogAccepted?: boolean | undef
 /** The session card's record: the folder a Trust click records, and what its spawn left out. */
 export interface UntrustedFolder {
   folder: string;
+  /** `folder` as the card shows it: under the home directory, with `~` in its place. */
+  shown: string;
   /** What the folder ships that the untrusted spawn did not load, as paths under `folder`'s
    *  levels (`.mcp.json`, `.claude/`); never empty, or there is no card. */
   ships: Array<string>;
 }
+
+/** `path` with the `home` prefix written as `~`; any other path as it is. */
+export const tildePath = (path: string, home: string): string =>
+  path === home ? "~" : path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
 
 /**
  * The CLI's trust rule, read from 2.1.337's code (the 2.1.339 binary is compiled and has no
