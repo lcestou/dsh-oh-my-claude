@@ -543,10 +543,12 @@ export function AsideBubble({
 
   const anySteers = steers.waiting.length > 0 || steers.held.length > 0;
   const trustCard = untrusted && untrustedDismissed !== untrusted.folder ? untrusted : null;
+  const stoppedCard = stopped && stoppedDismissed !== stopped.at ? stopped : null;
 
   if (
     shown.length === 0 &&
     !trustCard &&
+    !stoppedCard &&
     !loginCard &&
     !claudeUpdate &&
     !limitCard &&
@@ -636,8 +638,11 @@ export function AsideBubble({
           onDismiss={() => setUntrustedDismissed(trustCard.folder)}
         />
       )}
-      {stopped && stoppedDismissed !== stopped.at && (
-        <StoppedTasksCard stopped={stopped} onDismiss={() => setStoppedDismissed(stopped.at)} />
+      {stoppedCard && (
+        <StoppedTasksCard
+          stopped={stoppedCard}
+          onDismiss={() => setStoppedDismissed(stoppedCard.at)}
+        />
       )}
       {suggestionCard !== null && inputActions && (
         <SuggestionCard

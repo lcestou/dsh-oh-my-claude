@@ -13,6 +13,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Fixed
 
+- The card that names the background tasks a Claude process took with it when it ended now shows above the composer, and stays until the next prompt or ×. It only showed when another card was already up, and then the dock's next refresh, within 30 seconds, took it down again. Tested by killing a Claude process during a background `sleep`: the card appears within a second and is still there 45 seconds later.
 - A Claude session whose turn has ended but whose Claude subagents are still working now shows its running spinner in the Claude look's accent in the sidebar, as it does while its own turn runs. The running subagent rows in the session panel's Subagents list take the accent too. A subagent on another provider keeps dsh's grey.
 
 ## [1.7.5] - 2026-12-07
