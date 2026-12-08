@@ -246,6 +246,39 @@ assert.equal(after.allowedMcpServers, undefined, "back to All: the next spawn is
 
 assert.equal(sub.keeperSlice("s1"), undefined, "the slice cleared too");
 
+// An account with its own config dir switches off the MCP plugins installed there, not the default
+// home's: its subagents run the CLI against that dir.
+{
+  const accountHome = tempDir("omc-subagent-limits-account-");
+  const pluginDir = join(accountHome, "cache", "acct-only");
+
+  mkdirSync(join(accountHome, "plugins"), { recursive: true });
+  mkdirSync(join(pluginDir, ".claude-plugin"), { recursive: true });
+  writeFileSync(join(pluginDir, ".mcp.json"), "{}");
+  writeFileSync(
+    join(accountHome, "plugins", "installed_plugins.json"),
+    JSON.stringify({ plugins: { "acct-only@m": [{ installPath: pluginDir }] } }),
+  );
+
+  setHints({ [LIMITS_ON_KEY]: true, [MCP_MODE_KEY]: MCP_DSH_ONLY });
+
+  const account = new ClaudeCodeAdapter(
+    fakePluginContext({
+      on() {},
+      logger: { info() {}, warn() {} },
+      agents: { get: () => undefined },
+      sessions: { get: () => fakeSession({ header: { origin: "subagent", cwd: work } }) },
+    }),
+    Config({ providerId: "claude-code-acct", configDir: accountHome }),
+  );
+
+  const own = await settingsOf(account);
+
+  assert.equal(own.enabledPlugins?.["acct-only@m"], false, "the account's own MCP plugin is off");
+
+  setHints({});
+}
+
 // The route: where a slice can work.
 const runtime = tempDir("omc-subagent-limits-run-");
 

@@ -2522,9 +2522,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       !remoteWorkspaceFor(cwd)
         ? mcpAllowSettings(
             limits.mcp,
-            // shortcut: reads the default Claude home, not an account's own CLAUDE_CONFIG_DIR; pass the
-            // account dir here if accounts ever carry different plugin sets.
-            limits.mcp === "inherit" ? [] : mcpPluginIds(CLAUDE_HOME),
+            // The dir this mount's CLI runs against: an account's own config dir has its own plugins.
+            limits.mcp === "inherit" ? [] : mcpPluginIds(this.claudeHome),
           )
         : undefined;
 
