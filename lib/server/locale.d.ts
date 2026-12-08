@@ -24,6 +24,15 @@ declare const EN: {
     readonly planKeepDetail: "Stay in plan mode; your feedback goes to Claude.";
     readonly loginFailure: "Claude Code is not logged in on {host}. Use Log in above the composer, or run `claude auth login` in a terminal there, then send your message again. ({detail})";
     readonly loggedOutError: "not logged in on {host}. Log in under Settings, Oh My Claude, Boxes";
+    readonly notInstalled: "Claude Code not found";
+    readonly notInstalledError: "Claude Code is not installed on {host}, or not where dsh can find it. Install it with `curl -fsSL https://claude.ai/install.sh | bash` (on Windows, `irm https://claude.ai/install.ps1 | iex` in PowerShell), then press Retry.";
+    readonly loginFailureTerminal: "Claude Code is not logged in on {host}. Run `claude auth login` in a terminal there, then send your message again. ({detail})";
+    readonly loginNoTerminal: "Log in from dsh is not available on Windows. Run `claude auth login` in a terminal, then refresh.";
+    readonly loginNotStarted: "login did not start";
+    readonly loginNotCompleted: "login did not complete";
+    readonly loginNotRunning: "no login in progress; start again";
+    readonly loginBadCode: "invalid code";
+    readonly acceptProgram: "Claude Code will not run a program that moved or was newly installed until someone accepts it. In a terminal on {host}, run `claude accept-program` to see what changed, then `claude accept-program <path>` for each copy you installed, and restart dsh. ({detail})";
     readonly accountName: "Give the account a name of up to 40 characters, with a letter or digit in it.";
     readonly accountTaken: "{name} is already the name of a box or an account.";
     readonly accountProfile: "{provider} is already set up in cordis.patch.yml. Use that row, or remove it there first.";

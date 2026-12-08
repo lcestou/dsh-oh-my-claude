@@ -30,10 +30,13 @@ export declare function loginInvocation(host: string, command?: string, platform
  * key. A prior unfinished login under that key is killed first. `opts.env` replaces the process
  * environment: an account passes its CLAUDE_CONFIG_DIR, so the CLI writes the login into that dir
  * (on macOS, into the Keychain entry named after it) and not into this box's default one.
+ * On Windows this box has no `script` to lend a PTY, so a local login answers with the terminal
+ * command instead of a spawn that can only fail; an SSH box from Windows still works.
  */
 export declare function startSshLogin(host: string, spawnFn?: SpawnFn, timeoutMs?: number, command?: string, ttlMs?: number, opts?: {
     key?: string;
     env?: NodeJS.ProcessEnv;
+    platform?: NodeJS.Platform;
 }): Promise<{
     url?: string;
     error?: string;

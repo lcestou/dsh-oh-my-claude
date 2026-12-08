@@ -188,6 +188,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
         replace: (providers: Array<string>) => void;
     };
     private loggedOut;
+    /** Logged out because there is no `claude` to run at all: the picker and the model list then
+     *  say how to install it, where "log in" would send the person to a button that cannot work. */
+    private notInstalled;
     /** "(not logged in)" after the provider name while the box's claude has no login: dsh copies the
      *  name at registration, so the route is registered again under the new one. Fed by the mount-time
      *  probe and by every login probe the panel runs, so the picker names a dead box at a glance. */
@@ -204,8 +207,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     commandFor(host: string | undefined): string;
     /** "(not logged in)" after the provider name while the box's claude has no login: dsh copies the
      *  name at registration, so the route is registered again under the new one. Fed by the mount-time
-     *  probe and by every login probe the panel runs, so the picker names a dead box at a glance. */
-    setLoggedIn(loggedIn: boolean): void;
+     *  probe and by every login probe the panel runs, so the picker names a dead box at a glance.
+     *  `installed` false (no `claude` found) names the box "not installed" instead. */
+    setLoggedIn(loggedIn: boolean, installed?: boolean): void;
     /** The provider's display name, suffixed "(not logged in)" while the adapter is logged out, so a settings dropdown shows login state. */
     providerInfo(provider: string): {
         id: string;

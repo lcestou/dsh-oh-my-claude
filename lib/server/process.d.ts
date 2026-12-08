@@ -55,9 +55,20 @@ export declare const removesName: (override: Record<string, string> | undefined,
  *  way): the CLI reads some names for their presence, and an empty value is not an absent one. */
 export declare function childEnv(base: NodeJS.ProcessEnv, override?: Record<string, string>): Record<string, string>;
 /** Where Claude Code's installers put `claude` (the native installer, the old local install, Homebrew,
- *  npm and bun globals, Volta). An app started from the macOS Dock or Finder, DSH Desktop among
- *  them, gets a PATH of `/usr/bin:/bin:/usr/sbin:/sbin`, which holds none of these. */
-export declare function claudeDirs(home?: string): Array<string>;
+ *  npm and bun globals, Volta), and where the usual node managers keep a global `claude`. An app
+ *  started from the macOS Dock or Finder, DSH Desktop among them, gets a PATH of
+ *  `/usr/bin:/bin:/usr/sbin:/sbin`, and a dsh run as a service gets no shell profile, so neither
+ *  holds any of these. The manager folders are each tool's documented default:
+ *  - pnpm global bin, `PNPM_HOME`: `~/.local/share/pnpm`, `~/Library/pnpm` on macOS,
+ *    `%LOCALAPPDATA%\pnpm` on Windows (https://pnpm.io/npmrc#global-bin-dir).
+ *  - mise shims: `~/.local/share/mise/shims` (https://mise.jdx.dev/dev-tools/shims.html).
+ *  - asdf shims: `~/.asdf/shims` (https://asdf-vm.com/guide/getting-started.html).
+ *  - fnm default version: `<fnm dir>/aliases/default/bin`, the dir being `~/.local/share/fnm`,
+ *    the older `~/.fnm`, or on macOS `~/Library/Application Support/fnm` (fnm's
+ *    src/directories.rs and src/config.rs).
+ *  - nvm: `~/.nvm/versions/node/<version>/bin` (https://github.com/nvm-sh/nvm), newest first.
+ *    nvm keeps no fixed bin folder, so this one needs a directory read; `list` stands in for it. */
+export declare function claudeDirs(home?: string, platform?: NodeJS.Platform, list?: (dir: string) => Array<string>): Array<string>;
 /** `path` with every folder from `dirs` it lacks appended, so a name found on the caller's PATH
  *  keeps winning. Appending also lets an npm-installed `claude`, a `#!/usr/bin/env node` script,
  *  find the node that sits beside it. */
@@ -73,9 +84,11 @@ export interface SubprocessHandle {
     stdin: Writable;
     stdout: Readable;
     stderr: Readable;
+    /** `error` is why the child never started (spawn's ENOENT or EACCES text), when that is known. */
     done: Promise<{
         exitCode: number | null;
         signal: string | null;
+        error?: string;
     }>;
     terminate(): void;
     /** The stdout line at `index` (0 for this handle's first line) was used by a turn, or consumed
