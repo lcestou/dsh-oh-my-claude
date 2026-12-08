@@ -286,16 +286,26 @@ const COMMANDS_FILE = (dir: string) => join(dir, "commands.json");
  *  removed, would otherwise stay in every session's menu for good. */
 export const COMMAND_UNSEEN_MS = 30 * 24 * 60 * 60 * 1000;
 
-/** The saved catalog as name to the time (ms) an init frame last named it. The file written before
- *  the stamps is a plain list; its names count as seen at `now`, so the first prune is a month
- *  out. Empty when the file is missing or unreadable. Never throws. */
-async function commandStamps(dir: string, now: number): Promise<Map<string, number>> {
+/** When an init frame last named each saved command (ms), beside `commands.json`. Kept in its own
+ *  file so `commands.json` stays the plain list of names every released version reads: a plugin
+ *  downgraded to one of those still restores the menu at boot. */
+const COMMANDS_SEEN_FILE = (dir: string) => join(dir, "commands-seen.json");
+
+/** The names saved in `commands.json`, or none when it is missing, unreadable or not a list. */
+async function savedCommandNames(dir: string): Promise<Array<string>> {
   try {
     const parsed: unknown = JSON.parse(await readFile(COMMANDS_FILE(dir), "utf8"));
 
-    if (Array.isArray(parsed)) {
-      return new Map(parsed.flatMap((n) => (typeof n === "string" ? [[n, now]] : [])));
-    }
+    return Array.isArray(parsed) ? parsed.filter((n): n is string => typeof n === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** The stamps saved in `commands-seen.json`, or none when it is missing or unreadable. */
+async function savedCommandStamps(dir: string): Promise<Map<string, number>> {
+  try {
+    const parsed: unknown = JSON.parse(await readFile(COMMANDS_SEEN_FILE(dir), "utf8"));
 
     return isRec(parsed)
       ? new Map(
@@ -305,6 +315,15 @@ async function commandStamps(dir: string, now: number): Promise<Map<string, numb
   } catch {
     return new Map();
   }
+}
+
+/** The saved catalog as name to the time (ms) an init frame last named it. A name with no stamp
+ *  (a list saved before the stamps, or by an older version) counts as seen at `now`, so its first
+ *  prune is a month out. Empty when `commands.json` is missing or unreadable. Never throws. */
+async function commandStamps(dir: string, now: number): Promise<Map<string, number>> {
+  const seen = await savedCommandStamps(dir);
+
+  return new Map((await savedCommandNames(dir)).map((n) => [n, seen.get(n) ?? now]));
 }
 
 /** The bridged slash-command names a frame named within `COMMAND_UNSEEN_MS` of `now`, or an empty
@@ -317,8 +336,9 @@ export async function loadCommandCatalog(dir: string, now = Date.now()): Promise
 }
 
 /** Stamp `names` as named by an init frame at `now`, keep the other saved names, and drop every
- *  name no frame has named for `COMMAND_UNSEEN_MS`. A write that fails leaves the menu to the next
- *  init frame, not an error. */
+ *  name no frame has named for `COMMAND_UNSEEN_MS`. Writes the names to `commands.json` and their
+ *  stamps to `commands-seen.json`. A write that fails leaves the menu to the next init frame, not
+ *  an error. */
 export async function saveCommandCatalog(
   dir: string,
   names: Array<string>,
@@ -332,7 +352,11 @@ export async function saveCommandCatalog(
 
   const kept = [...stamps].filter(([, at]) => now - at < COMMAND_UNSEEN_MS);
 
-  return writeJson(COMMANDS_FILE(dir), Object.fromEntries(kept)).catch(() => {});
+  await writeJson(COMMANDS_SEEN_FILE(dir), Object.fromEntries(kept)).catch(() => {});
+  await writeJson(
+    COMMANDS_FILE(dir),
+    kept.map(([name]) => name),
+  ).catch(() => {});
 }
 
 /**

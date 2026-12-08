@@ -6886,11 +6886,17 @@ console.log("command-catalog-live ok");
   // frame has named for COMMAND_UNSEEN_MS.
   const stale = tempDir("omc-catalog-stale-");
 
+  await writeFile(joinPath(stale, "commands.json"), JSON.stringify(["old", "fresh"]));
   await writeFile(
-    joinPath(stale, "commands.json"),
+    joinPath(stale, "commands-seen.json"),
     JSON.stringify({ old: Date.now() - COMMAND_UNSEEN_MS - 1000, fresh: Date.now() }),
   );
   assert.deepEqual(await loadCommandCatalog(stale), ["fresh"], "a restore skips a stale name");
+
+  // commands.json stays the plain list of names, the shape every released version reads, so a
+  // downgraded plugin still restores the menu at boot.
+  const saved: unknown = JSON.parse(await readFile(joinPath(dir, "commands.json"), "utf8"));
+  assert.deepEqual(saved, ["llama"], "commands.json holds the names as a list");
   console.log("command catalog ageing ok");
 }
 
