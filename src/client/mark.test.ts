@@ -3,6 +3,7 @@
 import { strict as assert } from "node:assert";
 import type { ClientCtx } from "./shared.js";
 import { claudeRunningTitles } from "./index.js";
+import { markRunningRow } from "./turn-status.js";
 import { fakeClientCtx } from "../test-context.js";
 
 // A cold ctx: `directoryFor` throws because the tab never opened these rows, so isClaudeSession
@@ -124,4 +125,66 @@ console.log("mark: ok");
   );
 
   assert.deepEqual([...titles], ["Parent"], "only the parent of a running Claude subagent");
+}
+
+// The row-action mark: a sidebar row whose session is idle while its Claude subagent runs is marked,
+// the mark goes when the subagent stops and the list store says so, and the cleanup clears it.
+{
+  const attrs = new Map<string, string>();
+
+  const treeRow = {
+    setAttribute: (k: string, v: string) => attrs.set(k, v),
+    removeAttribute: (k: string) => attrs.delete(k),
+  };
+
+  let childRunning = true;
+  let notify = () => {};
+
+  const ctx = fakeClientCtx({
+    modelDirectories: {
+      directoryFor: () => {
+        throw new Error("cold row: no scope");
+      },
+    },
+    sessions: {
+      list: {
+        subscribe: (fn: () => void) => {
+          notify = fn;
+
+          return () => {
+            notify = () => {};
+          };
+        },
+        getSnapshot: () => ({
+          byId: {
+            p: {
+              id: "p",
+              running: false,
+              projectionValues: { modelSelection: { next: { provider: "claude-code" } } },
+            },
+            c: {
+              id: "c",
+              running: childRunning,
+              projectionValues: { modelSelection: { next: { provider: "claude-code" } } },
+            },
+          },
+          projectionsBySession: {
+            p: { values: { subagentCatalog: [{ id: "c", mode: "continuable" }] } },
+          },
+        }),
+      },
+    },
+  });
+
+  const off = markRunningRow(treeRow, "p", ctx);
+  assert.equal(attrs.get("data-omc-claude"), "1", "marked while the Claude subagent runs");
+
+  childRunning = false;
+  notify();
+  assert.equal(attrs.has("data-omc-claude"), false, "cleared once it stops");
+
+  childRunning = true;
+  notify();
+  off();
+  assert.equal(attrs.has("data-omc-claude"), false, "the cleanup clears the mark");
 }

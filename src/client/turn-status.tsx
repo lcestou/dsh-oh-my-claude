@@ -1573,7 +1573,11 @@ export function RowMark({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx 
 
 /** RowMark's work on the row it found: marks it while its running glyph is Claude's work, follows
  *  the list store, and returns the cleanup that unsubscribes and clears the mark. */
-function markRunningRow(treeRow: Element, sessionId: string, ctx: ClientCtx): () => void {
+export function markRunningRow(
+  treeRow: Pick<Element, "setAttribute" | "removeAttribute">,
+  sessionId: string,
+  ctx: ClientCtx,
+): () => void {
   const refresh = () => {
     if (claudeWorkOn(ctx, sessionId)) {
       treeRow.setAttribute(ROW_MARK, "1");
