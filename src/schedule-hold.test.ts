@@ -147,3 +147,26 @@ const now = new Date(2026, 11, 8, 10, 0).getTime();
   h.note(result("d7", false, "Cancelled job j1."), now);
   assert.equal(h.pending(now + 13 * 60_000), false, "one delete clears the job, seeded or not");
 }
+
+{
+  // stream-json puts the structured result on the line (`tool_use_result`); its id wins over the
+  // text, so a create whose text names no job still matches its delete exactly.
+  const h = new ScheduleHolds();
+
+  const structured = (id: string, job: string) =>
+    JSON.stringify({
+      type: "user",
+      tool_use_result: { id: job, recurring: true },
+      message: { content: [{ type: "tool_result", tool_use_id: id, content: "Done." }] },
+    });
+
+  h.note(call("c12", "CronCreate", { cron: "7 * * * *", prompt: "a" }), now);
+  h.note(structured("c12", "ee55"), now);
+  h.note(call("c13", "CronCreate", { cron: "30 10 8 12 *", prompt: "b", recurring: false }), now);
+  h.note(structured("c13", "ff66"), now);
+  // Deleting the recurring job leaves the one-shot, though the one-shot ends sooner.
+  h.note(call("d8", "CronDelete", { id: "ee55" }), now);
+  h.note(result("d8", false, "Cancelled job ee55."), now);
+  assert.equal(h.pending(now + 29 * 60_000), true, "the one-shot is still held");
+  assert.equal(h.pending(now + 60 * 60_000), false, "and the recurring one is gone");
+}

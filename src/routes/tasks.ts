@@ -36,6 +36,7 @@ export function tasksRoutes(c: RouteCtx): RouteHandler {
       targetOf,
       taskOutput,
       taskTokens,
+      processStartedAt,
     } = c;
 
     if (req.method === "GET" && url.pathname === `${ROUTE_PREFIX}/live-tasks`) {
@@ -162,7 +163,8 @@ export function tasksRoutes(c: RouteCtx): RouteHandler {
         const reply: ScheduledTasksReply = {
           ok: true,
           durable,
-          session: folded ? sessionTasksFrom(folded) : [],
+          // Only the jobs the live process made: an earlier process's died with it.
+          session: folded ? sessionTasksFrom(folded, processStartedAt?.(sid)) : [],
           goal: folded ? goalFrom(folded) : null,
           dshGoals: dshGoalsOf(sid),
           path: durableTasksPath(at),

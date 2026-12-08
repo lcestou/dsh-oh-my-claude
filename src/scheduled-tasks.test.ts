@@ -17,7 +17,14 @@ import { tempDir } from "./test-tmp.js";
 /** A transcript of one prompt and one assistant step making the given tool calls, then one user
  *  record carrying the result of each call that has one (`result`, with `failed` for an error). */
 const transcript = (
-  calls: Array<{ name: string; input: Record<string, unknown>; result?: string; failed?: true }>,
+  calls: Array<{
+    name: string;
+    input: Record<string, unknown>;
+    result?: string;
+    failed?: true;
+    /** The record's structured `toolUseResult.id`; only meaningful with one call. */
+    resultId?: string;
+  }>,
 ) =>
   foldTranscript(
     [
@@ -45,6 +52,7 @@ const transcript = (
         type: "user",
         uuid: "r1",
         timestamp: "2026-09-07T02:00:02.000Z",
+        ...(calls[0]?.resultId === undefined ? {} : { toolUseResult: { id: calls[0].resultId } }),
         message: {
           content: calls.flatMap((c, i) =>
             c.result === undefined
@@ -86,13 +94,13 @@ const madeAt = Date.parse("2026-09-07T02:00:02.000Z");
     { name: "CronDelete", input: { id: "62b34c32" }, result: "Cancelled job 62b34c32." },
   ]);
 
-  assert.deepEqual(sessionTasksFrom(folded, madeAt), [
+  assert.deepEqual(sessionTasksFrom(folded, 0, madeAt), [
     { name: "d582ba0b", description: "say hi", schedule: "7 * * * *", durable: false },
   ]);
 
   const { jobs } = sessionSchedulesFrom(folded);
   assert.equal(jobs[0]?.at, madeAt, "a job's time is its result's");
-  assert.equal(sessionTasksFrom(folded, madeAt + CRON_EXPIRY_MS + 1).length, 0, "expired");
+  assert.equal(sessionTasksFrom(folded, 0, madeAt + CRON_EXPIRY_MS + 1).length, 0, "expired");
 }
 
 // A create that failed or has no result yet made no job, a failed delete cancelled nothing, and a
@@ -107,7 +115,7 @@ const madeAt = Date.parse("2026-09-07T02:00:02.000Z");
   ]);
 
   assert.deepEqual(
-    sessionTasksFrom(folded, madeAt).map((t) => t.name),
+    sessionTasksFrom(folded, 0, madeAt).map((t) => t.name),
     ["aa11"],
   );
 }
@@ -124,8 +132,36 @@ const madeAt = Date.parse("2026-09-07T02:00:02.000Z");
 
   const fires = new Date(2026, 8, 7, 3, 30).getTime();
 
-  assert.equal(sessionTasksFrom(folded, fires - 1).length, 1);
-  assert.equal(sessionTasksFrom(folded, fires + 1).length, 0);
+  assert.equal(sessionTasksFrom(folded, 0, fires - 1).length, 1);
+  assert.equal(sessionTasksFrom(folded, 0, fires + 1).length, 0);
+}
+
+// The record's structured result names the job even when its text does not.
+{
+  const folded = transcript([
+    {
+      name: "CronCreate",
+      input: { cron: "7 * * * *", prompt: "hi" },
+      result: "Done.",
+      resultId: "cc33",
+    },
+  ]);
+
+  assert.deepEqual(
+    sessionTasksFrom(folded, 0, madeAt).map((t) => t.name),
+    ["cc33"],
+  );
+}
+
+// Session jobs live in the CLI process: none without a live one, and only the live one's own.
+{
+  const folded = transcript([
+    { name: "CronCreate", input: { cron: "7 * * * *" }, result: scheduled("dd44", "hourly") },
+  ]);
+
+  assert.deepEqual(sessionTasksFrom(folded, undefined, madeAt), [], "no live process");
+  assert.equal(sessionTasksFrom(folded, madeAt + 1, madeAt + 2).length, 0, "an earlier process's");
+  assert.equal(sessionTasksFrom(folded, madeAt - 1, madeAt + 2).length, 1, "the live process's");
 }
 
 // A ScheduleWakeup is kept with its time and delay, for a process adopted after a restart.

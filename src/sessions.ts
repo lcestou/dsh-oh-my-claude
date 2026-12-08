@@ -1951,6 +1951,7 @@ export interface RouteCtx {
   liveCount: SessionRouteOptions["liveCount"];
   liveTasks: SessionRouteOptions["liveTasks"];
   taskTokens: SessionRouteOptions["taskTokens"];
+  processStartedAt: SessionRouteOptions["processStartedAt"];
   load: SessionRouteOptions["load"];
   liveTurn: SessionRouteOptions["liveTurn"];
   log: SessionRouteOptions["log"];
@@ -2687,6 +2688,9 @@ export interface SessionRouteOptions {
   liveTasks?: (sessionId: string) => Array<LiveTask>;
   /** Tokens the session's background tasks and subagents have used, rows long dropped included. */
   taskTokens?: (sessionId: string) => number;
+  /** When the session's live Claude process started, in ms; undefined when none is alive. Session
+   *  crons live only in that process, so the Tasks tab lists only the ones it made. */
+  processStartedAt?: (sessionId: string) => number | undefined;
   /** The load view: every live Claude process's facts, and the reaper's kill for one or all idle. */
   load?: {
     sources: () => Array<LoadSource>;
@@ -2904,6 +2908,7 @@ export function registerSessionRoutes(
     sideQuestions,
     liveTasks,
     taskTokens,
+    processStartedAt,
     load,
     stopTask,
     taskOutput,
@@ -3486,6 +3491,7 @@ export function registerSessionRoutes(
       liveCount,
       liveTasks,
       taskTokens,
+      processStartedAt,
       load,
       liveTurn,
       log,

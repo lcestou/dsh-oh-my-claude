@@ -36,7 +36,7 @@ type Block =
       delayS?: number;
       jobId?: string;
     }
-  | { kind: "result"; id: string; failed: boolean; text: string };
+  | { kind: "result"; id: string; failed: boolean; text: string; resultId?: string };
 
 /** The tool calls of an assistant line and the tool results of a user line, decoded; anything
  *  else, a line that is not JSON included, gives none. */
@@ -55,6 +55,17 @@ function blocksOf(line: string): Array<Block> {
 
   const content = isRec(parsed.message) ? parsed.message.content : undefined;
   const blocks: Array<Block> = [];
+
+  const results = Array.isArray(content)
+    ? content.filter((b) => isRec(b) && b.type === "tool_result").length
+    : 0;
+
+  // The line's structured result (`tool_use_result`, CronCreate's `{ id, … }`) belongs to its one
+  // tool result; a line with several leaves it unclaimed.
+  const resultId =
+    results === 1 && isRec(parsed.tool_use_result)
+      ? stringOf(parsed.tool_use_result.id)
+      : undefined;
 
   for (const block of Array.isArray(content) ? content : []) {
     if (!isRec(block)) {
@@ -82,6 +93,7 @@ function blocksOf(line: string): Array<Block> {
         id: answers,
         failed: block.is_error === true,
         // The CLI sends a result's content as a string or as text blocks.
+        resultId,
         text: Array.isArray(block.content)
           ? block.content.map((b) => (isRec(b) ? (stringOf(b.text) ?? "") : "")).join("\n")
           : (stringOf(block.content) ?? ""),
@@ -127,7 +139,7 @@ export class ScheduleHolds {
       if (block.kind === "call") {
         this.ask(block, now);
       } else {
-        this.answer(block.id, block.failed, block.text);
+        this.answer(block.id, block.failed, block.resultId ?? jobIdOf(block.text));
       }
     }
   }
@@ -175,9 +187,9 @@ export class ScheduleHolds {
     }
   }
 
-  /** Apply one tool result: a failed schedule is no hold, a create's result names its job, a
-   *  successful delete drops one. */
-  private answer(callId: string, failed: boolean, text: string): void {
+  /** Apply one tool result: a failed schedule is no hold, a create's result names its job (`named`),
+   *  a successful delete drops one. */
+  private answer(callId: string, failed: boolean, named: string | undefined): void {
     if (this.deletes.has(callId)) {
       const jobId = this.deletes.get(callId);
       this.deletes.delete(callId);
@@ -206,12 +218,11 @@ export class ScheduleHolds {
     const hold = this.holds.find((h) => h.callId === callId && h.kind === "cron");
 
     if (hold) {
-      const jobId = jobIdOf(text);
-      hold.jobId = jobId;
+      hold.jobId = named;
 
       // A replayed line after a restart names a job the seed already holds: keep one hold for it.
-      if (jobId !== undefined) {
-        this.holds = this.holds.filter((h) => h === hold || h.jobId !== jobId);
+      if (named !== undefined) {
+        this.holds = this.holds.filter((h) => h === hold || h.jobId !== named);
       }
     }
   }

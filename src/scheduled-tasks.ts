@@ -253,7 +253,8 @@ export function sessionSchedulesFrom(folded: FoldedTranscript): SessionSchedules
             wakes.push({ at: result.time, delaySeconds });
           }
         } else if (call.name === "CronCreate") {
-          const id = jobIdOf(text);
+          // The structured result's id first; its text is the fallback for a record without one.
+          const id = result.resultId ?? jobIdOf(text);
           const cron = str(input, "cron");
 
           if (!id || !cron || (input.durable === true && !/session-only/i.test(text))) {
@@ -275,10 +276,22 @@ export function sessionSchedulesFrom(folded: FoldedTranscript): SessionSchedules
   return { jobs: [...jobs.values()], wakes };
 }
 
-/** The session-only tasks a transcript shows, for the Tasks tab, named by their job id. A job
- *  past its end (a fired one-shot, an expired recurring job) is gone from the CLI and left out. */
-export function sessionTasksFrom(folded: FoldedTranscript, now = Date.now()): Array<ScheduledTask> {
-  const live = sessionSchedulesFrom(folded).jobs.filter((job) => jobEndsAt(job) > now);
+/** The session-only tasks a transcript shows, for the Tasks tab, named by their job id. Session
+ *  jobs live in the CLI process, so only the ones made since the live process started (`since`)
+ *  count, and none without a live process. A job past its end (a fired one-shot, an expired
+ *  recurring job) is gone from the CLI and left out too. */
+export function sessionTasksFrom(
+  folded: FoldedTranscript,
+  since: number | undefined,
+  now = Date.now(),
+): Array<ScheduledTask> {
+  if (since === undefined) {
+    return [];
+  }
+
+  const live = sessionSchedulesFrom(folded).jobs.filter(
+    (job) => job.at >= since && jobEndsAt(job) > now,
+  );
 
   return live.map((job) => ({
     name: job.id,
