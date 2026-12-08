@@ -307,10 +307,13 @@ async function commandStamps(dir: string, now: number): Promise<Map<string, numb
   }
 }
 
-/** The bridged slash-command names, or an empty list when the file is missing or unreadable.
- *  Never throws. */
-export async function loadCommandCatalog(dir: string): Promise<Array<string>> {
-  return [...(await commandStamps(dir, Date.now())).keys()];
+/** The bridged slash-command names a frame named within `COMMAND_UNSEEN_MS` of `now`, or an empty
+ *  list when the file is missing or unreadable. A restart restores from here without a frame, so
+ *  the age filter is what drops a gone name from the menu. Never throws. */
+export async function loadCommandCatalog(dir: string, now = Date.now()): Promise<Array<string>> {
+  return [...(await commandStamps(dir, now))].flatMap(([name, at]) =>
+    now - at < COMMAND_UNSEEN_MS ? [name] : [],
+  );
 }
 
 /** Stamp `names` as named by an init frame at `now`, keep the other saved names, and drop every

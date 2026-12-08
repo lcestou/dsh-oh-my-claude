@@ -1,7 +1,7 @@
 // The CLI probe, the flag guard, the argument and input builders, and the tool-name maps for the bridge.
 // Declarations here came out of src/adapter.ts unchanged, each with the comment above it.
 import { fits } from "../schema-fits.js";
-import { stringOf } from "../decode.js";
+import { isRec, stringOf } from "../decode.js";
 import z from "@deepseek-ai/schemastery";
 import { execFile } from "node:child_process";
 import type { GenerateOptions } from "@deepseek-ai/dsh-llm";
@@ -499,9 +499,16 @@ export function buildArgs({
 
   // Under the plugin's own entrypoint the CLI asks the model for a session title on the first turn
   // (an extra request with source=generate_session_title, probed on 2.1.339). A side call keeps no
-  // session, so that title is never shown. The variable is read from a --settings `env` too.
+  // session, so that title is never shown. The variable is read from a --settings `env` too, and
+  // joins whatever env the settings above already carry.
   if (purpose) {
-    settings.env = { CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "1" };
+    const env = Object.entries(isRec(settings.env) ? settings.env : {}).flatMap(([name, value]) => {
+      const text = stringOf(value);
+
+      return text === undefined ? [] : [[name, text] as const];
+    });
+
+    settings.env = { ...Object.fromEntries(env), CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "1" };
   }
 
   if (Object.keys(settings).length > 0 && supports(flags, "--settings")) {

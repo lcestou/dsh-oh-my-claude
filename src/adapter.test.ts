@@ -6874,6 +6874,16 @@ console.log("command-catalog-live ok");
   await a.bridgeCommands(["from-frame"], undefined);
   await sleep(50);
   assert.deepEqual(await loadCommandCatalog(restored), ["from-frame"], "only a frame stamps");
+
+  // A restart restores from the file without a frame, so the load itself leaves out a name no
+  // frame has named for COMMAND_UNSEEN_MS.
+  const stale = tempDir("omc-catalog-stale-");
+
+  await writeFile(
+    joinPath(stale, "commands.json"),
+    JSON.stringify({ old: Date.now() - COMMAND_UNSEEN_MS - 1000, fresh: Date.now() }),
+  );
+  assert.deepEqual(await loadCommandCatalog(stale), ["fresh"], "a restore skips a stale name");
   console.log("command catalog ageing ok");
 }
 
