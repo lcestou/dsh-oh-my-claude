@@ -3,11 +3,22 @@ import assert from "node:assert/strict";
 import { writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { foldTranscript } from "./transcript.js";
-import { dshGoalsFrom, goalFrom, readDurableTasks, sessionTasksFrom } from "./scheduled-tasks.js";
+import {
+  CRON_EXPIRY_MS,
+  dshGoalsFrom,
+  goalFrom,
+  pinnedFireAt,
+  readDurableTasks,
+  sessionSchedulesFrom,
+  sessionTasksFrom,
+} from "./scheduled-tasks.js";
 import { tempDir } from "./test-tmp.js";
 
-/** A transcript of one prompt and one assistant step making the given tool calls. */
-const transcript = (calls: Array<{ name: string; input: Record<string, unknown> }>) =>
+/** A transcript of one prompt and one assistant step making the given tool calls, then one user
+ *  record carrying the result of each call that has one (`result`, with `failed` for an error). */
+const transcript = (
+  calls: Array<{ name: string; input: Record<string, unknown>; result?: string; failed?: true }>,
+) =>
   foldTranscript(
     [
       JSON.stringify({
@@ -30,37 +41,116 @@ const transcript = (calls: Array<{ name: string; input: Record<string, unknown> 
           })),
         },
       }),
+      JSON.stringify({
+        type: "user",
+        uuid: "r1",
+        timestamp: "2026-09-07T02:00:02.000Z",
+        message: {
+          content: calls.flatMap((c, i) =>
+            c.result === undefined
+              ? []
+              : [
+                  {
+                    type: "tool_result",
+                    tool_use_id: `call_${i}`,
+                    content: c.result,
+                    is_error: c.failed === true,
+                  },
+                ],
+          ),
+        },
+      }),
     ].join("\n"),
   );
 
-// A delete cancels the create before it, and a durable create belongs to the file, not this list.
+/** CLI 2.1's answer to a CronCreate, which is where the job id is (the input has none). */
+const scheduled = (job: string, every: string) =>
+  `Scheduled recurring job ${job} (${every}). Next run: Sep 7 2:07am. Session-only (not written to disk, dies when Claude exits). Auto-expires after 30 days. Use CronDelete to cancel sooner.`;
+
+const madeAt = Date.parse("2026-09-07T02:00:02.000Z");
+
+// The call shapes of a real CLI 2.1 transcript (2026-12-08, trimmed): two creates, the second
+// cancelled by the id its result named.
 {
   const folded = transcript([
-    { name: "CronCreate", input: { name: "morning", schedule: "0 9 * * 1-5" } },
-    { name: "CronCreate", input: { name: "nightly", schedule: "0 2 * * *", durable: true } },
-    { name: "CronCreate", input: { name: "hourly", schedule: "0 * * * *" } },
-    { name: "CronDelete", input: { name: "hourly" } },
+    {
+      name: "CronCreate",
+      input: { cron: "7 * * * *", prompt: "say hi" },
+      result: scheduled("d582ba0b", "Every hour at :07"),
+    },
+    {
+      name: "CronCreate",
+      input: { cron: "9 * * * *", prompt: "say bye" },
+      result: scheduled("62b34c32", "Every hour at :09"),
+    },
+    { name: "CronDelete", input: { id: "62b34c32" }, result: "Cancelled job 62b34c32." },
   ]);
 
-  const tasks = sessionTasksFrom(folded);
+  assert.deepEqual(sessionTasksFrom(folded, madeAt), [
+    { name: "d582ba0b", description: "say hi", schedule: "7 * * * *", durable: false },
+  ]);
+
+  const { jobs } = sessionSchedulesFrom(folded);
+  assert.equal(jobs[0]?.at, madeAt, "a job's time is its result's");
+  assert.equal(sessionTasksFrom(folded, madeAt + CRON_EXPIRY_MS + 1).length, 0, "expired");
+}
+
+// A create that failed or has no result yet made no job, a failed delete cancelled nothing, and a
+// tool of another name is not ours.
+{
+  const folded = transcript([
+    { name: "CronCreate", input: { cron: "1 * * * *" }, result: "bad cron", failed: true },
+    { name: "CronCreate", input: { cron: "2 * * * *" } },
+    { name: "CronCreate", input: { cron: "3 * * * *" }, result: scheduled("aa11", "hourly") },
+    { name: "CronDelete", input: { id: "aa11" }, result: "no such job", failed: true },
+    { name: "Bash", input: { command: "echo not a cron job" }, result: "job 99" },
+  ]);
+
   assert.deepEqual(
-    tasks.map((t) => t.name),
-    ["morning"],
-    "the deleted one is gone and the durable one is the file's",
+    sessionTasksFrom(folded, madeAt).map((t) => t.name),
+    ["aa11"],
   );
-  assert.equal(tasks[0]?.schedule, "0 9 * * 1-5");
-  assert.equal(tasks[0]?.durable, false);
 }
 
-// A create with no name is not a task anyone can refer to, and a tool of another name is not ours.
+// A one-shot at a pinned time is listed until it fires; the CLI deletes it then.
 {
   const folded = transcript([
-    { name: "CronCreate", input: { schedule: "0 9 * * *" } },
-    { name: "Bash", input: { command: "echo not a cron job" } },
+    {
+      name: "CronCreate",
+      input: { cron: "30 3 7 9 *", prompt: "remind", recurring: false },
+      result: "Scheduled one-shot job bb22 (Sep 7 3:30am).",
+    },
   ]);
 
-  assert.deepEqual(sessionTasksFrom(folded), []);
+  const fires = new Date(2026, 8, 7, 3, 30).getTime();
+
+  assert.equal(sessionTasksFrom(folded, fires - 1).length, 1);
+  assert.equal(sessionTasksFrom(folded, fires + 1).length, 0);
 }
+
+// A ScheduleWakeup is kept with its time and delay, for a process adopted after a restart.
+{
+  const folded = transcript([
+    { name: "ScheduleWakeup", input: { delaySeconds: 1200, prompt: "go" }, result: "ok" },
+  ]);
+
+  assert.deepEqual(sessionSchedulesFrom(folded).wakes, [{ at: madeAt, delaySeconds: 1200 }]);
+}
+
+assert.equal(
+  pinnedFireAt("30 10 8 12 *", new Date(2026, 11, 8, 10, 0).getTime()),
+  new Date(2026, 11, 8, 10, 30).getTime(),
+);
+
+assert.equal(
+  pinnedFireAt("0 9 1 1 *", new Date(2026, 11, 8, 10, 0).getTime()),
+  new Date(2027, 0, 1, 9, 0).getTime(),
+  "a date already past when the job was made is next year's",
+);
+
+assert.equal(pinnedFireAt("*/5 * * * *", 0), undefined);
+
+assert.equal(pinnedFireAt("garbage", 0), undefined);
 
 // The last proposal is the goal, and its time is the step that made it.
 {

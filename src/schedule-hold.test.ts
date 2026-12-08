@@ -1,7 +1,8 @@
 // What the CLI's stdout lines leave pending: CronCreate and ScheduleWakeup add a hold, a failed
 // result takes it back, a successful CronDelete drops one, and each lapses at its bound.
 import { strict as assert } from "node:assert";
-import { CRON_EXPIRY_MS, ScheduleHolds, pinnedFireAt } from "./schedule-hold.js";
+import { ScheduleHolds } from "./schedule-hold.js";
+import { CRON_EXPIRY_MS } from "./scheduled-tasks.js";
 
 /** An assistant line carrying one tool call. */
 const call = (id: string, name: string, input: Record<string, unknown>) =>
@@ -10,14 +11,18 @@ const call = (id: string, name: string, input: Record<string, unknown>) =>
     message: { content: [{ type: "tool_use", id, name, input }] },
   });
 
-/** A user line carrying the result of one tool call. */
-const result = (id: string, failed = false) =>
+/** A user line carrying the result of one tool call, with the CLI's text for it. */
+const result = (id: string, failed = false, text = "ok") =>
   JSON.stringify({
     type: "user",
     message: {
-      content: [{ type: "tool_result", tool_use_id: id, content: "ok", is_error: failed }],
+      content: [{ type: "tool_result", tool_use_id: id, content: text, is_error: failed }],
     },
   });
+
+/** The text CLI 2.1 answers a CronCreate with, naming the job. */
+const scheduled = (job: string) =>
+  `Scheduled recurring job ${job} (Every hour at :07). Next run: Dec 8 1:32pm. Session-only (not written to disk, dies when Claude exits).`;
 
 const now = new Date(2026, 11, 8, 10, 0).getTime();
 
@@ -101,14 +106,44 @@ const now = new Date(2026, 11, 8, 10, 0).getTime();
   assert.equal(h.pending(now), false, "one create, one delete");
 }
 
-assert.equal(pinnedFireAt("30 10 8 12 *", now), new Date(2026, 11, 8, 10, 30).getTime());
+{
+  // Two recurring jobs, the result names each: a delete drops exactly the one it names, even when
+  // it is not the one that ends soonest.
+  const h = new ScheduleHolds();
+  h.note(call("c9", "CronCreate", { cron: "7 * * * *", prompt: "a" }), now);
+  h.note(result("c9", false, scheduled("aaa111")), now);
+  h.note(call("c10", "CronCreate", { cron: "9 * * * *", prompt: "b" }), now + 1000);
+  h.note(result("c10", false, scheduled("bbb222")), now + 1000);
+  h.note(call("d5", "CronDelete", { id: "bbb222" }), now);
+  h.note(result("d5", false, "Cancelled job bbb222."), now);
+  assert.equal(h.pending(now), true, "aaa111 still held");
+  h.note(call("d6", "CronDelete", { id: "aaa111" }), now);
+  h.note(result("d6", false, "Cancelled job aaa111."), now);
+  assert.equal(h.pending(now), false, "both gone");
+}
 
-assert.equal(
-  pinnedFireAt("0 9 1 1 *", now),
-  new Date(2027, 0, 1, 9, 0).getTime(),
-  "a date already past is next year's",
-);
-
-assert.equal(pinnedFireAt("*/5 * * * *", now), undefined);
-
-assert.equal(pinnedFireAt("garbage", now), undefined);
+{
+  // A process adopted after a restart is seeded from its transcript; past wakes and fired
+  // one-shots are skipped, and a replayed create for a seeded job does not hold it twice.
+  const h = new ScheduleHolds();
+  h.seed(
+    {
+      jobs: [
+        { id: "j1", cron: "7 * * * *", recurring: true, at: now - 60_000 },
+        { id: "j2", cron: "30 9 8 12 *", recurring: false, at: now - 3_600_000 },
+      ],
+      wakes: [
+        { at: now - 60_000, delaySeconds: 600 },
+        { at: now - 7_200_000, delaySeconds: 600 },
+      ],
+    },
+    now,
+  );
+  assert.equal(h.pending(now), true);
+  assert.equal(h.pending(now + 13 * 60_000), true, "the recurring job outlasts the wake");
+  h.note(call("c11", "CronCreate", { cron: "7 * * * *", prompt: "a" }), now);
+  h.note(result("c11", false, scheduled("j1")), now);
+  h.note(call("d7", "CronDelete", { id: "j1" }), now);
+  h.note(result("d7", false, "Cancelled job j1."), now);
+  assert.equal(h.pending(now + 13 * 60_000), false, "one delete clears the job, seeded or not");
+}

@@ -179,7 +179,9 @@ import {
   mirrorReply,
   mirrorReplyBlocks,
   alreadyShown,
+  readTranscript,
 } from "../transcript.js";
+import { sessionSchedulesFrom } from "../scheduled-tasks.js";
 import { copyToAt, homeAt, plainSizeAt, readFromAt, readTextAt, sizeAt } from "../remote-fs.js";
 import type { FsBox } from "../remote-fs.js";
 import { checkoutRoot } from "../repo.js";
@@ -6021,6 +6023,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       proc.key = specKey(record.procSpec);
       proc.resuming = true;
       this.carryTotals(proc, sessionId);
+      void this.seedSchedules(proc, { sshHost: record.host }, record.startedAt);
       proc.onIdleResult = () => this.wake(sessionId, proc);
       this.hookProcess(proc, sessionId);
       this.processes.set(key2, proc);
@@ -6234,6 +6237,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       }
 
       this.carryTotals(proc, spec.sessionId);
+      void this.seedSchedules(proc, {}, proc.startedAt);
       proc.onIdleResult = () => this.wake(spec.sessionId, proc);
       this.hookProcess(proc, spec.sessionId);
       this.processes.set(key2, proc);
@@ -7053,6 +7057,46 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       proc.costSoFar = last.costTotal;
       proc.apiMsSoFar = last.apiTotal;
     })();
+  }
+
+  /**
+   * Give a process adopted after a dsh restart the session crons and `/loop` wakes its transcript
+   * shows it made, so the idle reaper keeps sparing it: the lines it wrote before the restart are
+   * not read again. Only records from `since` on count, the process's own start, since a job made by
+   * an earlier process of the session died with it. `box` is where the CLI runs and `proc.cwd` its
+   * cwd there. Never rejects; a transcript that cannot be read leaves the holds empty, as before.
+   * The adoption paths do not wait on it.
+   */
+  async seedSchedules(proc: ClaudeProcess, box: FsBox, since: number): Promise<void> {
+    const id = proc.spec.sessionId;
+
+    if (!id) {
+      return;
+    }
+
+    let folded;
+
+    try {
+      const home = box.sshHost ? `${await homeAt(box)}/.claude` : this.claudeHome;
+      folded = await readTranscript(
+        box,
+        `${home}/projects/${projectDirName(proc.cwd)}/${id}.jsonl`,
+      );
+    } catch (error) {
+      this.log("warn", `seed schedules ${id}: ${errorText(error)}`);
+
+      return;
+    }
+
+    if (!folded) {
+      return;
+    }
+
+    const { jobs, wakes } = sessionSchedulesFrom(folded);
+    proc.schedules.seed({
+      jobs: jobs.filter((j) => j.at >= since),
+      wakes: wakes.filter((w) => w.at >= since),
+    });
   }
 
   /**

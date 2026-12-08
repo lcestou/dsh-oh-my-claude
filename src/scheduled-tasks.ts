@@ -157,48 +157,135 @@ export async function readDurableTasks(box: FsBox, cwd: string): Promise<Array<S
   return tasks;
 }
 
+/** A session cron job a transcript shows as created and not deleted. */
+export interface SessionJob {
+  /** The job id the CLI gave it, which CronDelete names. */
+  id: string;
+  cron: string;
+  prompt?: string;
+  recurring: boolean;
+  /** When the create's result came back, in ms. */
+  at: number;
+}
+
+/** A ScheduleWakeup (a self-paced `/loop`) a transcript shows: when it was asked and its delay. */
+export interface SessionWake {
+  at: number;
+  delaySeconds: number;
+}
+
+/** What a transcript leaves standing: session cron jobs and `/loop` wakes. */
+export interface SessionSchedules {
+  jobs: Array<SessionJob>;
+  wakes: Array<SessionWake>;
+}
+
+/** The job id in a CronCreate result's text, "Scheduled recurring job d582ba0b (Every hour at
+ *  :07)…" on CLI 2.1, or undefined. The fold keeps only a result's text, so the id is read there. */
+export const jobIdOf = (text: string): string | undefined => /\bjob ([\w-]+)/.exec(text)?.[1];
+
+/** The CLI deletes a recurring job 30 days after it was made. */
+export const CRON_EXPIRY_MS = 30 * 24 * 60 * 60_000;
+
 /**
- * The session-only tasks a transcript shows, which is the only place they appear: `durable: false`
- * is the CLI's default and those jobs live in the process's memory until it exits. A later
- * CronDelete for a name cancels the create before it, and a task created durable is left out
- * because the file above already lists it.
+ * When a one-shot cron with its minute, hour, day and month all pinned fires, in local time, for a
+ * job made at `madeAt`; undefined for any other expression. The CLI's guidance pins all four for a
+ * one-shot ("remind me at 2:30pm"). A pinned time already past when the job was made is next year's.
  */
-export function sessionTasksFrom(folded: FoldedTranscript): Array<ScheduledTask> {
-  const live = new Map<string, ScheduledTask>();
+export function pinnedFireAt(cron: string, madeAt: number): number | undefined {
+  const fields = cron.trim().split(/\s+/);
+
+  if (fields.length !== 5 || !fields.slice(0, 4).every((f) => /^\d+$/.test(f))) {
+    return undefined;
+  }
+
+  const [minute, hour, day, month] = fields.slice(0, 4).map(Number);
+  const year = new Date(madeAt).getFullYear();
+  /** The instant of the pinned time in `y`. */
+  const at = (y: number) => new Date(y, (month ?? 1) - 1, day, hour, minute).getTime();
+  const thisYear = at(year);
+
+  if (!Number.isFinite(thisYear)) {
+    return undefined;
+  }
+
+  return thisYear < madeAt ? at(year + 1) : thisYear;
+}
+
+/** When a job stops existing in the CLI: a pinned one-shot once it fires, anything else at the
+ *  30-day expiry (a one-shot on an open expression fires at its next match, which is not worked
+ *  out here, so it is kept until then). */
+export const jobEndsAt = (job: Pick<SessionJob, "cron" | "recurring" | "at">): number =>
+  (job.recurring ? undefined : pinnedFireAt(job.cron, job.at)) ?? job.at + CRON_EXPIRY_MS;
+
+/**
+ * The session cron jobs and `/loop` wakes a folded transcript leaves standing. Session jobs are
+ * never written anywhere, so the CronCreate calls are their only trace. CronCreate's input carries
+ * no id: the CLI names the job in the call's result, and CronDelete cancels by that id. A create
+ * whose result failed or is missing made no job, and a failed delete cancelled nothing. A create
+ * asked as durable whose result does not call it session-only is left to the durable file.
+ */
+export function sessionSchedulesFrom(folded: FoldedTranscript): SessionSchedules {
+  const jobs = new Map<string, SessionJob>();
+  const wakes: Array<SessionWake> = [];
 
   for (const turn of folded.turns) {
     for (const step of turn.steps) {
       for (const call of step.calls) {
         const input: Rec = call.arguments;
+        const result = step.results.get(call.id);
+        const text = result?.content.map((b) => b.text).join("\n") ?? "";
+
+        if (!result || result.isError) {
+          continue;
+        }
 
         if (call.name === "CronDelete") {
-          const name = str(input, "name", "id", "taskId");
+          const id = str(input, "id");
 
-          if (name) {
-            live.delete(name);
+          if (id) {
+            jobs.delete(id);
+          }
+        } else if (call.name === "ScheduleWakeup") {
+          const delaySeconds = num(input, "delaySeconds");
+
+          if (delaySeconds !== undefined) {
+            wakes.push({ at: result.time, delaySeconds });
+          }
+        } else if (call.name === "CronCreate") {
+          const id = jobIdOf(text);
+          const cron = str(input, "cron");
+
+          if (!id || !cron || (input.durable === true && !/session-only/i.test(text))) {
+            continue;
           }
 
-          continue;
-        }
-
-        if (call.name !== "CronCreate") {
-          continue;
-        }
-
-        if (input.durable === true) {
-          continue;
-        }
-
-        const task = taskFrom(input, false);
-
-        if (task) {
-          live.set(task.name, task);
+          jobs.set(id, {
+            id,
+            cron,
+            prompt: str(input, "prompt"),
+            recurring: input.recurring !== false,
+            at: result.time,
+          });
         }
       }
     }
   }
 
-  return [...live.values()];
+  return { jobs: [...jobs.values()], wakes };
+}
+
+/** The session-only tasks a transcript shows, for the Tasks tab, named by their job id. A job
+ *  past its end (a fired one-shot, an expired recurring job) is gone from the CLI and left out. */
+export function sessionTasksFrom(folded: FoldedTranscript, now = Date.now()): Array<ScheduledTask> {
+  const live = sessionSchedulesFrom(folded).jobs.filter((job) => jobEndsAt(job) > now);
+
+  return live.map((job) => ({
+    name: job.id,
+    description: job.prompt,
+    schedule: job.cron,
+    durable: false,
+  }));
 }
 
 /**

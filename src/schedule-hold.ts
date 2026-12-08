@@ -2,30 +2,41 @@
 // self-paced `/loop` wakes (ScheduleWakeup). They fire only while that process runs, and a
 // ScheduleWakeup is not restored by `--resume`, so the idle reaper must not end a process that still
 // has one pending. They are read from the CLI's stdout lines as they pass: the tool call adds a
-// hold, a failed result takes it back, and a successful CronDelete drops one.
+// hold, its result names the job (or takes the hold back when it failed), and a successful
+// CronDelete drops the job it names. A process adopted after a dsh restart is seeded from its
+// transcript instead, since the lines it wrote before the restart are not read again.
 import { isRec, numberValue, stringOf } from "./decode.js";
+import { CRON_EXPIRY_MS, jobEndsAt, jobIdOf, pinnedFireAt } from "./scheduled-tasks.js";
+import type { SessionSchedules } from "./scheduled-tasks.js";
 
 /** Slack past a wake's due time, so the turn it starts is under way before the hold lapses. */
 const GRACE_MS = 2 * 60_000;
-
-/** The CLI deletes a recurring job after 30 days, so no cron hold outlasts that. */
-export const CRON_EXPIRY_MS = 30 * 24 * 60 * 60_000;
 
 /** The CLI clamps a ScheduleWakeup delay to this range, in seconds. */
 const WAKE_MIN_S = 60;
 const WAKE_MAX_S = 3600;
 
-/** One pending wake, keyed by the tool call that made it. */
+/** One pending wake, keyed by the tool call that made it, and for a cron job by the job id its
+ *  result named once that result arrived. */
 interface Hold {
   callId: string;
   kind: "cron" | "wake";
   until: number;
+  jobId?: string;
 }
 
-/** One tool call or result from a stdout line, with the few input fields a hold needs. */
+/** One tool call or result from a stdout line, with the few fields a hold needs. */
 type Block =
-  | { kind: "call"; id: string; name: string; cron?: string; once: boolean; delayS?: number }
-  | { kind: "result"; id: string; failed: boolean };
+  | {
+      kind: "call";
+      id: string;
+      name: string;
+      cron?: string;
+      once: boolean;
+      delayS?: number;
+      jobId?: string;
+    }
+  | { kind: "result"; id: string; failed: boolean; text: string };
 
 /** The tool calls of an assistant line and the tool results of a user line, decoded; anything
  *  else, a line that is not JSON included, gives none. */
@@ -63,51 +74,40 @@ function blocksOf(line: string): Array<Block> {
         cron: stringOf(input.cron),
         once: input.recurring === false,
         delayS: numberValue(input.delaySeconds),
+        jobId: stringOf(input.id),
       });
     } else if (parsed.type === "user" && block.type === "tool_result" && answers) {
-      blocks.push({ kind: "result", id: answers, failed: block.is_error === true });
+      blocks.push({
+        kind: "result",
+        id: answers,
+        failed: block.is_error === true,
+        // The CLI sends a result's content as a string or as text blocks.
+        text: Array.isArray(block.content)
+          ? block.content.map((b) => (isRec(b) ? (stringOf(b.text) ?? "") : "")).join("\n")
+          : (stringOf(block.content) ?? ""),
+      });
     }
   }
 
   return blocks;
 }
 
-/**
- * When a one-shot cron with its minute, hour, day and month all pinned next fires in local time, or
- * undefined for any other expression. The CLI's guidance pins all four for a one-shot ("remind me
- * at 2:30pm"); a time already more than the grace past is read as next year's.
- */
-export function pinnedFireAt(cron: string, now: number): number | undefined {
-  const fields = cron.trim().split(/\s+/);
-
-  if (fields.length !== 5 || !fields.slice(0, 4).every((f) => /^\d+$/.test(f))) {
-    return undefined;
-  }
-
-  const [minute, hour, day, month] = fields.slice(0, 4).map(Number);
-  const year = new Date(now).getFullYear();
-  /** The instant of the pinned time in `y`. */
-  const at = (y: number) => new Date(y, (month ?? 1) - 1, day, hour, minute).getTime();
-  const thisYear = at(year);
-
-  return Number.isFinite(thisYear)
-    ? thisYear + GRACE_MS < now
-      ? at(year + 1)
-      : thisYear
-    : undefined;
-}
+/** When a wake asked at `at` with `delayS` seconds is past, grace included. */
+const wakeUntil = (at: number, delayS: number | undefined) =>
+  at + Math.min(Math.max(delayS ?? WAKE_MIN_S, WAKE_MIN_S), WAKE_MAX_S) * 1000 + GRACE_MS;
 
 /** The wakes one process holds. Lives on the process: its jobs die with it. */
 export class ScheduleHolds {
   private holds: Array<Hold> = [];
-  /** CronDelete calls waiting on their result; a delete counts only once it succeeded. */
-  private deletes = new Set<string>();
+  /** CronDelete calls waiting on their result, with the job id each names; a delete counts only
+   *  once it succeeded. */
+  private deletes = new Map<string, string | undefined>();
 
   /**
    * Read one stdout line. Most lines are skipped on a substring check before any parse. A
-   * CronDelete names a job id the call's input alone cannot tie to a create, so a successful one
-   * drops the cron hold that ends soonest: a wrong guess keeps a process longer than needed, never
-   * shorter.
+   * successful CronDelete drops the job it names; when no hold carries that id (its create result
+   * did not name it) it drops the cron hold that ends soonest, so a wrong guess keeps a process
+   * longer than needed, never shorter.
    */
   note(line: string, now = Date.now()): void {
     const asks =
@@ -117,7 +117,7 @@ export class ScheduleHolds {
 
     const answers =
       line.includes('"tool_result"') &&
-      [...this.holds.map((h) => h.callId), ...this.deletes].some((id) => line.includes(id));
+      [...this.holds.map((h) => h.callId), ...this.deletes.keys()].some((id) => line.includes(id));
 
     if (!asks && !answers) {
       return;
@@ -127,7 +127,29 @@ export class ScheduleHolds {
       if (block.kind === "call") {
         this.ask(block, now);
       } else {
-        this.answer(block.id, block.failed);
+        this.answer(block.id, block.failed, block.text);
+      }
+    }
+  }
+
+  /**
+   * Hold what a transcript shows standing for a process this plugin did not watch start: one
+   * adopted after a dsh restart. Jobs and wakes already past are skipped.
+   */
+  seed(schedules: SessionSchedules, now = Date.now()): void {
+    for (const job of schedules.jobs) {
+      const until = jobEndsAt(job) + GRACE_MS;
+
+      if (until > now && !this.holds.some((h) => h.jobId === job.id)) {
+        this.holds.push({ callId: `seed:${job.id}`, kind: "cron", until, jobId: job.id });
+      }
+    }
+
+    for (const [i, wake] of schedules.wakes.entries()) {
+      const until = wakeUntil(wake.at, wake.delaySeconds);
+
+      if (until > now) {
+        this.holds.push({ callId: `seed:wake:${i}`, kind: "wake", until });
       }
     }
   }
@@ -141,10 +163,9 @@ export class ScheduleHolds {
     }
 
     if (call.name === "CronDelete") {
-      this.deletes.add(callId);
+      this.deletes.set(callId, call.jobId);
     } else if (call.name === "ScheduleWakeup") {
-      const delayS = Math.min(Math.max(call.delayS ?? WAKE_MIN_S, WAKE_MIN_S), WAKE_MAX_S);
-      this.holds.push({ callId, kind: "wake", until: now + delayS * 1000 + GRACE_MS });
+      this.holds.push({ callId, kind: "wake", until: wakeUntil(now, call.delayS) });
     } else if (call.name === "CronCreate") {
       // A one-shot at a pinned time is held until then; any other one-shot and every recurring
       // job until the CLI's 30-day expiry or a CronDelete.
@@ -154,28 +175,44 @@ export class ScheduleHolds {
     }
   }
 
-  /** Apply one tool result: a failed schedule is no hold, a successful delete drops one. */
-  private answer(callId: string, failed: boolean): void {
-    if (this.deletes.delete(callId)) {
+  /** Apply one tool result: a failed schedule is no hold, a create's result names its job, a
+   *  successful delete drops one. */
+  private answer(callId: string, failed: boolean, text: string): void {
+    if (this.deletes.has(callId)) {
+      const jobId = this.deletes.get(callId);
+      this.deletes.delete(callId);
+
       if (failed) {
         return;
       }
 
-      const crons = this.holds
-        .filter((h) => h.kind === "cron")
-        .toSorted((a, b) => a.until - b.until);
+      const crons = this.holds.filter((h) => h.kind === "cron");
 
-      const first = crons[0];
+      const target =
+        crons.find((h) => jobId !== undefined && h.jobId === jobId) ??
+        crons.toSorted((a, b) => a.until - b.until)[0];
 
-      if (first) {
-        this.holds = this.holds.filter((h) => h !== first);
-      }
+      this.holds = this.holds.filter((h) => h !== target);
 
       return;
     }
 
     if (failed) {
       this.holds = this.holds.filter((h) => h.callId !== callId);
+
+      return;
+    }
+
+    const hold = this.holds.find((h) => h.callId === callId && h.kind === "cron");
+
+    if (hold) {
+      const jobId = jobIdOf(text);
+      hold.jobId = jobId;
+
+      // A replayed line after a restart names a job the seed already holds: keep one hold for it.
+      if (jobId !== undefined) {
+        this.holds = this.holds.filter((h) => h === hold || h.jobId !== jobId);
+      }
     }
   }
 
