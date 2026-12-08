@@ -21,8 +21,10 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve as resolvePath } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const ROOT = new URL("..", import.meta.url).pathname;
+// fileURLToPath, not `.pathname`: a checkout under a folder with a space would read as %20.
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const PARALLEL = 8;
 const TIMEOUT_MS = Number(process.env.OMC_TEST_TIMEOUT_MS) || 300_000;
 

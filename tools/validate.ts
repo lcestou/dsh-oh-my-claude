@@ -32,12 +32,14 @@
  */
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 // `node:child_process` rather than Bun's `$`: this repo has `@types/node` and no
 // `@types/bun`, and the gate type-checks itself like everything else under
 // `tools/`. A dev-only script is not worth a dependency to get nicer quoting for
 // six fixed commands.
-const ROOT = new URL("..", import.meta.url).pathname;
+// fileURLToPath, not `.pathname`: a checkout under a folder with a space would read as %20.
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 const t0 = Date.now();
 const results: Array<{ name: string; ok: boolean; ms: number }> = [];
