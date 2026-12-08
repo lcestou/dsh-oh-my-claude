@@ -3587,6 +3587,7 @@ export function registerSessionRoutes(
           (await cachedSessionList(sessionPersistence))
             .map(headerOf)
             .flatMap((h) => (h.cwd ? [h.cwd] : [])),
+        extraHomes: () => accounts?.localMounts().map((m) => m.home) ?? [],
       }),
     ];
 
