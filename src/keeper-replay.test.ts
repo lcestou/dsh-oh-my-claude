@@ -22,6 +22,16 @@ process.stdin.on("data", (d) => {
 
 const wait = (ms: number) => sleep(ms);
 
+/** Poll `check` every 50 ms for up to 5 s, as in `keeper.test.ts`: a loaded box can take seconds to
+ *  start a keeper. The assertion after each call still decides. */
+const until = async (check: () => boolean) => {
+  const end = Date.now() + 5000;
+
+  while (!check() && Date.now() < end) {
+    await wait(50);
+  }
+};
+
 const lines = (r: NodeJS.ReadableStream) => {
   const out: Array<string> = [];
   createInterface({ input: r, crlfDelay: Infinity }).on("line", (l) =>
@@ -53,7 +63,7 @@ const seenByA = lines(a.stdout);
 
 a.stdin.write("go\n");
 
-await wait(600);
+await until(() => seenByA.length >= 5);
 
 assert.deepEqual(
   seenByA,
@@ -65,13 +75,14 @@ a.ack?.(0);
 
 a.ack?.(1);
 
+// An ack sends no reply, so there is nothing to poll for: this fixed wait lets it reach the keeper.
 await wait(100);
 
 // Client B, the restarted dsh, replaces A and is replayed what no turn used.
 const b = await attachKeeper(dir, 2000);
 const seenByB = lines(b.stdout);
 
-await wait(400);
+await until(() => seenByB.length >= 3);
 
 assert.deepEqual(
   seenByB,
