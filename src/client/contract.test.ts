@@ -205,6 +205,29 @@ const probes: Array<ContractProbe> = [
   assert.equal(r.find((x) => x.id === "chat-anchor-key")?.skipped, false, "still checked");
 }
 
+// The closing-row probe waits on the sent prompt's anchor key by substring. Keys read off a live dsh
+// 0.2.3-alpha.4 page (2026-12-08) put the turn number first, then the kind: only the prompt's own
+// keys carry `:input-message`, and they do.
+{
+  const needs = DSH_CONTRACT.find((p) => p.id === "turn-process")?.needs ?? "";
+  const needle = /data-chat-anchor-key\*="([^"]+)"/.exec(needs)?.[1] ?? "";
+
+  const live = [
+    "13:input-messagebb37be2c-ad1b-4dd4-b440-647e5a46e33e",
+    'group:["process","13:input-message56783647-5fbd-40ad-872c-5b1b46e0f407",null]',
+    "12:turn-process1",
+    "14:assistant-step1:1",
+    "9:turn-tail1",
+  ];
+
+  assert.equal(needle, ":input-message", "the probe waits on the prompt's anchor key");
+  assert.deepEqual(
+    live.filter((k) => k.includes(needle)),
+    live.slice(0, 2),
+    "which only the prompt's keys carry",
+  );
+}
+
 // A screen where nothing can be checked says so rather than claiming everything is well.
 {
   const r = checkContract(docOf({}), [probes[1]!]);

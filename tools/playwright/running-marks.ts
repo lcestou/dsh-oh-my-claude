@@ -1,6 +1,7 @@
 // The running marks in Claude's accent, read off a live turn: the sidebar row's running glyph, the
 // session panel's job row and the panel toggle's glow (dsh 0.2.3-alpha.4; alpha.3 has a dot) must
-// compute to `--omc-accent`, and a running glyph outside the open conversation must not. dsh redrew
+// compute to `--omc-accent`, as must a glyph in a portal on the body, while one on a dsh page
+// (Plugins, Automation tasks) or in the Trajectory view keeps dsh's colour. dsh redrew
 // these marks without notice in alpha.3 and alpha.4, and the owner found both breaks by eye.
 //
 //   bun tools/playwright/running-marks.ts <token>   # one Haiku turn plus a 150 s background job
@@ -16,8 +17,9 @@ import type { Page } from "./pw.js";
 
 /** One running mark as the page computes it. */
 export interface Mark {
-  /** `row` (sidebar or panel treeitem), `conversation` (inside the open conversation), `glow`
-   *  (the panel toggle's alpha.4 glow), `dot` (alpha.3's toggle dot) or `outside`. */
+  /** `row` (a treeitem marked as Claude's), `session` (any other loader the open session shows),
+   *  `other-row` (an unmarked treeitem), `glow` (the panel toggle's alpha.4 glow), `dot`
+   *  (alpha.3's toggle dot) or `outside` (a dsh page or the Trajectory view). */
   where: string;
   color: string;
 }
@@ -42,10 +44,10 @@ export const readMarks = (p: Page): Promise<Reading> =>
     for (const el of document.querySelectorAll('[data-state="ongoing"][aria-hidden="true"]')) {
       const where = el.closest('[role="treeitem"][data-omc-claude]')
         ? "row"
-        : el.closest('[data-slot="main.conversation"]') && !el.closest("[data-trajectory-scroll]")
+        : !el.closest("[data-trajectory-scroll], [data-global-panel]")
           ? el.closest('[role="treeitem"]')
             ? "other-row"
-            : "conversation"
+            : "session"
           : "outside";
 
       marks.push({ where, color: getComputedStyle(el).color });
@@ -64,19 +66,58 @@ export const readMarks = (p: Page): Promise<Reading> =>
     return { accent, marks };
   });
 
-/** A running glyph planted where no Claude work is (on the body, outside every conversation), read
- *  and removed: it must keep dsh's colour, as the Plugins page and Automation tasks loaders do. */
-const outsideColour = (p: Page): Promise<{ planted: string; accent: string }> =>
+/** Where a planted running glyph computes to which colour. */
+interface Planted {
+  accent: string;
+  /** On the body, where dsh portals the model picker's menu: a Claude session's loader. */
+  portal: string;
+  /** Under a `data-global-panel` page (Plugins, Automation tasks): not Claude's. */
+  globalPanel: string;
+  /** In the Trajectory view's scroll pane: not Claude's. */
+  trajectory: string;
+}
+
+/** Plant a running glyph in each place `Planted` names, read the colours and remove everything.
+ *  Stand-in containers carry dsh's own attributes, since those pages are not on screen here. */
+const plantedColours = (p: Page): Promise<Planted> =>
   p.evaluate(() => {
-    const el = document.createElement("span");
-    el.setAttribute("data-state", "ongoing");
-    el.setAttribute("aria-hidden", "true");
+    const made: Array<Element> = [];
+
+    /** A running glyph appended to `parent` (or the body), its computed colour read. */
+    const plant = (attr?: string): string => {
+      let parent: Element = document.body;
+
+      if (attr) {
+        parent = document.createElement("div");
+        parent.setAttribute(attr, "true");
+        document.body.append(parent);
+        made.push(parent);
+      }
+
+      const el = document.createElement("span");
+      el.setAttribute("data-state", "ongoing");
+      el.setAttribute("aria-hidden", "true");
+      parent.append(el);
+      made.push(el);
+
+      return getComputedStyle(el).color;
+    };
+
     const swatch = document.createElement("span");
     swatch.style.color = "var(--omc-accent)";
-    document.body.append(el, swatch);
-    const out = { planted: getComputedStyle(el).color, accent: getComputedStyle(swatch).color };
-    el.remove();
-    swatch.remove();
+    document.body.append(swatch);
+    made.push(swatch);
+
+    const out = {
+      accent: getComputedStyle(swatch).color,
+      portal: plant(),
+      globalPanel: plant("data-global-panel"),
+      trajectory: plant("data-trajectory-scroll"),
+    };
+
+    for (const el of made) {
+      el.remove();
+    }
 
     return out;
   });
@@ -216,7 +257,7 @@ export async function runningMarks(token: string): Promise<{ ok: boolean; lines:
     verdict(contractDone, "the contract ran while a row was running", String(contractDone));
     verdict(seen.has("row"), "a running sidebar row was seen", seen.has("row") ? "yes" : "never");
 
-    for (const where of ["row", "conversation", "glow", "dot"]) {
+    for (const where of ["row", "session", "glow", "dot"]) {
       const colours = [...(seen.get(where) ?? [])];
 
       if (colours.length > 0) {
@@ -233,11 +274,17 @@ export async function runningMarks(token: string): Promise<{ ok: boolean; lines:
       "a panel toggle mark was seen",
       [...seen.keys()].join(" "),
     );
-    const outside = await outsideColour(p);
+    const planted = await plantedColours(p);
+
     verdict(
-      outside.planted !== outside.accent,
-      "a running glyph outside the conversation keeps dsh's colour",
-      outside.planted,
+      planted.portal === planted.accent,
+      "a running glyph in a portal on the body takes the accent",
+      planted.portal,
+    );
+    verdict(
+      planted.globalPanel !== planted.accent && planted.trajectory !== planted.accent,
+      "a running glyph on a dsh page or in Trajectory keeps dsh's colour",
+      `${planted.globalPanel}, ${planted.trajectory}`,
     );
   } finally {
     await b.close();

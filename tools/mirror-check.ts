@@ -224,6 +224,7 @@ interface CheckFile {
  *  tsc error's line names its pair. Returns the source and the first pair's line number. */
 export function checkSource(pairs: ReadonlyArray<Pair>, entry: (pkg: string) => string): CheckFile {
   const pkgs = [...new Set(pairs.map((p) => p.pkg))];
+  /** The namespace name the check file imports `pkg` under: `R` and its place in `pkgs`. */
   const alias = (pkg: string) => `R${pkgs.indexOf(pkg)}`;
 
   const head = [

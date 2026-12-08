@@ -21,13 +21,8 @@ import { dshPrefix } from "./dsh-prefix.ts";
 
 const args = process.argv.slice(2);
 
-/** Return true when a flag is present on the command line, the first of three tiny argument
- *  helpers.
- */
+/** Return true when a flag is present on the command line. */
 const flag = (name: string) => args.includes(name);
-
-/** Narrow `T | undefined` to `T` so a defined value can be passed where the type requires it,
- *  without an `as` assertion.
 
 /** Import dsh's session-format catalog module by path, failing with a clear message when dsh 0.1.5+
  *  is not installed at the prefix.

@@ -11,12 +11,14 @@ import type { ContractResult } from "../../src/client/contract.js";
 import { dshUrl, launch } from "./pw.js";
 import type { Page } from "./pw.js";
 
+/** Runs in the page: each selector with the number of nodes it matches there. Serialised to the
+ *  page, so it uses nothing from this module. */
+const countEach = (all: ReadonlyArray<string>): Record<string, number> =>
+  Object.fromEntries(all.map((s) => [s, document.querySelectorAll(s).length]));
+
 /** How many nodes each probe selector and each `needs` selector matches on the page right now. */
 const countOnPage = (p: Page, selectors: ReadonlyArray<string>): Promise<Record<string, number>> =>
-  p.evaluate(
-    (all) => Object.fromEntries(all.map((s) => [s, document.querySelectorAll(s).length])),
-    selectors,
-  );
+  p.evaluate(countEach, selectors);
 
 /** The contract's results on `p` as it stands; skipped and missing probes alike, in list order. */
 export async function contractOnPage(p: Page): Promise<Array<ContractResult>> {
@@ -29,12 +31,13 @@ export async function contractOnPage(p: Page): Promise<Array<ContractResult>> {
   return checkContract({ querySelectorAll: (s) => ({ length: counts[s] ?? 0 }) });
 }
 
-/** One line per probe: `found`, `skip` or `MISS`, its count and what it guards. */
+/** One probe's line: `found`, `skip` or `MISS`, its count and what it guards. */
+const contractLine = (r: ContractResult): string =>
+  `${r.skipped ? "skip " : r.count > 0 ? "found" : "MISS "} ${r.id.padEnd(26)} ${String(r.count).padStart(4)}  ${r.breaks}`;
+
+/** One line per probe, in list order. */
 export const contractLines = (results: ReadonlyArray<ContractResult>): Array<string> =>
-  results.map(
-    (r) =>
-      `${r.skipped ? "skip " : r.count > 0 ? "found" : "MISS "} ${r.id.padEnd(26)} ${String(r.count).padStart(4)}  ${r.breaks}`,
-  );
+  results.map(contractLine);
 
 /** Open the newest session under PW_WORKSPACE (default oh-my-claude) that shows a finished turn,
  *  trying up to eight rows from the top, so every conversation probe has something to read.
