@@ -33,9 +33,7 @@ const TIMEOUT_MS = Number(process.env.OMC_TEST_TIMEOUT_MS) || 300_000;
  *  makes its ssh control folder under it at load, which would land in the real login's runtime dir. */
 const SCRUB_PREFIXES = ["ANTHROPIC_", "CLAUDE_CODE_", "XDG_"];
 
-const SCRUB_NAMES = new Set([
-  "CLAUDE_CONFIG_DIR",
-]);
+const SCRUB_NAMES = new Set(["CLAUDE_CONFIG_DIR"]);
 
 /** Every `*.test.ts` under `src/`, as paths relative to the repo root, sorted so runs line up. */
 function allTestFiles(): Array<string> {
