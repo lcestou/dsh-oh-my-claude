@@ -642,6 +642,11 @@ export const en = {
   "main.stoppedTasks.title":
     "Claude ended with background work running; it stopped {n} task(s). Ask again to rerun them:",
   "main.stoppedTasks.more": "and {n} more",
+  "main.trustCard.title":
+    "Claude Code has not trusted {folder}, so this session runs without its project settings.",
+  "main.trustCard.detail":
+    "Left out until you trust it: project MCP servers, hooks, settings and commands from",
+  "main.trustCard.trust": "Trust folder",
   // Claude Code update card above the composer
   "main.update.cardDone":
     "Updated {where} to {to}. New sessions there use it; ones already running finish on {installed}.",
@@ -1311,6 +1316,9 @@ export const zh = {
   "main.stoppedTasks.title":
     "Claude 结束时仍有后台任务在运行，已停止 {n} 个任务。如需重新运行，请再次让它执行：",
   "main.stoppedTasks.more": "另外还有 {n} 个",
+  "main.trustCard.title": "Claude Code 尚未信任 {folder}，因此这个会话不加载它的项目设置。",
+  "main.trustCard.detail": "信任之前不会加载以下位置的项目 MCP 服务器、钩子、设置和命令：",
+  "main.trustCard.trust": "信任此文件夹",
   "main.update.cardDone":
     "已把 {where} 更新到 {to}。那里的新会话会使用它；已在运行的会话仍以 {installed} 完成。",
   "main.update.cardDeclined": "Claude Code 拒绝了：{note}",

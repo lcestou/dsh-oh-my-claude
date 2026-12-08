@@ -6,6 +6,11 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ## [Unreleased]
 
+### Changed
+
+- A Claude session in a folder that Claude Code has not trusted, and that you have not trusted from the plugin, now starts with your user settings only (`--setting-sources user`). The folder's `.mcp.json` servers, its settings hooks, `env` and permission rules and its `.claude/commands` no longer load or run on the first turn, as Claude Code's own trust dialog would have stopped them in a terminal. Your own MCP servers, plugins and claude.ai connectors still load. When the folder ships any of these, a card above the composer names what was left out, with a Trust folder button. Trusting adds the folder to the plugin's list (`trusted-folders.json` in the state folder; `~/.claude.json` is not written), and the next turn starts Claude with the folder's settings. A folder trusted in Claude Code, or a loose folder under a trusted one outside a repository, runs as before. Tested with Claude Code 2.1.339 against a folder whose `.mcp.json` server and `SessionStart` hook each create a file: neither file appears before Trust, and both appear after it.
+- A session on dsh's full-access shield whose Claude runs in auto mode now refuses an action that auto mode asks about, instead of allowing it. Since Claude Code 2.1.337, auto mode asks where it used to refuse when its safety check cannot judge an action, and full access would have run exactly those actions unchecked. Claude is told why. Bypass mode is unchanged.
+
 ### Fixed
 
 - A Claude session whose turn has ended but whose Claude subagents are still working now shows its running spinner in the Claude look's accent in the sidebar, as it does while its own turn runs. The running subagent rows in the session panel's Subagents list take the accent too. A subagent on another provider keeps dsh's grey.

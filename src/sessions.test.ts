@@ -2512,6 +2512,7 @@ console.log("sessions ok");
           loginNeeded: null,
           fallback: null,
           stoppedTasks: null,
+          untrusted: null,
           steers: { waiting: [], held: [] },
           suggestion: null,
         }),

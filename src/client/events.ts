@@ -4,6 +4,7 @@
 // stream is alive, and `pollEvery()` is the period they ask for.
 import type { FallbackRecord, LiveMode, LiveTask, SuggestionRow } from "../translator.js";
 import type { StoppedTasks } from "../adapter/stopped-tasks.js";
+import type { UntrustedFolder } from "../adapter/trust.js";
 import type { TestGateRun } from "../test-gate.js";
 
 export type { LiveTask, SuggestionRow };
@@ -201,6 +202,7 @@ export interface EventData {
     loginNeeded: LoginNeed | null;
     fallback: FallbackRecord | null;
     stoppedTasks: StoppedTasks | null;
+    untrusted: UntrustedFolder | null;
     steers: SteerCardData;
     suggestion: SuggestionRow | null;
   };

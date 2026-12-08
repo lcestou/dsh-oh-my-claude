@@ -1992,6 +1992,10 @@ export interface ClaudeProcessSpec {
   /** Set when the process runs under `isolate` (the config's, or engine mode's for the session's
    *  preset): the spawner hands it isolate's environment, which is fixed at spawn like the rest. */
   isolate?: true;
+  /** Spawned in a folder nobody trusted, with the user's settings only (`folderTrust`). Present
+   *  only then, so a trusted folder's spec keys as before; a Trust click changes the key and the
+   *  session's next turn starts a process that loads the project's settings. */
+  untrusted?: true;
 }
 
 /**
