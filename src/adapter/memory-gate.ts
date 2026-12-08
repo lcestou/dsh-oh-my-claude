@@ -165,7 +165,7 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 
 /** Waits for `p`, or rejects with the abort reason when `signal` fires first. `p` itself never
  *  rejects here (it is the queue's tail), so only the abort can reject. */
-async function untilAbort(p: Promise<void>, signal?: AbortSignal): Promise<void> {
+export async function untilAbort(p: Promise<void>, signal?: AbortSignal): Promise<void> {
   if (!signal) {
     await p;
 

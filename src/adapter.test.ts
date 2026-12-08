@@ -1,4 +1,5 @@
 // Offline self-check: node src/adapter.test.js. No CLI, no network.
+import { ScheduleHolds } from "./schedule-hold.js";
 import assert from "node:assert/strict";
 import { anthropicStatus, forgetStatus } from "./anthropic-status.js";
 import {
@@ -177,6 +178,11 @@ const fakeProc = (o: Partial<ClaudeProcess>): ClaudeProcess => {
   // In place, not a copy: some blocks keep the original object and read what the adapter set on it.
   if (!p.steers) {
     p.steers = new Map();
+  }
+
+  // The reaper and the processes view ask every process whether it holds a pending wake.
+  if (!("schedules" in p)) {
+    Object.assign(p, { schedules: new ScheduleHolds() });
   }
 
   return p;
