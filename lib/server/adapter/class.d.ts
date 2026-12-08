@@ -977,6 +977,11 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * counts as untrusted, the side that runs nothing from the folder.
      */
     private untrustedAt;
+    /** An adopted process keeps the args it was started with, and the card lived in memory: the
+     *  trust check runs now so the card is back at boot rather than after the next turn. That turn's
+     *  spec carries `untrusted` as it is now, so a process started under the other answer is
+     *  replaced then. Nothing to ask for a process under `isolate`. */
+    private adoptedTrust;
     /** The dock card's Trust action: adds the folder the session's card names to the plugin's
      *  trust list and clears the card. The folder comes from the card the server raised, never
      *  from the request. A running process keeps its spawn; the next turn starts one that loads
