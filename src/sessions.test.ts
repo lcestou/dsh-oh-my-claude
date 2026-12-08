@@ -3653,6 +3653,78 @@ console.log("sessions ok");
   console.log("search by path, newest first ok");
 }
 
+// The grep that narrows a search reads raw JSONL, so a word that JSON escapes (`"`, `\`) or one
+// whose case grep cannot fold (an accented word under a C locale) must still find its transcript,
+// on the first search and on the repeat that trusts what grep said was absent.
+{
+  const root = tempDir("omc-search-escaped-");
+  const cwd = "/work/escaped";
+  const dir = join(root, "projects", projectDirName(cwd));
+  const quoted = "aaaaaaaa-1111-4111-8111-111111111111";
+  const slashed = "bbbbbbbb-2222-4222-8222-222222222222";
+  const accented = "cccccccc-3333-4333-8333-333333333333";
+
+  /** One user record saying `text`, written as the CLI writes it: one JSON line. */
+  const said = (text: string) =>
+    JSON.stringify({
+      type: "user",
+      uuid: `u-${text.length}`,
+      timestamp: "2026-12-01T00:00:00Z",
+      message: { role: "user", content: [{ type: "text", text }] },
+    });
+
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, `${quoted}.jsonl`), said('she said "quokka" twice'));
+  await writeFile(join(dir, `${slashed}.jsonl`), said(String.raw`open C:\quokka\den now`));
+  await writeFile(join(dir, `${accented}.jsonl`), said("ÉCLAIRCISSEMENT at noon"));
+
+  const routes = fakeRouteHost({ persisted: [{ id: "owner", cwd }] });
+
+  registerSessionRoutes(routes.ctx, {
+    log: () => {},
+    projectDir: () => [dir],
+    projectsDir: [join(root, "projects")],
+    startedIds: async () => [],
+    claudeIdOf: (id: string) => id,
+    configDir: join(root, "claude"),
+  });
+
+  const { send } = await serveRoutes(routes.handler);
+
+  /** The ids of the transcripts that hold `q`. */
+  const idsFor = async (q: string): Promise<Array<string>> => {
+    const url = `/dsh-oh-my-claude/search?q=${encodeURIComponent(q)}&cwd=${encodeURIComponent(cwd)}`;
+    const body: { hits: Array<{ id: string }> } = JSON.parse((await send("GET", url)).text);
+
+    return body.hits.map((h) => h.id);
+  };
+
+  const locale = process.env.LC_ALL;
+
+  // The grep child inherits this process's env, as it inherits dsh-web's on a box.
+  process.env.LC_ALL = "C";
+
+  try {
+    for (let round = 1; round <= 2; round += 1) {
+      assert.deepEqual(await idsFor('"quokka"'), [quoted], `a quoted word, search ${round}`);
+      assert.deepEqual(
+        await idsFor(String.raw`c:\quokka\den`),
+        [slashed],
+        `a backslash, search ${round}`,
+      );
+      assert.deepEqual(await idsFor("éclaircissement"), [accented], `accented, search ${round}`);
+    }
+  } finally {
+    if (locale === undefined) {
+      delete process.env.LC_ALL;
+    } else {
+      process.env.LC_ALL = locale;
+    }
+  }
+
+  console.log("search finds escaped and accented words ok");
+}
+
 // The boot warm-up leaves every project dir's rows and dsh's session list kept, so the first
 // Sessions request reads neither.
 {

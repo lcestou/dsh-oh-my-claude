@@ -1,6 +1,6 @@
 // Offline self-check: bun src/search.test.ts. No network, no files.
 import assert from "node:assert/strict";
-import { recordText, queryWords, searchTranscript } from "./search.js";
+import { grepNeedle, recordText, queryWords, searchTranscript } from "./search.js";
 
 // 1. A user record holding both words matches: count 1, role "user", snippet holds the phrase.
 {
@@ -150,6 +150,22 @@ import { recordText, queryWords, searchTranscript } from "./search.js";
   assert(hit);
   assert(!/\n/.test(hit.snippet), "no newline in the snippet");
   assert(!/ {2}/.test(hit.snippet), "no double space in the snippet");
+}
+
+// The grep literal is the longest piece of a word as raw JSONL holds it, split at letters whose
+// case only a UTF-8 grep can fold; with no such piece there is nothing to grep for.
+{
+  assert.equal(grepNeedle(["a", "wombat"]), "wombat", "the longest word");
+  assert.equal(grepNeedle(['"quokka"']), String.raw`\"quokka\"`, "a quote as JSON escapes it");
+  assert.equal(
+    grepNeedle([String.raw`c:\den`]),
+    String.raw`c:\\den`,
+    "a backslash as JSON escapes it",
+  );
+  assert.equal(grepNeedle(["éclaircissement"]), "claircissement", "split at an accented letter");
+  assert.equal(grepNeedle(["搜索会话"]), "搜索会话", "caseless letters stay");
+  assert.equal(grepNeedle(["éé", "ⓐ"]), "", "nothing safe to grep");
+  assert.equal(grepNeedle([]), "", "no words");
 }
 
 console.log("ok search");

@@ -109,6 +109,49 @@ export function queryWords(q: string): Array<string> {
     .map((word) => word.toLowerCase());
 }
 
+/**
+ * The literal that `grep -ilF` narrows transcripts with, or "" when no part of the words is safe
+ * to grep for. Grep reads raw JSONL, so each piece is JSON-escaped (`"` is `\"` there, `\` is
+ * `\\`). A letter with case beyond ASCII splits a word, since `grep -i` folds it only under a
+ * UTF-8 locale and dsh-web's may be C; ASCII and caseless letters (CJK) match in any locale.
+ * Every hit holds every word, so any piece of any word is a filter that never misses; the
+ * longest is the most selective.
+ *
+ * shortcut: a text letter JS lowercases to ASCII (Kelvin sign to `k`) can match in the scan but
+ * not in grep; switch to reading every file if anyone searches for such text.
+ */
+export function grepNeedle(words: ReadonlyArray<string>): string {
+  let best = "";
+
+  /** Keeps `piece`, JSON-escaped, when it is the longest so far. */
+  const offer = (piece: string): void => {
+    const escaped = JSON.stringify(piece).slice(1, -1);
+
+    if (escaped.length > best.length) {
+      best = escaped;
+    }
+  };
+
+  for (const word of words) {
+    let piece = "";
+
+    for (const char of word) {
+      const safe = char <= "\u007f" || char.toLowerCase() === char.toUpperCase();
+
+      if (safe) {
+        piece += char;
+      } else {
+        offer(piece);
+        piece = "";
+      }
+    }
+
+    offer(piece);
+  }
+
+  return best;
+}
+
 /** A window of a record's text around its first match: `radius` characters each side, every run of
  *  whitespace collapsed to one space and trimmed, `…` where the cut is inside the record, capped at
  *  400 bytes so a record of hundreds of kilobytes cannot blow up the snippet. */

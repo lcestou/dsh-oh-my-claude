@@ -9,6 +9,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 ### Fixed
 
 - A Claude session whose turn has ended but whose Claude subagents are still working now shows its running spinner in the Claude look's accent in the sidebar, as it does while its own turn runs. The running subagent rows in the session panel's Subagents list take the accent too. A subagent on another provider keeps dsh's grey.
+- Searching Claude transcripts finds a word that holds a quote mark or a backslash, and an accented word when dsh-web runs under a C locale. The quick file filter in front of the search read these words differently from the transcripts and skipped the files that held them, and a repeat search kept skipping them until the file changed.
 
 ## [1.7.5] - 2026-12-07
 
