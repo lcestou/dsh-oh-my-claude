@@ -50,7 +50,7 @@ export function TrustCard({
       style={{
         boxSizing: "border-box",
         background: "var(--dsw-specific-tip, var(--dsw-alias-bg-base, transparent))",
-        border: "0.5px solid var(--dsw-alias-border-l1, rgba(217,119,87,.4))",
+        border: `0.5px solid var(--dsw-alias-border-l1, ${T.border})`,
         borderRadius: "12px 12px 0 0",
         padding: "8px 10px",
         fontSize: 13,

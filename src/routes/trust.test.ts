@@ -3,6 +3,7 @@ import { strict as assert } from "node:assert";
 import { trustRoutes } from "./trust.js";
 import type { TrustRouteCtx } from "./trust.js";
 import { readBody } from "../sessions.js";
+import { serverText } from "../locale.js";
 import { objectOf, parseJson, serveRoutes } from "../test-context.js";
 
 const asked: Array<string> = [];
@@ -33,7 +34,11 @@ const { send } = await serve(async (session) => {
   return session === "s-card" ? { ok: true } : { ok: false, error: "no card" };
 });
 
-assert.equal((await send("POST", "/dsh-oh-my-claude/trust-folder", "{}")).status, 400);
+const bare = await send("POST", "/dsh-oh-my-claude/trust-folder", "{}");
+
+assert.equal(bare.status, 400);
+
+assert.equal(objectOf(parseJson(bare.text)).error, serverText("trustSessionRequired"));
 
 const ok = await send(
   "POST",

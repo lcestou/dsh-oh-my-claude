@@ -2365,8 +2365,21 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // runs with is read the same way: no address, key or window from the folder's own files. A
     // spawn under `isolate` (the config's or the session's preset's) loads no source at all, so
     // there is nothing to ask and no card to raise.
-    const untrusted =
-      !options.purpose && !engineConfig.isolate && (await this.untrustedAt(cwd, options.sessionId));
+    const trust =
+      options.purpose || engineConfig.isolate
+        ? undefined
+        : await this.untrustedAt(cwd, options.sessionId);
+
+    const untrusted = trust?.untrusted ?? false;
+
+    // Fail closed: a CLI that cannot take `--setting-sources` (not in its help, or refused once and
+    // dropped) would load the folder's settings anyway, so a folder that ships any is refused.
+    if (trust?.untrusted && trust.ships.length > 0 && !supports(cli.flags, "--setting-sources")) {
+      throw LlmError.fromFailure({
+        message: serverText("untrustedNoFlag", { folder: basename(trust.repo) }),
+        code: "PROVIDER_ERROR",
+      });
+    }
 
     const settingsAt = untrusted ? undefined : here;
     const inForce = routeEnvIn(await this.claudeEnv(settingsAt)).baseUrl;
@@ -4316,7 +4329,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * out (`shippedConfig`), cleared once it is trusted. A check that fails (an ssh box gone)
    * counts as untrusted, the side that runs nothing from the folder.
    */
-  private async untrustedAt(cwd: string, sessionId: string | undefined): Promise<boolean> {
+  private async untrustedAt(
+    cwd: string,
+    sessionId: string | undefined,
+  ): Promise<{ untrusted: boolean; ships: Array<string>; repo: string }> {
     const ws = remoteWorkspaceFor(cwd);
     const box: FsBox = { sshHost: boxFor(this.config.sshHost, ws?.host) };
     const at = ws?.remoteCwd ?? cwd;
@@ -4329,8 +4345,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       verdict = { trusted: false, repo: at };
     }
 
+    const ships = verdict.trusted
+      ? []
+      : await shippedConfig(box, at).catch((): Array<string> => []);
+
     if (sessionId !== undefined) {
-      const ships = verdict.trusted ? [] : await shippedConfig(box, at).catch(() => []);
       const owner = this.ownerFor(sessionId);
       const had = owner.untrustedFolders.get(sessionId);
 
@@ -4351,7 +4370,19 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       }
     }
 
-    return !verdict.trusted;
+    return { untrusted: !verdict.trusted, ships, repo: verdict.repo };
+  }
+
+  /** An adopted process keeps the args it was started with, and the card lived in memory: the
+   *  trust check runs now so the card is back at boot rather than after the next turn. That turn's
+   *  spec carries `untrusted` as it is now, so a process started under the other answer is
+   *  replaced then. Nothing to ask for a process under `isolate`. */
+  private adoptedTrust(sessionId: string, spec: ClaudeProcessSpec): void {
+    if (spec.isolate) {
+      return;
+    }
+
+    void this.untrustedAt(this.sessionCwd(sessionId) ?? spec.cwd, sessionId).catch(() => {});
   }
 
   /** The dock card's Trust action: adds the folder the session's card names to the plugin's
@@ -4362,7 +4393,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const card = this.untrustedFolders.get(sessionId);
 
     if (card === undefined) {
-      return { ok: false, error: "this session has no untrusted folder to trust" };
+      return { ok: false, error: serverText("trustNoCard") };
     }
 
     await addTrusted(card.folder, card.host);
@@ -4869,13 +4900,23 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // buildArgs' session-title purpose returns exactly the arg list a probe confirmed returns the
     // report (-p, stream-json in/out, --verbose, --model, --tools "" --max-turns 1, and
     // --no-session-persistence when supported); `session-title` is a valid purpose, so no new enum.
-    // It runs in the workspace, so an untrusted one loads none of its project settings here either.
+    // It runs in the workspace, so an untrusted one loads none of its project settings here either,
+    // and a CLI that cannot leave them out is not started there at all (fail closed, as `prepare`).
+    const trust = runCwd === cwd ? await this.untrustedAt(cwd, undefined) : undefined;
+
+    if (trust?.untrusted && trust.ships.length > 0 && !supports(cli.flags, "--setting-sources")) {
+      return {
+        ok: false,
+        error: serverText("untrustedNoFlag", { folder: basename(trust.repo) }),
+      };
+    }
+
     const args = buildArgs({
       purpose: "session-title",
       model,
       config: this.config,
       flags: cli.flags,
-      untrusted: runCwd === cwd && (await this.untrustedAt(cwd, undefined)),
+      untrusted: trust?.untrusted ?? false,
     });
 
     const proc = new ClaudeProcess({
@@ -6110,6 +6151,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
       proc.key = specKey(record.procSpec);
       proc.resuming = true;
+      this.adoptedTrust(sessionId, record.procSpec);
       this.carryTotals(proc, sessionId);
       proc.onIdleResult = () => this.wake(sessionId, proc);
       this.hookProcess(proc, sessionId);
@@ -6318,6 +6360,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
       proc.key = specKey(procSpec);
       proc.resuming = true;
+      this.adoptedTrust(spec.sessionId, procSpec);
 
       if (info.startedAt > 0) {
         proc.startedAt = info.startedAt;

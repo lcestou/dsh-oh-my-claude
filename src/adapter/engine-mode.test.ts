@@ -19,6 +19,8 @@ import {
   presetOfSession,
 } from "./engine-mode.js";
 import { engineDigest } from "./isolate.js";
+import { denyCliFlag } from "./cli.js";
+import { serverText } from "../locale.js";
 import { fakePluginContext, fakeSession, notFaked } from "../test-context.js";
 
 const base = new Config({});
@@ -271,6 +273,41 @@ assert.deepEqual(enginePresets({ "enginePreset:a": true, "enginePreset:b": true,
     assert.deepEqual(a.untrustedFolders.get("n1")?.ships, [join(folder, ".mcp.json")]);
   } finally {
     await writeFile(join(STATE_DIR, "hints.json"), "{}");
+    await rm(tmp, { recursive: true, force: true });
+  }
+}
+
+// Fail closed: a CLI that cannot take `--setting-sources` (not in its help, or refused once) is
+// never started untrusted without it. The turn is refused with a reason instead.
+{
+  const tmp = await mkdtemp(join(tmpdir(), "omc-trust-noflag-"));
+
+  try {
+    const folder = join(tmp, "repo");
+    await mkdir(join(folder, ".git"), { recursive: true });
+    await writeFile(join(folder, ".mcp.json"), "{}");
+    await writeFile(join(STATE_DIR, "hints.json"), "{}");
+    const command = join(tmp, "no-such-claude");
+    denyCliFlag(command, undefined, "--setting-sources");
+
+    const a = new ClaudeCodeAdapter(
+      withPresets(
+        () => null,
+        (id) => fakeSession({ header: { id, cwd: folder } }),
+      ),
+      Config({ command, configDir: join(tmp, "claude"), resume: false }),
+    );
+
+    await assert.rejects(
+      a.prepare({
+        provider: "claude-code",
+        model: "",
+        sessionId: asSessionId("old-cli"),
+        messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+      }),
+      (e: unknown) => String(e).includes(serverText("untrustedNoFlag", { folder: "repo" })),
+    );
+  } finally {
     await rm(tmp, { recursive: true, force: true });
   }
 }

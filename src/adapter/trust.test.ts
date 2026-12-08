@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildArgs } from "./cli.js";
+import { specKey } from "./turn.js";
 import { Config } from "./config.js";
 import {
   addTrusted,
@@ -81,6 +82,18 @@ try {
   assert.deepEqual(await readTrustList(state), [{ path: repo }, { path: repo, host: "far" }]);
   assert.equal((await folderTrust({}, join(repo, "sub"), claudeJson, state)).trusted, true);
 
+  // Trust clicks at once each keep their row: the writes take turns.
+  const many = join(tmp, "many");
+
+  await Promise.all(["/a", "/b", "/c", "/d"].map((f) => addTrusted(f, undefined, many)));
+
+  assert.deepEqual((await readTrustList(many)).map((e) => e.path).toSorted(), [
+    "/a",
+    "/b",
+    "/c",
+    "/d",
+  ]);
+
   // What the untrusted spawn leaves out: the `.claude` at a project level and `.mcp.json` above.
   assert.deepEqual(await shippedConfig({}, join(repo, "sub")), [
     join(repo, "sub", ".claude/"),
@@ -126,5 +139,18 @@ const old = buildArgs({
 });
 
 assert.equal(valueOf(old, "--setting-sources"), undefined);
+
+// A process started before a Trust (or adopted from before the upgrade) keys differently from the
+// next turn's spec, so that turn replaces it rather than reusing its args.
+const base = {
+  cwd: "/r",
+  model: "m",
+  effort: null,
+  mode: "acceptEdits",
+  sessionId: "s",
+  temporary: false,
+};
+
+assert.notEqual(specKey(base), specKey({ ...base, untrusted: true }));
 
 console.log("trust ok");

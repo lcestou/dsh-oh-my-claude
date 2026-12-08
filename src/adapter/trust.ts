@@ -22,7 +22,7 @@ import { parsedWith } from "../schema-fits.js";
 import { listNamesAt, readTextAt } from "../remote-fs.js";
 import type { FsBox } from "../remote-fs.js";
 import { checkoutRootOf, projectKey, projectLevels, repoRoot } from "../repo.js";
-import { STATE_DIR, writeJson } from "../state.js";
+import { STATE_DIR, serialQueue, writeJson } from "../state.js";
 
 /** The plugin's own list of folders the person trusted from the session card. */
 export const TRUST_FILE = "trusted-folders.json";
@@ -103,11 +103,24 @@ export async function readTrustList(stateDir = STATE_DIR): Promise<Array<TrustEn
   return (text === null ? undefined : parsedWith(TrustList, text)?.folders) ?? [];
 }
 
+/** One writer at a time: two Trust clicks read the same list, and the later write would drop the
+ *  earlier one's row. */
+const trustQueue = serialQueue();
+
 /** Adds `folder` on `host` (this PC when undefined) to the plugin's trust list, once. */
-export async function addTrusted(
+export function addTrusted(
   folder: string,
   host: string | undefined,
   stateDir = STATE_DIR,
+): Promise<void> {
+  return trustQueue(() => addTrustedNow(folder, host, stateDir));
+}
+
+/** `addTrusted`'s read-modify-write, run inside the queue. */
+async function addTrustedNow(
+  folder: string,
+  host: string | undefined,
+  stateDir: string,
 ): Promise<void> {
   const list = await readTrustList(stateDir);
 
