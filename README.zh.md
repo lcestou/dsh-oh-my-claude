@@ -79,9 +79,9 @@ dsh plugin --profile web add dsh-oh-my-claude
 
 想直接从仓库而不是 npm 安装，在两种方式里都把包名换成 `github:lcestou/dsh-oh-my-claude`。
 
-如果选择器里显示 `Oh My Claude (未登录)`，请在运行 dsh 的机器上打开终端运行 `claude auth login`，或在 设置 → Oh My Claude → 主机 中点击登录。如果显示 `Oh My Claude (未找到 Claude Code)`，请在那台机器上安装 Claude Code（`curl -fsSL https://claude.ai/install.sh | bash`，Windows 上在 PowerShell 里运行 `irm https://claude.ai/install.ps1 | iex`），然后在选择器里点击重试；dsh 不需要重启。
+如果选择器里显示 `Oh My Claude (未登录)`，请在运行 dsh 的机器上打开终端运行 `claude auth login`，或在 设置 → Oh My Claude → 主机 中点击登录。如果显示 `Oh My Claude (未找到 Claude Code)`，请打开 设置 → Oh My Claude → 主机：本机那一行会显示安装命令和复制按钮。运行一次后点击刷新，模型就会回来，无需重启 dsh。
 
-**DSH Desktop**（macOS 和 Windows）按上面插件页面的步骤安装。从 Dock 启动的应用看不到你 shell 的 PATH，所以插件会在常见的安装目录里查找 `claude`。在 Windows 上，插件把 Claude 作为 dsh 的普通子进程运行，因此重启应用会中断正在进行的回合，需要 Unix shell 的功能（在设置里登录、SSH 主机）也不可用。服务端已按 Desktop 的方式在 Linux 上用 Electron 运行过，也在 Windows 11 上配合 npm 安装的 Claude Code 运行过。
+**DSH Desktop**（macOS 和 Windows）按上面插件页面的步骤安装。从 Dock 启动的应用看不到你 shell 的 PATH，所以插件会在常见的安装目录里查找 `claude`。在 Windows 上，插件把 Claude 作为 dsh 的普通子进程运行，因此重启应用会中断正在进行的回合，需要 Unix shell 的 SSH 主机也不可用。服务端已按 Desktop 的方式在 Linux 上用 Electron 运行过，也在 Windows 11 上配合 npm 安装的 Claude Code 运行过。
 
 npm 上有新版本时，设置和面板的运行环境行会出现一个带版本号的橙色标签。点击它会在 dsh 的插件页面中打开 Oh My Claude，用 dsh 自己的更新按钮安装；标签旁的复制按钮会复制在终端里用的更新命令。DSH Desktop 也会显示这个标签，但没有复制按钮，因为它的命令行没有可复制的命令。详情以及插件在 dsh 升级后自行完成的修复，见 [Plugin updates](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/how-it-works.md#plugin-updates)。
 

@@ -18,6 +18,7 @@ import {
 import type { ClientCtx } from "./shared.js";
 import { newestWins, pollEvery, subscribe } from "./events.js";
 import type {
+  AcceptNeed,
   AsideItem,
   IdleReply,
   LoginNeed,
@@ -51,6 +52,7 @@ import {
 } from "./cards.js";
 import type { ClaudeUpdateCardData } from "./cards.js";
 import { StoppedTasksCard } from "./stopped-tasks-card.js";
+import { AcceptCard, acceptKey, sameAccept } from "./accept-card.js";
 import type { StoppedTasks } from "../adapter/stopped-tasks.js";
 
 /** Keeps the current record when the next read brings the same one (same `at`), so a poll that
@@ -174,6 +176,9 @@ export function AsideBubble({
    *  clears it on the server. Dismissal is this tab's alone. */
   const [need, setNeed] = useState<LoginNeed | null>(null);
   const [needDismissed, setNeedDismissed] = useState<string | null>(null);
+  /** The program Claude Code refused until it is accepted, from the same poll and event. */
+  const [accept, setAccept] = useState<AcceptNeed | null>(null);
+  const [acceptDismissed, setAcceptDismissed] = useState<string | null>(null);
   const [stopped, setStopped] = useState<StoppedTasks | null>(null);
   // The `at` of the record × hid; a later exit has a new one and shows again.
   const [stoppedDismissed, setStoppedDismissed] = useState<number | null>(null);
@@ -218,6 +223,7 @@ export function AsideBubble({
           | {
               items: Array<AsideItem>;
               loginNeeded?: LoginNeed | null;
+              acceptNeeded?: AcceptNeed | null;
               stoppedTasks?: StoppedTasks | null;
               claudeUpdate?: ClaudeUpdateCardData | null;
               steers?: SteerCardData;
@@ -243,6 +249,7 @@ export function AsideBubble({
         if (current) {
           const nextNeed = body.loginNeeded ?? null;
           setNeed((cur) => (sameNeed(cur, nextNeed) ? cur : nextNeed));
+          setAccept((cur) => sameAccept(cur, body.acceptNeeded ?? null));
           setStopped(keepStopped(body.stoppedTasks));
           // The text alone: a fresh object on every poll would re-render the dock each time.
           setSuggestion(body.suggestion?.text ?? null);
@@ -301,6 +308,7 @@ export function AsideBubble({
 
       order.pushed();
       setNeed((cur) => (sameNeed(cur, data.loginNeeded) ? cur : data.loginNeeded));
+      setAccept((cur) => sameAccept(cur, data.acceptNeeded));
       setStopped(keepStopped(data.stoppedTasks));
       setSuggestion(data.suggestion?.text ?? null);
 
@@ -613,6 +621,13 @@ export function AsideBubble({
       )}
       {loginCard && (
         <LoginCard need={loginCard} onDismiss={() => setNeedDismissed(loginCard.host)} />
+      )}
+      {accept && acceptDismissed !== acceptKey(accept) && (
+        <AcceptCard
+          need={accept}
+          sessionId={sessionId}
+          onDismiss={() => setAcceptDismissed(acceptKey(accept))}
+        />
       )}
       {stopped && stoppedDismissed !== stopped.at && (
         <StoppedTasksCard stopped={stopped} onDismiss={() => setStoppedDismissed(stopped.at)} />

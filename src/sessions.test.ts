@@ -2510,6 +2510,7 @@ console.log("sessions ok");
         asides: () => ({
           items: [],
           loginNeeded: null,
+          acceptNeeded: null,
           fallback: null,
           stoppedTasks: null,
           steers: { waiting: [], held: [] },

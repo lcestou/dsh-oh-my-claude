@@ -38,7 +38,10 @@ const logins = new Map<string, LoginProc>();
 
 /** How long a started login may sit unfinished before its process is killed. */
 const LOGIN_TTL_MS = 10 * 60_000;
-const URL_RE = /https:\/\/claude\.com\/[^\s'"]+/;
+
+/** The sign-in link. Claude Code 2.1.339 prints `https://claude.ai/oauth/authorize?…` (seen
+ *  2026-12-08 under `script` and over plain pipes); older releases printed a claude.com one. */
+const URL_RE = /https:\/\/claude\.(?:ai|com)\/[^\s'"]+/;
 
 // A minted token is ~100 chars, so the length floor is what tells a whole token from the first few
 // bytes of one: stdout arrives in chunks, and a prefix like `sk-ant-oat01-P` matches an open-ended
@@ -104,16 +107,33 @@ function lastLine(s: string): string {
   return (lines.at(-1) ?? "").replace(TOKEN_RE, "sk-ant-oat01-***");
 }
 
-/** A process to start: the binary and its argument list. */
+/** A process to start: the binary, its argument list, and names added to its environment. */
 export interface Invocation {
   command: string;
   args: Array<string>;
+  env?: Record<string, string>;
 }
 
+/** The CLI opens the sign-in URL itself through the desktop's opener. The panel shows the link
+ *  too; these keep a headless box from erroring on an opener with no display. */
+const QUIET_OPENER = { BROWSER: "true", DISPLAY: "", WAYLAND_DISPLAY: "" };
+
 /**
- * The command line that runs `claude auth login` under a PTY. On a box it rides `ssh -tt`. On this
- * box there is no ssh to lend a PTY, so `script` (util-linux on Linux, BSD's on macOS) provides one;
- * the invocation differs between the two, which is what the platform switch is for.
+ * `claude auth login` on this box over plain pipes, no PTY. Claude Code 2.1.339 prints the sign-in
+ * link and reads the pasted code from a pipe (probed 2026-12-08 with a throwaway config dir: the
+ * link printed, and a wrong code was answered "That doesn't look like the full code"). Windows has
+ * no `script` to lend a PTY, and Apple's `script` exits on a socket stdin, so this is the way there.
+ */
+export const plainLogin = (command: string): Invocation => ({
+  command,
+  args: ["auth", "login"],
+  env: QUIET_OPENER,
+});
+
+/**
+ * The command line that runs `claude auth login`. On a box it rides `ssh -tt`. On this box `script`
+ * (util-linux on Linux, BSD's on macOS) lends a PTY, the invocation differing between the two;
+ * Windows has no `script` and runs the CLI over plain pipes (`plainLogin`).
  */
 export function loginInvocation(
   host: string,
@@ -127,8 +147,10 @@ export function loginInvocation(
     return { command: "ssh", args: ["-tt", ...sshArgs(host, line)] };
   }
 
-  // The CLI opens the sign-in URL itself through the desktop's opener. The panel shows the link
-  // too; these keep a headless box from erroring on an opener with no display.
+  if (platform === "win32") {
+    return plainLogin(command);
+  }
+
   const quiet = `BROWSER=true DISPLAY= WAYLAND_DISPLAY= ${line}`;
 
   return platform === "darwin"
@@ -137,16 +159,15 @@ export function loginInvocation(
 }
 
 /**
- * Start `claude auth login` on `host` (THIS_BOX for the local one) under a kept-alive PTY and
- * resolve with the sign-in URL it prints. The process is held in `logins` under `opts.key` (the
- * host when absent) until it finishes or its time to live passes; poll and submit name the same
- * key. A prior unfinished login under that key is killed first. `opts.env` replaces the process
- * environment: an account passes its CLAUDE_CONFIG_DIR, so the CLI writes the login into that dir
- * (on macOS, into the Keychain entry named after it) and not into this box's default one.
- * On Windows this box has no `script` to lend a PTY, so a local login answers with the terminal
- * command instead of a spawn that can only fail; an SSH box from Windows still works.
+ * Start `claude auth login` on `host` (THIS_BOX for the local one) and resolve with the sign-in URL
+ * it prints. The process is held in `logins` under `opts.key` (the host when absent) until it
+ * finishes or its time to live passes; poll and submit name the same key. A prior unfinished login
+ * under that key is killed first. `opts.env` replaces the process environment: an account passes
+ * its CLAUDE_CONFIG_DIR, so the CLI writes the login into that dir (on macOS, into the Keychain
+ * entry named after it) and not into this box's default one. On this box, a `script` that ends
+ * before any link (missing, or Apple's refusing a socket stdin) is followed by one plain-pipe try.
  */
-export function startSshLogin(
+export async function startSshLogin(
   host: string,
   spawnFn: SpawnFn = spawn,
   timeoutMs = 15_000,
@@ -154,22 +175,38 @@ export function startSshLogin(
   ttlMs = LOGIN_TTL_MS,
   opts: { key?: string; env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform } = {},
 ): Promise<{ url?: string; error?: string }> {
-  if (host === THIS_BOX && (opts.platform ?? process.platform) === "win32") {
-    return Promise.resolve({ error: serverText("loginNoTerminal") });
+  const key = opts.key ?? host;
+  const inv = loginInvocation(host, command, opts.platform);
+  const first = launchLogin(key, inv, spawnFn, ttlMs, opts.env);
+  const answer = await awaitLink(first, timeoutMs);
+
+  if (answer.url || host !== THIS_BOX || inv.command !== "script" || !first.done) {
+    return answer;
   }
 
-  const key = opts.key ?? host;
+  return awaitLink(launchLogin(key, plainLogin(command), spawnFn, ttlMs, opts.env), timeoutMs);
+}
+
+/** Spawn `inv` as the login held under `key`, killing an unfinished one there first, and collect
+ *  its output; the process ends itself after `ttlMs` if nobody finishes it. */
+function launchLogin(
+  key: string,
+  inv: Invocation,
+  spawnFn: SpawnFn,
+  ttlMs: number,
+  env: NodeJS.ProcessEnv | undefined,
+): LoginProc {
   const prev = logins.get(key);
 
   if (prev && !prev.done) {
     prev.child.kill();
   }
 
-  const inv = loginInvocation(host, command);
+  const base = env ?? process.env;
 
   const child = spawnFn(inv.command, inv.args, {
     stdio: ["pipe", "pipe", "pipe"],
-    env: opts.env ?? process.env,
+    env: inv.env ? { ...base, ...inv.env } : base,
   });
 
   const proc: LoginProc = { child, out: "", done: false, startedAt: Date.now() };
@@ -185,6 +222,7 @@ export function startSshLogin(
 
   ttl.unref?.();
 
+  /** Keep the output, catch the sign-in link once it appears, and bound the buffer. */
   const onData = (chunk: Buffer) => {
     proc.out += chunk.toString();
 
@@ -214,6 +252,12 @@ export function startSshLogin(
     proc.out += `\n${String(err)}`;
   });
 
+  return proc;
+}
+
+/** The login's sign-in link once printed, or its last line (else "did not start") when it ends or
+ *  `timeoutMs` passes without one. */
+function awaitLink(proc: LoginProc, timeoutMs: number): Promise<{ url?: string; error?: string }> {
   return new Promise((resolve) => {
     const tick = setInterval(() => {
       if (proc.url) {

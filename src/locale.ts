@@ -58,19 +58,15 @@ const EN = {
   notInstalled: "Claude Code not found",
   cliBroken: "Claude Code cannot start",
   cliBrokenError:
-    "Claude Code is installed on {host} but cannot start: {detail}. An npm install needs `node` on the PATH dsh runs with; the native installer (`curl -fsSL https://claude.ai/install.sh | bash`) does not. Then press Retry.",
+    "Claude Code is installed on {host} but cannot start: {detail}. An npm install needs `node` on the PATH dsh runs with. Settings → Oh My Claude → Boxes has the native installer command to copy, which does not; run it once, then press Refresh there.",
   notInstalledError:
-    "Claude Code is not installed on {host}, or not where dsh can find it. Install it with `curl -fsSL https://claude.ai/install.sh | bash` (on Windows, `irm https://claude.ai/install.ps1 | iex` in PowerShell), then press Retry.",
-  loginFailureTerminal:
-    "Claude Code is not logged in on {host}. Run `claude auth login` in a terminal there, then send your message again. ({detail})",
-  loginNoTerminal:
-    "Log in from dsh is not available on Windows. Run `claude auth login` in a terminal, then refresh.",
+    "Claude Code is not installed on {host}, or not where dsh can find it. Open Settings → Oh My Claude → Boxes, copy the install command shown there, run it once, then press Refresh there.",
   loginNotStarted: "login did not start",
   loginNotCompleted: "login did not complete",
   loginNotRunning: "no login in progress; start again",
   loginBadCode: "invalid code",
   acceptProgram:
-    "Claude Code will not run a program that moved or was newly installed until someone accepts it. In a terminal on {host}, run `claude accept-program` to see what changed, then `claude accept-program <path>` for each copy you installed, and restart dsh. ({detail})",
+    "Claude Code will not run a program that moved or was newly installed until it is accepted. Press Accept on the card above the composer to accept it on {host}, then send your message again. ({detail})",
   accountName: "Give the account a name of up to 40 characters, with a letter or digit in it.",
   accountTaken: "{name} is already the name of a box or an account.",
   accountProfile:
@@ -271,18 +267,15 @@ const ZH = {
   notInstalled: "未找到 Claude Code",
   cliBroken: "Claude Code 无法启动",
   cliBrokenError:
-    "{host} 上已安装 Claude Code，但无法启动：{detail}。通过 npm 安装的版本需要 dsh 运行时的 PATH 里有 `node`；原生安装（`curl -fsSL https://claude.ai/install.sh | bash`）不需要。然后点击重试。",
+    "{host} 上已安装 Claude Code，但无法启动：{detail}。通过 npm 安装的版本需要 dsh 运行时的 PATH 里有 `node`。设置 → Oh My Claude → 主机 里有可复制的原生安装命令，它不需要 node；运行一次后在那里点击刷新。",
   notInstalledError:
-    "{host} 上没有安装 Claude Code，或者 dsh 找不到它。请用 `curl -fsSL https://claude.ai/install.sh | bash` 安装（Windows 上在 PowerShell 里运行 `irm https://claude.ai/install.ps1 | iex`），然后点击重试。",
-  loginFailureTerminal:
-    "Claude Code 在 {host} 上未登录。请在那台主机的终端里运行 `claude auth login`，然后重新发送消息。（{detail}）",
-  loginNoTerminal: "Windows 上无法从 dsh 登录。请在终端里运行 `claude auth login`，然后刷新。",
+    "{host} 上没有安装 Claude Code，或者 dsh 找不到它。打开 设置 → Oh My Claude → 主机，复制那里显示的安装命令并运行一次，然后在那里点击刷新。",
   loginNotStarted: "登录没有启动",
   loginNotCompleted: "登录没有完成",
   loginNotRunning: "没有正在进行的登录，请重新开始",
   loginBadCode: "代码无效",
   acceptProgram:
-    "Claude Code 不会运行被移动或新安装的程序，除非有人先确认。请在 {host} 的终端里运行 `claude accept-program` 查看有哪些变化，再对你自己安装的每个程序运行 `claude accept-program <路径>`，然后重启 dsh。（{detail}）",
+    "Claude Code 不会运行被移动或新安装的程序，除非先确认它。请点击输入框上方卡片里的确认，在 {host} 上确认它，然后重新发送消息。（{detail}）",
   accountName: "账号名称最多 40 个字符，且需包含字母或数字。",
   accountTaken: "{name} 已被某个主机或账号使用。",
   accountProfile: "{provider} 已在 cordis.patch.yml 中设置。请使用该条目，或先在那里移除。",

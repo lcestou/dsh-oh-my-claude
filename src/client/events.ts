@@ -56,6 +56,13 @@ export interface LoginNeed {
   provider?: string;
 }
 
+/** A program Claude Code refused until `claude accept-program` runs (src/adapter/types.ts): the
+ *  path it named, null when it named none, and the machine. */
+export interface AcceptNeed {
+  path: string | null;
+  label: string;
+}
+
 /** A file or image on a steer: its name and size for the chip, never its bytes. */
 export interface SteerAttachmentRow {
   kind: "file" | "image";
@@ -199,6 +206,7 @@ export interface EventData {
   asides: {
     items: Array<AsideItem>;
     loginNeeded: LoginNeed | null;
+    acceptNeeded: AcceptNeed | null;
     fallback: FallbackRecord | null;
     stoppedTasks: StoppedTasks | null;
     steers: SteerCardData;

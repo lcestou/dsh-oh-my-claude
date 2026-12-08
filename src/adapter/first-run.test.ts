@@ -199,6 +199,16 @@ const spec: ClaudeProcessSpec = {
   assert.match(adapter.providerInfo("claude-code").name, /\(not logged in\)$/);
   adapter.setLoggedIn(true, { kind: "missing" });
   assert.doesNotMatch(adapter.providerInfo("claude-code").name, /\(/, "logged in: no tag");
+
+  // A turn ended on the accept-program refusal: the card's need names the program; other errors
+  // leave it alone, and nothing is recorded for a text that is not the refusal.
+  adapter.noteAcceptProgram("s-acc", "claude exited 1: boom");
+  assert.equal(adapter.asidesReply("s-acc").acceptNeeded, null);
+  adapter.noteAcceptProgram(
+    "s-acc",
+    "If you installed it, run claude accept-program /opt/new/git and restart.",
+  );
+  assert.equal(adapter.asidesReply("s-acc").acceptNeeded?.path, "/opt/new/git");
 }
 
 // A box's `~/` path keeps its home expansion; the rest is quoted.

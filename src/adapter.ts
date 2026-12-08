@@ -598,6 +598,7 @@ export function apply(ctx: PluginContext, config: Schemastery.TypeT<typeof Confi
       },
       sideQuestions: adapter.sideQuestions,
       loginNeeded: adapter.loginNeeded,
+      acceptProgram: (sessionId, list) => adapter.runAcceptProgram(sessionId, list),
       sessionFallbacks: adapter.sessionFallbacks,
       boxOfSession: (sid) => {
         const label = adapter.hostLabelFor(sid);

@@ -171,7 +171,7 @@ export interface ResultFrame {
 }
 
 /** The result's own words, for the error text and the login match. */
-const resultMessage = (result: ResultFrame): string => {
+export const resultMessage = (result: ResultFrame): string => {
   const errors = Array.isArray(result.errors) ? result.errors.join("; ") : "";
 
   // `errors` is a string, so neither `subtype` nor the fallback is ever reached past it.
@@ -244,14 +244,8 @@ export function finishReason(
 
     // Name the box the turn actually ran on: an SSH box or a remote workspace runs the far claude, so
     // the local hostname would point the user at the wrong machine to run `claude auth login` on.
-    // This box on Windows has no Log in button that works (`startSshLogin`), so it names the terminal.
     if (isLoginFailure(result)) {
-      message = serverText(
-        hostLabel === undefined && process.platform === "win32"
-          ? "loginFailureTerminal"
-          : "loginFailure",
-        { host: hostLabel ?? hostname(), detail: message },
-      );
+      message = serverText("loginFailure", { host: hostLabel ?? hostname(), detail: message });
     }
 
     message = withAcceptProgram(message, hostLabel ?? hostname());

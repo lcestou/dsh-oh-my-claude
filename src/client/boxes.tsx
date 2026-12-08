@@ -6,6 +6,7 @@ import { BOXES_EVENT, canBrowseDirs, OPEN_EVENT, RW_EVENT, SETTINGS_EVENT } from
 import { SCOPE_LABELS, SETTINGS_SCOPES, isSettingsScope, overrideNote } from "./settings.js";
 import type { SettingsScope, SettingsScopeInfo } from "./settings.js";
 import { LiveNote } from "./live-note.js";
+import { CopyCommand, installCommand } from "./copy-command.js";
 import { useViewRead } from "./view-read.js";
 import { ConfirmButton } from "./tune.js";
 import { boxProviderId } from "../accounts.js";
@@ -21,7 +22,6 @@ import {
   btn,
   btnPrimary,
   code,
-  codeInline,
   h3,
   inputStyle,
   maskEmail,
@@ -260,6 +260,10 @@ interface RuntimeStatus {
   host?: string;
   configDir?: string;
   error?: string;
+  /** This box's OS (`process.platform`), for the install command it needs. */
+  platform?: string;
+  /** The CLI is missing or cannot start (an npm install with no `node` on dsh's PATH). */
+  problem?: { kind: string; detail?: string };
 }
 
 export interface BoxData {
@@ -1557,11 +1561,12 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
               : []),
           ]}
           note={
-            !me.binary && (
+            (!me.binary || me.problem?.kind === "broken") && (
               <>
-                {t("main.boxes.installBefore")}
-                <code style={codeInline}>claude</code>
-                {t("main.boxes.installAfter")}
+                {me.problem?.kind === "broken"
+                  ? t("main.boxes.brokenNote", { detail: me.problem.detail ?? "" })
+                  : t("main.boxes.installNote")}{" "}
+                <CopyCommand command={installCommand(me.platform)} id="omc-install-command" />
               </>
             )
           }

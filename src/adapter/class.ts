@@ -9,7 +9,8 @@ import { dirname } from "node:path";
 import { hostname, tmpdir, totalmem } from "node:os";
 import { basename, join } from "node:path";
 import type { FarEnv, Spawner, SubprocessHandle, CliModel, WaitingSteer } from "../process.js";
-import { withAcceptProgram } from "./accept-program.js";
+import { acceptProgram, acceptProgramPath, runCli, withAcceptProgram } from "./accept-program.js";
+import type { AcceptReply } from "./accept-program.js";
 import type { CliProblem } from "../cli-problem.js";
 import { boxRouteKnown, boxRouteOf, boxRouteState } from "./box-route.js";
 import { numberOf } from "../plugins.js";
@@ -34,6 +35,7 @@ import { CONTEXT_SIZE_KEYS, contextDrops } from "../context-sources.js";
 import type { ContextSizes, ContextSource } from "../context-sources.js";
 import {
   accountIdentity,
+  cliEnvFor,
   forgetIdentity,
   readHints,
   updateHints,
@@ -268,6 +270,7 @@ import type {
   HeldSteer,
   HoldReply,
   IdleReply,
+  AcceptNeed,
   LoginNeed,
   LiveTurnReply,
   McpAuthReply,
@@ -387,6 +390,7 @@ import {
   INTERRUPT_GRACE_MS,
   interruptOnAbort,
   isLoginFailure,
+  resultMessage,
   childrenContinuedText,
   isStaleResume,
   WAKE_THROUGH_PARENT_HOLD_MS,
@@ -604,6 +608,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    *  card reads this beside the asides; a turn that succeeds, or a panel login on that box, clears it.
    *  Memory only: after a restart the next failed turn writes it again. */
   readonly loginNeeded = new Map<string, LoginNeed>();
+  /** Sessions whose last turn Claude Code refused over a moved or new program (`accept-program`):
+   *  the card's button runs the command. A turn that succeeds clears it. Memory only. */
+  readonly acceptNeeded = new Map<string, AcceptNeed>();
   /** Saved opening prompts: one per session id, plus `default` for the one a session without its own
    *  is offered. Loaded from disk on construct and written through on every save. */
   readonly starters = new Map<string, string>();
@@ -1587,13 +1594,64 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       });
   }
 
+  /** A turn that failed with `text`: when it is Claude Code's accept-program refusal, remember the
+   *  program it named for the card. Anything else leaves the card as it is. */
+  noteAcceptProgram(sessionId: string | undefined, text: string) {
+    const path = acceptProgramPath(text);
+
+    if (sessionId === undefined || path === undefined) {
+      return;
+    }
+
+    this.acceptNeeded.set(sessionId, { path, label: this.hostLabelFor(sessionId) ?? hostname() });
+    this.publishAsides(sessionId);
+  }
+
+  /**
+   * The card's button: run `claude accept-program` on the machine the session's turns run on, with
+   * the path the CLI named (bare with `list`, or when it named none, to list what changed). A
+   * program accepted clears the card and retires the session's process, so the next message starts
+   * a fresh one, which is the restart the CLI asks for. Refused when no refusal is on record.
+   */
+  async runAcceptProgram(sessionId: string, list: boolean): Promise<AcceptReply | undefined> {
+    const owner = this.ownerFor(sessionId);
+    const need = owner.acceptNeeded.get(sessionId);
+
+    if (!need) {
+      return undefined;
+    }
+
+    const host = owner.hostLabelFor(sessionId);
+
+    const reply = await acceptProgram(need, list, (args) =>
+      runCli(owner.commandFor(host), args, host, cliEnvFor(owner.claudeHome)),
+    );
+
+    if (reply.accepted) {
+      owner.acceptNeeded.delete(sessionId);
+
+      const held = owner.processes.get(registryKey(owner.providerId, sessionId));
+
+      if (held?.alive) {
+        held.staleContext = true;
+      }
+
+      owner.publishAsides(sessionId);
+    }
+
+    return reply;
+  }
+
   /** After a `result` frame: remember a login failure for the card, and name the box's providers
    *  logged out so the picker stops offering them; a turn that succeeded clears both. */
   noteTurnLogin(sessionId: string, result: ResultFrame) {
     if (!isLoginFailure(result)) {
       if (!result.is_error) {
         this.loginNeeded.delete(sessionId);
+        this.acceptNeeded.delete(sessionId);
         this.publishAsides(sessionId);
+      } else {
+        this.noteAcceptProgram(sessionId, resultMessage(result));
       }
 
       return;
@@ -4535,6 +4593,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     return {
       items: o.sideQuestions.get(sessionId) ?? [],
       loginNeeded: o.loginNeeded.get(sessionId) ?? null,
+      acceptNeeded: o.acceptNeeded.get(sessionId) ?? null,
       fallback: o.sessionFallbacks.get(sessionId) ?? null,
       stoppedTasks: o.exitStopped.get(sessionId) ?? null,
       steers: (this.ownerIfLive(sessionId) ?? this).steersFor(sessionId, touch),
@@ -8313,13 +8372,16 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       };
     }
 
+    const detail = (proc.stderr || proc.stray).trim();
+    this.noteAcceptProgram(options.sessionId, detail);
+
     return {
       kind: "error",
       failure: {
         message: withAcceptProgram(
           serverText("claudeExited", {
             code: String(proc.exitCode),
-            detail: (proc.stderr || proc.stray).trim() || serverText("noOutput"),
+            detail: detail || serverText("noOutput"),
           }),
           this.hostLabelFor(options.sessionId) ?? hostname(),
         ),
@@ -10769,6 +10831,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
               code: proc.idleKilled ? "IDLE_TIMEOUT" : "PROVIDER_ERROR",
             },
           };
+
+      if (reason.kind === "error" && !proc.idleKilled) {
+        this.noteAcceptProgram(options.sessionId, proc.stderr || proc.stray);
+      }
 
       yield { type: "finish", reason };
     } finally {

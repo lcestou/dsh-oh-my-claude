@@ -142,6 +142,8 @@ import { testGateRoutes } from "./routes/test-gate.js";
 import { subagentLimitsRoutes } from "./routes/subagent-limits.js";
 import { memoryRoutes } from "./routes/memory.js";
 import { statusProblem, statusRoutes } from "./routes/status.js";
+import { acceptProgramRoutes } from "./routes/accept-program.js";
+import type { AcceptReply } from "./adapter/accept-program.js";
 import { controlsRoutes } from "./routes/controls.js";
 import { tasksRoutes } from "./routes/tasks.js";
 import { loadRoutes } from "./routes/load.js";
@@ -864,6 +866,8 @@ export interface RuntimeStatus {
   reach?: Reach;
   /** This box's CLI is not installed or cannot start (`cliProblem`). */
   problem?: CliProblem;
+  /** This box's OS, so the Boxes row offers the install command it needs. This box only. */
+  platform?: NodeJS.Platform;
   /** A newer plugin release on npm, and the command that installs it, or the dsh it needs when
    *  this box's dsh is older (then no `update`). DSH Desktop gets `latest` alone: its CLI has no
    *  command for the pill to copy, so the pill opens dsh's Plugins page. This box only. */
@@ -1318,6 +1322,10 @@ export async function probeRuntime(
   // Here, the version call's own exit says whether the CLI is missing or cannot start. Over ssh
   // the script's exit is its last command's, so a box's row leaves that to `accountIdentity`.
   const problem = sshHost ? undefined : cliProblem(version, command);
+
+  if (!sshHost) {
+    out.platform = process.platform;
+  }
 
   if (problem) {
     out.problem = problem;
@@ -2772,6 +2780,8 @@ export interface SessionRouteOptions {
   >;
   /** Sessions whose last turn failed for want of a login, read beside the asides for the card. */
   loginNeeded?: Map<string, LoginNeed>;
+  /** Run `claude accept-program` for a session's recorded refusal (the card's button). */
+  acceptProgram?: (sessionId: string, list: boolean) => Promise<AcceptReply | undefined>;
   /** dsh session id → the model switch its last turn reported, for the `fallback` field beside the
    *  card; the notices tick reads it at the stop transition. */
   sessionFallbacks?: Map<string, FallbackRecord>;
@@ -2950,6 +2960,7 @@ export function registerSessionRoutes(
     releaseHold,
     sendSteerNow,
     loginNeeded,
+    acceptProgram,
     sessionFallbacks,
     boxOfSession,
     claudeUpdated,
@@ -3622,6 +3633,7 @@ export function registerSessionRoutes(
       controlsRoutes(routeCtx),
       notifyRoutes(routeCtx),
       testGateRoutes({ ROUTE_PREFIX, stateDir: STATE_DIR, json, readBody }),
+      acceptProgramRoutes({ ROUTE_PREFIX, json, readBody, acceptProgram }),
       memoryRoutes({ ROUTE_PREFIX, json }),
       secondOpinionRoutes(routeCtx),
       subagentLimitsRoutes({
