@@ -128,6 +128,47 @@ const no = async () => false;
   assert.equal(sshTokenPath(dir, THIS_BOX), "/var/dsh-state/ssh-tokens/.this-box");
 }
 
+// Claude Code 2.1.339 prints the sign-in link on claude.ai; it must be found like the claude.com one.
+{
+  const { spawnFn } = spawner(
+    "If the browser didn't open, visit: https://claude.ai/oauth/authorize?code=true&state=ai1\nPaste code here if prompted >",
+  );
+
+  const start = await startSshLogin("nova-ai", spawnFn, 2000);
+  assert.equal(start.url, "https://claude.ai/oauth/authorize?code=true&state=ai1");
+}
+
+// A terminal escape right after the link ends it, as a space would.
+{
+  const { spawnFn } = spawner("visit: https://claude.ai/oauth/authorize?state=esc\u001b[0m\r\n");
+  const start = await startSshLogin("nova-esc", spawnFn, 2000);
+  assert.equal(start.url, "https://claude.ai/oauth/authorize?state=esc");
+}
+
+// Output split in the middle of the link: the link is taken whole, once the rest has arrived.
+{
+  const spawnFn = () => {
+    const made = fakeChild();
+    setTimeout(
+      () => made.stdout.emit("data", Buffer.from("visit: https://claude.ai/oauth/auth")),
+      5,
+    );
+    setTimeout(
+      () =>
+        made.stdout.emit(
+          "data",
+          Buffer.from("orize?code=true&state=split\nPaste code here if prompted >"),
+        ),
+      30,
+    );
+
+    return made.proc;
+  };
+
+  const start = await startSshLogin("nova-split", spawnFn, 2000);
+  assert.equal(start.url, "https://claude.ai/oauth/authorize?code=true&state=split");
+}
+
 // The paste path: the URL is parsed, the code is typed then submitted with CR, and once the process
 // exits the box's own status decides the outcome.
 {

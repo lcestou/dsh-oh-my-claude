@@ -2,6 +2,7 @@
 // adapter keeps none for it.
 import { strict as assert } from "node:assert";
 import type { ServerResponse } from "node:http";
+import { readBody } from "../sessions.js";
 import type { RouteCtx } from "../sessions.js";
 import type { LiveTask } from "../translator.js";
 import { tasksRoutes } from "./tasks.js";
@@ -23,9 +24,11 @@ const fields = {
   },
   liveTasks: (sid: string) => (sid === "s" ? [row] : []),
   taskTokens: (sid: string) => (sid === "s" ? 90_000 : 0),
+  readBody,
+  stopTask: undefined as ((sid: string, taskId: string) => Promise<{ ok: boolean }>) | undefined,
 };
 
-// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the live-tasks block reads only the four fields above; the rest of RouteCtx belongs to blocks these requests never reach
+// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the live-tasks blocks read only the fields above; the rest of RouteCtx belongs to blocks these requests never reach
 const route = tasksRoutes(fields as unknown as RouteCtx);
 
 const { send } = await serveRoutes(() => async (req, res) => {
@@ -47,6 +50,44 @@ const first = Array.isArray(s.tasks) ? s.tasks[0] : undefined;
 assert.equal(objectOf(first ?? null).tokens, 51_600, "each row its own");
 
 assert.equal((await body("/p/live-tasks?session=other")).tokens, 0, "none kept: 0");
+
+// Stopping a task acts on a live process, so a request that does not name both the session and the
+// task is refused before anything is called, and a box with no stop answers 501 rather than 200.
+const stopped: Array<Array<string>> = [];
+
+for (const bad of [
+  {},
+  { session: "s" },
+  { taskId: "t1" },
+  { session: "", taskId: "t1" },
+  { session: "s", taskId: 7 },
+]) {
+  const answer = await send("POST", "/p/live-tasks/stop", JSON.stringify(bad));
+
+  assert.equal(answer.status, 400, `refused: ${JSON.stringify(bad)}`);
+}
+
+assert.equal(
+  (await send("POST", "/p/live-tasks/stop", JSON.stringify({ session: "s", taskId: "t1" }))).status,
+  501,
+  "no stopTask on this box: not available",
+);
+
+fields.stopTask = async (sid, taskId) => {
+  stopped.push([sid, taskId]);
+
+  return { ok: true };
+};
+
+const stop = await send(
+  "POST",
+  "/p/live-tasks/stop",
+  JSON.stringify({ session: "s", taskId: "t1" }),
+);
+
+assert.equal(stop.status, 200);
+
+assert.deepEqual(stopped, [["s", "t1"]], "a well-formed stop reaches stopTask once, as sent");
 
 console.log("tasks routes ok");
 

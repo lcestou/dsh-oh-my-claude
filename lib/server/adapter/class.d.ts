@@ -723,8 +723,11 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * round settle first, so a full catalog takes about five seconds to reach the menu. The
      * `bridged` check runs after the wait, in the same slice as the register, so an init frame and
      * a `commands_changed` bridging at once cannot both claim a name.
+     *
+     * `fromFrame` is false for a restore (the saved file, or the catalog a hot reload carried): those
+     * names are bridged but not stamped as seen in the saved catalog.
      */
-    bridgeCommands(names: Array<string>, agent: Agent | undefined): Promise<void>;
+    bridgeCommands(names: Array<string>, agent: Agent | undefined, fromFrame?: boolean): Promise<void>;
     /** The effective mode for a session and the stored override, for the header chip. */
     /**
      * The session's dsh access mode right now: the shield's current preset from dsh's own service
