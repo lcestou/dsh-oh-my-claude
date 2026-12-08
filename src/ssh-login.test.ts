@@ -138,6 +138,30 @@ const no = async () => false;
   assert.equal(start.url, "https://claude.ai/oauth/authorize?code=true&state=ai1");
 }
 
+// Output split in the middle of the link: the link is taken whole, once the rest has arrived.
+{
+  const spawnFn = () => {
+    const made = fakeChild();
+    setTimeout(
+      () => made.stdout.emit("data", Buffer.from("visit: https://claude.ai/oauth/auth")),
+      5,
+    );
+    setTimeout(
+      () =>
+        made.stdout.emit(
+          "data",
+          Buffer.from("orize?code=true&state=split\nPaste code here if prompted >"),
+        ),
+      30,
+    );
+
+    return made.proc;
+  };
+
+  const start = await startSshLogin("nova-split", spawnFn, 2000);
+  assert.equal(start.url, "https://claude.ai/oauth/authorize?code=true&state=split");
+}
+
 // The paste path: the URL is parsed, the code is typed then submitted with CR, and once the process
 // exits the box's own status decides the outcome.
 {
