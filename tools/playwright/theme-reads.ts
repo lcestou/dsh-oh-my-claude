@@ -104,7 +104,11 @@ async function readScheme(colorScheme: "dark" | "light"): Promise<Reads> {
       statusRowBg: css(status, "background-image"),
       viewTabColor: css(tab, "color"),
       sendFill: css(send, "background-color"),
-      ongoingDot: css(document.querySelector('svg[data-state="ongoing"]'), "color"),
+      // StateDot's running glyph: an svg on dsh 0.2.3-alpha.3, a span on alpha.4; the pair is on both.
+      ongoingDot: css(
+        document.querySelector('[data-state="ongoing"][aria-hidden="true"]'),
+        "color",
+      ),
     };
 
     host.remove();

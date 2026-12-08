@@ -96,25 +96,113 @@ const probes: Array<ContractProbe> = [
   );
 }
 
-// With a conversation on screen the ring is checked, so a zero beside it is a real miss. The markdown
-// and turn-status probes find something, the always-scoped composer finds something, and only the
-// ring finds nothing: it is the sole miss, exactly as a live break would read.
+// With a finished turn on screen the ring is checked, so a zero beside it is a real miss. Every
+// other probe and everything they wait on finds something and only the ring finds nothing: it is
+// the sole miss, exactly as a live break would read.
 {
-  const md = DSH_CONTRACT.find((p) => p.id === "markdown-body")!;
-  const turn = DSH_CONTRACT.find((p) => p.id === "turn-status")!;
-  const composer = DSH_CONTRACT.find((p) => p.id === "composer-input")!;
   const ring = DSH_CONTRACT.find((p) => p.id === "ring-button")!;
 
-  const r = checkContract(
-    docOf({ [md.selector]: 1, [turn.selector]: 1, [composer.selector]: 1, [ring.selector]: 0 }),
-    DSH_CONTRACT,
+  const counts = Object.fromEntries(
+    DSH_CONTRACT.flatMap((p) => [p.selector, ...(p.needs ? [p.needs] : [])]).map((s) => [s, 1]),
   );
+
+  counts[ring.selector] = 0;
+  const r = checkContract(docOf(counts), DSH_CONTRACT);
 
   assert.deepEqual(
     contractMisses(r).map((m) => m.id),
     ["ring-button"],
     "with a conversation on screen the ring is checked and a zero is a real miss",
   );
+}
+
+// A probe with `needs` runs only once that selector matches: skipped while it does not, a real
+// miss once it does and the probe's own selector finds nothing. It never vouches for the
+// conversation either, since it counts zero on most pages that show one.
+{
+  const waiting: ContractProbe = {
+    id: "waits",
+    breaks: "w",
+    scope: "conversation",
+    kind: "data",
+    selector: "#w",
+    needs: "#running",
+    detects: "exact",
+  };
+
+  const idle = checkContract(docOf({ "#a": 1, "#b": 1 }), [...probes, waiting]);
+  assert.equal(idle.find((x) => x.id === "waits")?.skipped, true, "skipped until its need is met");
+  assert.deepEqual(contractMisses(idle), []);
+
+  const running = checkContract(docOf({ "#a": 1, "#b": 1, "#running": 1 }), [...probes, waiting]);
+  assert.deepEqual(
+    contractMisses(running).map((m) => m.id),
+    ["waits"],
+    "with its need met, a zero is a miss",
+  );
+
+  const alone = checkContract(docOf({ "#w": 2, "#running": 1 }), [probes[1]!, waiting]);
+  assert.equal(
+    alone.find((x) => x.id === "chat-one")?.skipped,
+    true,
+    "a probe with `needs` does not vouch for the conversation",
+  );
+}
+
+// The running marks and the to-bottom slot are drawn only in some state, so each says what it
+// waits on; and the running marks match on dsh's attributes, never its element type or hashed
+// class, which is what broke them when alpha.4 swapped the svg for a span and the dot for a glow.
+{
+  for (const id of ["running-row", "panel-glow", "to-bottom-slot"]) {
+    const probe = DSH_CONTRACT.find((p) => p.id === id);
+    assert.ok(probe?.needs, `${id} names what it waits on`);
+    assert.notEqual(probe.needs, probe.selector, `${id} does not wait on its own selector`);
+  }
+
+  for (const id of ["running-row", "panel-glow"]) {
+    const sel = DSH_CONTRACT.find((p) => p.id === id)!.selector;
+    assert.ok(!/class\*=|\bsvg\b|_spinner|_glow/.test(sel), `${id} matches on attributes: ${sel}`);
+  }
+}
+
+// A session in its first turn: dsh has drawn the prompt, its anchor and the running status line,
+// and none of the prose, ring, cost stat or closing row a finished turn leaves. Measured live on
+// dsh 0.2.3-alpha.3 and alpha.4 (2026-12-08), where those five read as missing before they waited
+// on a finished turn. Nothing is a miss.
+{
+  const by = (id: string) => DSH_CONTRACT.find((p) => p.id === id)!.selector;
+
+  const r = checkContract(
+    docOf({
+      [by("composer-input")]: 1,
+      [by("turn-status")]: 1,
+      [by("chat-anchor-key")]: 3,
+      [by("text-interaction-surface")]: 1,
+    }),
+    DSH_CONTRACT,
+  );
+
+  assert.deepEqual(contractMisses(r), [], "a first turn in progress is not a broken page");
+
+  // Later in that turn the cost stat and the ring appear; the closing row is still not due.
+  const later = checkContract(
+    docOf({
+      [by("composer-input")]: 1,
+      [by("turn-status")]: 1,
+      [by("chat-anchor-key")]: 3,
+      [by("text-interaction-surface")]: 1,
+      [by("composer-stat")]: 2,
+      [by("ring-button")]: 1,
+    }),
+    DSH_CONTRACT,
+  );
+
+  assert.deepEqual(
+    contractMisses(later),
+    [],
+    "the cost stat mid first turn asks for no closing row",
+  );
+  assert.equal(r.find((x) => x.id === "chat-anchor-key")?.skipped, false, "still checked");
 }
 
 // A screen where nothing can be checked says so rather than claiming everything is well.

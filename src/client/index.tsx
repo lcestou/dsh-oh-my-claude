@@ -17,12 +17,10 @@ import {
   cacheShare,
   T,
   readJson,
-  ACCENT,
   isOwnedActive,
   activeClaudeSession,
   openHere,
   whenContextGone,
-  guard,
   retire,
   revive,
   errorText,
@@ -31,7 +29,7 @@ import {
 import type { ClientCtx } from "./shared.js";
 import { ensureSendButtonStyle } from "./send-button.js";
 import { ensurePhoneStyle } from "./phone-style.js";
-import { themeSplitPatch, hasTheme } from "./theme.js";
+import { themeSplitPatch } from "./theme.js";
 import { PluginUpdateBadge } from "./update-pill.js";
 import { ReportBlock } from "./report.js";
 import { ChangelogBlock } from "./changelog.js";
@@ -45,13 +43,7 @@ import { watchSessionNotices } from "./session-notices.js";
 import { PhoneNoticesBlock, watchPhoneOpen } from "./phone-notices.js";
 import { ToolIconSprites, watchToolFolds } from "./tool-folds.js";
 import { watchPluginsPage } from "./plugins-page.js";
-import {
-  DockStatus,
-  RowMark,
-  watchEventStream,
-  watchTurnStatus,
-  claudeRunningTitles,
-} from "./turn-status.js";
+import { DockStatus, RowMark, watchEventStream, watchTurnStatus } from "./turn-status.js";
 import { Boxes, Card, useBoxList } from "./boxes.js";
 import { Accounts } from "./accounts.js";
 import { Sessions } from "./sessions-tab.js";
@@ -112,7 +104,7 @@ export { costDetails, formatCacheRead, isStatsRow } from "./cost.js";
 
 export { glyphOf } from "./tool-folds.js";
 
-export { stopTurnLine, claudeRunningTitles } from "./turn-status.js";
+export { stopTurnLine } from "./turn-status.js";
 
 /** The client bundle's name, exported so dsh can identify this plugin. */
 export const name = "dsh-oh-my-claude-client";
@@ -158,86 +150,6 @@ function followDeepLink(ctx: ClientCtx) {
   void tick();
 }
 
-/**
- * Tint dsh's running indicator (its state-dot matrix) Claude-orange for Claude sessions, both the
- * sidebar row dot and the job/subagent/plan dots inside the open conversation, leaving every other
- * provider dsh's own colour. dsh colours the `ongoing` dot from the
- * `--dsh-state-ongoing` custom property; an inline `color` on the svg overrides it, and clearing it
- * hands the row straight back to dsh. A session that switches off a Claude mount reverts on the
- * next pass.
- *
- * The row carries no session id in the DOM, so a running dot is matched to a session by the title
- * text beside it (dsh renders `displayTitle` there, the same string the list store holds).
- * ponytail: title match, not id; two running sessions with the same title share a tint. Swap for a
- * per-row id the day dsh puts one on the row.
- */
-/** The title span sits next to the slot that holds the dot; the dot's nearest span ancestor is that
- *  slot, so its next sibling is the title. Structural, so no hashed class name is needed. */
-const spinnerRowTitle = (dot: Element): string | null =>
-  dot.closest("span")?.nextElementSibling?.textContent?.trim() ?? null;
-
-/** Whether the row-mark entry registered: the scan then reads the per-row mark, and falls back to
- *  the title match on a dsh without the row-action slot. */
-let markActive = false;
-
-/** Only on a dsh without the row-action slot, tint the running Claude rows' sidebar glyphs by title
- *  match. Runs once a second while the tab is visible, waking on visibilitychange; everywhere else
- *  the running glyphs are coloured by the stylesheet off the body and row marks, with no walk. The
- *  send button is a stylesheet rule now (`send-button.ts`). */
-function watchSessionSpinners(ctx: ClientCtx) {
-  const MARK = "data-omc-spinner";
-
-  const scan = () => {
-    // A hidden tab is not being looked at, and this pass is two document-wide queries a second. The
-    // visibility listener below runs it once the moment the tab comes back.
-    if (document.hidden) {
-      return;
-    }
-
-    // The glyphs are tinted by the stylesheet: the ones inside the open conversation off
-    // `body[data-omc-claude]`, a sidebar row's off the `data-omc-claude` mark the row-action slot
-    // paints on its own row. Only a dsh without that slot needs this walk, which tints the running
-    // Claude rows by matching each glyph to a session by title, the identity the mark replaces.
-    if (!markActive) {
-      const titles = claudeRunningTitles(ctx);
-      const rowsOn = hasTheme("row");
-
-      for (const dot of document.querySelectorAll<SVGElement>(
-        '[role="treeitem"] svg[data-state="ongoing"]',
-      )) {
-        const title = spinnerRowTitle(dot);
-        const want = rowsOn && title !== null && titles.has(title);
-
-        if (want) {
-          dot.style.color = ACCENT;
-          dot.setAttribute(MARK, "1");
-        } else if (dot.hasAttribute(MARK)) {
-          dot.style.color = "";
-          dot.removeAttribute(MARK);
-        }
-      }
-    }
-  };
-
-  scan();
-  // A dot going from idle to running is an attribute flip (`data-state`), not an added node, and a
-  // new session row can appear at any time; a 1s poll catches both with one scan a second. A
-  // body-subtree MutationObserver used to sit here too, but it re-ran the whole-document scan on
-  // every mutation dsh made, so a streaming turn (hundreds of chunk appends a second) became
-  // hundreds of full-page scans and janked mobile. The poll alone is enough for a sidebar dot's
-  // colour. ponytail: if a newly-running row ever needs to tint faster than 1s, observe the sidebar
-  // container only and coalesce with requestAnimationFrame, never document.body per mutation.
-  const beat = setInterval(guard(scan), 1000);
-  const wake = guard(scan);
-  document.addEventListener("visibilitychange", wake);
-  // On teardown, stop the scan beat and the visibility wake, so nothing rescans once the context
-  // is gone.
-  whenContextGone(() => {
-    clearInterval(beat);
-    document.removeEventListener("visibilitychange", wake);
-  });
-}
-
 /** Read the hints and paint the Claude look from them; once per box, also carry an old
  *  "Links, rules and quotes" off over to the groups split from it. The write fires HINTS_EVENT,
  *  which lands back here with the marker set and stops. A failed read is logged, not thrown. */
@@ -280,7 +192,6 @@ export function apply(ctx: ClientCtx) {
   watchRunButtons(ctx);
   watchSessionNotices(ctx);
   watchPhoneOpen(ctx);
-  watchSessionSpinners(ctx);
   ensureSendButtonStyle();
   ensurePhoneStyle();
   watchUltrathink(ctx);
@@ -687,10 +598,9 @@ export function apply(ctx: ClientCtx) {
     return null;
   });
 
-  // The running Claude rows carry `data-omc-claude`, which the spinner scan reads instead of
-  // matching each dot to a session by title. dsh's row-action strip is a list slot fed the row's
-  // session id, so one renderless entry per row can mark its own row. A dsh without that slot
-  // never runs the inject callback, and the scan keeps its title match.
+  // The running Claude rows carry `data-omc-claude`, which the stylesheet's running-glyph rule
+  // reads. dsh's row-action strip is a list slot fed the row's session id, so one renderless entry
+  // per row can mark its own row.
   ctx.slots.inject("sidebar.workspaces.session.row.action", () => {
     try {
       const off = ctx.slots.register(
@@ -698,19 +608,10 @@ export function apply(ctx: ClientCtx) {
         (props) => (props.sessionId ? <RowMark sessionId={props.sessionId} ctx={ctx} /> : null),
       );
 
-      markActive = true;
-      // The flag is module state and the entry is not: when dsh retires the entry (a redeclared
-      // slot, a hot reload's old context) the scan has to go back to its title match.
-      ctx.effect?.(
-        () => () => {
-          off();
-          markActive = false;
-        },
-        "row-mark-entry",
-      );
+      // When dsh retires the entry (a redeclared slot, a hot reload's old context), drop it.
+      ctx.effect?.(() => off, "row-mark-entry");
     } catch {
-      // A dsh that refuses the entry leaves the scan on its title match.
-      markActive = false;
+      // A dsh that refuses the entry leaves the sidebar glyphs in dsh's own colour.
     }
 
     return null;

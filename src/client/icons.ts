@@ -12,8 +12,11 @@
 // Each export below is the 0.1.7 name, looked up on the package with the pre-0.1.7 name as the
 // fallback. Props match on both lines (`size`, `className`).
 //
-// When dsh 0.1.5 and 0.1.6 support ends: delete this file and import the same names straight from
-// `@deepseek-ai/dsh-client-ui-primitives` in the four modules that import them from here.
+// No supported dsh publishes the pre-0.1.7 names any more (checked against 0.2.3-alpha.3 and
+// alpha.4: every 0.1.7 name below is exported, no old one is). They stay because the primitives
+// dev type is held at 0.1.2-rc.1 (#387: the 0.2 client entry is a bundle Bun cannot import), and
+// that type declares only the old names; without one in common `tsc` rejects the assignment below.
+// When that dev type moves to a 0.2 line: drop every old name and keep the lookup and `blank`.
 // The lookup by name is the point: a glyph the installed dsh does not export draws nothing
 // instead of throwing React error #130.
 // oxlint-disable-next-line import/no-namespace

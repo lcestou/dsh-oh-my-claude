@@ -6,8 +6,14 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ## [Unreleased]
 
+### Changed
+
+- The dsh hooks line in Diagnostics checks eight more of the dsh hooks the plugin depends on: the closing line under a finished turn, the cost pill's anchor, the message anchors ultrathink reads, the text selection actions, the speed reading, the Back to bottom slot, and the running glyph on a sidebar row and the session panel toggle's glow while work runs. A hook that shows only in a certain state is checked once that state is on screen.
+
 ### Fixed
 
+- The running spinner on dsh's Plugins page, in Automation tasks and in the Trajectory view's history loader keeps dsh's own colour while a Claude session is open, instead of taking the Claude look's accent.
+- Diagnostics no longer reports the message styling and the context ring as missing dsh hooks while a session's first turn is still running.
 - A Claude session whose turn has ended but whose Claude subagents are still working now shows its running spinner in the Claude look's accent in the sidebar, as it does while its own turn runs. The running subagent rows in the session panel's Subagents list take the accent too. A subagent on another provider keeps dsh's grey.
 
 ## [1.7.5] - 2026-12-07
