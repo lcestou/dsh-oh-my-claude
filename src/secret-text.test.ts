@@ -72,4 +72,19 @@ assert.equal(
 
 assert.equal(maskSecretText(`${encrypted}\nnext: line`), "<private key>\nnext: line");
 
+// Any armor header (`Name: value`, RFC 4880 and RFC 1421) before the blank line is part of the
+// block, as in a PGP key with `Version:` and `Comment:`.
+assert.equal(
+  maskSecretText(
+    "-----BEGIN PGP PRIVATE KEY BLOCK-----\nVersion: GnuPG v2\nComment: made by me\n\nlQOYBF\nabc=\n=x1Yz\n-----END PGP PRIVATE KEY BLOCK-----\nnext: line",
+  ),
+  "<private key>\nnext: line",
+);
+
+// A `Name: value` line with no blank line after it is the next line of the text, not a header.
+assert.equal(
+  maskSecretText("-----BEGIN RSA PRIVATE KEY-----\nplugin: 1.7.5\nos: linux"),
+  "<private key>\nplugin: 1.7.5\nos: linux",
+);
+
 console.log("secret-text: ok");
