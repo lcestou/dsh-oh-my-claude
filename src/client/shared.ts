@@ -1322,6 +1322,8 @@ export interface ClientCtx {
             running?: boolean;
             completed?: boolean;
             displayTitle?: string;
+            // The session that started this one, on a subagent's row.
+            parentId?: string;
             // Positive local reference counts per source (`SessionRetainInfo.retainedBy`). dsh
             // retains the session the main view shows under the `mainView` source, which is how
             // the open session is read.

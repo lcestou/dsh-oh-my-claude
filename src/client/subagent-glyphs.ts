@@ -20,9 +20,10 @@ const runningOnClaude = (ctx: ClientCtx, id: string): boolean =>
 
 /**
  * Whether the running glyph dsh draws on `id`'s sidebar row is Claude's work. dsh spins a row while
- * its own turn runs and also while any subagent under it runs (dsh-client-ui-workspace's
- * `sessionStatuses`). The session's own turn decides when one runs; otherwise the row is Claude's
- * when a running subagent under it is, so a local-model subagent keeps dsh's grey.
+ * its own turn runs and also while a subagent it started directly runs (dsh-client-ui-workspace's
+ * `sessionStatuses`, which counts direct children only). The session's own turn decides when one
+ * runs; otherwise the row is Claude's when one of those running subagents is, so a local-model
+ * subagent keeps dsh's grey.
  */
 export const claudeWorkOn = (ctx: ClientCtx, id: string): boolean => {
   if (ctx.sessions.list.getSnapshot()?.byId[id]?.running === true) {
@@ -66,21 +67,42 @@ export const runningSubagentNames = (ctx: ClientCtx, rootId: string): Map<string
   return names;
 };
 
-/** Whether a subagent tree row's accessible label names `name`. dsh joins the label from the
- *  description, the name, the mode and the metrics with spaces, so the name is a whole run. */
+/** Whether a subagent tree row's accessible label names `name`. dsh's SubagentCatalog builds the
+ *  label as `<name> <mode> · <activity>…` for a row with no description, and as
+ *  `<description> <name> · <mode> · <activity>…` for one with, so the name either opens the label
+ *  or sits right before the first ` · `. */
 export const labelNames = (label: string, name: string): boolean =>
-  label === name ||
-  label.startsWith(`${name} `) ||
-  label.includes(` ${name} `) ||
-  label.endsWith(` ${name}`);
+  label.startsWith(`${name} `) || label.includes(` ${name} · `);
+
+/** The top session of `id`'s subagent lineage, following dsh's `parentId` up; `id` itself when it
+ *  has no parent. A cycle stops the climb where it would repeat. */
+export const lineageRoot = (ctx: ClientCtx, id: string): string => {
+  const byId = ctx.sessions.list.getSnapshot()?.byId ?? {};
+  const seen = new Set<string>([id]);
+  let root = id;
+
+  for (let up = byId[id]?.parentId; up !== undefined && !seen.has(up); up = byId[up]?.parentId) {
+    seen.add(up);
+    root = up;
+  }
+
+  return root;
+};
+
+/** The two places dsh draws its subagent tree (dsh-client-ui-subagent's CatalogTree): the
+ *  session panel's Subagents section, and the header switcher's dropdown, which shows the whole
+ *  lineage from its top session. */
+const SUBAGENT_ROWS =
+  '[data-subagents-section] [role="treeitem"],[data-subagent-panel] [role="treeitem"]';
 
 /**
- * Mark the session panel's running subagent rows that are Claude's with `data-omc-claude`, and
- * clear the mark from the rest. The rows carry no session id, so each is matched to its subagent
- * by the name in its label, among the running subagents under the open session.
- * shortcut: name match, not id; two running subagents with one name share a tint. Swap for an id
- * the day dsh puts one on the row.
- * Sidebar rows (`data-row-key`) are left to the row-action mark. A hidden tab is skipped.
+ * Mark the running subagent tree rows that are Claude's with `data-omc-claude`, and clear the mark
+ * from the rest. The rows carry no session id, so each is matched to its subagent by the name in
+ * its label, among the running subagents of the open session's whole lineage.
+ * shortcut: name match, not id; two running subagents with one name share a tint, and so does a
+ * row whose description starts with another running subagent's name. Swap for an id the day dsh
+ * puts one on the row.
+ * A hidden tab is skipped.
  */
 export const markPanelSubagents = (ctx: ClientCtx): void => {
   if (document.hidden) {
@@ -91,15 +113,17 @@ export const markPanelSubagents = (ctx: ClientCtx): void => {
 
   const names =
     open !== undefined && hasTheme("row")
-      ? runningSubagentNames(ctx, open)
+      ? runningSubagentNames(ctx, lineageRoot(ctx, open))
       : new Map<string, boolean>();
 
-  for (const row of document.querySelectorAll('[role="treeitem"]:not([data-row-key])')) {
+  const claudeNames = [...names].flatMap(([name, claude]) => (claude ? [name] : []));
+
+  for (const row of document.querySelectorAll(SUBAGENT_ROWS)) {
     const label = row.getAttribute("aria-label") ?? "";
 
     const want =
       row.querySelector('[data-state="ongoing"]') !== null &&
-      [...names].some(([name, claude]) => claude && labelNames(label, name));
+      claudeNames.some((name) => labelNames(label, name));
 
     if (want && !row.hasAttribute(ROW_MARK)) {
       row.setAttribute(ROW_MARK, "1");

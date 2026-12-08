@@ -75,3 +75,53 @@ const coldCtx = (
 }
 
 console.log("mark: ok");
+
+// An idle Claude session whose Claude subagent still runs is named too, since dsh spins its row for
+// that subagent; one whose only running subagent is on another provider is not.
+{
+  const titles = claudeRunningTitles(
+    fakeClientCtx({
+      modelDirectories: {
+        directoryFor: () => {
+          throw new Error("cold row: no scope");
+        },
+      },
+      sessions: {
+        list: {
+          getSnapshot: () => ({
+            byId: {
+              p: {
+                id: "p",
+                running: false,
+                displayTitle: "Parent",
+                projectionValues: { modelSelection: { next: { provider: "claude-code" } } },
+              },
+              q: {
+                id: "q",
+                running: false,
+                displayTitle: "Other",
+                projectionValues: { modelSelection: { next: { provider: "claude-code" } } },
+              },
+              c: {
+                id: "c",
+                running: true,
+                projectionValues: { modelSelection: { next: { provider: "claude-code" } } },
+              },
+              l: {
+                id: "l",
+                running: true,
+                projectionValues: { modelSelection: { next: { provider: "local" } } },
+              },
+            },
+            projectionsBySession: {
+              p: { values: { subagentCatalog: [{ id: "c", mode: "continuable" }] } },
+              q: { values: { subagentCatalog: [{ id: "l", mode: "continuable" }] } },
+            },
+          }),
+        },
+      },
+    }),
+  );
+
+  assert.deepEqual([...titles], ["Parent"], "only the parent of a running Claude subagent");
+}
