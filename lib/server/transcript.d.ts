@@ -87,6 +87,9 @@ export interface FoldedResult {
     }>;
     isError: boolean;
     time: number;
+    /** The `id` in the record's structured `toolUseResult` (a CronCreate's job id), when the record
+     *  holds this one result only. */
+    resultId?: string;
 }
 /** One assistant message of a turn: its blocks, its tool calls, and their results by call id. */
 export interface FoldedStep {
