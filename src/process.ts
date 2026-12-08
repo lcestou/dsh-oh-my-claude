@@ -712,6 +712,13 @@ export function shq(value: string): string {
   return `'${value.replaceAll("'", String.raw`'\''`)}'`;
 }
 
+/** `shq` for a command path, except that a leading `~/` stays bare so the shell still expands it
+ *  to the home folder: `command: ~/.local/bin/claude` on a box worked unquoted and must keep
+ *  working, while a space elsewhere in the path stays one word. */
+export function shqCommand(command: string): string {
+  return command.startsWith("~/") ? `~/${shq(command.slice(2))}` : shq(command);
+}
+
 /** The local `ssh` argv that runs `script` on `host`. BatchMode: key auth only, so a missing key or
  * unknown host fails fast instead of hanging on a prompt. */
 /**

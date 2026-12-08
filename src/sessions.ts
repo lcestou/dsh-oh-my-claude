@@ -22,6 +22,7 @@ import {
   mkdir,
   rm,
 } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   assistantMessageText,
@@ -36,7 +37,9 @@ import {
 } from "./transcript.js";
 import type { FoldedTranscript, FoldedTurn } from "./transcript.js";
 import { holdsAnyCall, storedCallIds } from "./recall-prompts.js";
-import { shq, sshArgs } from "./process.js";
+import { shq, shqCommand, sshArgs } from "./process.js";
+import { cliProblem } from "./cli-problem.js";
+import type { CliProblem } from "./cli-problem.js";
 import { dshFloor, latestRelease, profileFromPath, updateCommand, updateOffer } from "./update.js";
 import type { UpdateOffer } from "./update.js";
 import { stars } from "./stars.js";
@@ -138,7 +141,7 @@ import { settingsRoutes } from "./routes/settings.js";
 import { testGateRoutes } from "./routes/test-gate.js";
 import { subagentLimitsRoutes } from "./routes/subagent-limits.js";
 import { memoryRoutes } from "./routes/memory.js";
-import { claudeFound, statusRoutes } from "./routes/status.js";
+import { statusProblem, statusRoutes } from "./routes/status.js";
 import { controlsRoutes } from "./routes/controls.js";
 import { tasksRoutes } from "./routes/tasks.js";
 import { loadRoutes } from "./routes/load.js";
@@ -859,6 +862,8 @@ export interface RuntimeStatus {
   projectsDirectory?: string | null;
   /** For an SSH box: why it did not answer, sorted so the row can name the fix (reach.ts). */
   reach?: Reach;
+  /** This box's CLI is not installed or cannot start (`cliProblem`). */
+  problem?: CliProblem;
   /** A newer plugin release on npm, and the command that installs it, or the dsh it needs when
    *  this box's dsh is older (then no `update`). DSH Desktop gets `latest` alone: its CLI has no
    *  command for the pill to copy, so the pill opens dsh's Plugins page. This box only. */
@@ -1120,8 +1125,8 @@ export interface AccountIdentity {
   loggedIn: boolean;
   /** When this login ends, when the CLI says (`AuthStatus.loginEndsAt`). */
   loginEndsAt?: number;
-  /** False when there is no `claude` to ask: not found here, or exit 127 from the box's shell. */
-  installed?: false;
+  /** Set when the CLI itself did not answer: not installed, or installed and unable to start. */
+  problem?: CliProblem;
 }
 
 /** Per config dir: a second plugin instance has its own login, so its own answer. */
@@ -1151,7 +1156,7 @@ export async function accountIdentity(
   // A remote box reports its own login over ssh (its own `~/.claude`); a local configDir would be
   // meaningless there, so it is never sent.
   const status = sshHost
-    ? await run("ssh", sshArgs(sshHost, `${shq(command)} auth status`))
+    ? await run("ssh", sshArgs(sshHost, `${shqCommand(command)} auth status`))
     : await run(command, ["auth", "status"], cliEnvFor(configDir));
 
   const auth = authFromStatus(status.out);
@@ -1162,8 +1167,10 @@ export async function accountIdentity(
     loggedIn: auth.loggedIn,
   };
 
-  if (status.missing || (sshHost && status.exit === 127)) {
-    value.installed = false;
+  const problem = cliProblem(status, command);
+
+  if (problem) {
+    value.problem = problem;
   }
 
   if (auth.loginEndsAt !== undefined) {
@@ -1234,6 +1241,8 @@ export const isWindowsPathCommand = (command: string, platform = process.platfor
 interface ProbeOutput {
   out: string;
   error?: string;
+  exit?: number;
+  missing?: true;
 }
 
 const statusCache = new Map<string, { at: number; value: Promise<RuntimeStatus> }>();
@@ -1254,11 +1263,11 @@ export async function probeRuntime(
     const sep = "__OMC_SPLIT__";
 
     const script = [
-      `command -v ${shq(command)}`,
+      `command -v ${shqCommand(command)}`,
       `printf '\\n${sep}\\n'`,
-      `${shq(command)} --version`,
+      `${shqCommand(command)} --version`,
       `printf '\\n${sep}\\n'`,
-      `${shq(command)} auth status`,
+      `${shqCommand(command)} auth status`,
     ].join("; ");
 
     const all = await run("ssh", sshArgs(sshHost, script));
@@ -1273,11 +1282,13 @@ export async function probeRuntime(
     status = { out: st };
   } else {
     [which, version, status] = await Promise.all([
+      // A path is its own answer when the file is there; a missing one is no binary, as a bare
+      // name `where` cannot find is.
       isWindowsPathCommand(command)
-        ? Promise.resolve<ProbeOutput>({ out: command })
+        ? Promise.resolve<ProbeOutput>({ out: existsSync(command) ? command : "" })
         : run(
             process.platform === "win32" ? "where" : "sh",
-            process.platform === "win32" ? [command] : ["-c", `command -v ${shq(command)}`],
+            process.platform === "win32" ? [command] : ["-c", `command -v ${shqCommand(command)}`],
           ),
       run(command, ["--version"]),
       // The mount's own dir: without it every local mount reported the default login (2026-11-20,
@@ -1302,6 +1313,14 @@ export async function probeRuntime(
   // Only when something is wrong, and only over ssh: the stage names the fix the row shows.
   if (sshHost && (version.error || !out.binary)) {
     out.reach = await probeReach(sshHost, command);
+  }
+
+  // Here, the version call's own exit says whether the CLI is missing or cannot start. Over ssh
+  // the script's exit is its last command's, so a box's row leaves that to `accountIdentity`.
+  const problem = sshHost ? undefined : cliProblem(version, command);
+
+  if (problem) {
+    out.problem = problem;
   }
 
   return out;
@@ -2623,8 +2642,8 @@ export interface SessionRouteOptions {
    */
   instanceForHost?: (host: string) => MountBox | undefined;
   /** What a login probe found for a mount (`null` = the default one), so the adapter can name a
-   *  logged-out box in the picker. `installed` false: no `claude` there at all (`claudeFound`). */
-  onLoginStatus?: (provider: string | null, loggedIn: boolean, installed?: boolean) => void;
+   *  logged-out box in the picker. `problem`: the CLI itself is missing or cannot start. */
+  onLoginStatus?: (provider: string | null, loggedIn: boolean, problem?: CliProblem) => void;
   /** Per-session turn accounting buffer from the adapter. */
   turnRecords?: Map<string, Array<TurnRecord>>;
   /** dsh version read off the package this plugin loads beside; null when unavailable. */
@@ -2987,7 +3006,7 @@ export function registerSessionRoutes(
       ? (args, timeoutMs) =>
           run(
             "ssh",
-            sshArgs(host, `${shq(cli)} ${args.map(shq).join(" ")}`),
+            sshArgs(host, `${shqCommand(cli)} ${args.map(shq).join(" ")}`),
             undefined,
             undefined,
             timeoutMs,
@@ -4008,7 +4027,7 @@ export function registerSessionRoutes(
                     onLoginStatus?.(
                       sshBoxProviderId(b.name),
                       status.loggedIn,
-                      probed[i] === undefined || claudeFound(probed[i]),
+                      probed[i] === undefined ? undefined : statusProblem(probed[i]),
                     );
                   }
 
@@ -4201,7 +4220,7 @@ export function registerSessionRoutes(
               const st =
                 loginHost === THIS_BOX
                   ? await run(cli, ["auth", "status"], cliEnvFor(boxOf(url).configDir))
-                  : await run("ssh", sshArgs(loginHost, `${shq(cli)} auth status`));
+                  : await run("ssh", sshArgs(loginHost, `${shqCommand(cli)} auth status`));
 
               return authFromStatus(st.out).loggedIn;
             };
@@ -4322,7 +4341,7 @@ export function registerSessionRoutes(
 
               await (logoutHost === THIS_BOX
                 ? run(cli, ["auth", "logout"], cliEnvFor(logoutBox.configDir))
-                : run("ssh", sshArgs(logoutHost, `${shq(cli)} auth logout`)));
+                : run("ssh", sshArgs(logoutHost, `${shqCommand(cli)} auth logout`)));
               forgetIdentity();
               logoutDone?.(logoutHost);
               const logoutName = logoutBoxes.find((b) => b.host === logoutHost)?.name;

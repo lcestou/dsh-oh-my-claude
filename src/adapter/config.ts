@@ -395,14 +395,20 @@ export function localConfig<T extends { command: string; sshHost: string; spawn?
   if (!out.sshHost) {
     const configured = out.command;
     let current = resolve(configured);
+    let pinned = false;
 
     Object.defineProperty(out, "command", {
       enumerable: true,
       configurable: true,
+      /** The found path while its file is there, else a fresh lookup; a set value as it was set. */
       get: () =>
-        current !== configured && exists(current) ? current : (current = resolve(configured)),
+        pinned || (current !== configured && exists(current))
+          ? current
+          : (current = resolve(configured)),
+      /** An explicit value, kept as given: nothing looks it up again. */
       set: (value: string) => {
         current = value;
+        pinned = true;
       },
     });
   }

@@ -10,6 +10,7 @@ import { hostname, tmpdir, totalmem } from "node:os";
 import { basename, join } from "node:path";
 import type { FarEnv, Spawner, SubprocessHandle, CliModel, WaitingSteer } from "../process.js";
 import { withAcceptProgram } from "./accept-program.js";
+import type { CliProblem } from "../cli-problem.js";
 import { boxRouteKnown, boxRouteOf, boxRouteState } from "./box-route.js";
 import { numberOf } from "../plugins.js";
 import type { PluginLoadError } from "../plugins.js";
@@ -1035,9 +1036,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    *  name change reaches the picker without a restart. */
   registration?: { replace: (providers: Array<string>) => void };
   private loggedOut = false;
-  /** Logged out because there is no `claude` to run at all: the picker and the model list then
-   *  say how to install it, where "log in" would send the person to a button that cannot work. */
-  private notInstalled = false;
+  /** Logged out because the CLI itself is missing or cannot start: the picker and the model list
+   *  then name that fix, where "log in" would send the person to a button that cannot work. */
+  private cliProblem: CliProblem | undefined = undefined;
   /** "(not logged in)" after the provider name while the box's claude has no login: dsh copies the
    *  name at registration, so the route is registered again under the new one. Fed by the mount-time
    *  probe and by every login probe the panel runs, so the picker names a dead box at a glance. */
@@ -1058,16 +1059,17 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** "(not logged in)" after the provider name while the box's claude has no login: dsh copies the
    *  name at registration, so the route is registered again under the new one. Fed by the mount-time
    *  probe and by every login probe the panel runs, so the picker names a dead box at a glance.
-   *  `installed` false (no `claude` found) names the box "not installed" instead. */
-  setLoggedIn(loggedIn: boolean, installed = true) {
-    const missing = !loggedIn && !installed;
+   *  A `problem` (no `claude`, or one that cannot start) names that instead; it counts only while
+   *  logged out, since a CLI that answered a login is there and runs. */
+  setLoggedIn(loggedIn: boolean, problem?: CliProblem) {
+    const next = loggedIn ? undefined : problem;
 
-    if (this.loggedOut === !loggedIn && this.notInstalled === missing) {
+    if (this.loggedOut === !loggedIn && JSON.stringify(this.cliProblem) === JSON.stringify(next)) {
       return;
     }
 
     this.loggedOut = !loggedIn;
-    this.notInstalled = missing;
+    this.cliProblem = next;
 
     try {
       this.registration?.replace([this.providerId]);
@@ -1081,7 +1083,13 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     return {
       id: provider,
       name: this.loggedOut
-        ? `${this.displayName} (${serverText(this.notInstalled ? "notInstalled" : "notLoggedIn")})`
+        ? `${this.displayName} (${serverText(
+            this.cliProblem?.kind === "missing"
+              ? "notInstalled"
+              : this.cliProblem?.kind === "broken"
+                ? "cliBroken"
+                : "notLoggedIn",
+          )})`
         : this.displayName,
     };
   }
@@ -1443,18 +1451,20 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         this.config.command,
         this.claudeHome,
         this.config.sshHost,
-      ).catch(() => ({ loggedIn: false, installed: undefined }));
+      ).catch(() => ({ loggedIn: false, problem: undefined }));
 
-      this.setLoggedIn(who.loggedIn, who.installed !== false);
+      this.setLoggedIn(who.loggedIn, who.problem);
     }
 
     if (this.loggedOut) {
       const host = this.config.sshHost || (this.loginKey ? this.displayName : hostname());
 
       throw new Error(
-        this.notInstalled
+        this.cliProblem?.kind === "missing"
           ? serverText("notInstalledError", { host })
-          : serverText("loggedOutError", { host }),
+          : this.cliProblem?.kind === "broken"
+            ? serverText("cliBrokenError", { host, detail: this.cliProblem.detail })
+            : serverText("loggedOutError", { host }),
       );
     }
 

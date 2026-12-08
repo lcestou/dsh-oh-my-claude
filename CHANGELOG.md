@@ -8,7 +8,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Fixed
 
-- A box with no Claude Code installed is now named `Oh My Claude (Claude Code not found)` in the model picker, and its model list says how to install Claude Code, instead of telling you to log in.
+- A box with no Claude Code installed is now named `Oh My Claude (Claude Code not found)` in the model picker, and its model list says how to install Claude Code, instead of telling you to log in. A Claude Code that is installed but cannot start, such as an npm install whose `node` is not on the PATH dsh runs with, is named `Oh My Claude (Claude Code cannot start)` and the model list shows the shell's error.
 - Claude Code installed after dsh started is found on the next Retry, Settings refresh or turn, without restarting dsh. The same holds when the `claude` that was found moves.
 - A turn whose `claude` cannot start now ends with the reason, such as `spawn /home/you/.local/bin/claude ENOENT`, instead of `claude exited -1: no output`.
 - `claude` installed through pnpm, mise, asdf, fnm or nvm is found when dsh runs without your shell's PATH, as a service or from the macOS Dock.

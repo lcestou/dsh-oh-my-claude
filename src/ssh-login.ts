@@ -15,7 +15,7 @@ import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { serverText } from "./locale.js";
-import { shq, sshArgs } from "./process.js";
+import { shqCommand, sshArgs } from "./process.js";
 
 /** The one `spawn` overload the login uses: piped stdio, so a fake needs only this shape. */
 type SpawnFn = (
@@ -121,7 +121,7 @@ export function loginInvocation(
   platform: NodeJS.Platform = process.platform,
 ): Invocation {
   // Wide `stty` so the sign-in URL prints on one line.
-  const line = `stty cols 400 rows 60 2>/dev/null; ${shq(command)} auth login`;
+  const line = `stty cols 400 rows 60 2>/dev/null; ${shqCommand(command)} auth login`;
 
   if (host !== THIS_BOX) {
     return { command: "ssh", args: ["-tt", ...sshArgs(host, line)] };

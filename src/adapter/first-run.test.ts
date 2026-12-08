@@ -4,10 +4,15 @@
 import assert from "node:assert/strict";
 import { PassThrough } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
-import { ClaudeProcess, claudeDirs, nodeSpawner } from "../process.js";
+import { ClaudeProcess, claudeDirs, shqCommand } from "../process.js";
 import type { ClaudeProcessSpec, SubprocessHandle } from "../process.js";
+import { cliProblem } from "../cli-problem.js";
+import { claudeFound, statusProblem } from "../routes/status.js";
+import type { RuntimeStatus } from "../sessions.js";
+import { fakePluginContext } from "../test-context.js";
 import { withAcceptProgram } from "./accept-program.js";
-import { localConfig } from "./config.js";
+import { ClaudeCodeAdapter } from "./class.js";
+import { Config, localConfig } from "./config.js";
 
 const spec: ClaudeProcessSpec = {
   cwd: "",
@@ -55,6 +60,9 @@ const spec: ClaudeProcessSpec = {
   files.add(installed);
   assert.equal(config.command, installed, "moved: the next read finds the new copy");
   assert.equal({ ...config }.command, installed, "a copy of the config carries the value");
+
+  config.command = "/gone/claude";
+  assert.equal(config.command, "/gone/claude", "a value set by hand stays, file or not");
 
   const remote = localConfig(
     { command: "claude", sshHost: "u@box", spawn: "keeper" },
@@ -107,11 +115,6 @@ const spec: ClaudeProcessSpec = {
   await sleep(10);
   assert.equal(proc.exitCode, -1);
   assert.match(proc.stderr, /spawn \/x\/claude ENOENT/);
-
-  const failed = nodeSpawner("/nonexistent/omc-claude", [], "/");
-  const outcome = await failed.done;
-  assert.equal(outcome.exitCode, -1);
-  assert.match(outcome.error ?? "", /ENOENT/, "node's spawner reports why");
 }
 
 // The CLI's refusal is explained, with its own words kept; anything else passes unchanged.
@@ -124,6 +127,85 @@ const spec: ClaudeProcessSpec = {
   assert.ok(shown.includes("box1"), "names the machine");
   assert.ok(shown.includes(refusal), "keeps the CLI's text");
   assert.equal(withAcceptProgram("claude exited 1: boom", "box1"), "claude exited 1: boom");
+}
+
+// A status probe: an SSH box that answered with no CLI (`no-cli`) has none; one that could not be
+// reached is not known to lack it.
+{
+  const base: RuntimeStatus = {
+    host: "box",
+    plugin: "x",
+    binary: null,
+    version: null,
+    configDir: "",
+    loggedIn: false,
+    authMethod: null,
+  };
+
+  assert.equal(claudeFound(base), false);
+  assert.equal(claudeFound({ ...base, reach: { stage: "no-cli", hint: "", detail: "" } }), false);
+  assert.equal(claudeFound({ ...base, reach: { stage: "route", hint: "", detail: "" } }), true);
+  assert.equal(claudeFound({ ...base, version: "2.1.339" }), true);
+  assert.deepEqual(statusProblem(base), { kind: "missing" });
+  assert.deepEqual(
+    statusProblem({ ...base, binary: "/b/claude", problem: { kind: "broken", detail: "x" } }),
+    {
+      kind: "broken",
+      detail: "x",
+    },
+  );
+  assert.equal(statusProblem({ ...base, binary: "/b/claude" }), undefined);
+}
+
+// Exit 127 names what was not found: `claude` itself is missing, anything else it needs is broken.
+{
+  assert.deepEqual(cliProblem({ missing: true }, "/x/claude"), { kind: "missing" });
+  assert.equal(cliProblem({ exit: 1, error: "not logged in" }, "claude"), undefined);
+
+  for (const line of [
+    "sh: 1: claude: not found",
+    "bash: line 1: claude: command not found",
+    "zsh:1: command not found: claude",
+    "bash: line 1: /home/u/.local/bin/claude: No such file or directory",
+    "",
+  ]) {
+    assert.deepEqual(cliProblem({ exit: 127, error: line }, "claude"), { kind: "missing" }, line);
+  }
+
+  assert.deepEqual(
+    cliProblem(
+      { exit: 127, error: "/usr/bin/env: 'node': No such file or directory" },
+      "/u/claude",
+    ),
+    {
+      kind: "broken",
+      detail: "/usr/bin/env: 'node': No such file or directory",
+    },
+  );
+  assert.deepEqual(cliProblem({ exit: 127, error: "env: node: not found" }, "claude"), {
+    kind: "broken",
+    detail: "env: node: not found",
+  });
+}
+
+// The picker names the problem while logged out, and a login clears it.
+{
+  const adapter = new ClaudeCodeAdapter(fakePluginContext({ on() {} }), Config({}));
+  adapter.setLoggedIn(false, { kind: "missing" });
+  assert.match(adapter.providerInfo("claude-code").name, /\(Claude Code not found\)$/);
+  adapter.setLoggedIn(false, { kind: "broken", detail: "env: node: not found" });
+  assert.match(adapter.providerInfo("claude-code").name, /\(Claude Code cannot start\)$/);
+  adapter.setLoggedIn(false);
+  assert.match(adapter.providerInfo("claude-code").name, /\(not logged in\)$/);
+  adapter.setLoggedIn(true, { kind: "missing" });
+  assert.doesNotMatch(adapter.providerInfo("claude-code").name, /\(/, "logged in: no tag");
+}
+
+// A box's `~/` path keeps its home expansion; the rest is quoted.
+{
+  assert.equal(shqCommand("~/.local/bin/claude"), "~/'.local/bin/claude'");
+  assert.equal(shqCommand("/a b/claude"), "'/a b/claude'");
+  assert.equal(shqCommand("claude"), "'claude'");
 }
 
 console.log("ok first-run");

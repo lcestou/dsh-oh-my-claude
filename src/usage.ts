@@ -5,7 +5,7 @@ import { parsedWith } from "./schema-fits.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { execFile } from "node:child_process";
 import { authHeaders, authHeadersFrom, STATE_DIR, writeJson } from "./state.js";
-import { errorText, shq, sshArgs } from "./process.js";
+import { errorText, shqCommand, sshArgs } from "./process.js";
 import { cliEnvFor } from "./sessions.js";
 import type { PluginContext } from "./dsh.js";
 import z from "@deepseek-ai/schemastery";
@@ -510,7 +510,7 @@ export function readUsageBreakdown(
     const fail = () => resolve({ ok: false, error: "usage breakdown unavailable" });
 
     if (sshHost) {
-      const remote = `COLUMNS=1000 TERM=dumb ${shq(command)} -p '/usage'`;
+      const remote = `COLUMNS=1000 TERM=dumb ${shqCommand(command)} -p '/usage'`;
       execFile(
         "ssh",
         sshArgs(sshHost, remote),
