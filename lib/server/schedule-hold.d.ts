@@ -10,9 +10,9 @@ export declare class ScheduleHolds {
     private cancelled;
     /**
      * Read one stdout line. Most lines are skipped on a substring check before any parse. A
-     * successful CronDelete drops the job it names; when no hold carries that id (its create result
-     * did not name it) it drops the cron hold that ends soonest, so a wrong guess keeps a process
-     * longer than needed, never shorter.
+     * successful CronDelete drops the job it names; when no hold carries that id it drops the one
+     * cron hold whose create never named its job, and none when there are several, so a process is
+     * kept longer than needed rather than let go with a live job.
      */
     note(line: string, now?: number): void;
     /**
