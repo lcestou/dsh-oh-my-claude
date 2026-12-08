@@ -201,6 +201,6 @@ async function main() {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === new URL(import.meta.url).pathname) {
+if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
   await main();
 }

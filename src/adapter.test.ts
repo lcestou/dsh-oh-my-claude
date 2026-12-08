@@ -1565,6 +1565,9 @@ assert.deepEqual(api, {
 });
 
 // Aim the cache at an empty dir so this exercises the offline floor, not whatever this box cached.
+// The runner's own value goes back afterwards, so a child spawned later still inherits it.
+const runnerStateDir = process.env.DSH_OMC_STATE_DIR;
+
 process.env.DSH_OMC_STATE_DIR = removeOnExit(joinPath(tmpdir(), `omc-catalog-${process.pid}`));
 
 const failing = await getCatalog(async () => {
@@ -1573,7 +1576,11 @@ const failing = await getCatalog(async () => {
 
 assert.equal(failing, KNOWN_MODELS);
 
-delete process.env.DSH_OMC_STATE_DIR;
+if (runnerStateDir === undefined) {
+  delete process.env.DSH_OMC_STATE_DIR;
+} else {
+  process.env.DSH_OMC_STATE_DIR = runnerStateDir;
+}
 
 // A dated id for a model we know is advertised the way the fallback list spells it, so the lineup
 // reads the same whether the API answered or not; one we do not know keeps the API's spelling.
@@ -9062,8 +9069,21 @@ console.log("interrupt-on-abort ok");
   assert.equal(first?.id, "opus[1m]");
   const prepared = await adapter.prepareCall("claude-code", "opus[1m]");
   assert.equal(prepared.model.context?.contextWindow, 1_000_000);
+
   // The answer is kept per box: a fresh adapter lists the same row before any process answers.
-  await sleep(20);
+  // The write is fire-and-forget: poll for it rather than a fixed 20 ms, which a busy box can
+  // outrun, and a late write sent `fresh` to probe a CLI instead of reading the seed.
+  for (
+    let i = 0;
+    i < 100 &&
+    !(
+      await readFile(joinPath(adapter.stateDir, "cli-models.json"), "utf8").catch(() => "")
+    ).includes("opus[1m]");
+    i++
+  ) {
+    await sleep(20);
+  }
+
   const fresh = new ClaudeCodeAdapter(bareCtx(), Config({ configDir: cliHome }));
   assert.equal(
     (await fresh.listModels("claude-code"))[0]?.id,
@@ -9184,8 +9204,20 @@ console.log("interrupt-on-abort ok");
   assert.equal(cli.terminated(), 1, "the probe process is ended after its answer");
   await probing.listModels("claude-code-probe");
   assert.equal(cli.spawned.length, 1, "a lineup in hand is not asked for again");
-  // The answer went to disk like a session's: the next boot lists it without a probe.
-  await sleep(20);
+
+  // The answer went to disk like a session's: the next boot lists it without a probe. Polled for,
+  // as above: the write is fire-and-forget.
+  for (
+    let i = 0;
+    i < 100 &&
+    !(
+      await readFile(joinPath(probing.stateDir, "cli-models.json"), "utf8").catch(() => "")
+    ).includes("Default (recommended)");
+    i++
+  ) {
+    await sleep(20);
+  }
+
   const nextBoot = fakeCli(lineup);
 
   const rebooted = new ClaudeCodeAdapter(bareCtx(), Config({ providerId: "claude-code-probe" }));
@@ -11906,8 +11938,14 @@ const noticeHarness = () => {
   assert.equal(w.seen, 0, "a first watch starts back in the tail, not at the end");
   // Starting back in the tail means the watch fires a catch-up scan of its own. Let it finish, or it
   // is still holding `scanning` when the next scan runs and that one defers instead of doing the work.
-  await sleep(50);
-  assert.equal(w.seen, (await fsp.stat(path)).size, "and the catch-up scan moves it to the end");
+  // Polled to the file's end rather than a fixed 50 ms, as in the archived block further down.
+  const size1 = (await fsp.stat(path)).size;
+
+  for (let i = 0; i < 100 && w.seen < size1; i++) {
+    await sleep(20);
+  }
+
+  assert.equal(w.seen, size1, "and the catch-up scan moves it to the end");
 
   const sent: Array<Message> = [];
 
@@ -11974,8 +12012,14 @@ const noticeHarness = () => {
   await fsp.appendFile(path, `${user("d2", "dsh-oh-my-claude", "ours again")}\n`);
   await a.watchTranscript("s1", cwd, "c1");
   assert.equal(a.watchers.get("s1"), w, "same watcher");
-  await sleep(50); // the scan the watch call started
-  assert.equal(w.seen, (await fsp.stat(path)).size);
+  // The scan the watch call started, polled to the file's end.
+  const size2 = (await fsp.stat(path)).size;
+
+  for (let i = 0; i < 100 && w.seen < size2; i++) {
+    await sleep(20);
+  }
+
+  assert.equal(w.seen, size2);
   // A new adapter (dsh restarted) carries on from the persisted baseline rather than the end, and
   // a first watch on a file with a terminal prompt still being answered starts at that prompt.
   const c = new ClaudeCodeAdapter(bareCtx(), Config({}));
@@ -11996,7 +12040,12 @@ const noticeHarness = () => {
     how: "live",
   });
   await c.watchTranscript("s1", cwd, "c1");
-  await sleep(50);
+
+  // The catch-up scan mirrors on its own time: poll for the turn rather than a fixed 50 ms.
+  for (let i = 0; i < 100 && sentC.length === 0; i++) {
+    await sleep(20);
+  }
+
   assert.equal(firstText(sentC[0]), "landed during the restart", "the restart missed nothing");
 
   // The sweep watches a loaded session only from the record its own turn saved (another instance's
@@ -12262,13 +12311,18 @@ const noticeHarness = () => {
     await g.scanTranscript("sg");
     assert.equal(g.streaming.get("sg")!.done, true, "the scan marks the finished stream done");
     assert.ok(g.watchers.get("sg")!.seen > before, "the baseline advances past the finished turn");
+
     // Regression: the owner types again while the stream is open. The exchange the stream owns has
     // ended, so it settles on that rather than waiting for nothing to be running — the hang that
     // froze the baseline and left every later prompt unmirrored for STREAM_MAX_MS — and the baseline
     // stops at its end, leaving the newer exchange ahead of it for the completed path.
     // Settling schedules one more scan for whatever landed behind the exchange; let it finish, or it
-    // lands mid-setup below and settles that stream instead.
-    await sleep(60);
+    // lands mid-setup below and settles that stream instead. That scan sets `scanning` before this
+    // scan returns, so polling the flag waits for exactly it rather than a fixed 60 ms.
+    for (let i = 0; i < 100 && g.watchers.get("sg")!.scanning; i++) {
+      await sleep(10);
+    }
+
     g.watchers.get("sg")!.seen = before;
     g.streaming.set("sg", { ...sg, done: false, shown: 0 });
     await fsp.appendFile(gp, `${userRow("g5", "next question")}\n`);
@@ -12654,7 +12708,7 @@ console.log("watch-save-race ok");
     }),
   );
 
-  a.stateDir = joinPath(tmpdir(), "omc-flush-test-nowrite"); // busy.json write here is caught, not needed
+  a.stateDir = tempDir("omc-flush-test-");
 
   const queue: Array<ClaudeEvent | null> = [
     {
@@ -12762,7 +12816,7 @@ console.log("watch-save-race ok");
     Config({ resume: true, dshTools: false }),
   );
 
-  a.stateDir = joinPath(tmpdir(), "omc-wake-team-nowrite");
+  a.stateDir = tempDir("omc-wake-team-");
   const opened: Array<string> = [];
 
   const proc = fakeProc({
@@ -12861,7 +12915,7 @@ console.log("watch-save-race ok");
     Config({ resume: true, dshTools: false }),
   );
 
-  a.stateDir = joinPath(tmpdir(), "omc-wake-open-nowrite");
+  a.stateDir = tempDir("omc-wake-open-");
   const opened: Array<string> = [];
   let read = 0;
   let open = true;
@@ -12990,7 +13044,7 @@ console.log("watch-save-race ok");
     Config({ resume: true, toolActivity: true, toolsInline: false, dshTools: true }),
   );
 
-  a.stateDir = joinPath(tmpdir(), "omc-flush-test-nowrite");
+  a.stateDir = tempDir("omc-flush-test-");
   // A mounted bridge is what turns relaying on.
   a.mcp = {
     base: "http://127.0.0.1:1",
@@ -13105,7 +13159,7 @@ console.log("watch-save-race ok");
     Config({ resume: true, toolActivity: true, toolsInline: false, dshTools: true }),
   );
 
-  a.stateDir = joinPath(tmpdir(), "omc-flush-test-nowrite");
+  a.stateDir = tempDir("omc-flush-test-");
   a.mcp = {
     base: "http://127.0.0.1:1",
     key: "k",
@@ -13214,7 +13268,7 @@ console.log("watch-save-race ok");
     Config({ resume: true }),
   );
 
-  a.stateDir = joinPath(tmpdir(), "omc-drain-test-nowrite");
+  a.stateDir = tempDir("omc-drain-test-");
 
   const proc = fakeProc({
     alive: true,
@@ -13282,7 +13336,7 @@ console.log("watch-save-race ok");
     Config({ resume: true, toolActivity: true, toolsInline: false, dshTools: true }),
   );
 
-  a.stateDir = joinPath(tmpdir(), "omc-flush-test-nowrite");
+  a.stateDir = tempDir("omc-flush-test-");
   a.mcp = {
     base: "http://127.0.0.1:1",
     key: "k",
@@ -13430,7 +13484,7 @@ for (const [outcome, behavior, message] of [
     Config({ resume: true, toolActivity: true, toolsInline: false, dshTools: true }),
   );
 
-  a.stateDir = joinPath(tmpdir(), "omc-flush-test-nowrite");
+  a.stateDir = tempDir("omc-flush-test-");
   a.mcp = {
     base: "http://127.0.0.1:1",
     key: "k",
@@ -13584,7 +13638,7 @@ console.log("approval beside relay ok");
     Config({ resume: true, toolActivity: true, toolsInline: false, dshTools: true }),
   );
 
-  a.stateDir = joinPath(tmpdir(), "omc-flush-test-nowrite");
+  a.stateDir = tempDir("omc-flush-test-");
   a.mcp = {
     base: "http://127.0.0.1:1",
     key: "k",
@@ -13745,7 +13799,7 @@ console.log("approval beside relay ok");
     Config({ resume: true, toolActivity: true, toolsInline: false, dshTools: true }),
   );
 
-  a.stateDir = joinPath(tmpdir(), "omc-flush-test-nowrite");
+  a.stateDir = tempDir("omc-flush-test-");
   a.mcp = {
     base: "http://127.0.0.1:1",
     key: "k",
@@ -13892,7 +13946,7 @@ console.log("approval beside relay ok");
     Config({ resume: true, toolActivity: true, toolsInline: false, dshTools: true }),
   );
 
-  a.stateDir = joinPath(tmpdir(), "omc-flush-test-nowrite");
+  a.stateDir = tempDir("omc-flush-test-");
   a.mcp = {
     base: "http://127.0.0.1:1",
     key: "k",
@@ -14017,7 +14071,7 @@ console.log("approval beside relay ok");
     }),
   );
 
-  a.stateDir = joinPath(tmpdir(), "omc-flush-test-nowrite");
+  a.stateDir = tempDir("omc-flush-test-");
 
   const queue: Array<ClaudeEvent | null> = [
     {
