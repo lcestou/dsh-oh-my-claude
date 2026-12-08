@@ -362,6 +362,7 @@ const turn = (id: string): SessionOptions => ({
   /** The turn's acquire, marking its process busy the moment it has it, as the turn loop does. */
   const takeAndRun = async () => {
     const r = await a.acquire(turn("s12"));
+    assert.ok(r.proc, "the turn got a process");
     r.proc.busy = true;
 
     return r;
@@ -382,7 +383,7 @@ const turn = (id: string): SessionOptions => ({
 
   const [{ proc }, got] = await Promise.all([turnSide, revived]);
 
-  assert.equal(proc.busy, true, "the turn's process is busy");
+  assert.equal(proc?.busy, true, "the turn's process is busy");
   assert.equal(got, proc, "a busy live process still answers the revive");
   a.processes.delete(registryKey("claude-code", "s12"));
 }
