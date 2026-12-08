@@ -39,3 +39,16 @@ assert.equal(pinnedFireAt("garbage", 0), undefined);
 assert.equal(jobIdOf("Scheduled recurring job d582ba0b (Every hour at :07)."), "d582ba0b");
 
 assert.equal(jobIdOf("Done."), undefined);
+
+// Fields out of range are no pinned time: Feb 31 does not roll over into March.
+{
+  const madeAt = new Date(2026, 0, 10, 10, 0).getTime();
+
+  assert.equal(pinnedFireAt("0 9 31 2 *", madeAt), undefined, "Feb 31");
+  assert.equal(pinnedFireAt("60 9 1 3 *", madeAt), undefined, "minute 60");
+  assert.equal(pinnedFireAt("0 24 1 3 *", madeAt), undefined, "hour 24");
+  assert.equal(pinnedFireAt("0 9 0 3 *", madeAt), undefined, "day 0");
+  assert.equal(pinnedFireAt("0 9 1 13 *", madeAt), undefined, "month 13");
+  assert.equal(pinnedFireAt("0 9 29 2 *", madeAt), undefined, "Feb 29 in 2026, not a leap year");
+  assert.equal(pinnedFireAt("0 9 1 3 *", madeAt), new Date(2026, 2, 1, 9, 0).getTime());
+}

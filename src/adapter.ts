@@ -627,11 +627,8 @@ export function apply(ctx: PluginContext, config: Schemastery.TypeT<typeof Confi
         adapter.ownerFor(sessionId).pluginWarningsFor(sessionId),
       liveTasks: (sessionId: string) => adapter.ownerFor(sessionId).liveTasksFor(sessionId),
       taskTokens: (sessionId: string) => adapter.ownerFor(sessionId).taskTokensFor(sessionId),
-      processStartedAt: (sessionId: string) => {
-        const proc = adapter.ownerFor(sessionId).processFor(sessionId);
-
-        return proc?.alive ? proc.startedAt : undefined;
-      },
+      processStartedAt: (sessionId: string) =>
+        adapter.ownerFor(sessionId).processStartedAt(sessionId),
       load: {
         sources: () => adapter.loadSources(),
         end: (sessionId: string, force: boolean) => adapter.endProcess(sessionId, force),

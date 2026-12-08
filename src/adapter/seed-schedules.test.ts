@@ -4,6 +4,7 @@
 import { strict as assert } from "node:assert";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { CLOCK_SLACK_MS } from "../cron-time.js";
 import { ClaudeProcess } from "../process.js";
 import { fakePluginContext, fakeSpec, fakeSubprocessHandle } from "../test-context.js";
 import { tempDir } from "../test-tmp.js";
@@ -79,7 +80,7 @@ const adopted = () =>
 
 {
   const proc = adopted();
-  await adapter.seedSchedules(proc, {}, made + 5000);
+  await adapter.seedSchedules(proc, {}, made + CLOCK_SLACK_MS + 5000);
   assert.equal(proc.schedules.pending(), false, "a job from an earlier process is not");
 }
 

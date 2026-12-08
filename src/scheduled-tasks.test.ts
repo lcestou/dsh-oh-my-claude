@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { foldTranscript } from "./transcript.js";
-import { CRON_EXPIRY_MS } from "./cron-time.js";
+import { CLOCK_SLACK_MS, CRON_EXPIRY_MS } from "./cron-time.js";
 import {
   dshGoalsFrom,
   goalFrom,
@@ -159,7 +159,16 @@ const madeAt = Date.parse("2026-09-07T02:00:02.000Z");
   ]);
 
   assert.deepEqual(sessionTasksFrom(folded, undefined, madeAt), [], "no live process");
-  assert.equal(sessionTasksFrom(folded, madeAt + 1, madeAt + 2).length, 0, "an earlier process's");
+  assert.equal(
+    sessionTasksFrom(folded, madeAt + CLOCK_SLACK_MS + 1, madeAt + CLOCK_SLACK_MS + 2).length,
+    0,
+    "an earlier process's",
+  );
+  assert.equal(
+    sessionTasksFrom(folded, madeAt + 30_000, madeAt + 30_001).length,
+    1,
+    "a box's clock a little ahead of dsh's still counts",
+  );
   assert.equal(sessionTasksFrom(folded, madeAt - 1, madeAt + 2).length, 1, "the live process's");
 }
 

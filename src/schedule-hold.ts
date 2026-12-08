@@ -114,6 +114,9 @@ export class ScheduleHolds {
   /** CronDelete calls waiting on their result, with the job id each names; a delete counts only
    *  once it succeeded. */
   private deletes = new Map<string, string | undefined>();
+  /** Job ids a CronDelete cancelled while this process was watched, so a transcript seed that
+   *  lands after the delete does not hold the job again. */
+  private cancelled = new Set<string>();
 
   /**
    * Read one stdout line. Most lines are skipped on a substring check before any parse. A
@@ -146,13 +149,18 @@ export class ScheduleHolds {
 
   /**
    * Hold what a transcript shows standing for a process this plugin did not watch start: one
-   * adopted after a dsh restart. Jobs and wakes already past are skipped.
+   * adopted after a dsh restart. Jobs and wakes already past are skipped, and so is a job a delete
+   * read live has already cancelled (the seed's transcript read can land after it).
    */
   seed(schedules: SessionSchedules, now = Date.now()): void {
     for (const job of schedules.jobs) {
       const until = jobEndsAt(job) + GRACE_MS;
 
-      if (until > now && !this.holds.some((h) => h.jobId === job.id)) {
+      if (
+        until > now &&
+        !this.cancelled.has(job.id) &&
+        !this.holds.some((h) => h.jobId === job.id)
+      ) {
         this.holds.push({ callId: `seed:${job.id}`, kind: "cron", until, jobId: job.id });
       }
     }
@@ -196,6 +204,10 @@ export class ScheduleHolds {
 
       if (failed) {
         return;
+      }
+
+      if (jobId !== undefined) {
+        this.cancelled.add(jobId);
       }
 
       const crons = this.holds.filter((h) => h.kind === "cron");

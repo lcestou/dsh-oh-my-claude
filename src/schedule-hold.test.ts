@@ -170,3 +170,16 @@ const now = new Date(2026, 11, 8, 10, 0).getTime();
   assert.equal(h.pending(now + 29 * 60_000), true, "the one-shot is still held");
   assert.equal(h.pending(now + 60 * 60_000), false, "and the recurring one is gone");
 }
+
+{
+  // A delete the process wrote after the restart, read live before the transcript seed lands, is
+  // not undone by the seed: the job it cancelled is not held again.
+  const h = new ScheduleHolds();
+  h.note(call("d9", "CronDelete", { id: "gg77" }), now);
+  h.note(result("d9", false, "Cancelled job gg77."), now);
+  h.seed(
+    { jobs: [{ id: "gg77", cron: "7 * * * *", recurring: true, at: now - 60_000 }], wakes: [] },
+    now,
+  );
+  assert.equal(h.pending(now), false, "the cancelled job stays cancelled");
+}

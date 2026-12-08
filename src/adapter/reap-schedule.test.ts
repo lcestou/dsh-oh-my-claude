@@ -136,3 +136,33 @@ for (const id of ["rs-plain", "rs-cron", "rs-wake", "rs-claimed"]) {
   assert.equal(reapedDuringPrepare, 0, "not reaped while its turn prepares");
   adapter.processes.delete(registryKey("claude-code", "rs-next"));
 }
+
+{
+  // Under the spawn cap, eviction takes a process that holds nothing before one holding a cron job,
+  // even when the cron's process has been idle longer.
+  const capped = new ClaudeCodeAdapter(
+    fakePluginContext({
+      on() {},
+      sessions: { get: () => undefined },
+      agents: { get: () => undefined },
+    }),
+    Config({ maxProcesses: 2, processIdleMs: 60_000 }),
+  );
+
+  const older = idle();
+  const newer = idle();
+
+  await older.say(tool("c9", "CronCreate", { cron: "7 * * * *", prompt: "check" }));
+  older.proc.lastUsed = Date.now() - 5000;
+  newer.proc.lastUsed = Date.now() - 1000;
+  capped.processes.set(registryKey("claude-code", "ev-cron"), older.proc);
+  capped.processes.set(registryKey("claude-code", "ev-plain"), newer.proc);
+  capped.evict();
+
+  assert.equal(older.killed(), 0, "the process holding a cron job is kept");
+  assert.equal(newer.killed(), 1, "the one holding nothing goes first");
+
+  for (const id of ["ev-cron", "ev-plain"]) {
+    capped.processes.delete(registryKey("claude-code", id));
+  }
+}

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { readTextAt } from "./remote-fs.js";
 import type { FsBox } from "./remote-fs.js";
 import type { FoldedTranscript } from "./transcript.js";
-import { jobEndsAt, jobIdOf } from "./cron-time.js";
+import { CLOCK_SLACK_MS, jobEndsAt, jobIdOf } from "./cron-time.js";
 import type { SessionJob, SessionSchedules, SessionWake } from "./cron-time.js";
 
 /** One scheduled task, from either the durable file or the session transcript. */
@@ -218,8 +218,9 @@ export function sessionSchedulesFrom(folded: FoldedTranscript): SessionSchedules
 }
 
 /** The session-only tasks a transcript shows, for the Tasks tab, named by their job id. Session
- *  jobs live in the CLI process, so only the ones made since the live process started (`since`)
- *  count, and none without a live process. A job past its end (a fired one-shot, an expired
+ *  jobs live in the CLI process, so only the ones made since the live process started (`since`,
+ *  dsh's clock against the CLI's record times, with CLOCK_SLACK_MS for a box's skew) count, and
+ *  none without a live process. A job past its end (a fired one-shot, an expired
  *  recurring job) is gone from the CLI and left out too. */
 export function sessionTasksFrom(
   folded: FoldedTranscript,
@@ -231,7 +232,7 @@ export function sessionTasksFrom(
   }
 
   const live = sessionSchedulesFrom(folded).jobs.filter(
-    (job) => job.at >= since && jobEndsAt(job) > now,
+    (job) => job.at >= since - CLOCK_SLACK_MS && jobEndsAt(job) > now,
   );
 
   return live.map((job) => ({

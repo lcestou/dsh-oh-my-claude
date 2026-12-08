@@ -6,7 +6,8 @@
 import { strict as assert } from "node:assert";
 import { asSessionId } from "../dsh.js";
 import type { PluginContext } from "../dsh.js";
-import { fakePluginContext, fakePrep, fakeSubprocessHandle } from "../test-context.js";
+import { ClaudeProcess } from "../process.js";
+import { fakePluginContext, fakePrep, fakeSpec, fakeSubprocessHandle } from "../test-context.js";
 import { ClaudeCodeAdapter } from "./class.js";
 import { Config } from "./config.js";
 import { registryKey } from "./types.js";
@@ -197,4 +198,78 @@ const turn = (id: string): SessionOptions => ({
 
   await assert.rejects(a.admitSpawn("s7"), /gate failed/);
   assert.equal(a.liveTurn.has("s7"), false, "no row is left where none was");
+}
+
+{
+  // A revive that waited on a turn's spawn takes the turn's process but leaves the turn's claim on
+  // it: the turn has not marked it busy yet, and the spawn cap skips only a claimed process.
+  const a = new ClaudeCodeAdapter(bare(), Config({}));
+  let open = () => {};
+
+  const gate = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+
+  a.prepare = async () => fakePrep({ input: "{}" });
+  a.admitSpawn = async () => gate;
+  a.sendInitialize = async () => {};
+
+  a.spawnerFor = () => () => fakeSubprocessHandle();
+
+  const turnSide = a.acquire(turn("s8"));
+  const revived = a.revive("s8");
+
+  await new Promise((resolve) => {
+    setTimeout(resolve, 20);
+  });
+  open();
+
+  const [{ proc }, got] = await Promise.all([turnSide, revived]);
+
+  assert.equal(got, proc, "the revive took the turn's process");
+  assert.equal(proc?.claimed, true, "the turn's claim stands");
+}
+
+{
+  // Two callers on a live process whose spec changed: one switches it (or replaces it when the
+  // switch fails) and the other takes the result, so a failed switch still ends in one new process.
+  const a = new ClaudeCodeAdapter(bare(), Config({}));
+  let spawned = 0;
+  let retargets = 0;
+
+  const old = new ClaudeProcess({
+    args: [],
+    cwd: "/tmp",
+    spec: fakeSpec({ model: "old" }),
+    spawner: () => fakeSubprocessHandle(),
+  });
+
+  old.key = "old-key";
+  a.processes.set(registryKey("claude-code", "s9"), old);
+  a.prepare = async () => fakePrep({ input: "{}" });
+  a.sendInitialize = async () => {};
+
+  a.admitSpawn = async () => {};
+
+  a.retarget = async () => {
+    retargets++;
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
+
+    return false;
+  };
+
+  a.spawnerFor = () => () => {
+    spawned++;
+
+    return fakeSubprocessHandle();
+  };
+
+  const [one, two] = await Promise.all([a.acquire(turn("s9")), a.acquire(turn("s9"))]);
+
+  assert.equal(retargets, 1, "one switch attempt");
+  assert.equal(spawned, 1, "one replacement process");
+  assert.equal(one.proc, two.proc);
+  a.processes.delete(registryKey("claude-code", "s9"));
 }

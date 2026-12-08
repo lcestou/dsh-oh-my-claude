@@ -50,6 +50,15 @@ export type Continuation =
   | { mode: "prompt"; proc?: undefined; options: SessionOptions };
 
 /** The permission decision inputs, one control request's worth. */
+/** What `acquire` hands a caller: the turn's prep and its process, or none for a text-mode CLI. */
+export interface Acquired {
+  prep: TurnPrep;
+  proc: ClaudeProcess | null;
+  /** Another caller (a turn whose spawn this one waited on) held the claim before this call, and
+   *  only that caller may hand it back. Absent reads as false. */
+  claimedBefore?: boolean;
+}
+
 export interface Decision {
   toolName: string;
   input: Record<string, JsonValue>;
