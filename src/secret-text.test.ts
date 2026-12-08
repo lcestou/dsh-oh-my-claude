@@ -5,7 +5,8 @@ import { maskSecretText } from "./secret-text.js";
 // Each token shape reads as `<token>`; the words around it stay.
 for (const token of [
   `sk-ant-api03-${"z".repeat(20)}`,
-  `sk-proj-${"q".repeat(30)}`,
+  "sk-proj-Ab3dEf6hIj9kLm2nOp5qRs8tUv1wXy4z_Q7",
+  "sk-Ab3dEf6hIj9kLm2nOp5qRs8tUv1w",
   `ghp_${"a".repeat(36)}`,
   `gho_${"a".repeat(36)}`,
   `github_pat_${"A1_".repeat(20)}`,
@@ -42,5 +43,21 @@ for (const plain of [
 ]) {
   assert.equal(maskSecretText(plain), plain, plain);
 }
+
+// Words that only contain a prefix pass: no left boundary before it, or a kebab-case name.
+for (const plain of [
+  "risk-ant-review2024",
+  "my-sk-generated-tokenizer-config-v2",
+  "sk-generated-tokenizer-config-v2",
+]) {
+  assert.equal(maskSecretText(plain), plain, plain);
+}
+
+// A header with no END line on its own line takes only the base64 lines under it, so the rest of
+// a multi-line text (the problem report) stays.
+assert.equal(
+  maskSecretText("lastError: -----BEGIN RSA PRIVATE KEY-----\nMIIE\nabc+/=\nnext: line"),
+  "lastError: <private key>\nnext: line",
+);
 
 console.log("secret-text: ok");

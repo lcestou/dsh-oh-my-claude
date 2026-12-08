@@ -7,10 +7,12 @@
 const PRIVATE_KEY = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/;
 
 /** Token shapes replaced by `<token>`: Anthropic and other `sk-` keys, GitHub, npm, AWS access key
- *  ids, Slack. Each needs enough characters after the prefix that a word like `sk-learn` passes. */
+ *  ids, Slack. Each starts at a word boundary (`risk-ant-…` passes) and needs enough characters
+ *  after the prefix that a word like `sk-learn` passes. Another `sk-` key must hold a digit and an
+ *  upper-case letter, as a random key does and a kebab-case name such as `sk-tokenizer-v2` does not. */
 const TOKENS: ReadonlyArray<RegExp> = [
-  /sk-ant-[A-Za-z0-9_-]{8,}/g,
-  /\bsk-[A-Za-z0-9_-]{20,}/g,
+  /\bsk-ant-[A-Za-z0-9_-]{8,}/g,
+  /\bsk-(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Z])[A-Za-z0-9_-]{20,}/g,
   /\bgh[oprsu]_[A-Za-z0-9]{30,}/g,
   /\bgithub_pat_[A-Za-z0-9_]{20,}/g,
   /\bnpm_[A-Za-z0-9]{30,}/g,
@@ -21,10 +23,17 @@ const TOKENS: ReadonlyArray<RegExp> = [
 /** Whether `text` holds a private key block, whatever the file is called. */
 export const privateKeyText = (text: string): boolean => PRIVATE_KEY.test(text);
 
-/** A private key block from its header to its END line, or to the end of the text when the END
- *  line is missing (a detail cut at 200 characters keeps the header and part of the body). */
+/** The END line of a private key block. */
+const PRIVATE_KEY_END = String.raw`-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----`;
+
+/** A private key block. On the header's own line it runs to the END line, or to the end of that
+ *  line when the END is missing: a notice folds the block onto one line and may cut it before the
+ *  END. Below the header it takes only the base64 lines and the END line, so the rest of a
+ *  multi-line text (the problem report) stays.
+ *  shortcut: an encrypted PEM's `Proc-Type:` lines end the match early, leaving its body; extend
+ *  the line pattern if such keys turn up. */
 const PRIVATE_KEY_BLOCK = new RegExp(
-  String.raw`${PRIVATE_KEY.source}[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|$)`,
+  String.raw`${PRIVATE_KEY.source}(?:[^\n]*?${PRIVATE_KEY_END}|[^\n]*(?:\r?\n[A-Za-z0-9+/=]+(?=\r?\n|$))*(?:\r?\n${PRIVATE_KEY_END})?)`,
   "g",
 );
 

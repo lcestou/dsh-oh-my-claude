@@ -289,6 +289,19 @@ const req = (id: string, event: NotifyRequest["event"]): NotifyRequest => ({
 
 // The workspace folder joins the title; never the full path.
 {
+  // A token-shaped folder name is masked like the title.
+  const gh = `ghp_${"a".repeat(36)}`;
+  assert.ok(!noteFor("finished", "s", "T", undefined, undefined, `/w/${gh}`).title.includes(gh));
+
+  // Cuts fall between code points, never inside a surrogate pair.
+  const emoji = "😀".repeat(300);
+  assert.ok(
+    !/[\uD800-\uDBFF]$/.test(noteFor("question", "s", `x${emoji}`, undefined, emoji).title),
+  );
+  assert.ok(
+    !/[\uD800-\uDBFF]$/.test(noteFor("question", "s", "T", undefined, `x${emoji}`).detail ?? ""),
+  );
+
   const n = noteFor("finished", "s", "Fix tests", undefined, undefined, "/home/al/Projects/shop");
   assert.equal(n.title, "Fix tests · shop");
   assert.equal(
