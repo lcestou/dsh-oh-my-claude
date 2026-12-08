@@ -10,6 +10,10 @@ export interface TrustRouteCtx {
         ok: boolean;
         error?: string;
     }>) | undefined;
+    /** The session's trust state on open (`checkTrust`); absent, the check answers `ok: false`. */
+    checkTrust?: ((sessionId: string) => Promise<{
+        ok: boolean;
+    }>) | undefined;
 }
 /** `POST /trust-folder` with `{ session }`: trusts the folder that session's card names. 409 when
  *  the session has no card (already trusted, or never untrusted). */

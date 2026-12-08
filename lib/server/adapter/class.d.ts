@@ -982,6 +982,16 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  spec carries `untrusted` as it is now, so a process started under the other answer is
      *  replaced then. Nothing to ask for a process under `isolate`. */
     private adoptedTrust;
+    /** Takes a session's trust card down, without reading anything: the switch went off, or the
+     *  session now runs where the check does not apply. */
+    private dropTrustCard;
+    /** The session's trust state as the dock asks for it when the session opens, before any turn,
+     *  so a Trust there lets the first turn load everything. Runs the same check a spawn would,
+     *  from the session's cwd and engine config, without spawning; with the switch off, or under
+     *  `isolate`, it only takes a card down. */
+    checkTrust(sessionId: string): Promise<{
+        ok: boolean;
+    }>;
     /** The dock card's Trust action: adds the folder the session's card names to the plugin's
      *  trust list and clears the card. The folder comes from the card the server raised, never
      *  from the request. A running process keeps its spawn; the next turn starts one that loads

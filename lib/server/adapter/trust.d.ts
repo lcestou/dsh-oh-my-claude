@@ -15,12 +15,16 @@ export interface UntrustedFolder {
     folder: string;
     /** `folder` as the card shows it: under the home directory, with `~` in its place. */
     shown: string;
-    /** What the folder ships that the untrusted spawn did not load, as paths under `folder`'s
-     *  levels (`.mcp.json`, `.claude/`); never empty, or there is no card. */
+    /** What the folder ships that an untrusted spawn leaves out (`shippedConfig`), as the card shows
+     *  each: relative to `folder` inside it, with `~` for the home directory outside. May be empty:
+     *  the card asks about any untrusted folder, as the terminal does. */
     ships: Array<string>;
 }
 /** `path` with the `home` prefix written as `~`; any other path as it is. */
 export declare const tildePath: (path: string, home: string) => string;
+/** One of `shippedConfig`'s paths as the card lists it: relative to `folder` inside it, else with
+ *  `~` for the home directory. */
+export declare const shortPath: (path: string, folder: string, home: string) => string;
 /**
  * The CLI's trust rule, read from 2.1.337's code (the 2.1.339 binary is compiled and has no
  * readable source): trusted when the repository's own key is, or when `cwd` or a directory above
@@ -47,9 +51,11 @@ export interface FolderTrust {
  */
 export declare function folderTrust(box: FsBox, cwd: string, claudeJson: string, stateDir?: string): Promise<FolderTrust>;
 /**
- * What an untrusted spawn in `cwd` leaves out that the folder actually has: `.mcp.json` in `cwd`
- * or a directory above it (the CLI reads every one), and a `.claude` directory at a project level
- * (`projectLevels`, which stops at the checkout's root and leaves out the home directory's).
- * Empty when the folder ships nothing, so a plain folder gets no card.
+ * What an untrusted spawn in `cwd` leaves out that the folder actually has, nearest first, as
+ * full paths (a directory ends in `/`): `CLAUDE.md`, `CLAUDE.local.md` and `.mcp.json` in `cwd`
+ * and every folder above it, `.claude/CLAUDE.md` and `.claude/rules` there too except in the home
+ * directory, and `.claude` settings, commands, skills and agents at each project level. All of
+ * them are what `--setting-sources user` drops (probed on 2.1.339, see the top of this file).
+ * One listing per folder, one at a time: on an ssh box each is a channel on the shared connection.
  */
-export declare function shippedConfig(box: FsBox, cwd: string): Promise<Array<string>>;
+export declare function shippedConfig(box: FsBox, cwd: string, home?: string): Promise<Array<string>>;
