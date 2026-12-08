@@ -3,11 +3,10 @@ import assert from "node:assert/strict";
 import { writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { foldTranscript } from "./transcript.js";
+import { CRON_EXPIRY_MS } from "./cron-time.js";
 import {
-  CRON_EXPIRY_MS,
   dshGoalsFrom,
   goalFrom,
-  pinnedFireAt,
   readDurableTasks,
   sessionSchedulesFrom,
   sessionTasksFrom,
@@ -172,21 +171,6 @@ const madeAt = Date.parse("2026-09-07T02:00:02.000Z");
 
   assert.deepEqual(sessionSchedulesFrom(folded).wakes, [{ at: madeAt, delaySeconds: 1200 }]);
 }
-
-assert.equal(
-  pinnedFireAt("30 10 8 12 *", new Date(2026, 11, 8, 10, 0).getTime()),
-  new Date(2026, 11, 8, 10, 30).getTime(),
-);
-
-assert.equal(
-  pinnedFireAt("0 9 1 1 *", new Date(2026, 11, 8, 10, 0).getTime()),
-  new Date(2027, 0, 1, 9, 0).getTime(),
-  "a date already past when the job was made is next year's",
-);
-
-assert.equal(pinnedFireAt("*/5 * * * *", 0), undefined);
-
-assert.equal(pinnedFireAt("garbage", 0), undefined);
 
 // The last proposal is the goal, and its time is the step that made it.
 {

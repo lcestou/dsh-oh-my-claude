@@ -2,7 +2,7 @@
 // result takes it back, a successful CronDelete drops one, and each lapses at its bound.
 import { strict as assert } from "node:assert";
 import { ScheduleHolds } from "./schedule-hold.js";
-import { CRON_EXPIRY_MS } from "./scheduled-tasks.js";
+import { CRON_EXPIRY_MS } from "./cron-time.js";
 
 /** An assistant line carrying one tool call. */
 const call = (id: string, name: string, input: Record<string, unknown>) =>

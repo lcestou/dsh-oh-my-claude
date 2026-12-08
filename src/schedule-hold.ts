@@ -6,8 +6,8 @@
 // CronDelete drops the job it names. A process adopted after a dsh restart is seeded from its
 // transcript instead, since the lines it wrote before the restart are not read again.
 import { isRec, numberValue, stringOf } from "./decode.js";
-import { CRON_EXPIRY_MS, jobEndsAt, jobIdOf, pinnedFireAt } from "./scheduled-tasks.js";
-import type { SessionSchedules } from "./scheduled-tasks.js";
+import { CRON_EXPIRY_MS, jobEndsAt, jobIdOf, pinnedFireAt } from "./cron-time.js";
+import type { SessionSchedules } from "./cron-time.js";
 
 /** Slack past a wake's due time, so the turn it starts is under way before the hold lapses. */
 const GRACE_MS = 2 * 60_000;
