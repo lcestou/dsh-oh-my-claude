@@ -6,7 +6,15 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ## [Unreleased]
 
+### Changed
+
+- A phone notice's title now ends with the workspace's folder name, so a phone shared by several workspaces says where Claude finished or is waiting. Only the last folder name goes out, never the full path.
+- The Rewind confirmation now says that edits made by subagents are not undone, alongside shell commands and hand edits.
+
 ### Fixed
+
+- A phone notice no longer carries a token or a private key that Claude read from a file. GitHub, npm, AWS, Slack, Anthropic and other `sk-` keys, Bearer headers and private key blocks read as `<token>` or `<private key>` in the title and the detail, on the webhook and in Web Push, whether or not secret masking is on. The problem report masks the same shapes.
+- The webhook no longer follows a redirect to another port on the same host. A redirect from `http` to `https` on the default ports is still followed.
 
 - A Claude session whose turn has ended but whose Claude subagents are still working now shows its running spinner in the Claude look's accent in the sidebar, as it does while its own turn runs. The running subagent rows in the session panel's Subagents list take the accent too. A subagent on another provider keeps dsh's grey.
 

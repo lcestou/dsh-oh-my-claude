@@ -458,7 +458,7 @@ export const en = {
     "Reach your phone or another computer when Claude finishes or waits for you, with no dsh tab open.",
   "main.phone.sendsHead": "What gets sent",
   "main.phone.sendsNotice":
-    "A notice carries the session's title (often written from your first message), what Claude is waiting for and, for an approval, the tool's name. Nothing else from the chat unless you turn on the detail.",
+    "A notice carries the session's title (often written from your first message) and its workspace folder's name, what Claude is waiting for and, for an approval, the tool's name. Nothing else from the chat unless you turn on the detail. Tokens and private keys in the title or the detail are masked.",
   "main.phone.delayLabel": "Wait before sending",
   "main.phone.delayAria": "How long to wait before a phone notice goes out",
   "main.phone.delayHint": "Answer or send a new message within this time and nothing goes out.",
@@ -1135,7 +1135,7 @@ export const zh = {
     "Claude 完成或等你回应时，即使没有打开 dsh 标签页，也会通知你的手机或另一台电脑。",
   "main.phone.sendsHead": "会发送什么",
   "main.phone.sendsNotice":
-    "通知包含会话标题（常由你的第一条消息生成）、Claude 在等什么，以及审批时的工具名称。除非你开启详情，否则不含对话中的其他内容。",
+    "通知包含会话标题（常由你的第一条消息生成）及其工作区文件夹名称、Claude 在等什么，以及审批时的工具名称。除非你开启详情，否则不含对话中的其他内容。标题和详情中的令牌与私钥会被遮盖。",
   "main.phone.delayLabel": "发送前等待",
   "main.phone.delayAria": "手机通知发出前等待多久",
   "main.phone.delayHint": "在此时间内回应或发送新消息，就不会发出通知。",
