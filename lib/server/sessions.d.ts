@@ -2,6 +2,7 @@ import type { SteerEditReply, TurnRecord } from "./adapter.js";
 import type { SpawnModeInfo } from "./adapter/spawn-mode.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { FoldedTranscript } from "./transcript.js";
+import type { CliProblem } from "./cli-problem.js";
 import type { UpdateOffer } from "./update.js";
 import { ClaudeUpdater } from "./claude-update.js";
 import type { Reach } from "./reach.js";
@@ -242,6 +243,8 @@ export interface RuntimeStatus {
     projectsDirectory?: string | null;
     /** For an SSH box: why it did not answer, sorted so the row can name the fix (reach.ts). */
     reach?: Reach;
+    /** This box's CLI is not installed or cannot start (`cliProblem`). */
+    problem?: CliProblem;
     /** A newer plugin release on npm, and the command that installs it, or the dsh it needs when
      *  this box's dsh is older (then no `update`). DSH Desktop gets `latest` alone: its CLI has no
      *  command for the pill to copy, so the pill opens dsh's Plugins page. This box only. */
@@ -321,8 +324,8 @@ export interface AccountIdentity {
     loggedIn: boolean;
     /** When this login ends, when the CLI says (`AuthStatus.loginEndsAt`). */
     loginEndsAt?: number;
-    /** False when there is no `claude` to ask: not found here, or exit 127 from the box's shell. */
-    installed?: false;
+    /** Set when the CLI itself did not answer: not installed, or installed and unable to start. */
+    problem?: CliProblem;
 }
 /** A panel login or logout changed who a box is: the next ask reads the CLI again. */
 export declare function forgetIdentity(): void;
@@ -846,8 +849,8 @@ export interface SessionRouteOptions {
      */
     instanceForHost?: (host: string) => MountBox | undefined;
     /** What a login probe found for a mount (`null` = the default one), so the adapter can name a
-     *  logged-out box in the picker. `installed` false: no `claude` there at all (`claudeFound`). */
-    onLoginStatus?: (provider: string | null, loggedIn: boolean, installed?: boolean) => void;
+     *  logged-out box in the picker. `problem`: the CLI itself is missing or cannot start. */
+    onLoginStatus?: (provider: string | null, loggedIn: boolean, problem?: CliProblem) => void;
     /** Per-session turn accounting buffer from the adapter. */
     turnRecords?: Map<string, Array<TurnRecord>>;
     /** dsh version read off the package this plugin loads beside; null when unavailable. */

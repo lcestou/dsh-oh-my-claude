@@ -25,6 +25,8 @@ declare const EN: {
     readonly loginFailure: "Claude Code is not logged in on {host}. Use Log in above the composer, or run `claude auth login` in a terminal there, then send your message again. ({detail})";
     readonly loggedOutError: "not logged in on {host}. Log in under Settings, Oh My Claude, Boxes";
     readonly notInstalled: "Claude Code not found";
+    readonly cliBroken: "Claude Code cannot start";
+    readonly cliBrokenError: "Claude Code is installed on {host} but cannot start: {detail}. An npm install needs `node` on the PATH dsh runs with; the native installer (`curl -fsSL https://claude.ai/install.sh | bash`) does not. Then press Retry.";
     readonly notInstalledError: "Claude Code is not installed on {host}, or not where dsh can find it. Install it with `curl -fsSL https://claude.ai/install.sh | bash` (on Windows, `irm https://claude.ai/install.ps1 | iex` in PowerShell), then press Retry.";
     readonly loginFailureTerminal: "Claude Code is not logged in on {host}. Run `claude auth login` in a terminal there, then send your message again. ({detail})";
     readonly loginNoTerminal: "Log in from dsh is not available on Windows. Run `claude auth login` in a terminal, then refresh.";

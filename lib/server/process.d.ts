@@ -441,6 +441,10 @@ export declare function nodeSpawner(command: string, args: Array<string>, cwd: s
 export declare const seamSpawner: (subprocess: Pick<SubprocessRuntime, "spawn">, base?: NodeJS.ProcessEnv) => Spawner;
 /** POSIX single-quote a string for a remote shell: wrap in `'...'`, escaping any embedded quote. */
 export declare function shq(value: string): string;
+/** `shq` for a command path, except that a leading `~/` stays bare so the shell still expands it
+ *  to the home folder: `command: ~/.local/bin/claude` on a box worked unquoted and must keep
+ *  working, while a space elsewhere in the path stays one word. */
+export declare function shqCommand(command: string): string;
 /** The local `ssh` argv that runs `script` on `host`. BatchMode: key auth only, so a missing key or
  * unknown host fails fast instead of hanging on a prompt. */
 /**
