@@ -113,6 +113,7 @@ import type { WorkspaceDiff } from "./process.js";
 import {
   buildRedactor,
   CLAUDE_HOME,
+  COMMAND_UNSEEN_MS,
   hasPendingNotice,
   loadCommandCatalog,
   noteBoot,
@@ -6847,6 +6848,80 @@ console.log("approval outcomes ok");
 }
 
 console.log("command-catalog-live ok");
+
+// The saved catalog ages: a name no init frame has named for COMMAND_UNSEEN_MS drops out, a list
+// saved before the stamps counts as seen now, and a restore re-bridges names without stamping them.
+{
+  const dir = tempDir("omc-catalog-age-");
+  const now = 1_800_000_000_000;
+
+  await writeFile(joinPath(dir, "commands.json"), JSON.stringify(["gone-repo-cmd", "llama"]));
+  await saveCommandCatalog(dir, ["llama"], now);
+  assert.deepEqual(await loadCommandCatalog(dir), ["gone-repo-cmd", "llama"], "the old list kept");
+
+  await saveCommandCatalog(dir, ["llama"], now + COMMAND_UNSEEN_MS - 1);
+  assert.deepEqual(await loadCommandCatalog(dir), ["gone-repo-cmd", "llama"], "not yet a month");
+
+  await saveCommandCatalog(dir, ["llama"], now + COMMAND_UNSEEN_MS);
+  assert.deepEqual(await loadCommandCatalog(dir), ["llama"], "a month unseen, dropped");
+
+  const restored = tempDir("omc-catalog-restore-");
+
+  const a = new ClaudeCodeAdapter(
+    fakePluginContext({
+      on() {},
+      logger: { info() {}, warn() {} },
+      services: { commands: { register: () => () => {}, find: () => undefined } },
+    }),
+    Config({ commandBridge: true }),
+  );
+
+  a.stateDir = restored;
+  await a.bridgeCommands(["from-disk"], undefined, false);
+  await a.bridgeCommands(["from-frame"], undefined);
+  await sleep(50);
+  assert.deepEqual(await loadCommandCatalog(restored), ["from-frame"], "only a frame stamps");
+
+  // A restart restores from the file without a frame, so the load itself leaves out a name no
+  // frame has named for COMMAND_UNSEEN_MS.
+  const stale = tempDir("omc-catalog-stale-");
+
+  await writeFile(joinPath(stale, "commands.json"), JSON.stringify(["old", "fresh"]));
+  await writeFile(
+    joinPath(stale, "commands-seen.json"),
+    JSON.stringify({ old: Date.now() - COMMAND_UNSEEN_MS - 1000, fresh: Date.now() }),
+  );
+  assert.deepEqual(await loadCommandCatalog(stale), ["fresh"], "a restore skips a stale name");
+
+  // commands.json stays the plain list of names, the shape every released version reads, so a
+  // downgraded plugin still restores the menu at boot.
+  const saved: unknown = JSON.parse(await readFile(joinPath(dir, "commands.json"), "utf8"));
+  assert.deepEqual(saved, ["llama"], "commands.json holds the names as a list");
+
+  // Two init frames saving at once both land: each save reads both files before writing them.
+  const both = tempDir("omc-catalog-both-");
+
+  await Promise.all([
+    saveCommandCatalog(both, ["from-a"], now),
+    saveCommandCatalog(both, ["from-b"], now),
+  ]);
+  assert.deepEqual(
+    (await loadCommandCatalog(both, now)).toSorted(),
+    ["from-a", "from-b"],
+    "neither concurrent save drops the other's name",
+  );
+
+  const seenBoth: unknown = JSON.parse(
+    await readFile(joinPath(both, "commands-seen.json"), "utf8"),
+  );
+
+  assert.deepEqual(
+    Object.keys(isRec(seenBoth) ? seenBoth : {}).toSorted(),
+    ["from-a", "from-b"],
+    "stamps agree",
+  );
+  console.log("command catalog ageing ok");
+}
 
 // /ultracode: flips or sets a session's ultracode, sends it to a live process, and `status` says
 // what the CLI read back. The fake CLI answers the way 2.1.293 did when probed: `success` either

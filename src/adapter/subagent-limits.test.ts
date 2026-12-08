@@ -156,12 +156,12 @@ const settings = JSON.parse(args[args.indexOf("--settings") + 1] ?? "{}");
 
 assert.deepEqual(settings, { fastMode: true, enabledPlugins: { "svelte@svelte": false } });
 
-assert.ok(
-  !buildArgs({ model: "m", config: new Config({}), mcpAllow, purpose: "session-title" }).includes(
-    "--settings",
-  ),
-  "a side call keeps its plugins",
-);
+const side = buildArgs({ model: "m", config: new Config({}), mcpAllow, purpose: "session-title" });
+
+// A side call keeps its plugins; its only setting turns off the CLI's own session title.
+assert.deepEqual(JSON.parse(side[side.indexOf("--settings") + 1] ?? "{}"), {
+  env: { CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "1" },
+});
 
 // prepare: the hints are read at each spawn, for a subagent's session only. The store is the test's
 // own (DSH_OMC_STATE_DIR), never the live box's.
@@ -246,6 +246,39 @@ assert.equal(after.allowedMcpServers, undefined, "back to All: the next spawn is
 
 assert.equal(sub.keeperSlice("s1"), undefined, "the slice cleared too");
 
+// An account with its own config dir switches off the MCP plugins installed there, not the default
+// home's: its subagents run the CLI against that dir.
+{
+  const accountHome = tempDir("omc-subagent-limits-account-");
+  const pluginDir = join(accountHome, "cache", "acct-only");
+
+  mkdirSync(join(accountHome, "plugins"), { recursive: true });
+  mkdirSync(join(pluginDir, ".claude-plugin"), { recursive: true });
+  writeFileSync(join(pluginDir, ".mcp.json"), "{}");
+  writeFileSync(
+    join(accountHome, "plugins", "installed_plugins.json"),
+    JSON.stringify({ plugins: { "acct-only@m": [{ installPath: pluginDir }] } }),
+  );
+
+  setHints({ [LIMITS_ON_KEY]: true, [MCP_MODE_KEY]: MCP_DSH_ONLY });
+
+  const account = new ClaudeCodeAdapter(
+    fakePluginContext({
+      on() {},
+      logger: { info() {}, warn() {} },
+      agents: { get: () => undefined },
+      sessions: { get: () => fakeSession({ header: { origin: "subagent", cwd: work } }) },
+    }),
+    Config({ providerId: "claude-code-acct", configDir: accountHome }),
+  );
+
+  const own = await settingsOf(account);
+
+  assert.equal(own.enabledPlugins?.["acct-only@m"], false, "the account's own MCP plugin is off");
+
+  setHints({});
+}
+
 // The route: where a slice can work.
 const runtime = tempDir("omc-subagent-limits-run-");
 
@@ -326,6 +359,63 @@ assert.equal(answer.status, 200);
 assert.match(JSON.stringify(answer.value), /"name":"svelte"/, "a workspace's project server");
 
 assert.equal(await hit("POST"), UNHANDLED, "choices are written through /hints, not here");
+
+// The plugin list joins every local mount's config dir, so a plugin installed only in an extra
+// account's dir can be picked too; an id in two dirs is listed once, with MCP if either has it.
+{
+  const extra = tempDir("omc-subagent-limits-extra-");
+
+  /** Installs `id` in `home` with an MCP server when `mcp`. */
+  const install = (home: string, ids: Record<string, boolean>) => {
+    mkdirSync(join(home, "plugins"), { recursive: true });
+
+    const plugins: Record<string, Array<{ installPath: string }>> = {};
+
+    for (const [id, mcp] of Object.entries(ids)) {
+      const dir = join(home, "cache", id);
+
+      mkdirSync(join(dir, ".claude-plugin"), { recursive: true });
+
+      if (mcp) {
+        writeFileSync(join(dir, ".mcp.json"), "{}");
+      }
+
+      plugins[id] = [{ installPath: dir }];
+    }
+
+    writeFileSync(join(home, "plugins", "installed_plugins.json"), JSON.stringify({ plugins }));
+  };
+
+  const second = tempDir("omc-subagent-limits-second-");
+
+  install(extra, { "acct-only@m": true, "both@m": false });
+  install(second, { "both@m": true });
+
+  const merged = subagentLimitsRoutes({
+    ROUTE_PREFIX: "/dsh-oh-my-claude",
+    json: (_res, status, value) => {
+      answer = { status, value };
+    },
+    spawnMode: undefined,
+    cwds: async () => [],
+    extraHomes: () => [extra, second, extra],
+  });
+
+  const req = new IncomingMessage(new Socket());
+
+  req.method = "GET";
+  await merged(
+    req,
+    new ServerResponse(req),
+    new URL("http://dsh/dsh-oh-my-claude/subagent-limits"),
+  );
+
+  const text = JSON.stringify(answer.value);
+
+  assert.match(text, /\{"id":"acct-only@m","mcp":true\}/, "an account's own plugin is listed");
+  assert.match(text, /\{"id":"both@m","mcp":true\}/, "MCP when either dir's install has it");
+  assert.equal(text.split('"both@m"').length, 2, "an id in two dirs is listed once");
+}
 
 // Finished subagents: minutes from the box's hints, 1 when unset, and a stored 0 or `true` (which
 // the store can hold) reads as unset rather than ending a child at once.

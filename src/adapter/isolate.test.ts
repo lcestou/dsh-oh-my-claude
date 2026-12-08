@@ -28,6 +28,18 @@ assert.ok(isolated.includes("--strict-mcp-config"));
 
 const settings = JSON.parse(valueOf(isolated, "--settings") ?? "{}");
 
+// A side call under isolate keeps isolate's settings and adds the title switch to their env.
+const sideIsolated = JSON.parse(
+  valueOf(
+    buildArgs({ model: "m", config: new Config({ isolate: true }), purpose: "compaction" }),
+    "--settings",
+  ) ?? "{}",
+);
+
+assert.equal(sideIsolated.autoMemoryEnabled, false, "isolate's settings stay on a side call");
+
+assert.deepEqual(sideIsolated.env, { CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "1" });
+
 assert.equal(settings.autoMemoryEnabled, false);
 
 assert.equal(settings.awaySummaryEnabled, false);

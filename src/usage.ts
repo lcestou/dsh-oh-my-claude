@@ -953,10 +953,10 @@ export function registerUsageRoute(
     });
   };
 
-  ctx.inject?.(["webServer", "connection"], (host) => {
-    const { webServer, connection } = host;
+  ctx.inject?.(["webServer"], (host) => {
+    const { webServer } = host;
 
-    if (!webServer || !connection) {
+    if (!webServer) {
       return;
     }
 
@@ -966,8 +966,6 @@ export function registerUsageRoute(
           kind: "prefix",
           path: ROUTE,
           handler: async (req: IncomingMessage, res: ServerResponse) => {
-            const rejection = connection.requestRejection?.(req);
-
             const send = (
               status: number,
               body: UsageReply | UsageBreakdownReply | { error: string },
@@ -978,10 +976,6 @@ export function registerUsageRoute(
               });
               res.end(JSON.stringify(body));
             };
-
-            if (rejection !== undefined) {
-              return send(rejection, { error: "forbidden" });
-            }
 
             if (req.method !== "GET") {
               return send(405, { error: "GET only" });

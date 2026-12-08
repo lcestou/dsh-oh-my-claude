@@ -13,7 +13,7 @@ import { fakeRouteHost, notFaked, objectOf, parseJson, serveRoutes } from "./tes
 
 const tmp = tempDir("omc-sess-acct-");
 
-// The registration reads the host's web server, connection, store and persistence only.
+// The registration reads the host's web server, store and persistence only.
 let routes = fakeRouteHost();
 const { ctx } = routes;
 
