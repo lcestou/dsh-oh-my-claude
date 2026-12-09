@@ -151,13 +151,9 @@ export interface FakeDsh {
   /** A workspace registry whose one workspace is `cwd`; `attached` lists the sessions attached.
    *  Its methods other than `resolveByPath`, `create` and `unarchiveSession` throw if reached. */
   registry(cwd: string): { registry: WorkspaceRegistry; attached: Array<string> };
-  /** Register the plugin's routes against this fake and answer requests to them. `connection`
-   *  stands in for dsh's: dsh past 0.2.2-rc.5 (harness #8266) dropped `requestRejection` and
-   *  checks the request itself. */
-  routes(
-    options?: Partial<SessionRouteOptions>,
-    connection?: { requestRejection?: () => number | undefined },
-  ): Promise<{
+  /** Register the plugin's routes against this fake and answer requests to them. dsh's web server
+   *  checks each request's login before a route runs, so the fake answers every request. */
+  routes(options?: Partial<SessionRouteOptions>): Promise<{
     respond(
       method: string,
       url: string,
@@ -342,7 +338,6 @@ export function fakeDsh(root: string): FakeDsh {
     }),
     ctx: () => ({
       webServer: { port: 0, register: notFaked("webServer.register") },
-      connection: {},
       sessions: fakePluginContext({ sessions: { get: () => undefined } }).sessions,
       sessionPersistence: routePersistence,
     }),
@@ -366,7 +361,7 @@ export function fakeDsh(root: string): FakeDsh {
 
       return { registry, attached };
     },
-    routes: async (options = {}, connection = { requestRejection: () => undefined }) => {
+    routes: async (options = {}) => {
       let handler: RouteHandler | undefined;
       const cwd = [...headers.values()][0]?.cwd ?? join(root, "work");
       const { registry } = fake.registry(cwd);
@@ -381,7 +376,6 @@ export function fakeDsh(root: string): FakeDsh {
             return () => {};
           },
         },
-        connection,
         sessions: { get: () => undefined },
         effect: (fn) => {
           fn();

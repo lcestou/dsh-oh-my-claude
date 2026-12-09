@@ -1,5 +1,6 @@
 import type { FsBox } from "./remote-fs.js";
 import type { FoldedTranscript } from "./transcript.js";
+import type { SessionSchedules } from "./cron-time.js";
 /** One scheduled task, from either the durable file or the session transcript. */
 export interface ScheduledTask {
     name: string;
@@ -48,12 +49,19 @@ export declare const durableTasksPath: (cwd: string) => string;
  */
 export declare function readDurableTasks(box: FsBox, cwd: string): Promise<Array<ScheduledTask>>;
 /**
- * The session-only tasks a transcript shows, which is the only place they appear: `durable: false`
- * is the CLI's default and those jobs live in the process's memory until it exits. A later
- * CronDelete for a name cancels the create before it, and a task created durable is left out
- * because the file above already lists it.
+ * The session cron jobs and `/loop` wakes a folded transcript leaves standing. Session jobs are
+ * never written anywhere, so the CronCreate calls are their only trace. CronCreate's input carries
+ * no id: the CLI names the job in the call's result, and CronDelete cancels by that id. A create
+ * whose result failed or is missing made no job, and a failed delete cancelled nothing. A create
+ * asked as durable whose result does not call it session-only is left to the durable file.
  */
-export declare function sessionTasksFrom(folded: FoldedTranscript): Array<ScheduledTask>;
+export declare function sessionSchedulesFrom(folded: FoldedTranscript): SessionSchedules;
+/** The session-only tasks a transcript shows, for the Tasks tab, named by their job id. Session
+ *  jobs live in the CLI process, so only the ones made since the live process started (`since`,
+ *  dsh's clock against the CLI's record times, with CLOCK_SLACK_MS for a box's skew) count, and
+ *  none without a live process. A job past its end (a fired one-shot, an expired
+ *  recurring job) is gone from the CLI and left out too. */
+export declare function sessionTasksFrom(folded: FoldedTranscript, since: number | undefined, now?: number): Array<ScheduledTask>;
 /**
  * Fold a dsh session's `goal/change` records into one entry per goal, newest first. dsh writes a
  * full snapshot on every change (create, edit, pause, resume, complete, block) and a separate clear

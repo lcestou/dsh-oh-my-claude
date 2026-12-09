@@ -144,7 +144,7 @@ const side = buildArgs({
   purpose: "session-title",
 });
 
-assert.equal(settingsOf(side), undefined, "a title call runs no gate");
+assert.equal(settingsOf(side)?.hooks, undefined, "a title call runs no gate");
 
 // The CLI's synthetic feedback frame draws one line for this gate's reason, none for another hook's.
 {

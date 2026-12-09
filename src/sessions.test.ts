@@ -1704,7 +1704,6 @@ const responder = async (handler: () => RouteHandler | undefined) => {
     // The function reads only these members; the rest throw if reached.
     const ctx: RouteHost = {
       webServer: { port: 0, register: notFaked("webServer.register") },
-      connection: {},
       sessions: fakePluginContext({
         sessions: { get: () => (opts.inStore ? fakeSession({ id: asSessionId(id) }) : undefined) },
       }).sessions,
@@ -3178,31 +3177,19 @@ console.log("sessions ok");
   console.log("side-questions selection route ok");
 }
 
-// dsh past 0.2.2-rc.5 (harness #8266) checks the login cookie before a plugin route runs and dropped
-// `connection.requestRejection`. Calling it threw, so every route answered an empty 400 and the
-// Settings switches flipped back. An older dsh still leans on the plugin's own check.
+// dsh checks the login cookie before a plugin route runs, so the routes answer on their own and a
+// switch flipped in Settings is kept.
 {
   const { fakeDsh } = await import("./test-dsh.js");
   const { STATE_DIR } = await import("./state.js");
   const f = fakeDsh(join(STATE_DIR, "route-auth"));
-  const unified = await f.routes({ sshBoxesPath: join(f.root, "unified", "ssh-boxes.json") }, {});
+  const unified = await f.routes({ sshBoxesPath: join(f.root, "unified", "ssh-boxes.json") });
   let r = await unified.respond("GET", "/dsh-oh-my-claude/hints");
-  assert.equal(r.status, 200, "a dsh without requestRejection still serves the routes");
+  assert.equal(r.status, 200, "the routes answer");
   r = await unified.respond("POST", "/dsh-oh-my-claude/hints", JSON.stringify({ costOff: true }));
   assert.equal(r.status, 200, "and takes a switch flipped in Settings");
   r = await unified.respond("GET", "/dsh-oh-my-claude/hints");
   assert.equal(r.body.costOff, true, "which reads back");
-
-  const legacyDir = join(f.root, "legacy");
-
-  const legacy = await f.routes(
-    { sshBoxesPath: join(legacyDir, "ssh-boxes.json") },
-    { requestRejection: () => 401 },
-  );
-
-  r = await legacy.respond("POST", "/dsh-oh-my-claude/hints", JSON.stringify({ costOff: true }));
-  assert.equal(r.status, 401, "an older dsh's refusal still stops the request");
-  await assert.rejects(access(join(legacyDir, "hints.json")), "and nothing is written");
 
   // The client's language report: a tag is kept and answered back, anything else is a 400.
   r = await unified.respond(
@@ -3652,6 +3639,99 @@ console.log("sessions ok");
   }
 
   console.log("search by path, newest first ok");
+}
+
+// The grep that narrows a search reads raw JSONL, so a word that JSON escapes (`"`, `\`) or one
+// whose case grep cannot fold (an accented word under a C locale) must still find its transcript,
+// on the first search and on the repeat that trusts what grep said was absent.
+{
+  const root = tempDir("omc-search-escaped-");
+  const cwd = "/work/escaped";
+  const dir = join(root, "projects", projectDirName(cwd));
+  const quoted = "aaaaaaaa-1111-4111-8111-111111111111";
+  const slashed = "bbbbbbbb-2222-4222-8222-222222222222";
+  const accented = "cccccccc-3333-4333-8333-333333333333";
+  const cyrillic = "dddddddd-4444-4444-8444-444444444444";
+  const turkish = "eeeeeeee-5555-4555-8555-555555555555";
+
+  /** One user record saying `text`, written as the CLI writes it: one JSON line. */
+  const said = (text: string) =>
+    JSON.stringify({
+      type: "user",
+      uuid: `u-${text.length}`,
+      timestamp: "2026-12-01T00:00:00Z",
+      message: { role: "user", content: [{ type: "text", text }] },
+    });
+
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, `${quoted}.jsonl`), said('she said "quokka" twice'));
+  await writeFile(join(dir, `${slashed}.jsonl`), said(String.raw`open C:\quokka\den now`));
+  await writeFile(join(dir, `${accented}.jsonl`), said("ÉCLAIRCISSEMENT at noon"));
+  await writeFile(join(dir, `${cyrillic}.jsonl`), said("ПРИВЕТ from the ik office"));
+  await writeFile(join(dir, `${turkish}.jsonl`), said("İSTANBUL ALİ"));
+
+  const routes = fakeRouteHost({ persisted: [{ id: "owner", cwd }] });
+
+  registerSessionRoutes(routes.ctx, {
+    log: () => {},
+    projectDir: () => [dir],
+    projectsDir: [join(root, "projects")],
+    startedIds: async () => [],
+    claudeIdOf: (id: string) => id,
+    configDir: join(root, "claude"),
+  });
+
+  const { send } = await serveRoutes(routes.handler);
+
+  // How many transcripts the last search had no kept records or absent mark for.
+  let grepped = -1;
+
+  /** The ids of the transcripts that hold `q`. */
+  const idsFor = async (q: string): Promise<Array<string>> => {
+    const url = `/dsh-oh-my-claude/search?q=${encodeURIComponent(q)}&cwd=${encodeURIComponent(cwd)}`;
+
+    const body: { hits: Array<{ id: string }>; grepped: number } = JSON.parse(
+      (await send("GET", url)).text,
+    );
+
+    grepped = body.grepped;
+
+    return body.hits.map((h) => h.id);
+  };
+
+  const locale = process.env.LC_ALL;
+
+  // The grep child inherits this process's env, as it inherits dsh-web's on a box.
+  process.env.LC_ALL = "C";
+
+  try {
+    for (let round = 1; round <= 2; round += 1) {
+      assert.deepEqual(await idsFor('"quokka"'), [quoted], `a quoted word, search ${round}`);
+      assert.deepEqual(
+        await idsFor(String.raw`c:\quokka\den`),
+        [slashed],
+        `a backslash, search ${round}`,
+      );
+      assert.deepEqual(await idsFor("éclaircissement"), [accented], `accented, search ${round}`);
+      assert.deepEqual(await idsFor("istanbul"), [], `JS does not fold İ to i, search ${round}`);
+      assert.deepEqual(await idsFor("İstanbul ali"), [turkish], `İ and ALİ, search ${round}`);
+      assert.deepEqual(await idsFor("привет"), [cyrillic], `Cyrillic, search ${round}`);
+    }
+
+    // A word with no piece grep can match is filtered in JS; the repeat checks no file again, as
+    // each one is either read and kept or marked absent.
+    assert.deepEqual(await idsFor("ik"), [cyrillic], "a word grep cannot narrow");
+    await idsFor("ik");
+    assert.equal(grepped, 0, "and its misses are remembered");
+  } finally {
+    if (locale === undefined) {
+      delete process.env.LC_ALL;
+    } else {
+      process.env.LC_ALL = locale;
+    }
+  }
+
+  console.log("search finds escaped and accented words ok");
 }
 
 // The boot warm-up leaves every project dir's rows and dsh's session list kept, so the first

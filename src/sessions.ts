@@ -1890,7 +1890,7 @@ export interface Opened {
 
 /** The host services the routes read; injected before the route mounts. */
 export type RouteHost = Required<
-  Pick<PluginContext, "webServer" | "connection" | "sessions" | "sessionPersistence">
+  Pick<PluginContext, "webServer" | "sessions" | "sessionPersistence">
 >;
 
 /**
@@ -1952,6 +1952,7 @@ export interface RouteCtx {
   liveCount: SessionRouteOptions["liveCount"];
   liveTasks: SessionRouteOptions["liveTasks"];
   taskTokens: SessionRouteOptions["taskTokens"];
+  processStartedAt: SessionRouteOptions["processStartedAt"];
   load: SessionRouteOptions["load"];
   liveTurn: SessionRouteOptions["liveTurn"];
   log: SessionRouteOptions["log"];
@@ -2692,6 +2693,9 @@ export interface SessionRouteOptions {
   liveTasks?: (sessionId: string) => Array<LiveTask>;
   /** Tokens the session's background tasks and subagents have used, rows long dropped included. */
   taskTokens?: (sessionId: string) => number;
+  /** When the session's live Claude process started, in ms; undefined when none is alive. Session
+   *  crons live only in that process, so the Tasks tab lists only the ones it made. */
+  processStartedAt?: (sessionId: string) => number | undefined;
   /** The load view: every live Claude process's facts, and the reaper's kill for one or all idle. */
   load?: {
     sources: () => Array<LoadSource>;
@@ -2911,6 +2915,7 @@ export function registerSessionRoutes(
     sideQuestions,
     liveTasks,
     taskTokens,
+    processStartedAt,
     load,
     stopTask,
     taskOutput,
@@ -3333,14 +3338,14 @@ export function registerSessionRoutes(
     return (await reloadPlugins(session)).live;
   };
 
-  ctx.inject?.(["webServer", "connection", "sessions", "sessionPersistence"], (host) => {
-    const { webServer, connection, sessions, sessionPersistence } = host;
+  ctx.inject?.(["webServer", "sessions", "sessionPersistence"], (host) => {
+    const { webServer, sessions, sessionPersistence } = host;
 
-    if (!webServer || !connection || !sessionPersistence) {
+    if (!webServer || !sessionPersistence) {
       return;
     }
 
-    const routeHost: RouteHost = { webServer, connection, sessions, sessionPersistence };
+    const routeHost: RouteHost = { webServer, sessions, sessionPersistence };
 
     // What the heal needs from dsh: its persistence (read-open never takes the write lock), its
     // catalog, and this plugin's state dir. Shared with the adapter's wake path through onHeal.
@@ -3493,6 +3498,7 @@ export function registerSessionRoutes(
       liveCount,
       liveTasks,
       taskTokens,
+      processStartedAt,
       load,
       liveTurn,
       log,
@@ -3595,6 +3601,7 @@ export function registerSessionRoutes(
           (await cachedSessionList(sessionPersistence))
             .map(headerOf)
             .flatMap((h) => (h.cwd ? [h.cwd] : [])),
+        extraHomes: () => accounts?.localMounts().map((m) => m.home) ?? [],
       }),
     ];
 
@@ -3653,12 +3660,6 @@ export function registerSessionRoutes(
         kind: "prefix",
         path: ROUTE_PREFIX,
         handler: async (req: IncomingMessage, res: ServerResponse) => {
-          const rejection = connection.requestRejection?.(req);
-
-          if (rejection !== undefined) {
-            return json(res, rejection, { error: "forbidden" });
-          }
-
           const url = new URL(req.url ?? "/", "http://dsh");
 
           try {

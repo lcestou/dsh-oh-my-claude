@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { readTextAt } from "./remote-fs.js";
 import type { FsBox } from "./remote-fs.js";
 import type { FoldedTranscript } from "./transcript.js";
+import { CLOCK_SLACK_MS, durableJob, jobEndsAt, jobIdOf } from "./cron-time.js";
+import type { SessionJob, SessionSchedules, SessionWake } from "./cron-time.js";
 
 /** One scheduled task, from either the durable file or the session transcript. */
 export interface ScheduledTask {
@@ -158,47 +160,88 @@ export async function readDurableTasks(box: FsBox, cwd: string): Promise<Array<S
 }
 
 /**
- * The session-only tasks a transcript shows, which is the only place they appear: `durable: false`
- * is the CLI's default and those jobs live in the process's memory until it exits. A later
- * CronDelete for a name cancels the create before it, and a task created durable is left out
- * because the file above already lists it.
+ * The session cron jobs and `/loop` wakes a folded transcript leaves standing. Session jobs are
+ * never written anywhere, so the CronCreate calls are their only trace. CronCreate's input carries
+ * no id: the CLI names the job in the call's result, and CronDelete cancels by that id. A create
+ * whose result failed or is missing made no job, and a failed delete cancelled nothing. A create
+ * asked as durable whose result does not call it session-only is left to the durable file.
  */
-export function sessionTasksFrom(folded: FoldedTranscript): Array<ScheduledTask> {
-  const live = new Map<string, ScheduledTask>();
+export function sessionSchedulesFrom(folded: FoldedTranscript): SessionSchedules {
+  const jobs = new Map<string, SessionJob>();
+  const wakes: Array<SessionWake> = [];
 
   for (const turn of folded.turns) {
     for (const step of turn.steps) {
       for (const call of step.calls) {
         const input: Rec = call.arguments;
+        const result = step.results.get(call.id);
+        const text = result?.content.map((b) => b.text).join("\n") ?? "";
+
+        if (!result || result.isError) {
+          continue;
+        }
 
         if (call.name === "CronDelete") {
-          const name = str(input, "name", "id", "taskId");
+          const id = str(input, "id");
 
-          if (name) {
-            live.delete(name);
+          if (id) {
+            jobs.delete(id);
+          }
+        } else if (call.name === "ScheduleWakeup") {
+          const delaySeconds = num(input, "delaySeconds");
+
+          if (delaySeconds !== undefined) {
+            wakes.push({ at: result.time, delaySeconds });
+          }
+        } else if (call.name === "CronCreate") {
+          // The structured result's id first; its text is the fallback for a record without one.
+          const id = result.cron?.id ?? jobIdOf(text);
+          const cron = str(input, "cron");
+
+          if (!id || !cron || durableJob(input.durable === true, result.cron, text)) {
+            continue;
           }
 
-          continue;
-        }
-
-        if (call.name !== "CronCreate") {
-          continue;
-        }
-
-        if (input.durable === true) {
-          continue;
-        }
-
-        const task = taskFrom(input, false);
-
-        if (task) {
-          live.set(task.name, task);
+          jobs.set(id, {
+            id,
+            cron,
+            prompt: str(input, "prompt"),
+            recurring: input.recurring !== false,
+            at: result.time,
+            maxAgeMs: result.cron?.maxAgeMs,
+          });
         }
       }
     }
   }
 
-  return [...live.values()];
+  return { jobs: [...jobs.values()], wakes };
+}
+
+/** The session-only tasks a transcript shows, for the Tasks tab, named by their job id. Session
+ *  jobs live in the CLI process, so only the ones made since the live process started (`since`,
+ *  dsh's clock against the CLI's record times, with CLOCK_SLACK_MS for a box's skew) count, and
+ *  none without a live process. A job past its end (a fired one-shot, an expired
+ *  recurring job) is gone from the CLI and left out too. */
+export function sessionTasksFrom(
+  folded: FoldedTranscript,
+  since: number | undefined,
+  now = Date.now(),
+): Array<ScheduledTask> {
+  if (since === undefined) {
+    return [];
+  }
+
+  const live = sessionSchedulesFrom(folded).jobs.filter(
+    (job) => job.at >= since - CLOCK_SLACK_MS && jobEndsAt(job) > now,
+  );
+
+  return live.map((job) => ({
+    name: job.id,
+    description: job.prompt,
+    schedule: job.cron,
+    durable: false,
+  }));
 }
 
 /**

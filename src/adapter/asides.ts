@@ -37,6 +37,11 @@ export const ASIDE_TIMEOUT_MS = 120_000;
 /** Sessions whose last turn options are kept for `revive`; past this the oldest is forgotten. */
 export const REVIVE_KEEP = 32;
 
+/** The longest a revive with no Stop of its own waits on the memory gate (or on a spawn ahead of
+ *  it) before giving up. A revive is a side path: holding the box-wide gate queue for the full
+ *  wait (10 minutes by default) would hold every other local spawn behind it. */
+export const REVIVE_WAIT_MS = 30_000;
+
 /** A side question on a session with no process and nothing to respawn one from. */
 export const NO_PROCESS_FOR_ASIDE = "no live Claude process for this session; send a prompt first";
 
