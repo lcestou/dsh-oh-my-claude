@@ -5,8 +5,5 @@ export type Withheld = "secret" | "symlink" | "outside";
  *  can hold `ID_RSA` too, and skipping one look-alike costs a review line, not a leak. A public
  *  key (`id_ed25519.pub`) passes, so does an env template. */
 export declare function secretName(path: string): boolean;
-/** Whether a file's text holds a private key block (PEM, OpenSSH, PGP), whatever the file is
- *  called. A public key or a certificate does not match. */
-export declare const privateKeyText: (text: string) => boolean;
 /** How the review names a withheld file to the reviewing model. English only: a model reads it. */
 export declare const WITHHELD_NOTE: Record<Withheld, string>;

@@ -1,5 +1,6 @@
 // The text behind Settings, Report a problem: the route gathers the facts, this module turns them
 // into lines and redacts the whole text, so one tested function owns what may leave the box.
+import { maskSecretText } from "./secret-text.js";
 
 /** Everything the report says, gathered by the route. Never an email, token or session text. */
 export interface ReportInput {
@@ -74,11 +75,8 @@ export function redact(text: string, p: PrivateValues, keepHost: boolean): strin
     out = out.replaceAll(new RegExp(`\\b${escapeRe(p.hostname)}\\b`, "g"), "<host>");
   }
 
-  // 5. Anthropic-style tokens and Bearer headers.
-  out = out.replaceAll(/sk-ant-[A-Za-z0-9_-]{8,}/g, "<token>");
-  out = out.replaceAll(/Bearer\s+[A-Za-z0-9._-]{16,}/g, "Bearer <token>");
-
-  return out;
+  // 5. Tokens, Bearer headers and private key blocks, by their shape.
+  return maskSecretText(out);
 }
 
 /** Assembles the report lines and redacts them before returning, so one tested function owns what

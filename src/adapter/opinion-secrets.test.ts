@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { privateKeyText, secretName } from "./opinion-secrets.js";
+import { secretName } from "./opinion-secrets.js";
+import { privateKeyText } from "../secret-text.js";
 import { plainSizeAt, plainSizeScript } from "../remote-fs.js";
 import { spawnSync } from "node:child_process";
 
