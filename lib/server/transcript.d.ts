@@ -1,3 +1,4 @@
+import type { CronResult } from "./cron-time.js";
 import type { FsBox } from "./remote-fs.js";
 import type { JsonValue } from "./dsh.js";
 /** A decoded transcript line: any JSON object. Fields are read with narrowing, never assumed. */
@@ -87,6 +88,9 @@ export interface FoldedResult {
     }>;
     isError: boolean;
     time: number;
+    /** The record's structured `toolUseResult` fields a CronCreate carries (job id, `maxAgeMs`,
+     *  `durable`), when the record holds this one result only. */
+    cron?: CronResult;
 }
 /** One assistant message of a turn: its blocks, its tool calls, and their results by call id. */
 export interface FoldedStep {

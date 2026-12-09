@@ -273,7 +273,7 @@ export function apply(ctx: PluginContext, config: Schemastery.TypeT<typeof Confi
   // brings no new init frame; re-bridge from the catalog the last one saw.
   if (g[COMMAND_CATALOG]) {
     void adapter
-      .bridgeCommands(g[COMMAND_CATALOG], undefined)
+      .bridgeCommands(g[COMMAND_CATALOG], undefined, false)
       .catch((cause: unknown) => adapter.log("warn", `command bridge: ${errorText(cause)}`));
   }
   // A restart has no globalThis to read and adopts the keeper it finds, so no init frame follows:
@@ -287,7 +287,7 @@ export function apply(ctx: PluginContext, config: Schemastery.TypeT<typeof Confi
       const names = await loadCommandCatalog(adapter.stateDir);
 
       if (names.length > 0) {
-        await adapter.bridgeCommands(names, undefined);
+        await adapter.bridgeCommands(names, undefined, false);
       }
     };
 
@@ -632,6 +632,8 @@ export function apply(ctx: PluginContext, config: Schemastery.TypeT<typeof Confi
         adapter.ownerFor(sessionId).pluginWarningsFor(sessionId),
       liveTasks: (sessionId: string) => adapter.ownerFor(sessionId).liveTasksFor(sessionId),
       taskTokens: (sessionId: string) => adapter.ownerFor(sessionId).taskTokensFor(sessionId),
+      processStartedAt: (sessionId: string) =>
+        adapter.ownerFor(sessionId).processStartedAt(sessionId),
       load: {
         sources: () => adapter.loadSources(),
         end: (sessionId: string, force: boolean) => adapter.endProcess(sessionId, force),

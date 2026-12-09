@@ -16,6 +16,23 @@ export declare function recordText(line: string): {
 } | undefined;
 /** The query split into lowercased words. Empty input gives an empty list, which matches nothing. */
 export declare function queryWords(q: string): Array<string>;
+/**
+ * The characters JS lowercasing makes out of a letter that is not their simple case pair, which
+ * `grep -i` therefore never matches back: `İ` lowercases to `i` plus U+0307, the Kelvin sign to
+ * `k`, the Angstrom sign to `å`, the Ohm sign to `ω`, `ϴ` to `θ`, `ẞ` to `ß`. A query holding one
+ * of them can match such a letter in the scan but not in grep, so it splits a grep piece. Probed
+ * with GNU grep 3.11 under C.UTF-8; `search.test.ts` recomputes the set from Unicode.
+ */
+export declare const GREP_UNFOLDABLE: Set<string>;
+/**
+ * The literal that `grep -ilF` narrows transcripts with, or "" when no part of the words is safe
+ * to grep for. Grep reads raw JSONL, so each piece is JSON-escaped (`"` is `\"` there, `\` is
+ * `\\`). A character in `GREP_UNFOLDABLE` splits a word. Without `utf8` (grep runs under a
+ * locale that folds ASCII only) a letter with case beyond ASCII splits it too; ASCII and caseless
+ * letters (CJK) match in any locale. Every hit holds every word, so a piece of any word is a
+ * filter with no false miss; the longest is the most selective.
+ */
+export declare function grepNeedle(words: ReadonlyArray<string>, utf8?: boolean): string;
 /** One searchable record of a transcript: what `recordText` reads off a line. */
 export type SearchRecord = NonNullable<ReturnType<typeof recordText>>;
 /** Every searchable record of a transcript's whole text, in order. A transcript's searchable text

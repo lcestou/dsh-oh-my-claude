@@ -45,6 +45,9 @@ export declare function effectiveReserveMb(configuredMb: number, totalBytes: num
  * memory. A field left unset falls back to MEMORY_DEFAULTS; a reserve set to 0 is off too.
  */
 export declare function gateSettingsOf(hints: Record<string, boolean | number>, totalBytes: number): MemoryGateSettings;
+/** Waits for `p`, or rejects with the abort reason when `signal` fires first. `p` itself never
+ *  rejects here (it is the queue's tail), so only the abort can reject. */
+export declare function untilAbort(p: Promise<void>, signal?: AbortSignal): Promise<void>;
 /**
  * One gate per adapter. Admissions run one at a time, so a burst of spawns cannot all pass on the
  * same reading: each one admitted counts against the next for GROW_MS. The memory reader, clock

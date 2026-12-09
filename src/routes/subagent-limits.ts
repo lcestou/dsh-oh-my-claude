@@ -80,12 +80,30 @@ export async function serversFor(
     .toSorted((a, b) => a.name.localeCompare(b.name));
 }
 
+/** Every plugin installed in any of `homes`, one row per id sorted by id, with MCP when any home's
+ *  install of it ships a server. The hints are box-wide, so a plugin only one account has is a
+ *  choice too. */
+export function pluginsAcross(homes: ReadonlyArray<string>): Array<InstalledPlugin> {
+  const byId = new Map<string, boolean>();
+
+  for (const home of new Set(homes)) {
+    for (const p of installedPlugins(home)) {
+      byId.set(p.id, (byId.get(p.id) ?? false) || p.mcp);
+    }
+  }
+
+  return [...byId].map(([id, mcp]) => ({ id, mcp })).toSorted((a, b) => a.id.localeCompare(b.id));
+}
+
 /** The Subagents block's route group: `GET /subagent-limits`. Returns `UNHANDLED` for anything
  *  else. Reads this box only; a remote box's subagents get the same hints but are not listed.
- *  `cwds` names the folders dsh has sessions in, whose project servers are offered too. */
+ *  `cwds` names the folders dsh has sessions in, whose project servers are offered too.
+ *  `extraHomes` names the config dirs of the box's other local mounts (accounts), whose plugins are
+ *  listed beside the default home's. */
 export function subagentLimitsRoutes(
   c: Pick<RouteCtx, "ROUTE_PREFIX" | "json" | "spawnMode"> & {
     cwds: () => Promise<Array<string>>;
+    extraHomes?: () => Array<string>;
   },
 ): RouteHandler {
   const { ROUTE_PREFIX, json, spawnMode, cwds } = c;
@@ -107,7 +125,7 @@ export function subagentLimitsRoutes(
 
     const info: SubagentLimitsInfo = {
       servers: await serversFor(folders.slice(0, WORKSPACES_MAX), claudeJson),
-      plugins: installedPlugins(CLAUDE_HOME),
+      plugins: pluginsAcross([CLAUDE_HOME, ...(c.extraHomes?.() ?? [])]),
       // A `spawn: node` or `spawn: dsh` config runs no keeper, so no scope for the slice to hold.
       slices: slicesWork(
         process.platform,
