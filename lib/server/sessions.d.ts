@@ -542,7 +542,7 @@ export interface Opened {
     permissionMode?: string;
 }
 /** The host services the routes read; injected before the route mounts. */
-export type RouteHost = Required<Pick<PluginContext, "webServer" | "connection" | "sessions" | "sessionPersistence">>;
+export type RouteHost = Required<Pick<PluginContext, "webServer" | "sessions" | "sessionPersistence">>;
 /**
  * What a route group needs from this file's scope: the module helpers its blocks call, the closure
  * helpers of `registerSessionRoutes`, and the options it was handed. Built once per registration
@@ -602,6 +602,7 @@ export interface RouteCtx {
     liveCount: SessionRouteOptions["liveCount"];
     liveTasks: SessionRouteOptions["liveTasks"];
     taskTokens: SessionRouteOptions["taskTokens"];
+    processStartedAt: SessionRouteOptions["processStartedAt"];
     load: SessionRouteOptions["load"];
     liveTurn: SessionRouteOptions["liveTurn"];
     log: SessionRouteOptions["log"];
@@ -940,6 +941,9 @@ export interface SessionRouteOptions {
     liveTasks?: (sessionId: string) => Array<LiveTask>;
     /** Tokens the session's background tasks and subagents have used, rows long dropped included. */
     taskTokens?: (sessionId: string) => number;
+    /** When the session's live Claude process started, in ms; undefined when none is alive. Session
+     *  crons live only in that process, so the Tasks tab lists only the ones it made. */
+    processStartedAt?: (sessionId: string) => number | undefined;
     /** The load view: every live Claude process's facts, and the reaper's kill for one or all idle. */
     load?: {
         sources: () => Array<LoadSource>;
@@ -1102,7 +1106,7 @@ declare function sessionTranscript(box: MountBox, dir: string, sessionId: string
 /** True when this session already had one within the gap. Records the ask when it does not. */
 declare function recapIsRepeat(sessionId: string, now: number): boolean;
 /** `projectDir(cwd)` → Claude Code project dir; `startedIds()` → ids the adapter started itself. */
-export declare function registerSessionRoutes(ctx: PluginContext, { log, onHeal, projectDir, projectsDir, startedIds, claudeIdOf, settingsPath, configDir, boxesPath, importedDir, sshBoxesPath, onSshBoxes, accounts, remoteWorkspacesPath, onRemoteWorkspaces, command, boxCommand, sshHost, turnRecords, dshVersion, liveTurn, events, idle, toolMode, spawnMode, terminalSync, permissionModes, thinking, rewind, contextUsage, skillDoctor, trustFolder, checkTrust, workspaceDiff, permissionReadout, hookRuns, askAside, mcp, permissionAsks, sideQuestions, liveTasks, taskTokens, load, stopTask, taskOutput, compactNow, steersFor, holdSteers, releaseHold, sendSteerNow, loginNeeded, sessionFallbacks, boxOfSession, claudeUpdated, loginDone, logoutDone, liveCount, persistAsides, starters, setStarter, models, offeredModels, pickerModels, modelsUpdated, setCustomModels, providerId, reloadPlugins, reloadSkills, pluginErrors, pluginWarnings, awaiting, continueAfterLimit, instanceFor, instanceForHost, onLoginStatus, }: SessionRouteOptions): void;
+export declare function registerSessionRoutes(ctx: PluginContext, { log, onHeal, projectDir, projectsDir, startedIds, claudeIdOf, settingsPath, configDir, boxesPath, importedDir, sshBoxesPath, onSshBoxes, accounts, remoteWorkspacesPath, onRemoteWorkspaces, command, boxCommand, sshHost, turnRecords, dshVersion, liveTurn, events, idle, toolMode, spawnMode, terminalSync, permissionModes, thinking, rewind, contextUsage, skillDoctor, trustFolder, checkTrust, workspaceDiff, permissionReadout, hookRuns, askAside, mcp, permissionAsks, sideQuestions, liveTasks, taskTokens, processStartedAt, load, stopTask, taskOutput, compactNow, steersFor, holdSteers, releaseHold, sendSteerNow, loginNeeded, sessionFallbacks, boxOfSession, claudeUpdated, loginDone, logoutDone, liveCount, persistAsides, starters, setStarter, models, offeredModels, pickerModels, modelsUpdated, setCustomModels, providerId, reloadPlugins, reloadSkills, pluginErrors, pluginWarnings, awaiting, continueAfterLimit, instanceFor, instanceForHost, onLoginStatus, }: SessionRouteOptions): void;
 /** One settings file as the Diagnostics tab reports it: where it is, and why the CLI refuses it. */
 export interface DiagnosticFile {
     scope: SettingsScope;
