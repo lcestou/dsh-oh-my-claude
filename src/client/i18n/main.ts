@@ -658,6 +658,15 @@ export const en = {
   "main.stoppedTasks.title":
     "Claude ended with background work running; it stopped {n} task(s). Ask again to rerun them:",
   "main.stoppedTasks.more": "and {n} more",
+  "main.trustCard.title": "Trust {name}? Claude is not using its project files yet.",
+  "main.trustCard.detail":
+    "The Claude Code terminal asks this once per folder. Trust loads these from your next message:",
+  "main.trustCard.detailEmpty":
+    "The Claude Code terminal asks this once per folder. This folder has no project files yet; once trusted, Claude uses any it gets.",
+  "main.settingsUi.trustTitle": "Ask before using a folder's own files",
+  "main.settingsUi.trustDesc":
+    "As in the Claude Code terminal, Claude uses a folder's CLAUDE.md, hooks, MCP servers, skills and settings only after you trust the folder once. Off: every folder loads them, as before. Applies from a session's next message.",
+  "main.trustCard.trust": "Trust folder",
   // Claude Code update card above the composer
   "main.update.cardDone":
     "Updated {where} to {to}. New sessions there use it; ones already running finish on {installed}.",
@@ -1342,6 +1351,15 @@ export const zh = {
   "main.stoppedTasks.title":
     "Claude 结束时仍有后台任务在运行，已停止 {n} 个任务。如需重新运行，请再次让它执行：",
   "main.stoppedTasks.more": "另外还有 {n} 个",
+  "main.trustCard.title": "信任 {name} 吗？Claude 暂未使用它的项目文件。",
+  "main.trustCard.detail":
+    "Claude Code 终端对每个文件夹只问一次。信任后，从你的下一条消息起加载以下文件：",
+  "main.trustCard.detailEmpty":
+    "Claude Code 终端对每个文件夹只问一次。这个文件夹还没有项目文件；信任后，Claude 会使用它以后添加的文件。",
+  "main.settingsUi.trustTitle": "使用文件夹自带的文件前先询问",
+  "main.settingsUi.trustDesc":
+    "与 Claude Code 终端一样，只有在你信任一次文件夹之后，Claude 才会使用它的 CLAUDE.md、钩子、MCP 服务器、技能和设置。关闭时，所有文件夹照常加载。从会话的下一条消息起生效。",
+  "main.trustCard.trust": "信任此文件夹",
   "main.update.cardDone":
     "已把 {where} 更新到 {to}。那里的新会话会使用它；已在运行的会话仍以 {installed} 完成。",
   "main.update.cardDeclined": "Claude Code 拒绝了：{note}",

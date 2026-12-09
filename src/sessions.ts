@@ -141,6 +141,7 @@ import { settingsRoutes } from "./routes/settings.js";
 import { testGateRoutes } from "./routes/test-gate.js";
 import { subagentLimitsRoutes } from "./routes/subagent-limits.js";
 import { memoryRoutes } from "./routes/memory.js";
+import { trustRoutes } from "./routes/trust.js";
 import { statusProblem, statusRoutes } from "./routes/status.js";
 import { acceptProgramRoutes } from "./routes/accept-program.js";
 import type { AcceptReply } from "./adapter/accept-program.js";
@@ -2695,6 +2696,10 @@ export interface SessionRouteOptions {
   contextUsage?: (sessionId: string) => Promise<ContextUsageReply>;
   /** The CLI's own skill report (`/skill-doctor`) for a session, run as a throwaway one-shot. */
   skillDoctor?: (sessionId: string) => Promise<SkillDoctorReply>;
+  /** The dock card's Trust action for a session whose folder ran untrusted (`routes/trust.ts`). */
+  trustFolder?: (sessionId: string) => Promise<{ ok: boolean; error?: string }>;
+  /** The session's trust state when the dock opens it, before any turn (`routes/trust.ts`). */
+  checkTrust?: (sessionId: string) => Promise<{ ok: boolean }>;
   /** The CLI's working-tree diff for a session with a live process. */
   workspaceDiff?: (sessionId: string) => Promise<WorkspaceDiffReply>;
   /** Permission rules and hooks for a session with a live process. */
@@ -2946,6 +2951,8 @@ export function registerSessionRoutes(
     rewind,
     contextUsage,
     skillDoctor,
+    trustFolder,
+    checkTrust,
     workspaceDiff,
     permissionReadout,
     hookRuns,
@@ -3641,6 +3648,7 @@ export function registerSessionRoutes(
       testGateRoutes({ ROUTE_PREFIX, stateDir: STATE_DIR, json, readBody }),
       acceptProgramRoutes({ ROUTE_PREFIX, json, readBody, acceptProgram }),
       memoryRoutes({ ROUTE_PREFIX, json }),
+      trustRoutes({ ROUTE_PREFIX, json, readBody, trustFolder, checkTrust }),
       secondOpinionRoutes(routeCtx),
       subagentLimitsRoutes({
         ROUTE_PREFIX,

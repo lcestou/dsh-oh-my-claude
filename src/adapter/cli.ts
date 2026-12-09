@@ -72,6 +72,13 @@ export function approvalsDisabled(messages: Array<LooseMessage> | undefined): bo
   return disabled;
 }
 
+/** The answer Claude reads when auto mode asks about an action its safety check could not judge
+ *  and the session is on dsh's full-access shield, which allows without asking (`decide`). */
+export const AUTO_UNCHECKED_REFUSAL =
+  "Refused: auto mode could not check this action, and this session's full access does not " +
+  "approve unchecked actions. Try another way, or ask the user to run it or to switch the " +
+  "session out of auto mode.";
+
 /** The CLI's permission mode for a turn: the configured one, or the one dsh's access mode maps to. */
 export function permissionModeFor(
   config: Schemastery.TypeT<typeof Config>,
@@ -420,7 +427,10 @@ export function buildArgs({
   dshSystem,
   testGate,
   mcpAllow,
+  untrusted = false,
 }: Pick<GenerateOptions<string>, "reasoningEffort" | "system" | "purpose"> & {
+  /** The run's folder is not trusted (`folderTrust`): its project settings are left out. */
+  untrusted?: boolean;
   /** dsh's own system prompt (`dshSystemPrompt`), passed only under `systemPrompt: dsh`. It
    *  replaces Claude Code's prompt rather than following it. */
   dshSystem?: string | undefined;
@@ -527,6 +537,11 @@ export function buildArgs({
     if (supports(flags, "--strict-mcp-config")) {
       args.push("--strict-mcp-config");
     }
+  } else if (untrusted && supports(flags, "--setting-sources")) {
+    // A folder neither the CLI nor the plugin trusts: the user's own settings only, so the
+    // project's `.mcp.json` servers, hooks, `env` and commands stay off (see `adapter/trust.ts`
+    // for what 2.1.339 drops and keeps). Isolate above already loads no source at all.
+    args.push("--setting-sources", "user");
   }
 
   const guidance = mcp ? dshToolsGuidance(mcp.tools, config.builtinTools) : "";

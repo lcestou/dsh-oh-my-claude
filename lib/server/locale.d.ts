@@ -155,6 +155,10 @@ declare const EN: {
     readonly idleStopped: "claude produced no output for {s}s and was stopped";
     readonly orphanedWorkspace: "This session belongs to a remote workspace that was removed ({folder}), so it has no box to run on. Add the same folder on the same box again from the sidebar's Add workspace, and the session continues there.";
     readonly turnAlreadyRunning: "A turn is already running in this session.";
+    readonly untrustedNoFlag: "Claude Code has not trusted the folder {folder}, and this Claude Code cannot start without its project settings (it has no --setting-sources). Trust the folder from the card above the composer, or update Claude Code.";
+    readonly trustNoCard: "This session has no untrusted folder to trust.";
+    readonly trustUnavailable: "Folder trust is not available here.";
+    readonly trustSessionRequired: "Trust needs a session.";
     readonly processNotRunning: "The Claude Code process for this session is not running. Send the message again to start a new one.";
     readonly processNoTurnState: "The Claude Code process for this session lost its turn state. Send the message again.";
     readonly compactAfterTurn: "Claude Code is mid-turn. It compacts this session with its own /compact as soon as the turn ends.";

@@ -52,6 +52,8 @@ import {
 } from "./cards.js";
 import type { ClaudeUpdateCardData } from "./cards.js";
 import { StoppedTasksCard } from "./stopped-tasks-card.js";
+import { TrustCard } from "./trust-card.js";
+import type { UntrustedFolder } from "../adapter/trust.js";
 import { AcceptCard, acceptKey, sameAccept } from "./accept-card.js";
 import type { StoppedTasks } from "../adapter/stopped-tasks.js";
 
@@ -59,6 +61,10 @@ import type { StoppedTasks } from "../adapter/stopped-tasks.js";
  *  changed nothing does not re-render the dock. */
 const keepStopped = (next: StoppedTasks | null | undefined) => (cur: StoppedTasks | null) =>
   (cur?.at ?? null) === (next?.at ?? null) ? cur : (next ?? null);
+
+/** The same for the trust card: a read naming the same folder and paths keeps the current one. */
+const keepUntrusted = (next: UntrustedFolder | null | undefined) => (cur: UntrustedFolder | null) =>
+  JSON.stringify(cur) === JSON.stringify(next ?? null) ? cur : (next ?? null);
 
 /** The composer actions of the aside dock entry on screen, for the Run button, which is drawn
  *  outside any React tree. Null without a composer, so no button is offered. */
@@ -182,6 +188,10 @@ export function AsideBubble({
   const [stopped, setStopped] = useState<StoppedTasks | null>(null);
   // The `at` of the record × hid; a later exit has a new one and shows again.
   const [stoppedDismissed, setStoppedDismissed] = useState<number | null>(null);
+  /** The folder this session last ran untrusted in, from the same poll and the asides event;
+   *  null once trusted. × hides one folder's card in this tab only. */
+  const [untrusted, setUntrusted] = useState<UntrustedFolder | null>(null);
+  const [untrustedDismissed, setUntrustedDismissed] = useState<string | null>(null);
   /** A newer Claude Code for the box this session runs on, from the same poll; null once it is
    *  installed, skipped or set to install on its own. */
   const [claudeUpdate, setClaudeUpdate] = useState<ClaudeUpdateCardData | null>(null);
@@ -195,6 +205,24 @@ export function AsideBubble({
   // the composer one line each rather than a screen. A click flips a card either way.
   const [toggled, setToggled] = useState<Set<string>>(() => new Set());
   const visibleRef = useRef(true);
+  // Read on every render, so the check below runs once the provider binding (briefly undefined
+  // during a restart) says Claude.
+  const claude = isClaudeSession(ctx, sessionId);
+
+  useEffect(() => {
+    // Ask for this Claude session's folder trust once when it opens, before any message: the
+    // answer arrives as the asides card, so a Trust there lets the first turn load everything.
+    // A no-op on the server while the Settings switch is off.
+    if (!claude) {
+      return;
+    }
+
+    void fetch(`${ROUTE}/trust-folder/check`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ session: sessionId }),
+    }).catch(() => {});
+  }, [claude, sessionId]);
 
   useEffect(() => {
     // Poll this session's asides unconditionally. Do NOT gate on `activeClaudeSession`. That reads
@@ -225,6 +253,7 @@ export function AsideBubble({
               loginNeeded?: LoginNeed | null;
               acceptNeeded?: AcceptNeed | null;
               stoppedTasks?: StoppedTasks | null;
+              untrusted?: UntrustedFolder | null;
               claudeUpdate?: ClaudeUpdateCardData | null;
               steers?: SteerCardData;
               suggestion?: { text: string } | null;
@@ -251,6 +280,7 @@ export function AsideBubble({
           setNeed((cur) => (sameNeed(cur, nextNeed) ? cur : nextNeed));
           setAccept((cur) => sameAccept(cur, body.acceptNeeded ?? null));
           setStopped(keepStopped(body.stoppedTasks));
+          setUntrusted(keepUntrusted(body.untrusted));
           // The text alone: a fresh object on every poll would re-render the dock each time.
           setSuggestion(body.suggestion?.text ?? null);
         }
@@ -310,6 +340,7 @@ export function AsideBubble({
       setNeed((cur) => (sameNeed(cur, data.loginNeeded) ? cur : data.loginNeeded));
       setAccept((cur) => sameAccept(cur, data.acceptNeeded));
       setStopped(keepStopped(data.stoppedTasks));
+      setUntrusted(keepUntrusted(data.untrusted));
       setSuggestion(data.suggestion?.text ?? null);
 
       if (JSON.stringify(data.items) !== JSON.stringify(itemsRef.current)) {
@@ -537,11 +568,15 @@ export function AsideBubble({
   });
 
   const anySteers = steers.waiting.length > 0 || steers.held.length > 0;
+  const trustCard = untrusted && untrustedDismissed !== untrusted.folder ? untrusted : null;
+  const stoppedCard = stopped && stoppedDismissed !== stopped.at ? stopped : null;
 
   const acceptCard = accept && acceptDismissed !== acceptKey(accept) ? accept : null;
 
   if (
     shown.length === 0 &&
+    !trustCard &&
+    !stoppedCard &&
     !acceptCard &&
     !loginCard &&
     !claudeUpdate &&
@@ -625,6 +660,13 @@ export function AsideBubble({
       {loginCard && (
         <LoginCard need={loginCard} onDismiss={() => setNeedDismissed(loginCard.host)} />
       )}
+      {trustCard && (
+        <TrustCard
+          sessionId={sessionId}
+          untrusted={trustCard}
+          onDismiss={() => setUntrustedDismissed(trustCard.folder)}
+        />
+      )}
       {acceptCard && (
         <AcceptCard
           need={acceptCard}
@@ -632,8 +674,11 @@ export function AsideBubble({
           onDismiss={() => setAcceptDismissed(acceptKey(acceptCard))}
         />
       )}
-      {stopped && stoppedDismissed !== stopped.at && (
-        <StoppedTasksCard stopped={stopped} onDismiss={() => setStoppedDismissed(stopped.at)} />
+      {stoppedCard && (
+        <StoppedTasksCard
+          stopped={stoppedCard}
+          onDismiss={() => setStoppedDismissed(stoppedCard.at)}
+        />
       )}
       {suggestionCard !== null && inputActions && (
         <SuggestionCard
