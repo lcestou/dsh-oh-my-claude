@@ -24,7 +24,7 @@ export const sameAccept = (cur: AcceptNeed | null, next: AcceptNeed | null): Acc
   cur && next && acceptKey(cur) === acceptKey(next) ? cur : next;
 
 /** Where the card is in its run: waiting for the click, running, or showing what came back. */
-type Phase = "idle" | "busy" | "accepted" | "listed" | "failed";
+type Phase = "idle" | "busy" | "accepted" | "listed" | "failed" | "listFailed";
 
 /** The accept-program card for one session. `onDismiss` hides it in this tab; a turn that succeeds,
  *  or an accepted program, clears it on the server. */
@@ -53,22 +53,24 @@ export function AcceptCard({
       .then((r) => {
         setOutput(r.output);
 
-        return setPhase(r.accepted ? "accepted" : r.ok ? "listed" : "failed");
+        return setPhase(r.accepted ? "accepted" : r.ok ? "listed" : list ? "listFailed" : "failed");
       })
       .catch((cause: unknown) => {
         setOutput(errorText(cause));
-        setPhase("failed");
+        setPhase(list ? "listFailed" : "failed");
       });
   };
 
   const text =
     phase === "accepted"
       ? t("main.acceptCard.accepted")
-      : phase === "failed"
-        ? t("main.acceptCard.failed")
-        : need.path
-          ? t("main.acceptCard.named", { path: need.path, where: need.label })
-          : t("main.acceptCard.unnamed", { where: need.label });
+      : phase === "listFailed"
+        ? t("main.acceptCard.listFailed")
+        : phase === "failed"
+          ? t("main.acceptCard.failed")
+          : need.path
+            ? t("main.acceptCard.named", { path: need.path, where: need.label })
+            : t("main.acceptCard.unnamed", { where: need.label });
 
   return (
     <div
@@ -85,41 +87,42 @@ export function AcceptCard({
         fontSize: 13,
       }}
     >
-      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+      {/* The stopped-tasks card's shape: the sentence and × on top, the buttons wrapping below,
+          so a phone never squeezes the sentence beside them (390 px wrapped it a letter a line). */}
+      <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
         <Spark size={14} />
-        <span style={{ flex: 1, overflowWrap: "anywhere" }}>{text}</span>
-        {(phase === "idle" || phase === "busy" || phase === "failed") && need.path && (
-          <button
-            type="button"
-            style={btn}
-            disabled={phase === "busy"}
-            data-omc-accept-run=""
-            onClick={() => run(false)}
-          >
-            {phase === "busy" ? t("main.acceptCard.running") : t("main.acceptCard.accept")}
-          </button>
-        )}
-        {phase !== "accepted" && phase !== "busy" && (
-          <button type="button" style={btn} data-omc-accept-list="" onClick={() => run(true)}>
-            {t("main.acceptCard.list")}
-          </button>
-        )}
+        <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{text}</span>
         <button
           type="button"
           aria-label={t("main.acceptCard.dismissAria")}
           title={t("main.acceptCard.dismiss")}
           onClick={onDismiss}
-          style={{
-            background: "none",
-            border: "none",
-            cursor: "pointer",
-            padding: "0 2px",
-            color: T.faint,
-          }}
+          style={{ ...btn, background: "none", border: "none", padding: "0 2px", color: T.faint }}
         >
           ×
         </button>
       </div>
+      {phase !== "accepted" && (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 6 }}>
+          {need.path && (
+            <button
+              type="button"
+              style={btn}
+              disabled={phase === "busy"}
+              aria-busy={phase === "busy" ? "true" : undefined}
+              data-omc-accept-run=""
+              onClick={() => run(false)}
+            >
+              {phase === "busy" ? t("main.acceptCard.running") : t("main.acceptCard.accept")}
+            </button>
+          )}
+          {phase !== "busy" && (
+            <button type="button" style={btn} data-omc-accept-list="" onClick={() => run(true)}>
+              {t("main.acceptCard.list")}
+            </button>
+          )}
+        </div>
+      )}
       {output && phase !== "accepted" && (
         <pre
           data-omc-accept-output=""
