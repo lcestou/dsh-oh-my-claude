@@ -2280,6 +2280,79 @@ console.log("sessions ok");
   console.log("fallback-route ok");
 }
 
+// GET side-questions carries the accept card's need: the dock takes this poll's value over the
+// event's, so a field left out here would wipe the card three seconds after it showed.
+{
+  const tmp = tempDir("dsh-accept-route-test-");
+  const routes = fakeRouteHost();
+  const { EventHub } = await import("./events.js");
+  const need = { path: "/usr/local/bin/git", label: "box" };
+  const stoppedSeen = { count: 1, tasks: ["Sleep"], at: 5 };
+  const untrustedSeen = { folder: "repo", repo: "/w/repo", shown: "/w/repo", ships: ["CLAUDE.md"] };
+
+  registerSessionRoutes(routes.ctx, {
+    log: () => {},
+    projectDir: (cwd: string) => [join(tmp, "claude", "projects", projectDirName(cwd))],
+    projectsDir: [join(tmp, "claude", "projects")],
+    startedIds: async () => [],
+    claudeIdOf: (id: string) => id,
+    configDir: join(tmp, "claude"),
+    boxesPath: join(tmp, "boxes.json"),
+    importedDir: join(tmp, "imported"),
+    instanceFor: () => undefined,
+    instanceForHost: () => ({ configDir: join(tmp, "box") }),
+    events: {
+      hub: new EventHub(),
+      snapshot: () => [],
+      replies: {
+        liveTurn: () => ({}),
+        turns: () => ({
+          turns: [],
+          total: {
+            costUsd: 0,
+            durationMs: 0,
+            input: 0,
+            output: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+            count: 0,
+          },
+        }),
+        asides: (sid) => ({
+          items: [],
+          loginNeeded: null,
+          acceptNeeded: sid === "acc1" ? need : null,
+          fallback: null,
+          stoppedTasks: sid === "acc1" ? stoppedSeen : null,
+          untrusted: sid === "acc1" ? untrustedSeen : null,
+          steers: { waiting: [], held: [] },
+          suggestion: null,
+        }),
+        idle: () => ({ deadline: null, timeoutMs: 7 }),
+        permissionMode: () => ({
+          mode: "default",
+          override: null,
+          accessMode: null,
+          ceiling: "default",
+          defaultModes: {},
+          allowed: ["default"],
+          liveMode: null,
+          modes: ["default"],
+        }),
+      },
+    },
+  });
+  const respond = await responder(routes.handler);
+
+  let r = await respond("GET", "/dsh-oh-my-claude/side-questions?session=acc1");
+  assert.deepEqual(r.body.acceptNeeded, need, "the poll carries the accept card's need");
+  assert.deepEqual(r.body.stoppedTasks, stoppedSeen, "the poll carries the stopped-tasks card");
+  assert.deepEqual(r.body.untrusted, untrustedSeen, "the poll carries the trust card");
+  r = await respond("GET", "/dsh-oh-my-claude/side-questions?session=other");
+  assert.equal(r.body.acceptNeeded, null, "a session with no refusal answers null");
+  console.log("accept-route ok");
+}
+
 // Skill routes: create validates scope and name and refuses a duplicate; file PUT and remove refuse
 // a path the listing does not name and a plugin-scope skill.
 {
@@ -2509,8 +2582,10 @@ console.log("sessions ok");
         asides: () => ({
           items: [],
           loginNeeded: null,
+          acceptNeeded: null,
           fallback: null,
           stoppedTasks: null,
+          untrusted: null,
           steers: { waiting: [], held: [] },
           suggestion: null,
         }),

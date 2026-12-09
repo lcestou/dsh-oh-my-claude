@@ -235,6 +235,11 @@ const ALLOWED_PHRASES = new Map<string, string>([
   ["Claude Code", "product name"],
   ["Oh My Claude", "product name"],
   ["Bash(npm run:*)", "permission-rule syntax example, typed as written"],
+  ["irm https://claude.ai/install.ps1", "the install command the person copies, run as written"],
+  [
+    "curl -fsSL https://claude.ai/install.sh",
+    "the install command the person copies, run as written",
+  ],
 ]);
 
 /** Phrases of two or more English words in any client file that sit outside t(): a helper that

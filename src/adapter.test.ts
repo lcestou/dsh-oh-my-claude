@@ -92,6 +92,7 @@ import type { ExecLike, ToolResultMeta, TranslatorBlock, TurnRecord } from "./ad
 import { PERMISSION_MODES } from "./state.js";
 import { isJsonValue, isRec } from "./decode.js";
 import { isBlocks } from "./adapter/prompt.js";
+import { AUTO_UNCHECKED_REFUSAL } from "./adapter/cli.js";
 import {
   CHILD_ENV,
   childEnv,
@@ -6554,6 +6555,48 @@ console.log("plan-review ok");
 
 console.log("approval outcomes ok");
 
+// decide() on full access: an ask from auto mode is one its safety check could not judge (2.1.337
+// and later ask where they used to refuse), so it is refused and dsh's approval is never asked.
+// Any other mode on full access is allowed as before.
+{
+  const asked: Array<ApprovalRequest> = [];
+
+  const ctx = fakePluginContext({
+    on() {},
+    approval: { request: async (req: ApprovalRequest) => (asked.push(req), "allowed-once") },
+  });
+
+  const adapter = new ClaudeCodeAdapter(ctx, Config({}));
+
+  const base: Decision = {
+    toolName: "Bash",
+    input: { command: "curl https://example.com" },
+    request: { subtype: "can_use_tool" },
+    toolUseId: "tu-auto",
+    agent: fakeAgent({ session: fakeSession({ id: asSessionId("s-auto") }) }),
+    signal: new AbortController().signal,
+    accessMode: "danger-full-access",
+  };
+
+  const auto = await adapter.decide({ ...base, liveMode: "auto" });
+  assert.ok(auto.behavior === "deny", "auto on full access refuses");
+  assert.equal(auto.message, AUTO_UNCHECKED_REFUSAL);
+
+  for (const liveMode of ["bypassPermissions", "acceptEdits", undefined]) {
+    const r = await adapter.decide({ ...base, liveMode });
+    assert.equal(r.behavior, "allow", `${liveMode} on full access allows`);
+  }
+
+  assert.equal(asked.length, 0, "full access never asks");
+
+  // Off full access, auto's ask goes to dsh's approval as any other ask does.
+  const ws = await adapter.decide({ ...base, accessMode: "workspace-write", liveMode: "auto" });
+  assert.equal(ws.behavior, "allow");
+  assert.equal(asked.length, 1);
+}
+
+console.log("auto on full access ok");
+
 // commandNames keeps dsh-grammar names from the init frame; the Translator hands them to onInit.
 {
   assert.deepEqual(commandNames(["afmdamc", "Bad Name", "ok-1", 5, "ok-1", "_x"]), [
@@ -7195,6 +7238,11 @@ console.log("hook-rows ok");
     resolveCommand("/x/claude", "", dirs, on(), "darwin"),
     "/x/claude",
     "a path is trusted",
+  );
+  assert.equal(
+    resolveCommand("~/bin/claude", "", dirs, on(), "linux", "/h"),
+    "/h/bin/claude",
+    "a home-relative path is expanded: no shell spawns it",
   );
   assert.equal(
     resolveCommand("", "/usr/bin", dirs, on("/usr/bin/"), "darwin"),

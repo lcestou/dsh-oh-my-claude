@@ -2,9 +2,11 @@
 // config, every option applies until skipped, and every other session keeps the plugin's own
 // config object, untouched.
 import { strict as assert } from "node:assert";
-import { writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Session, SessionStore } from "../dsh.js";
+import { asSessionId } from "../dsh.js";
 import { STATE_DIR } from "../state.js";
 import { ClaudeCodeAdapter } from "./class.js";
 import { Config } from "./config.js";
@@ -17,6 +19,8 @@ import {
   presetOfSession,
 } from "./engine-mode.js";
 import { engineDigest } from "./isolate.js";
+import { denyCliFlag } from "./cli.js";
+import { serverText } from "../locale.js";
 import { fakePluginContext, fakeSession, notFaked } from "../test-context.js";
 
 const base = new Config({});
@@ -222,6 +226,121 @@ assert.deepEqual(enginePresets({ "enginePreset:a": true, "enginePreset:b": true,
   assert.equal(a.localEnvOverride(false, undefined, false, true)?.MCP_TOOL_TIMEOUT, "2000000000");
   assert.equal(a.localEnvOverride(false, undefined, false, false)?.MCP_TOOL_TIMEOUT, undefined);
   assert.equal(a.localEnvOverride(false)?.MCP_TOOL_TIMEOUT, undefined, "default: the config's off");
+}
+
+// The trust check is skipped under a preset's isolate: that spawn loads no setting source, so an
+// untrusted folder's card would offer a Trust that changes nothing. A session in another mode in
+// the same folder is checked, runs untrusted and gets the card. The config dir is a temp one, so
+// no transcript or `.claude.json` outside it is read or written.
+{
+  const tmp = await mkdtemp(join(tmpdir(), "omc-engine-trust-"));
+
+  try {
+    const folder = join(tmp, "repo");
+    await mkdir(join(folder, ".git"), { recursive: true });
+    await writeFile(join(folder, ".mcp.json"), "{}");
+
+    await writeFile(
+      join(STATE_DIR, "hints.json"),
+      JSON.stringify({ engineOn: true, "enginePreset:engine": true, trustCheck: true }),
+    );
+
+    const presets: Record<string, string> = { e1: "engine", n1: "standard", n2: "standard" };
+
+    const ctx = withPresets(
+      (s) => presets[s.id] ?? null,
+      (id) => fakeSession({ header: { id, cwd: folder } }),
+    );
+
+    const a = new ClaudeCodeAdapter(ctx, Config({ configDir: join(tmp, "claude"), resume: false }));
+
+    /** One turn's prep for `sessionId`, with a one-line prompt. */
+    const prep = (sessionId: string) =>
+      a.prepare({
+        provider: "claude-code",
+        model: "",
+        sessionId: asSessionId(sessionId),
+        messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+      });
+
+    const engine = await prep("e1");
+    assert.equal(engine.spec.isolate, true);
+    assert.equal(engine.spec.untrusted, undefined, "isolate skips the trust check");
+    assert.equal(a.untrustedFolders.has("e1"), false, "and raises no card");
+
+    const normal = await prep("n1");
+    assert.equal(normal.spec.untrusted, true, "another mode in the same folder runs untrusted");
+    assert.deepEqual(a.untrustedFolders.get("n1")?.ships, [".mcp.json"]);
+
+    // Asked when a session opens, before any turn: the card is up with no spawn.
+    await a.checkTrust("n2");
+    assert.deepEqual(a.untrustedFolders.get("n2")?.ships, [".mcp.json"]);
+
+    // The switch off (no hint: the default) is the plugin as it was: no flag, no card, and the
+    // card a session already had goes at its next turn or open.
+    await writeFile(
+      join(STATE_DIR, "hints.json"),
+      JSON.stringify({ engineOn: true, "enginePreset:engine": true }),
+    );
+
+    const off = await prep("n1");
+    assert.equal(off.spec.untrusted, undefined);
+    assert.ok(!off.args.includes("--setting-sources"), "no flag with the switch off");
+    assert.equal(a.untrustedFolders.has("n1"), false);
+    await a.checkTrust("n2");
+    assert.equal(a.untrustedFolders.has("n2"), false);
+  } finally {
+    await writeFile(join(STATE_DIR, "hints.json"), "{}");
+    await rm(tmp, { recursive: true, force: true });
+  }
+}
+
+// Fail closed: a CLI that cannot take `--setting-sources` (not in its help, or refused once) is
+// never started untrusted without it. The turn is refused with a reason instead.
+{
+  const tmp = await mkdtemp(join(tmpdir(), "omc-trust-noflag-"));
+
+  try {
+    const folder = join(tmp, "repo");
+    await mkdir(join(folder, ".git"), { recursive: true });
+    await writeFile(join(folder, ".mcp.json"), "{}");
+    await writeFile(join(STATE_DIR, "hints.json"), JSON.stringify({ trustCheck: true }));
+    const command = join(tmp, "no-such-claude");
+    denyCliFlag(command, undefined, "--setting-sources");
+
+    const a = new ClaudeCodeAdapter(
+      withPresets(
+        () => null,
+        (id) => fakeSession({ header: { id, cwd: folder } }),
+      ),
+      Config({ command, configDir: join(tmp, "claude"), resume: false }),
+    );
+
+    await assert.rejects(
+      a.prepare({
+        provider: "claude-code",
+        model: "",
+        sessionId: asSessionId("old-cli"),
+        messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+      }),
+      (e: unknown) => String(e).includes(serverText("untrustedNoFlag", { folder: "repo" })),
+    );
+
+    // With the switch off the same CLI starts as it always did.
+    await writeFile(join(STATE_DIR, "hints.json"), "{}");
+
+    const prep = await a.prepare({
+      provider: "claude-code",
+      model: "",
+      sessionId: asSessionId("old-cli"),
+      messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+    });
+
+    assert.equal(prep.spec.untrusted, undefined);
+  } finally {
+    await writeFile(join(STATE_DIR, "hints.json"), "{}");
+    await rm(tmp, { recursive: true, force: true });
+  }
 }
 
 console.log("engine-mode: ok");

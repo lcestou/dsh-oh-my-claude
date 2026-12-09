@@ -12,28 +12,38 @@ export declare function sshTokenPath(stateDir: string, host: string): string;
 export declare function readSshToken(stateDir: string, host: string): string | undefined;
 /** Remove the host's stored SSH token. A token already gone is not an error. */
 export declare function deleteSshToken(stateDir: string, host: string): void;
-/** A process to start: the binary and its argument list. */
+/** A process to start: the binary, its argument list, and names added to its environment. */
 export interface Invocation {
     command: string;
     args: Array<string>;
+    env?: Record<string, string>;
 }
 /**
- * The command line that runs `claude auth login` under a PTY. On a box it rides `ssh -tt`. On this
- * box there is no ssh to lend a PTY, so `script` (util-linux on Linux, BSD's on macOS) provides one;
- * the invocation differs between the two, which is what the platform switch is for.
+ * `claude auth login` on this box over plain pipes, no PTY. Claude Code 2.1.339 prints the sign-in
+ * link and reads the pasted code from a pipe (probed 2026-12-08 with a throwaway config dir: the
+ * link printed, and a wrong code was answered "That doesn't look like the full code"). Windows has
+ * no `script` to lend a PTY, and Apple's `script` exits on a socket stdin, so this is the way there.
+ */
+export declare const plainLogin: (command: string) => Invocation;
+/**
+ * The command line that runs `claude auth login`. On a box it rides `ssh -tt`. On this box `script`
+ * (util-linux on Linux, BSD's on macOS) lends a PTY, the invocation differing between the two;
+ * Windows has no `script` and runs the CLI over plain pipes (`plainLogin`).
  */
 export declare function loginInvocation(host: string, command?: string, platform?: NodeJS.Platform): Invocation;
 /**
- * Start `claude auth login` on `host` (THIS_BOX for the local one) under a kept-alive PTY and
- * resolve with the sign-in URL it prints. The process is held in `logins` under `opts.key` (the
- * host when absent) until it finishes or its time to live passes; poll and submit name the same
- * key. A prior unfinished login under that key is killed first. `opts.env` replaces the process
- * environment: an account passes its CLAUDE_CONFIG_DIR, so the CLI writes the login into that dir
- * (on macOS, into the Keychain entry named after it) and not into this box's default one.
+ * Start `claude auth login` on `host` (THIS_BOX for the local one) and resolve with the sign-in URL
+ * it prints. The process is held in `logins` under `opts.key` (the host when absent) until it
+ * finishes or its time to live passes; poll and submit name the same key. A prior unfinished login
+ * under that key is killed first. `opts.env` replaces the process environment: an account passes
+ * its CLAUDE_CONFIG_DIR, so the CLI writes the login into that dir (on macOS, into the Keychain
+ * entry named after it) and not into this box's default one. On this box, a `script` that ends
+ * before any link (missing, or Apple's refusing a socket stdin) is followed by one plain-pipe try.
  */
 export declare function startSshLogin(host: string, spawnFn?: SpawnFn, timeoutMs?: number, command?: string, ttlMs?: number, opts?: {
     key?: string;
     env?: NodeJS.ProcessEnv;
+    platform?: NodeJS.Platform;
 }): Promise<{
     url?: string;
     error?: string;

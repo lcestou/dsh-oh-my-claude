@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
+  cancelSshLogin,
   deleteSshToken,
   loginInvocation,
   pollSshLogin,
@@ -271,15 +272,69 @@ const no = async () => false;
   const linux = loginInvocation(THIS_BOX, "claude", "linux");
   assert.equal(linux.command, "script");
   assert.deepEqual(linux.args.slice(0, 1), ["-qfc"]);
-  assert.match(linux.args[1] ?? "", /BROWSER=true .*claude auth login$/);
+  assert.match(linux.args[1] ?? "", /BROWSER=true .*'claude' auth login$/);
   assert.equal(linux.args[2], "/dev/null");
   const mac = loginInvocation(THIS_BOX, "claude", "darwin");
   assert.deepEqual(mac.args.slice(0, 4), ["-q", "/dev/null", "sh", "-c"]);
-  assert.match(mac.args[4] ?? "", /claude auth login$/);
+  assert.match(mac.args[4] ?? "", /'claude' auth login$/);
   const box = loginInvocation("nova", "claude", "linux");
   assert.equal(box.command, "ssh");
   assert.equal(box.args[0], "-tt");
-  assert.ok(box.args.some((a) => a.includes("claude auth login")));
+  assert.ok(box.args.some((a) => a.includes("'claude' auth login")));
+  // A path with a space stays one word to the shell.
+  const spaced = loginInvocation(THIS_BOX, "/Users/Jo Doe/.local/bin/claude", "linux");
+  assert.match(spaced.args[1] ?? "", /'\/Users\/Jo Doe\/\.local\/bin\/claude' auth login$/);
+}
+
+// Windows has no `script`: a local login runs the CLI over plain pipes, opener quieted. macOS (and
+// any box) whose `script` ends before printing a link gets one plain-pipe try.
+{
+  assert.deepEqual(loginInvocation(THIS_BOX, String.raw`C:\c\claude.exe`, "win32"), {
+    command: String.raw`C:\c\claude.exe`,
+    args: ["auth", "login"],
+    env: { BROWSER: "true", DISPLAY: "", WAYLAND_DISPLAY: "" },
+  });
+
+  const calls: Array<{ command: string; args: ReadonlyArray<string>; env: unknown }> = [];
+
+  const spawnScriptFails: NonNullable<Parameters<typeof startSshLogin>[1]> = (command, args, o) => {
+    calls.push({ command, args, env: o.env });
+    const made = fakeChild();
+
+    setTimeout(() => {
+      if (command === "script") {
+        made.proc.stderr?.emit(
+          "data",
+          Buffer.from("script: tcgetattr/ioctl: Operation not supported on socket\n"),
+        );
+        made.proc.emit("close", 1, null);
+      } else {
+        made.stdout.emit("data", Buffer.from("visit:\nhttps://claude.ai/oauth/authorize?x=1\n"));
+      }
+    }, 5);
+
+    return made.proc;
+  };
+
+  const mac = await startSshLogin(THIS_BOX, spawnScriptFails, 2000, "/u/claude", 1000, {
+    key: "mac-fallback",
+    platform: "darwin",
+    env: { HOME: "/u" },
+  });
+
+  assert.equal(mac.url, "https://claude.ai/oauth/authorize?x=1");
+  assert.deepEqual(
+    calls.map((c) => c.command),
+    ["script", "/u/claude"],
+  );
+  assert.deepEqual(calls[1]?.args, ["auth", "login"]);
+  assert.deepEqual(calls[1]?.env, {
+    HOME: "/u",
+    BROWSER: "true",
+    DISPLAY: "",
+    WAYLAND_DISPLAY: "",
+  });
+  cancelSshLogin("mac-fallback");
 }
 
 console.log("ok ssh-login");

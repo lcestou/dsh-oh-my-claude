@@ -171,6 +171,6 @@ export const probeLogin = (adapter: ClaudeCodeAdapter) => {
   }
 
   void accountIdentity(adapter.config.command, adapter.claudeHome, adapter.config.sshHost)
-    .then((who) => adapter.setLoggedIn(who.loggedIn))
+    .then((who) => adapter.setLoggedIn(who.loggedIn, who.problem))
     .catch(() => {});
 };

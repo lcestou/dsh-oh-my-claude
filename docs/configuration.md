@@ -57,17 +57,11 @@ No effort is advertised as default, so Claude Code's own default applies unless 
 
 ## dsh-side settings
 
-Optional, in `~/.dsh/settings.yaml`:
+Optional, in dsh's own screens:
 
-```yaml
-agent-default-model:            # make Claude Code the default for new sessions
-  provider: claude-code
-  model: claude-fable-5-1       # any model id the picker lists
-subagent-model-selection:       # let dsh subagents run on Claude Code too
-  enabled: true
-  allowedModels:
-    - provider: claude-code
-      model: claude-haiku-5-5   # any model id the picker lists
-```
+- **Claude Code as the default for new sessions:** pick an Oh My Claude model in a session's model picker. dsh saves the model you pick last as the default for the next new session.
+- **dsh subagents on Claude Code:** open **Plugins**, then **Subagent**. Under **Model selection**, set **Default Subagent model** to an Oh My Claude model, or turn on **Allow agents to choose models for Subagents** and add Oh My Claude models under **Models agents may choose**.
+
+dsh 0.2.3 no longer reads `~/.dsh/settings.yaml`. A file left there is moved into the profile once at start and renamed `settings.yaml.imported`.
 
 A second account or an SSH box is added from Settings → Oh My Claude → Boxes, and a hand-written mount in `cordis.patch.yml` still works; see [Remote boxes and accounts](remote.md).

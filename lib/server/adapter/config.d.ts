@@ -200,9 +200,13 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
  *  `resolveCommand` finds, so a dsh started with a short PATH (DSH Desktop from the macOS Dock)
  *  still reaches the CLI; a remote one is left alone, the far box has its own PATH. On Windows the
  *  keeper gives way to a plain child: it needs a Unix socket and `systemd-run`, neither of which
- *  exists there, so a keeper spawn would fail every turn. */
+ *  exists there, so a keeper spawn would fail every turn.
+ *  A bare name is looked up again on each read while it is not found, or once the file it was
+ *  found at is gone: a person who installs Claude Code after dsh started, or whose installer
+ *  moved it, gets it on the next refresh or turn instead of after a dsh restart. A hit costs one
+ *  `exists`, a miss one lookup over PATH and the installer folders. */
 export declare function localConfig<T extends {
     command: string;
     sshHost: string;
     spawn?: string;
-}>(config: T, platform?: NodeJS.Platform, resolve?: (command: string) => string): T;
+}>(config: T, platform?: NodeJS.Platform, resolve?: (command: string) => string, exists?: (path: string) => boolean): T;

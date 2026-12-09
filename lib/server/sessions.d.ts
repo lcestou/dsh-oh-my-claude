@@ -2,6 +2,7 @@ import type { SteerEditReply, TurnRecord } from "./adapter.js";
 import type { SpawnModeInfo } from "./adapter/spawn-mode.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { FoldedTranscript } from "./transcript.js";
+import type { CliProblem } from "./cli-problem.js";
 import type { UpdateOffer } from "./update.js";
 import { ClaudeUpdater } from "./claude-update.js";
 import type { Reach } from "./reach.js";
@@ -22,6 +23,7 @@ import type { Route } from "./adapter/routing.js";
 import type { LoginNeed, PermissionModeInfo, PermissionModeReply, PermissionModeState, RewindReply, ContextUsageReply, SkillDoctorReply, WorkspaceDiffReply, PermissionReadoutReply, McpStatusReply, AsideEntry, AsidesReply, IdleReply, LiveTurnReply } from "./adapter/types.js";
 import type { TurnsReply, LiveTurn } from "./adapter/turn.js";
 import type { EventHub, OmcEvent } from "./events.js";
+import type { AcceptReply } from "./adapter/accept-program.js";
 import type { LoadSource } from "./adapter/load.js";
 declare const ROUTE_PREFIX = "/dsh-oh-my-claude";
 /** Longest selected passage `POST /side-questions` passes on; matches QUOTE_MAX in client/selection.ts. */
@@ -92,11 +94,14 @@ export declare function parseSettingsText(text: unknown): ParsedSettings;
  * command's status, so a combined probe that ends in it used to lose every answer before it.
  * `exit` is the status the command exited with, and absent when it never exited on its own (killed
  * by the timeout, never started): grep's 1 is "no match", which a timeout's empty stdout is not.
+ * `missing` is set when `cmd` itself was not found (ENOENT), which callers tell apart from a CLI
+ * that ran and said no.
  */
 declare const run: (cmd: string, args: Array<string>, env?: NodeJS.ProcessEnv, cwd?: string, timeout?: number) => Promise<{
     out: string;
     error?: string;
     exit?: number;
+    missing?: true;
 }>;
 /** A file at the plugin's root. Source runs from src/, the tsc build from lib/server/, so the
  *  root is one or two levels up: try the nearer first and fall back to the farther. */
@@ -239,6 +244,10 @@ export interface RuntimeStatus {
     projectsDirectory?: string | null;
     /** For an SSH box: why it did not answer, sorted so the row can name the fix (reach.ts). */
     reach?: Reach;
+    /** This box's CLI is not installed or cannot start (`cliProblem`). */
+    problem?: CliProblem;
+    /** This box's OS, so the Boxes row offers the install command it needs. This box only. */
+    platform?: NodeJS.Platform;
     /** A newer plugin release on npm, and the command that installs it, or the dsh it needs when
      *  this box's dsh is older (then no `update`). DSH Desktop gets `latest` alone: its CLI has no
      *  command for the pill to copy, so the pill opens dsh's Plugins page. This box only. */
@@ -318,6 +327,8 @@ export interface AccountIdentity {
     loggedIn: boolean;
     /** When this login ends, when the CLI says (`AuthStatus.loginEndsAt`). */
     loginEndsAt?: number;
+    /** Set when the CLI itself did not answer: not installed, or installed and unable to start. */
+    problem?: CliProblem;
 }
 /** A panel login or logout changed who a box is: the next ask reads the CLI again. */
 export declare function forgetIdentity(): void;
@@ -814,6 +825,9 @@ export interface SessionRouteOptions {
     /** Refresh the adapter's live placeholder→remote-cwd map after the list changes, without a restart. */
     onRemoteWorkspaces?: (workspaces: Array<RemoteWorkspace>) => Promise<void> | void;
     command?: string;
+    /** `command` as it stands now: a bare name the adapter looks up again until it is found
+     *  (`localConfig`), so a `claude` installed after load is reached without a restart. */
+    commandNow?: () => string;
     /** The `command` as configured, before this box's PATH resolution. Work on another box is named
      *  this: an absolute path found here means nothing there, and probing a box with it left every
      *  box reading "no claude" and its Claude Code version unknown (owner, 2026-09-22). Defaults to
@@ -839,8 +853,8 @@ export interface SessionRouteOptions {
      */
     instanceForHost?: (host: string) => MountBox | undefined;
     /** What a login probe found for a mount (`null` = the default one), so the adapter can name a
-     *  logged-out box in the picker. */
-    onLoginStatus?: (provider: string | null, loggedIn: boolean) => void;
+     *  logged-out box in the picker. `problem`: the CLI itself is missing or cannot start. */
+    onLoginStatus?: (provider: string | null, loggedIn: boolean, problem?: CliProblem) => void;
     /** Per-session turn accounting buffer from the adapter. */
     turnRecords?: Map<string, Array<TurnRecord>>;
     /** dsh version read off the package this plugin loads beside; null when unavailable. */
@@ -889,6 +903,15 @@ export interface SessionRouteOptions {
     contextUsage?: (sessionId: string) => Promise<ContextUsageReply>;
     /** The CLI's own skill report (`/skill-doctor`) for a session, run as a throwaway one-shot. */
     skillDoctor?: (sessionId: string) => Promise<SkillDoctorReply>;
+    /** The dock card's Trust action for a session whose folder ran untrusted (`routes/trust.ts`). */
+    trustFolder?: (sessionId: string) => Promise<{
+        ok: boolean;
+        error?: string;
+    }>;
+    /** The session's trust state when the dock opens it, before any turn (`routes/trust.ts`). */
+    checkTrust?: (sessionId: string) => Promise<{
+        ok: boolean;
+    }>;
     /** The CLI's working-tree diff for a session with a live process. */
     workspaceDiff?: (sessionId: string) => Promise<WorkspaceDiffReply>;
     /** Permission rules and hooks for a session with a live process. */
@@ -999,6 +1022,8 @@ export interface SessionRouteOptions {
     }>;
     /** Sessions whose last turn failed for want of a login, read beside the asides for the card. */
     loginNeeded?: Map<string, LoginNeed>;
+    /** Run `claude accept-program` for a session's recorded refusal (the card's button). */
+    acceptProgram?: (sessionId: string, list: boolean) => Promise<AcceptReply | undefined>;
     /** dsh session id → the model switch its last turn reported, for the `fallback` field beside the
      *  card; the notices tick reads it at the stop transition. */
     sessionFallbacks?: Map<string, FallbackRecord>;
@@ -1097,7 +1122,7 @@ declare function sessionTranscript(box: MountBox, dir: string, sessionId: string
 /** True when this session already had one within the gap. Records the ask when it does not. */
 declare function recapIsRepeat(sessionId: string, now: number): boolean;
 /** `projectDir(cwd)` → Claude Code project dir; `startedIds()` → ids the adapter started itself. */
-export declare function registerSessionRoutes(ctx: PluginContext, { log, onHeal, projectDir, projectsDir, startedIds, claudeIdOf, settingsPath, configDir, boxesPath, importedDir, sshBoxesPath, onSshBoxes, accounts, remoteWorkspacesPath, onRemoteWorkspaces, command, boxCommand, sshHost, turnRecords, dshVersion, liveTurn, events, idle, toolMode, spawnMode, terminalSync, permissionModes, thinking, rewind, contextUsage, skillDoctor, workspaceDiff, permissionReadout, hookRuns, askAside, mcp, permissionAsks, sideQuestions, liveTasks, taskTokens, processStartedAt, load, stopTask, taskOutput, compactNow, steersFor, holdSteers, releaseHold, sendSteerNow, loginNeeded, sessionFallbacks, boxOfSession, claudeUpdated, loginDone, logoutDone, liveCount, persistAsides, starters, setStarter, models, offeredModels, pickerModels, modelsUpdated, setCustomModels, providerId, reloadPlugins, reloadSkills, pluginErrors, pluginWarnings, awaiting, continueAfterLimit, instanceFor, instanceForHost, onLoginStatus, }: SessionRouteOptions): void;
+export declare function registerSessionRoutes(ctx: PluginContext, { log, onHeal, projectDir, projectsDir, startedIds, claudeIdOf, settingsPath, configDir, boxesPath, importedDir, sshBoxesPath, onSshBoxes, accounts, remoteWorkspacesPath, onRemoteWorkspaces, command: commandAtLoad, commandNow, boxCommand, sshHost, turnRecords, dshVersion, liveTurn, events, idle, toolMode, spawnMode, terminalSync, permissionModes, thinking, rewind, contextUsage, skillDoctor, trustFolder, checkTrust, workspaceDiff, permissionReadout, hookRuns, askAside, mcp, permissionAsks, sideQuestions, liveTasks, taskTokens, processStartedAt, load, stopTask, taskOutput, compactNow, steersFor, holdSteers, releaseHold, sendSteerNow, loginNeeded, acceptProgram, sessionFallbacks, boxOfSession, claudeUpdated, loginDone, logoutDone, liveCount, persistAsides, starters, setStarter, models, offeredModels, pickerModels, modelsUpdated, setCustomModels, providerId, reloadPlugins, reloadSkills, pluginErrors, pluginWarnings, awaiting, continueAfterLimit, instanceFor, instanceForHost, onLoginStatus, }: SessionRouteOptions): void;
 /** One settings file as the Diagnostics tab reports it: where it is, and why the CLI refuses it. */
 export interface DiagnosticFile {
     scope: SettingsScope;

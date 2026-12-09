@@ -6,6 +6,7 @@ import { hostname } from "node:os";
 import { boundContextSummary } from "@deepseek-ai/dsh-llm";
 import type { ContentBlockType, FinishReason, StreamChunk } from "@deepseek-ai/dsh-llm";
 import { degradedNote, peekStatus } from "../anthropic-status.js";
+import { withAcceptProgram } from "./accept-program.js";
 import type { ContextSource } from "../context-sources.js";
 import type {
   Agent,
@@ -170,7 +171,7 @@ export interface ResultFrame {
 }
 
 /** The result's own words, for the error text and the login match. */
-const resultMessage = (result: ResultFrame): string => {
+export const resultMessage = (result: ResultFrame): string => {
   const errors = Array.isArray(result.errors) ? result.errors.join("; ") : "";
 
   // `errors` is a string, so neither `subtype` nor the fallback is ever reached past it.
@@ -246,6 +247,8 @@ export function finishReason(
     if (isLoginFailure(result)) {
       message = serverText("loginFailure", { host: hostLabel ?? hostname(), detail: message });
     }
+
+    message = withAcceptProgram(message, hostLabel ?? hostname());
 
     // The retries before this result already asked the status page; a 5xx that gave up names
     // the incident the page reports, if any, so the failure reads as theirs rather than ours.

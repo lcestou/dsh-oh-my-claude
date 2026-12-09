@@ -95,6 +95,8 @@ export interface ResultFrame {
     api_error_status?: number;
     subtype?: string;
 }
+/** The result's own words, for the error text and the login match. */
+export declare const resultMessage: (result: ResultFrame) => string;
 /** A turn that failed because the box's Claude has no usable login: the CLI's own wording, or the
  *  API's 401 once a stored token has been revoked. The one test both the error text and the login
  *  card key on, so they cannot disagree about what counts. */

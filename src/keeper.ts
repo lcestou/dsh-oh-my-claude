@@ -153,6 +153,8 @@ function main(dir: string) {
     endedBy ??= "child";
     log(`childSpawnError: ${e.message}`);
     writeInfo();
+    // Ahead of `exit`, so the turn's error names the cause (`spawn claude ENOENT`), not "no output".
+    send({ t: "err", line: e.message });
     send({ t: "exit", code: -1, signal: null });
     setTimeout(() => process.exit(0), 3000).unref();
   });

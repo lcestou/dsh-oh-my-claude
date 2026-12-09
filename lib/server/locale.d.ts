@@ -24,6 +24,15 @@ declare const EN: {
     readonly planKeepDetail: "Stay in plan mode; your feedback goes to Claude.";
     readonly loginFailure: "Claude Code is not logged in on {host}. Use Log in above the composer, or run `claude auth login` in a terminal there, then send your message again. ({detail})";
     readonly loggedOutError: "not logged in on {host}. Log in under Settings, Oh My Claude, Boxes";
+    readonly notInstalled: "Claude Code not found";
+    readonly cliBroken: "Claude Code cannot start";
+    readonly cliBrokenError: "Claude Code is installed on {host} but cannot start: {detail}. An npm install needs `node` on the PATH dsh runs with. Settings → Oh My Claude → Boxes has the native installer command to copy, which does not; run it once, then press Refresh there.";
+    readonly notInstalledError: "Claude Code is not installed on {host}, or not where dsh can find it. Open Settings → Oh My Claude → Boxes, copy the install command shown there, run it once, then press Refresh there.";
+    readonly loginNotStarted: "login did not start";
+    readonly loginNotCompleted: "login did not complete";
+    readonly loginNotRunning: "no login in progress; start again";
+    readonly loginBadCode: "invalid code";
+    readonly acceptProgram: "Claude Code will not run a program that moved or was newly installed until it is accepted. Press Accept on the card above the composer to accept it on {host}, then send your message again. ({detail})";
     readonly accountName: "Give the account a name of up to 40 characters, with a letter or digit in it.";
     readonly accountTaken: "{name} is already the name of a box or an account.";
     readonly accountProfile: "{provider} is already set up in cordis.patch.yml. Use that row, or remove it there first.";
@@ -146,6 +155,12 @@ declare const EN: {
     readonly idleStopped: "claude produced no output for {s}s and was stopped";
     readonly orphanedWorkspace: "This session belongs to a remote workspace that was removed ({folder}), so it has no box to run on. Add the same folder on the same box again from the sidebar's Add workspace, and the session continues there.";
     readonly turnAlreadyRunning: "A turn is already running in this session.";
+    readonly untrustedNoFlag: "Claude Code has not trusted the folder {folder}, and this Claude Code cannot start without its project settings (it has no --setting-sources). Trust the folder from the card above the composer, or update Claude Code.";
+    readonly trustNoCard: "This session has no untrusted folder to trust.";
+    readonly trustUnavailable: "Folder trust is not available here.";
+    readonly trustSessionRequired: "Trust needs a session.";
+    readonly acceptSessionRequired: "Accepting a program needs a session.";
+    readonly acceptNothing: "There is nothing to accept for this session.";
     readonly processNotRunning: "The Claude Code process for this session is not running. Send the message again to start a new one.";
     readonly processNoTurnState: "The Claude Code process for this session lost its turn state. Send the message again.";
     readonly compactAfterTurn: "Claude Code is mid-turn. It compacts this session with its own /compact as soon as the turn ends.";

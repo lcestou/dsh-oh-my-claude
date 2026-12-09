@@ -120,7 +120,13 @@ async function mainCheckout(box: FsBox, dir: string, dotGit: string): Promise<st
 /** The root of the checkout `cwd` is in (a linked worktree's own root, not the main checkout's),
  *  or `cwd` outside a repository. The CLI's workspace diff names files relative to this. */
 export async function checkoutRoot(box: FsBox, cwd: string): Promise<string> {
-  return (await checkoutOf(box, cwd))?.root ?? cwd;
+  return (await checkoutRootOf(box, cwd)) ?? cwd;
+}
+
+/** The root of the checkout `cwd` is in, or null outside a repository, where `checkoutRoot`
+ *  answers `cwd` and the two cases cannot be told apart. */
+export async function checkoutRootOf(box: FsBox, cwd: string): Promise<string | null> {
+  return (await checkoutOf(box, cwd))?.root ?? null;
 }
 
 /**

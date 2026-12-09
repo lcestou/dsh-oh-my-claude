@@ -4,6 +4,7 @@
 // stream is alive, and `pollEvery()` is the period they ask for.
 import type { FallbackRecord, LiveMode, LiveTask, SuggestionRow } from "../translator.js";
 import type { StoppedTasks } from "../adapter/stopped-tasks.js";
+import type { UntrustedFolder } from "../adapter/trust.js";
 import type { TestGateRun } from "../test-gate.js";
 
 export type { LiveTask, SuggestionRow };
@@ -54,6 +55,13 @@ export interface LoginNeed {
   label: string;
   /** Set for an account: the provider id its login routes take (src/adapter/types.ts). */
   provider?: string;
+}
+
+/** A program Claude Code refused until `claude accept-program` runs (src/adapter/types.ts): the
+ *  path it named, null when it named none, and the machine. */
+export interface AcceptNeed {
+  path: string | null;
+  label: string;
 }
 
 /** A file or image on a steer: its name and size for the chip, never its bytes. */
@@ -199,8 +207,10 @@ export interface EventData {
   asides: {
     items: Array<AsideItem>;
     loginNeeded: LoginNeed | null;
+    acceptNeeded: AcceptNeed | null;
     fallback: FallbackRecord | null;
     stoppedTasks: StoppedTasks | null;
+    untrusted: UntrustedFolder | null;
     steers: SteerCardData;
     suggestion: SuggestionRow | null;
   };

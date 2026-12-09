@@ -440,7 +440,10 @@ export function apply(ctx: PluginContext, config: Schemastery.TypeT<typeof Confi
       {
         home: claudeHome,
         realHome: adapter.realClaudeHome,
-        command: adapter.config.command,
+        /** Read per request: a `claude` installed after load is found again (`localConfig`). */
+        get command() {
+          return adapter.config.command;
+        },
         boxFor: usageBoxFor,
         /** Whether that provider's box, or the default one, sends its traffic to a router. An
          *  unknown route (a box that has not answered, a cloud provider flag) counts as not
@@ -486,12 +489,13 @@ export function apply(ctx: PluginContext, config: Schemastery.TypeT<typeof Confi
       remoteWorkspacesPath: join(STATE_DIR, "remote-workspaces.json"),
       onRemoteWorkspaces: setRemoteWorkspaces,
       command: adapter.config.command,
+      commandNow: () => adapter.config.command,
       boxCommand: adapter.configuredCommand,
       sshHost: adapter.config.sshHost,
       instanceFor,
       instanceForHost,
-      onLoginStatus: (id, loggedIn) =>
-        g[ADAPTER_CURRENT]?.get(id ?? adapter.providerId)?.setLoggedIn(loggedIn),
+      onLoginStatus: (id, loggedIn, problem) =>
+        g[ADAPTER_CURRENT]?.get(id ?? adapter.providerId)?.setLoggedIn(loggedIn, problem),
       turnRecords: adapter.turnBuffer,
       dshVersion: DSH_VERSION,
       liveTurn: adapter.liveTurn,
@@ -533,6 +537,8 @@ export function apply(ctx: PluginContext, config: Schemastery.TypeT<typeof Confi
       },
       contextUsage: (sessionId: string) => adapter.ownerFor(sessionId).contextUsage(sessionId),
       skillDoctor: (sessionId: string) => adapter.ownerFor(sessionId).skillDoctor(sessionId),
+      trustFolder: (sessionId: string) => adapter.ownerFor(sessionId).trustFolder(sessionId),
+      checkTrust: (sessionId: string) => adapter.ownerFor(sessionId).checkTrust(sessionId),
       workspaceDiff: (sessionId: string) => adapter.ownerFor(sessionId).workspaceDiff(sessionId),
       permissionReadout: (sessionId: string) =>
         adapter.ownerFor(sessionId).permissionReadout(sessionId),
@@ -594,6 +600,7 @@ export function apply(ctx: PluginContext, config: Schemastery.TypeT<typeof Confi
       },
       sideQuestions: adapter.sideQuestions,
       loginNeeded: adapter.loginNeeded,
+      acceptProgram: (sessionId, list) => adapter.runAcceptProgram(sessionId, list),
       sessionFallbacks: adapter.sessionFallbacks,
       boxOfSession: (sid) => {
         const label = adapter.hostLabelFor(sid);

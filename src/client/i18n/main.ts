@@ -118,8 +118,13 @@ export const en = {
   "main.boxes.notLoggedIn": "not logged in",
   "main.boxes.stillAnsweringOne": "{n} session still answering on the old login",
   "main.boxes.stillAnsweringOther": "{n} sessions still answering on the old login",
-  "main.boxes.installBefore": "Install Claude Code here (",
-  "main.boxes.installAfter": " on PATH), then refresh.",
+  "main.boxes.installNote":
+    "Claude Code is not installed on this computer. Copy this command, run it once in a terminal here, then press Refresh:",
+  "main.boxes.brokenNote":
+    "Claude Code is here but cannot start ({detail}). The native installer fixes that: copy this command, run it once in a terminal here, then press Refresh:",
+  "main.copyCommand.copy": "Copy",
+  "main.copyCommand.copied": "Copied",
+  "main.copyCommand.blocked": "Copy blocked",
   "main.boxes.logIn": "Log in",
   "main.boxes.logOut": "Log out",
   "main.boxes.logOutThisAria":
@@ -632,6 +637,17 @@ export const en = {
   "main.steer.attachmentAria": "{name}, {size}",
   "main.steer.attachmentsKept": "The attachments stay on the message. Only the text changes.",
   // Login card above the composer
+  "main.acceptCard.named": "Claude Code on {where} will not run {path} until it is accepted.",
+  "main.acceptCard.unnamed":
+    "Claude Code on {where} will not run a program that moved or was newly installed until it is accepted.",
+  "main.acceptCard.accept": "Accept",
+  "main.acceptCard.running": "Running…",
+  "main.acceptCard.list": "Show what changed",
+  "main.acceptCard.accepted": "Accepted. Send your message again.",
+  "main.acceptCard.failed": "Claude Code did not accept it:",
+  "main.acceptCard.listFailed": "Claude Code could not list the changes:",
+  "main.acceptCard.dismissAria": "Dismiss the accept program card",
+  "main.acceptCard.dismiss": "Dismiss",
   "main.loginCard.loggedIn": "Logged in. Send your message again.",
   "main.loginCard.loggedOut": "Claude Code on {where} is logged out.",
   "main.loginCard.dismissAria": "Dismiss login card",
@@ -639,6 +655,15 @@ export const en = {
   "main.stoppedTasks.title":
     "Claude ended with background work running; it stopped {n} task(s). Ask again to rerun them:",
   "main.stoppedTasks.more": "and {n} more",
+  "main.trustCard.title": "Trust {name}? Claude is not using its project files yet.",
+  "main.trustCard.detail":
+    "The Claude Code terminal asks this once per folder. Trust loads these from your next message:",
+  "main.trustCard.detailEmpty":
+    "The Claude Code terminal asks this once per folder. This folder has no project files yet; once trusted, Claude uses any it gets.",
+  "main.settingsUi.trustTitle": "Ask before using a folder's own files",
+  "main.settingsUi.trustDesc":
+    "As in the Claude Code terminal, Claude uses a folder's CLAUDE.md, hooks, MCP servers, skills and settings only after you trust the folder once. Off: every folder loads them, as before. Applies from a session's next message.",
+  "main.trustCard.trust": "Trust folder",
   // Claude Code update card above the composer
   "main.update.cardDone":
     "Updated {where} to {to}. New sessions there use it; ones already running finish on {installed}.",
@@ -818,8 +843,13 @@ export const zh = {
   "main.boxes.notLoggedIn": "未登录",
   "main.boxes.stillAnsweringOne": "{n} 个会话仍在用旧登录响应",
   "main.boxes.stillAnsweringOther": "{n} 个会话仍在用旧登录响应",
-  "main.boxes.installBefore": "在此安装 Claude Code（",
-  "main.boxes.installAfter": " 在 PATH 中），然后刷新。",
+  "main.boxes.installNote":
+    "这台电脑上没有安装 Claude Code。复制这条命令，在这台电脑的终端里运行一次，然后点击刷新：",
+  "main.boxes.brokenNote":
+    "Claude Code 已安装但无法启动（{detail}）。原生安装可以解决：复制这条命令，在这台电脑的终端里运行一次，然后点击刷新：",
+  "main.copyCommand.copy": "复制",
+  "main.copyCommand.copied": "已复制",
+  "main.copyCommand.blocked": "无法复制",
   "main.boxes.logIn": "登录",
   "main.boxes.logOut": "退出登录",
   "main.boxes.logOutThisAria": "退出登录：让本机的 Claude Code 退出登录并停止其正在运行的会话",
@@ -1299,6 +1329,16 @@ export const zh = {
   "main.steer.attachmentsAria": "附件",
   "main.steer.attachmentAria": "{name}，{size}",
   "main.steer.attachmentsKept": "附件会保留在消息中，只修改文字。",
+  "main.acceptCard.named": "{where} 上的 Claude Code 在确认之前不会运行 {path}。",
+  "main.acceptCard.unnamed": "{where} 上的 Claude Code 在确认之前不会运行被移动或新安装的程序。",
+  "main.acceptCard.accept": "确认",
+  "main.acceptCard.running": "正在运行…",
+  "main.acceptCard.list": "查看变化",
+  "main.acceptCard.accepted": "已确认。请重新发送你的消息。",
+  "main.acceptCard.failed": "Claude Code 没有确认：",
+  "main.acceptCard.listFailed": "Claude Code 无法列出变化：",
+  "main.acceptCard.dismissAria": "关闭确认程序卡片",
+  "main.acceptCard.dismiss": "关闭",
   "main.loginCard.loggedIn": "已登录。请重新发送你的消息。",
   "main.loginCard.loggedOut": "{where} 上的 Claude Code 已退出登录。",
   "main.loginCard.dismissAria": "关闭登录卡片",
@@ -1306,6 +1346,15 @@ export const zh = {
   "main.stoppedTasks.title":
     "Claude 结束时仍有后台任务在运行，已停止 {n} 个任务。如需重新运行，请再次让它执行：",
   "main.stoppedTasks.more": "另外还有 {n} 个",
+  "main.trustCard.title": "信任 {name} 吗？Claude 暂未使用它的项目文件。",
+  "main.trustCard.detail":
+    "Claude Code 终端对每个文件夹只问一次。信任后，从你的下一条消息起加载以下文件：",
+  "main.trustCard.detailEmpty":
+    "Claude Code 终端对每个文件夹只问一次。这个文件夹还没有项目文件；信任后，Claude 会使用它以后添加的文件。",
+  "main.settingsUi.trustTitle": "使用文件夹自带的文件前先询问",
+  "main.settingsUi.trustDesc":
+    "与 Claude Code 终端一样，只有在你信任一次文件夹之后，Claude 才会使用它的 CLAUDE.md、钩子、MCP 服务器、技能和设置。关闭时，所有文件夹照常加载。从会话的下一条消息起生效。",
+  "main.trustCard.trust": "信任此文件夹",
   "main.update.cardDone":
     "已把 {where} 更新到 {to}。那里的新会话会使用它；已在运行的会话仍以 {installed} 完成。",
   "main.update.cardDeclined": "Claude Code 拒绝了：{note}",

@@ -69,35 +69,28 @@ You need the Claude Code CLI on `PATH` and logged in (`claude --version` works, 
 
 It loads without a restart. Reload the page and "Oh My Claude" appears in the model picker with the models your login can use. Pick one and chat.
 
-**From a terminal**, then restart dsh however you run it:
+**From a terminal**, then restart dsh however you run it (stop `dsh web` and start it again, or quit and reopen DSH Desktop):
 
 ```sh
 dsh plugin --profile web add dsh-oh-my-claude
-systemctl --user restart dsh-web.service
 ```
 
 To install straight from the repository instead of npm, use `github:lcestou/dsh-oh-my-claude` as the package name in either route.
 
 The plugin speaks English and Chinese and follows dsh's own language setting (Settings → General → Language), switching as soon as you change it.
 
-If the picker lists it as `Oh My Claude (not logged in)`, run `claude auth login` in a terminal on the box that runs dsh, or press Log in under Settings → Oh My Claude → Boxes.
+If the picker lists it as `Oh My Claude (not logged in)`, run `claude auth login` in a terminal on the box that runs dsh, or press Log in under Settings → Oh My Claude → Boxes. If it lists `Oh My Claude (Claude Code not found)`, open Settings → Oh My Claude → Boxes: the row for this box shows the install command with a Copy button. Run it once, press Refresh, and the models come back without restarting dsh.
 
-**DSH Desktop** (macOS and Windows) uses the Plugins page steps above. The plugin looks for `claude` in the usual install folders, since an app started from the Dock does not see your shell's PATH. On Windows it runs Claude as a plain child of dsh, so restarting the app ends a running turn, and the parts that need a Unix shell (Log in from Settings, SSH boxes) are not available. The server half has run under Electron on Linux the way Desktop runs it, and on Windows 11 with Claude Code installed from npm.
+**DSH Desktop** (macOS and Windows) uses the Plugins page steps above. The plugin looks for `claude` in the usual install folders, since an app started from the Dock does not see your shell's PATH. On Windows it runs Claude as a plain child of dsh, so restarting the app ends a running turn, and SSH boxes, which need a Unix shell, are not available. The server half has run under Electron on Linux the way Desktop runs it, and on Windows 11 with Claude Code installed from npm.
 
 When a newer version is on npm, an orange pill with the version number appears in Settings and on the panel's Runtime line. A click opens Oh My Claude on dsh's Plugins page, where dsh's own Update button installs it; the copy button beside the pill puts the update command on the clipboard for a terminal. DSH Desktop gets the pill too, without the copy button, since its CLI has no command to copy. Details, and the repairs the plugin makes on its own after a dsh upgrade, are under [Plugin updates](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/how-it-works.md#plugin-updates).
 
-Optional, in `~/.dsh/settings.yaml`:
+Optional, in dsh's own screens:
 
-```yaml
-agent-default-model:            # make Claude Code the default for new sessions
-  provider: claude-code
-  model: claude-fable-5-1       # any model id the picker lists
-subagent-model-selection:       # let dsh subagents run on Claude Code too
-  enabled: true
-  allowedModels:
-    - provider: claude-code
-      model: claude-haiku-5-5   # any model id the picker lists
-```
+- **Claude Code as the default for new sessions:** pick an Oh My Claude model in a session's model picker. dsh saves the model you pick last as the default for the next new session.
+- **dsh subagents on Claude Code:** open **Plugins**, then **Subagent**. Under **Model selection**, set **Default Subagent model** to an Oh My Claude model, or turn on **Allow agents to choose models for Subagents** and add Oh My Claude models under **Models agents may choose**.
+
+dsh 0.2.3 no longer reads `~/.dsh/settings.yaml`. A file left there is moved into the profile once at start and renamed `settings.yaml.imported`.
 
 Working on the plugin itself? Start at [docs/developing.md](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/developing.md).
 
@@ -239,7 +232,7 @@ Add a second Claude Code login under Settings → Oh My Claude → Boxes → Add
 ## What it touches
 
 - **Runs** the `claude` binary you already have, on this box or on one you add over SSH, and, with the test gate on, the test command you saved.
-- **Reads** Claude Code's login (`~/.claude/.credentials.json`, on macOS the `Claude Code-credentials` Keychain entry, or for an account the entry Claude Code names after its config dir, when that file has no live token, or `ANTHROPIC_API_KEY` when set) to fetch the model list and your plan usage. That token goes only to `api.anthropic.com`.
+- **Reads** Claude Code's login (`~/.claude/.credentials.json`, on macOS the `Claude Code-credentials` Keychain entry, or for an account the entry Claude Code names after its config dir, when that file has no live token, or `ANTHROPIC_API_KEY` when set) to fetch the model list and your plan usage. That token goes only to `api.anthropic.com`. With Settings → Ask before using a folder's own files on, it reads `~/.claude.json` (never writes it) before each spawn to see whether you trusted the session's folder in Claude Code.
 - **Writes** its own state under `~/.local/state/dsh-oh-my-claude/`; login tokens for SSH boxes are files only you can read. It also writes Claude Code transcripts under `~/.claude/projects/` (forks, rebuilt sessions, a refused one renamed aside) and repairs a dsh session log dsh can no longer load, keeping the original. CLAUDE.md, settings.json, skills and MCP servers change only when you edit them from the panel.
 - **Listens** on a Unix socket for the keeper that holds Claude across a dsh restart. Its HTTP routes live inside dsh's own server, so on DSH Web it opens no TCP port. Under DSH Desktop, whose web server answers 403 to anything but its own window, the bridge that hands dsh's tools to Claude also listens on 127.0.0.1, behind the same key.
 - **Calls out** to `api.anthropic.com` (models, plan usage), `status.anthropic.com`, `downloads.claude.ai` (the CLI's release pointer), `registry.npmjs.org` (plugin update check) and `api.github.com` (the repo's star count). SSH goes only to boxes you add. With phone notices on, it also posts to your browser's push service (Apple, Google, Mozilla or Microsoft) and to the webhook URL you set. With second opinion on, a turn's changed files and prompt go to the model you picked, through dsh.

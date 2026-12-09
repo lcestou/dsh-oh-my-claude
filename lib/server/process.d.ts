@@ -56,27 +56,41 @@ export declare const removesName: (override: Record<string, string> | undefined,
  *  way): the CLI reads some names for their presence, and an empty value is not an absent one. */
 export declare function childEnv(base: NodeJS.ProcessEnv, override?: Record<string, string>): Record<string, string>;
 /** Where Claude Code's installers put `claude` (the native installer, the old local install, Homebrew,
- *  npm and bun globals, Volta). An app started from the macOS Dock or Finder, DSH Desktop among
- *  them, gets a PATH of `/usr/bin:/bin:/usr/sbin:/sbin`, which holds none of these. */
-export declare function claudeDirs(home?: string): Array<string>;
+ *  npm and bun globals, Volta), and where the usual node managers keep a global `claude`. An app
+ *  started from the macOS Dock or Finder, DSH Desktop among them, gets a PATH of
+ *  `/usr/bin:/bin:/usr/sbin:/sbin`, and a dsh run as a service gets no shell profile, so neither
+ *  holds any of these. The manager folders are each tool's documented default:
+ *  - pnpm global bin, `PNPM_HOME`: `~/.local/share/pnpm`, `~/Library/pnpm` on macOS,
+ *    `%LOCALAPPDATA%\pnpm` on Windows (https://pnpm.io/npmrc#global-bin-dir).
+ *  - mise shims: `~/.local/share/mise/shims` (https://mise.jdx.dev/dev-tools/shims.html).
+ *  - asdf shims: `~/.asdf/shims` (https://asdf-vm.com/guide/getting-started.html).
+ *  - fnm default version: `<fnm dir>/aliases/default/bin`, the dir being `~/.local/share/fnm`,
+ *    the older `~/.fnm`, or on macOS `~/Library/Application Support/fnm` (fnm's
+ *    src/directories.rs and src/config.rs).
+ *  - nvm: `~/.nvm/versions/node/<version>/bin` (https://github.com/nvm-sh/nvm), newest first.
+ *    nvm keeps no fixed bin folder, so this one needs a directory read; `list` stands in for it. */
+export declare function claudeDirs(home?: string, platform?: NodeJS.Platform, list?: (dir: string) => Array<string>): Array<string>;
 /** `path` with every folder from `dirs` it lacks appended, so a name found on the caller's PATH
  *  keeps winning. Appending also lets an npm-installed `claude`, a `#!/usr/bin/env node` script,
  *  find the node that sits beside it. */
 export declare function withClaudeDirs(path: string | undefined, dirs?: string[]): string;
 /** The absolute path of `command` when it is a bare name found on `path` or in `dirs`, else
- *  `command` unchanged: a path is trusted as given, and a name found nowhere is left for spawn to
+ *  `command` unchanged: a path is trusted as given (a `~/` one expanded with `home`), and a name
+ *  found nowhere is left for spawn to
  *  fail on with the usual ENOENT. On Windows a bare name matches only `<name>.exe`: npm's global
  *  folder holds an extension-less `#!/bin/sh` shim beside `claude.cmd`, which Windows cannot run,
  *  so for `claude` that folder answers with the binary npm installed under its `node_modules`. */
-export declare function resolveCommand(command: string, path?: string | undefined, dirs?: string[], exists?: (p: string) => boolean, platform?: NodeJS.Platform): string;
+export declare function resolveCommand(command: string, path?: string | undefined, dirs?: string[], exists?: (p: string) => boolean, platform?: NodeJS.Platform, home?: string): string;
 /** The child process seam this plugin uses: dsh's own spawner and the node one both answer it. */
 export interface SubprocessHandle {
     stdin: Writable;
     stdout: Readable;
     stderr: Readable;
+    /** `error` is why the child never started (spawn's ENOENT or EACCES text), when that is known. */
     done: Promise<{
         exitCode: number | null;
         signal: string | null;
+        error?: string;
     }>;
     terminate(): void;
     /** The stdout line at `index` (0 for this handle's first line) was used by a turn, or consumed
@@ -432,6 +446,10 @@ export declare function nodeSpawner(command: string, args: Array<string>, cwd: s
 export declare const seamSpawner: (subprocess: Pick<SubprocessRuntime, "spawn">, base?: NodeJS.ProcessEnv) => Spawner;
 /** POSIX single-quote a string for a remote shell: wrap in `'...'`, escaping any embedded quote. */
 export declare function shq(value: string): string;
+/** `shq` for a command path, except that a leading `~/` stays bare so the shell still expands it
+ *  to the home folder: `command: ~/.local/bin/claude` on a box worked unquoted and must keep
+ *  working, while a space elsewhere in the path stays one word. */
+export declare function shqCommand(command: string): string;
 /** The local `ssh` argv that runs `script` on `host`. BatchMode: key auth only, so a missing key or
  * unknown host fails fast instead of hanging on a prompt. */
 /**
@@ -890,6 +908,10 @@ export interface ClaudeProcessSpec {
     /** Set when the process runs under `isolate` (the config's, or engine mode's for the session's
      *  preset): the spawner hands it isolate's environment, which is fixed at spawn like the rest. */
     isolate?: true;
+    /** Spawned in a folder nobody trusted, with the user's settings only (`folderTrust`). Present
+     *  only then, so a trusted folder's spec keys as before; a Trust click changes the key and the
+     *  session's next turn starts a process that loads the project's settings. */
+    untrusted?: true;
 }
 /**
  * A process spec read back from one of the plugin's own files (holds.json), where it was written

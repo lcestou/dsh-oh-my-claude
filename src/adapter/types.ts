@@ -4,6 +4,7 @@ import { stringOf } from "../decode.js";
 import { LlmError } from "@deepseek-ai/dsh-llm";
 import type { GenerateOptions, Message } from "@deepseek-ai/dsh-llm";
 import type { StoppedTasks } from "./stopped-tasks.js";
+import type { UntrustedFolder } from "./trust.js";
 import type { Agent, JsonValue, SessionId } from "../dsh.js";
 import type {
   ClaudeEvent,
@@ -67,6 +68,8 @@ export interface Decision {
   agent: Agent | undefined;
   signal: AbortSignal;
   accessMode: string | undefined;
+  /** The CLI permission mode the process is in now (`ClaudeProcess.liveMode`). */
+  liveMode?: string | undefined;
 }
 
 /** How long a claim keeps another caller from replacing a process: a turn marks its process busy
@@ -97,6 +100,14 @@ export interface LoginNeed {
   host: string;
   label: string;
   provider?: string;
+}
+
+/** A session whose last turn Claude Code refused over a moved or newly installed program: the
+ *  path the CLI named (null when it named none) and the machine it runs on, for the card whose
+ *  button runs `claude accept-program`. */
+export interface AcceptNeed {
+  path: string | null;
+  label: string;
 }
 
 /** Keys the shared process registry by instance so two mounts never see each other's processes. */
@@ -320,9 +331,13 @@ export interface TurnTotals {
 export interface AsidesReply {
   items: Array<AsideEntry>;
   loginNeeded: LoginNeed | null;
+  acceptNeeded: AcceptNeed | null;
   fallback: FallbackRecord | null;
   /** Background tasks the last process exit took with it, until the next prompt; null for none. */
   stoppedTasks: StoppedTasks | null;
+  /** The folder this session's last spawn ran untrusted in, with what it left out; null when
+   *  trusted or when the folder ships nothing to leave out. */
+  untrusted: UntrustedFolder | null;
   steers: SteerCardState;
   /** The CLI's guess at the next prompt, or null: none yet, the process is gone, or a prompt went
    *  out since. */

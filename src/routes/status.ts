@@ -7,7 +7,8 @@ import { homedir, hostname, release, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { UNHANDLED } from "./context.js";
 import type { RouteHandler } from "./context.js";
-import type { DiagnosticFile, MountBox, RouteCtx } from "../sessions.js";
+import type { DiagnosticFile, MountBox, RouteCtx, RuntimeStatus } from "../sessions.js";
+import type { CliProblem } from "../cli-problem.js";
 import { parseChangelog } from "../changelog.js";
 import { unknownEffortLevels } from "../adapter/catalog.js";
 import { engineSendsDshPrompt, presetOfSession } from "../adapter/engine-mode.js";
@@ -17,6 +18,18 @@ import type { PrivateValues, ReportInput } from "../report.js";
 import { repairsSummary } from "../session-heal.js";
 import { readSshToken, THIS_BOX } from "../ssh-login.js";
 import { STATE_DIR, loadSessionRepairs } from "../state.js";
+
+/** Whether a status probe found a `claude` to run: a path or a version answered. An unreachable
+ *  box counts as found, since nothing is known about it beyond the failed connection; a box that
+ *  answered and has no CLI (`no-cli`) does not. */
+export const claudeFound = (status: RuntimeStatus): boolean =>
+  status.binary !== null ||
+  status.version !== null ||
+  (status.reach !== undefined && status.reach.stage !== "no-cli");
+
+/** The CLI problem a status probe shows: its own `problem`, else missing when no `claude` was found. */
+export const statusProblem = (status: RuntimeStatus): CliProblem | undefined =>
+  status.problem ?? (claudeFound(status) ? undefined : { kind: "missing" });
 
 /** The status group of the session routes, built once per registration. Returns `UNHANDLED` when no
  *  block matched, so the dispatch tries the next group; any other return means a block answered. */
@@ -115,7 +128,7 @@ export function statusRoutes(c: RouteCtx): RouteHandler {
       const box = boxOf(url);
       const provider = url.searchParams.get("provider");
       const status = await boxStatus(box, provider);
-      onLoginStatus?.(provider, status.loggedIn);
+      onLoginStatus?.(provider, status.loggedIn, statusProblem(status));
 
       return json(res, 200, status);
     }

@@ -1,5 +1,6 @@
 // The version of dsh this plugin runs beside, the remote workspace registry, the config schema and the shape it produces.
 // Declarations here came out of src/adapter.ts unchanged, each with the comment above it.
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import z from "@deepseek-ai/schemastery";
@@ -378,16 +379,38 @@ export const Config = z.object({
  *  `resolveCommand` finds, so a dsh started with a short PATH (DSH Desktop from the macOS Dock)
  *  still reaches the CLI; a remote one is left alone, the far box has its own PATH. On Windows the
  *  keeper gives way to a plain child: it needs a Unix socket and `systemd-run`, neither of which
- *  exists there, so a keeper spawn would fail every turn. */
+ *  exists there, so a keeper spawn would fail every turn.
+ *  A bare name is looked up again on each read while it is not found, or once the file it was
+ *  found at is gone: a person who installs Claude Code after dsh started, or whose installer
+ *  moved it, gets it on the next refresh or turn instead of after a dsh restart. A hit costs one
+ *  `exists`, a miss one lookup over PATH and the installer folders. */
 export function localConfig<T extends { command: string; sshHost: string; spawn?: string }>(
   config: T,
   platform: NodeJS.Platform = process.platform,
   resolve: (command: string) => string = resolveCommand,
+  exists: (path: string) => boolean = existsSync,
 ): T {
   const out = { ...config };
 
   if (!out.sshHost) {
-    out.command = resolve(out.command);
+    const configured = out.command;
+    let current = resolve(configured);
+    let pinned = false;
+
+    Object.defineProperty(out, "command", {
+      enumerable: true,
+      configurable: true,
+      /** The found path while its file is there, else a fresh lookup; a set value as it was set. */
+      get: () =>
+        pinned || (current !== configured && exists(current))
+          ? current
+          : (current = resolve(configured)),
+      /** An explicit value, kept as given: nothing looks it up again. */
+      set: (value: string) => {
+        current = value;
+        pinned = true;
+      },
+    });
   }
 
   if (platform === "win32" && out.spawn === "keeper") {

@@ -9,6 +9,9 @@ import { dirname } from "node:path";
 import { hostname, tmpdir, totalmem } from "node:os";
 import { basename, join } from "node:path";
 import type { FarEnv, Spawner, SubprocessHandle, CliModel, WaitingSteer } from "../process.js";
+import { acceptProgram, acceptProgramPath, runCli, withAcceptProgram } from "./accept-program.js";
+import type { AcceptReply } from "./accept-program.js";
+import type { CliProblem } from "../cli-problem.js";
 import { boxRouteKnown, boxRouteOf, boxRouteState } from "./box-route.js";
 import { numberOf } from "../plugins.js";
 import type { PluginLoadError } from "../plugins.js";
@@ -32,6 +35,7 @@ import { CONTEXT_SIZE_KEYS, contextDrops } from "../context-sources.js";
 import type { ContextSizes, ContextSource } from "../context-sources.js";
 import {
   accountIdentity,
+  cliEnvFor,
   forgetIdentity,
   readHints,
   updateHints,
@@ -206,6 +210,9 @@ import { buildMirror } from "../claude-home.js";
 import { anthropicStatus, degradedNote, peekStatus } from "../anthropic-status.js";
 import { Translator, HOOK_RUNS_KEPT, applyTaskPatch } from "../translator.js";
 import { mergeStopped, stopLiveTasks } from "./stopped-tasks.js";
+import { addTrusted, folderTrust, shippedConfig, shortPath, tildePath } from "./trust.js";
+import { trustCheckOn } from "../trust-check.js";
+import type { FolderTrust, UntrustedFolder } from "./trust.js";
 import type { StoppedTasks } from "./stopped-tasks.js";
 import type {
   FallbackRecord,
@@ -269,6 +276,7 @@ import type {
   HeldSteer,
   HoldReply,
   IdleReply,
+  AcceptNeed,
   LoginNeed,
   LiveTurnReply,
   McpAuthReply,
@@ -357,6 +365,7 @@ import { gateSettingsOf, localSpawnGate, untilAbort } from "./memory-gate.js";
 import type { Admission, MemoryGate } from "./memory-gate.js";
 import {
   accessModeOf,
+  AUTO_UNCHECKED_REFUSAL,
   approvalsDisabled,
   BRIDGE_PREFIX,
   buildArgs,
@@ -389,6 +398,7 @@ import {
   INTERRUPT_GRACE_MS,
   interruptOnAbort,
   isLoginFailure,
+  resultMessage,
   childrenContinuedText,
   isStaleResume,
   WAKE_THROUGH_PARENT_HOLD_MS,
@@ -610,6 +620,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    *  card reads this beside the asides; a turn that succeeds, or a panel login on that box, clears it.
    *  Memory only: after a restart the next failed turn writes it again. */
   readonly loginNeeded = new Map<string, LoginNeed>();
+  /** Sessions whose last turn Claude Code refused over a moved or new program (`accept-program`):
+   *  the card's button runs the command. A turn that succeeds clears it. Memory only. */
+  readonly acceptNeeded = new Map<string, AcceptNeed>();
   /** Saved opening prompts: one per session id, plus `default` for the one a session without its own
    *  is offered. Loaded from disk on construct and written through on every save. */
   readonly starters = new Map<string, string>();
@@ -1042,6 +1055,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    *  name change reaches the picker without a restart. */
   registration?: { replace: (providers: Array<string>) => void };
   private loggedOut = false;
+  /** Logged out because the CLI itself is missing or cannot start: the picker and the model list
+   *  then name that fix, where "log in" would send the person to a button that cannot work. */
+  private cliProblem: CliProblem | undefined = undefined;
   /** "(not logged in)" after the provider name while the box's claude has no login: dsh copies the
    *  name at registration, so the route is registered again under the new one. Fed by the mount-time
    *  probe and by every login probe the panel runs, so the picker names a dead box at a glance. */
@@ -1061,13 +1077,18 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
   /** "(not logged in)" after the provider name while the box's claude has no login: dsh copies the
    *  name at registration, so the route is registered again under the new one. Fed by the mount-time
-   *  probe and by every login probe the panel runs, so the picker names a dead box at a glance. */
-  setLoggedIn(loggedIn: boolean) {
-    if (this.loggedOut === !loggedIn) {
+   *  probe and by every login probe the panel runs, so the picker names a dead box at a glance.
+   *  A `problem` (no `claude`, or one that cannot start) names that instead; it counts only while
+   *  logged out, since a CLI that answered a login is there and runs. */
+  setLoggedIn(loggedIn: boolean, problem?: CliProblem) {
+    const next = loggedIn ? undefined : problem;
+
+    if (this.loggedOut === !loggedIn && JSON.stringify(this.cliProblem) === JSON.stringify(next)) {
       return;
     }
 
     this.loggedOut = !loggedIn;
+    this.cliProblem = next;
 
     try {
       this.registration?.replace([this.providerId]);
@@ -1081,7 +1102,13 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     return {
       id: provider,
       name: this.loggedOut
-        ? `${this.displayName} (${serverText("notLoggedIn")})`
+        ? `${this.displayName} (${serverText(
+            this.cliProblem?.kind === "missing"
+              ? "notInstalled"
+              : this.cliProblem?.kind === "broken"
+                ? "cliBroken"
+                : "notLoggedIn",
+          )})`
         : this.displayName,
     };
   }
@@ -1125,7 +1152,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * `split` is a sentence for the case where the address and the key were set by two different
    * files, which is how a router's key ends up at somebody else's endpoint.
    */
-  private async settingsKey(cwd: string): Promise<SettingsKey | undefined> {
+  private async settingsKey(cwd?: string): Promise<SettingsKey | undefined> {
     const { env, from } = await this.settingsEnv(cwd);
     const keyFrom = from.ANTHROPIC_AUTH_TOKEN ?? from.ANTHROPIC_API_KEY;
 
@@ -1278,7 +1305,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * environment or a settings `env`; the CLI lets the variable beat the settings key, so setting
    * it here would overrule that choice.
    */
-  private async sizedWindow(model: string | undefined, cwd: string): Promise<number | undefined> {
+  private async sizedWindow(model: string | undefined, cwd?: string): Promise<number | undefined> {
     if (!model) {
       return undefined;
     }
@@ -1443,18 +1470,20 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         this.config.command,
         this.claudeHome,
         this.config.sshHost,
-      ).catch(() => ({ loggedIn: false }));
+      ).catch(() => ({ loggedIn: false, problem: undefined }));
 
-      if (who.loggedIn) {
-        this.setLoggedIn(true);
-      }
+      this.setLoggedIn(who.loggedIn, who.problem);
     }
 
     if (this.loggedOut) {
+      const host = this.config.sshHost || (this.loginKey ? this.displayName : hostname());
+
       throw new Error(
-        serverText("loggedOutError", {
-          host: this.config.sshHost || (this.loginKey ? this.displayName : hostname()),
-        }),
+        this.cliProblem?.kind === "missing"
+          ? serverText("notInstalledError", { host })
+          : this.cliProblem?.kind === "broken"
+            ? serverText("cliBrokenError", { host, detail: this.cliProblem.detail })
+            : serverText("loggedOutError", { host }),
       );
     }
 
@@ -1577,13 +1606,64 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       });
   }
 
+  /** A turn that failed with `text`: when it is Claude Code's accept-program refusal, remember the
+   *  program it named for the card. Anything else leaves the card as it is. */
+  noteAcceptProgram(sessionId: string | undefined, text: string) {
+    const path = acceptProgramPath(text);
+
+    if (sessionId === undefined || path === undefined) {
+      return;
+    }
+
+    this.acceptNeeded.set(sessionId, { path, label: this.hostLabelFor(sessionId) ?? hostname() });
+    this.publishAsides(sessionId);
+  }
+
+  /**
+   * The card's button: run `claude accept-program` on the machine the session's turns run on, with
+   * the path the CLI named (bare with `list`, or when it named none, to list what changed). A
+   * program accepted clears the card and retires the session's process, so the next message starts
+   * a fresh one, which is the restart the CLI asks for. Refused when no refusal is on record.
+   */
+  async runAcceptProgram(sessionId: string, list: boolean): Promise<AcceptReply | undefined> {
+    const owner = this.ownerFor(sessionId);
+    const need = owner.acceptNeeded.get(sessionId);
+
+    if (!need) {
+      return undefined;
+    }
+
+    const host = owner.hostLabelFor(sessionId);
+
+    const reply = await acceptProgram(need, list, (args) =>
+      runCli(owner.commandFor(host), args, host, cliEnvFor(owner.claudeHome)),
+    );
+
+    if (reply.accepted) {
+      owner.acceptNeeded.delete(sessionId);
+
+      const held = owner.processes.get(registryKey(owner.providerId, sessionId));
+
+      if (held?.alive) {
+        held.staleContext = true;
+      }
+
+      owner.publishAsides(sessionId);
+    }
+
+    return reply;
+  }
+
   /** After a `result` frame: remember a login failure for the card, and name the box's providers
    *  logged out so the picker stops offering them; a turn that succeeded clears both. */
   noteTurnLogin(sessionId: string, result: ResultFrame) {
     if (!isLoginFailure(result)) {
       if (!result.is_error) {
         this.loginNeeded.delete(sessionId);
+        this.acceptNeeded.delete(sessionId);
         this.publishAsides(sessionId);
+      } else {
+        this.noteAcceptProgram(sessionId, resultMessage(result));
       }
 
       return;
@@ -2357,10 +2437,49 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // one's answer would tell the CLI its router is Anthropic.
     // Read for this workspace, not for the mount: its own settings files can set another address.
     const here = this.config.sshHost || remoteWorkspaceFor(cwd) ? undefined : cwd;
-    const inForce = routeEnvIn(await this.claudeEnv(here)).baseUrl;
+    // Engine mode follows the session's agent preset (engine-mode.ts); a side call (title,
+    // compaction) keeps the plugin's own config.
+    const cfg = options.purpose ? this.config : await this.sessionConfigOf(options.sessionId);
+    // `isolate` covers local spawns only: its environment (no CLAUDE.md, no telemetry) goes into
+    // the local child's env, and a box's claude keeps its own settings and CLAUDE.md, so neither
+    // its flags nor the CLAUDE.md copy apply there. Mixed, a box's CLI read its CLAUDE.md while
+    // dsh's copy was kept as well.
+    const engineConfig = engineConfigFor(cfg, targetHost);
+
+    // An untrusted folder's spawn loads the user's settings only (`buildArgs`), so what this turn
+    // runs with is read the same way: no address, key or window from the folder's own files. A
+    // spawn under `isolate` (the config's or the session's preset's) loads no source at all, so
+    // there is nothing to ask and no card to raise. With the Settings switch off (the default) none
+    // of it runs: no trust read, no flag, no card, as before the check existed.
+    // Box-wide hints: the default instance's file, which the Settings route writes; read here once
+    // and kept for the subagent limits below.
+    const boxHints =
+      this.stateDir === STATE_DIR ? hints : await readHints(join(STATE_DIR, "hints.json"));
+
+    const checkTrust = trustCheckOn(boxHints) && !options.purpose && !engineConfig.isolate;
+
+    if (!checkTrust && options.sessionId && !options.purpose) {
+      this.dropTrustCard(options.sessionId);
+    }
+
+    const trust = checkTrust ? await this.untrustedAt(cwd, options.sessionId) : undefined;
+
+    const untrusted = trust?.untrusted ?? false;
+
+    // Fail closed: a CLI that cannot take `--setting-sources` (not in its help, or refused once and
+    // dropped) would load the folder's settings anyway, so a folder that ships any is refused.
+    if (trust?.untrusted && trust.ships.length > 0 && !supports(cli.flags, "--setting-sources")) {
+      throw LlmError.fromFailure({
+        message: serverText("untrustedNoFlag", { folder: basename(trust.repo) }),
+        code: "PROVIDER_ERROR",
+      });
+    }
+
+    const settingsAt = untrusted ? undefined : here;
+    const inForce = routeEnvIn(await this.claudeEnv(settingsAt)).baseUrl;
     const forwards = await detectFirstParty(inForce);
     this.proxyFirstParty = wantsFirstParty(hints, forwards);
-    const settingsKey = here === undefined ? undefined : await this.settingsKey(here);
+    const settingsKey = here === undefined ? undefined : await this.settingsKey(settingsAt);
     // Answered by something that is not Anthropic: the turn is tagged, so its record is kept
     // apart from Claude's in everything that adds up money (`TurnRecord.via`). Only when the
     // endpoint said so; one that did not answer, and one the owner vouched for, are not tagged.
@@ -2384,17 +2503,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       via = farRoute.host;
     }
 
-    // Engine mode follows the session's agent preset (engine-mode.ts); a side call (title,
-    // compaction) keeps the plugin's own config.
-    const cfg = options.purpose ? this.config : await this.sessionConfigOf(options.sessionId);
     const dshMode = cfg.systemPrompt === "dsh" && !options.purpose;
     // Under `systemPrompt: dsh` the prompt dsh wrote replaces Claude Code's (`buildArgs`).
     const dshSystem = dshMode ? dshSystemPrompt(options.messages, options.system) : undefined;
-    // `isolate` covers local spawns only: its environment (no CLAUDE.md, no telemetry) goes into
-    // the local child's env, and a box's claude keeps its own settings and CLAUDE.md, so neither
-    // its flags nor the CLAUDE.md copy apply there. Mixed, a box's CLI read its CLAUDE.md while
-    // dsh's copy was kept as well.
-    const engineConfig = engineConfigFor(cfg, targetHost);
     // Claude Code loads no CLAUDE.md under `isolate` and expands no `/skill` line under
     // `verbatimPrompts`, so dsh's copies of those are then the only ones and are kept.
     const copies = { claudeMd: !engineConfig.isolate, skills: !cfg.verbatimPrompts };
@@ -2512,9 +2623,6 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // Settings → Lighter subagents, read from the box's hints at each spawn. The default instance's file is
     // the one the Settings route writes, so a second instance (an SSH box, a second login) reads it
     // too. Kept for the keeper this turn may start (`keeperSlice`).
-    const boxHints =
-      this.stateDir === STATE_DIR ? hints : await readHints(join(STATE_DIR, "hints.json"));
-
     const limits = subagentLimitsFrom(boxHints);
 
     this.boxHintsSeen = boxHints;
@@ -2556,6 +2664,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       dshSystem,
       testGate,
       mcpAllow,
+      untrusted,
     });
 
     // Spec = what a running process was spawned with. `resuming` is deliberately left out: it flips
@@ -2596,6 +2705,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       spec.testGate = true;
     }
 
+    // Trust is fixed at spawn as well: a Trust click replaces the process on the next turn.
+    if (untrusted) {
+      spec.untrusted = true;
+    }
+
     // The servers and plugins a process loads are fixed at spawn too: a changed list replaces it.
     if (mcpAllow) {
       spec.mcpAllow = createHash("sha256")
@@ -2633,7 +2747,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     let sized: number | undefined;
 
     if (here !== undefined) {
-      sized = await this.sizedWindow(model, here);
+      sized = await this.sizedWindow(model, settingsAt);
     } else if (this.config.sshHost && far && !far.ownWindow) {
       sized = await this.rowWindow(model);
     }
@@ -2809,6 +2923,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** Per session, the background tasks a process exit took with it, for the dock card. Kept past
    *  `forgetSession` (an eviction is one such exit); cleared when the next prompt goes out. */
   readonly exitStopped = new Map<string, StoppedTasks>();
+  /** Per session, the untrusted folder its last spawn ran in, for the dock card's Trust action.
+   *  Set and cleared by each turn's trust check, and by the Trust click. */
+  readonly untrustedFolders = new Map<string, UntrustedFolder & { host?: string | undefined }>();
   /** The last `HOOK_RUNS_KEPT` hook results per session, newest last, for the Diagnostics tab. */
   readonly hookRuns = new Map<string, Array<HookRun>>();
   /** dsh session id → the model switch its last turn reported (a safety refusal, a primary-model
@@ -4292,6 +4409,155 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     return this.taskTokens.get(sessionId) ?? 0;
   }
 
+  /** Where the CLI on `box` keeps `.claude.json`: inside this mount's config dir when one is
+   *  exported (`cliEnvFor`'s rule), else in the home directory.
+   *  shortcut: a far box's own CLAUDE_CONFIG_DIR is not asked for, so its file reads as absent and
+   *  the folder as untrusted; ask the box (as `box-route.ts` does) if that turns up. */
+  private async claudeJsonFor(box: FsBox): Promise<string> {
+    if (!box.sshHost && !isCliHome(this.realClaudeHome)) {
+      return join(this.realClaudeHome, ".claude.json");
+    }
+
+    return join(await homeAt(box), ".claude.json");
+  }
+
+  /**
+   * Whether a turn in `cwd` runs untrusted (`folderTrust`), on the box the turn runs on. Keeps the
+   * session's dock card in step: raised when the folder ships project settings the spawn leaves
+   * out (`shippedConfig`), cleared once it is trusted. A check that fails (an ssh box gone)
+   * counts as untrusted, the side that runs nothing from the folder.
+   */
+  private async untrustedAt(
+    cwd: string,
+    sessionId: string | undefined,
+  ): Promise<{ untrusted: boolean; ships: Array<string>; repo: string }> {
+    const ws = remoteWorkspaceFor(cwd);
+    const box: FsBox = { sshHost: boxFor(this.config.sshHost, ws?.host) };
+    const at = ws?.remoteCwd ?? cwd;
+    let verdict: FolderTrust;
+
+    try {
+      verdict = await folderTrust(box, at, await this.claudeJsonFor(box));
+    } catch (error) {
+      this.log("warn", `trust check for ${at} failed, running untrusted: ${errorText(error)}`);
+      verdict = { trusted: false, repo: at };
+    }
+
+    const ships = verdict.trusted
+      ? []
+      : await shippedConfig(box, at).catch((): Array<string> => []);
+
+    if (sessionId !== undefined) {
+      const owner = this.ownerFor(sessionId);
+      const had = owner.untrustedFolders.get(sessionId);
+
+      const home = verdict.trusted ? "" : await homeAt(box).catch(() => "");
+
+      const next = verdict.trusted
+        ? undefined
+        : {
+            folder: verdict.repo,
+            shown: tildePath(verdict.repo, home),
+            ships: ships.map((path) => shortPath(path, verdict.repo, home)),
+            host: box.sshHost,
+          };
+
+      if (JSON.stringify(had) !== JSON.stringify(next)) {
+        if (next === undefined) {
+          owner.untrustedFolders.delete(sessionId);
+        } else {
+          owner.untrustedFolders.set(sessionId, next);
+        }
+
+        this.publishAsides(sessionId);
+      }
+    }
+
+    return { untrusted: !verdict.trusted, ships, repo: verdict.repo };
+  }
+
+  /** An adopted process keeps the args it was started with, and the card lived in memory: the
+   *  trust check runs now so the card is back at boot rather than after the next turn. That turn's
+   *  spec carries `untrusted` as it is now, so a process started under the other answer is
+   *  replaced then. Nothing to ask for a process under `isolate`. */
+  private adoptedTrust(sessionId: string, spec: ClaudeProcessSpec): void {
+    if (spec.isolate) {
+      return;
+    }
+
+    void readHints(join(STATE_DIR, "hints.json"))
+      .then((hints) =>
+        trustCheckOn(hints)
+          ? this.untrustedAt(this.sessionCwd(sessionId) ?? spec.cwd, sessionId)
+          : undefined,
+      )
+      .catch(() => {});
+  }
+
+  /** Takes a session's trust card down, without reading anything: the switch went off, or the
+   *  session now runs where the check does not apply. */
+  private dropTrustCard(sessionId: string): void {
+    const owner = this.ownerFor(sessionId);
+
+    if (owner.untrustedFolders.delete(sessionId)) {
+      this.publishAsides(sessionId);
+    }
+  }
+
+  /** The session's trust state as the dock asks for it when the session opens, before any turn,
+   *  so a Trust there lets the first turn load everything. Runs the same check a spawn would,
+   *  from the session's cwd and engine config, without spawning; with the switch off, or under
+   *  `isolate`, it only takes a card down. */
+  async checkTrust(sessionId: string): Promise<{ ok: boolean }> {
+    // The switch first: off, the only read is the hints file.
+    if (!trustCheckOn(await readHints(join(STATE_DIR, "hints.json")))) {
+      this.dropTrustCard(sessionId);
+
+      return { ok: true };
+    }
+
+    const cwd = this.sessionCwd(sessionId);
+
+    if (cwd === undefined) {
+      return { ok: false };
+    }
+
+    const targetHost = boxFor(this.config.sshHost, remoteWorkspaceFor(cwd)?.host);
+    const cfg = engineConfigFor(await this.sessionConfigOf(sessionId), targetHost);
+
+    if (cfg.isolate) {
+      this.dropTrustCard(sessionId);
+
+      return { ok: true };
+    }
+
+    await this.untrustedAt(cwd, sessionId);
+
+    return { ok: true };
+  }
+
+  /** The dock card's Trust action: adds the folder the session's card names to the plugin's
+   *  trust list and clears the card. The folder comes from the card the server raised, never
+   *  from the request. A running process keeps its spawn; the next turn starts one that loads
+   *  the folder's settings. */
+  async trustFolder(sessionId: string): Promise<{ ok: boolean; error?: string }> {
+    const card = this.untrustedFolders.get(sessionId);
+
+    if (card === undefined) {
+      return { ok: false, error: serverText("trustNoCard") };
+    }
+
+    await addTrusted(card.folder, card.host);
+    this.untrustedFolders.delete(sessionId);
+    this.log(
+      "info",
+      `trusted ${card.host ? `${card.host}:` : ""}${card.folder} from session ${sessionId}`,
+    );
+    this.publishAsides(sessionId);
+
+    return { ok: true };
+  }
+
   /** A process for `sessionId` ended, or is about to: every task on its list that had not ended
    *  is marked stopped and named on the session's card, since the CLI sends no frame for work its
    *  own exit ends. Idempotent: a second call for the same exit finds nothing live. Publishes only
@@ -4532,8 +4798,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     return {
       items: o.sideQuestions.get(sessionId) ?? [],
       loginNeeded: o.loginNeeded.get(sessionId) ?? null,
+      acceptNeeded: o.acceptNeeded.get(sessionId) ?? null,
       fallback: o.sessionFallbacks.get(sessionId) ?? null,
       stoppedTasks: o.exitStopped.get(sessionId) ?? null,
+      untrusted: o.untrustedFolders.get(sessionId) ?? null,
       steers: (this.ownerIfLive(sessionId) ?? this).steersFor(sessionId, touch),
       suggestion: (this.ownerIfLive(sessionId) ?? this).suggestionFor(sessionId),
     };
@@ -4785,11 +5053,26 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // buildArgs' session-title purpose returns exactly the arg list a probe confirmed returns the
     // report (-p, stream-json in/out, --verbose, --model, --tools "" --max-turns 1, and
     // --no-session-persistence when supported); `session-title` is a valid purpose, so no new enum.
+    // It runs in the workspace, so an untrusted one loads none of its project settings here either,
+    // and a CLI that cannot leave them out is not started there at all (fail closed, as `prepare`).
+    const trust =
+      runCwd === cwd && trustCheckOn(await readHints(join(STATE_DIR, "hints.json")))
+        ? await this.untrustedAt(cwd, undefined)
+        : undefined;
+
+    if (trust?.untrusted && trust.ships.length > 0 && !supports(cli.flags, "--setting-sources")) {
+      return {
+        ok: false,
+        error: serverText("untrustedNoFlag", { folder: basename(trust.repo) }),
+      };
+    }
+
     const args = buildArgs({
       purpose: "session-title",
       model,
       config: this.config,
       flags: cli.flags,
+      untrusted: trust?.untrusted ?? false,
     });
 
     const proc = new ClaudeProcess({
@@ -6051,6 +6334,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
       proc.key = specKey(record.procSpec);
       proc.resuming = true;
+      this.adoptedTrust(sessionId, record.procSpec);
       this.carryTotals(proc, sessionId);
       void this.seedSchedules(proc, { sshHost: record.host }, record.startedAt);
       proc.onIdleResult = () => this.wake(sessionId, proc);
@@ -6260,6 +6544,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
       proc.key = specKey(procSpec);
       proc.resuming = true;
+      this.adoptedTrust(spec.sessionId, procSpec);
 
       if (info.startedAt > 0) {
         proc.startedAt = info.startedAt;
@@ -8494,13 +8779,19 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       };
     }
 
+    const detail = (proc.stderr || proc.stray).trim();
+    this.noteAcceptProgram(options.sessionId, detail);
+
     return {
       kind: "error",
       failure: {
-        message: serverText("claudeExited", {
-          code: String(proc.exitCode),
-          detail: (proc.stderr || proc.stray).trim() || serverText("noOutput"),
-        }),
+        message: withAcceptProgram(
+          serverText("claudeExited", {
+            code: String(proc.exitCode),
+            detail: detail || serverText("noOutput"),
+          }),
+          this.hostLabelFor(options.sessionId) ?? hostname(),
+        ),
         code: "PROVIDER_ERROR",
       },
     };
@@ -10634,7 +10925,16 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       }
     };
 
-    this.decide({ toolName, input, request, toolUseId, agent, signal, accessMode: prep.accessMode })
+    this.decide({
+      toolName,
+      input,
+      request,
+      toolUseId,
+      agent,
+      signal,
+      accessMode: prep.accessMode,
+      liveMode: proc.liveMode,
+    })
       .then((result) => reply(controlResponseLine(requestId, result)))
       .catch((cause: unknown) => reply(controlErrorLine(requestId, errorText(cause))))
       .finally(() => {
@@ -10729,9 +11029,18 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   }
 
   /** Answer one of Claude's tool permission requests. AskUserQuestion and ExitPlanMode go to dsh's
-   *  question dialog, full access allows everything else, and the rest go to dsh's approval
-   *  prompt. A dialog that cannot be shown, or is cancelled, answers deny with the reason. */
-  async decide({ toolName, input, request, toolUseId, agent, signal, accessMode }: Decision) {
+   *  question dialog, full access allows everything else (but refuses what auto mode could not
+   *  check), and the rest go to dsh's approval prompt. A dialog that cannot be shown, or is cancelled, answers deny with the reason. */
+  async decide({
+    toolName,
+    input,
+    request,
+    toolUseId,
+    agent,
+    signal,
+    accessMode,
+    liveMode,
+  }: Decision) {
     if (toolName === "AskUserQuestion") {
       const questions = parseQuestions(input, toolUseId);
 
@@ -10810,6 +11119,13 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     if (accessMode === "danger-full-access") {
+      // Since 2.1.337 auto mode asks, where it used to refuse, about an action its safety check
+      // could not judge. Full access allowing that ask would run exactly the unchecked actions, and
+      // full access never asks, so it is refused as before 2.1.337. Bypass mode never asks at all.
+      if (liveMode === "auto") {
+        return denyResult(toolUseId, AUTO_UNCHECKED_REFUSAL);
+      }
+
       return allowResult(toolUseId, input);
     }
 
@@ -10959,10 +11275,17 @@ export class ClaudeCodeAdapter extends LlmAdapter {
             failure: {
               message: proc.idleKilled
                 ? `claude produced no output for ${Math.round((proc.idleKilledAfterMs ?? this.config.idleTimeoutMs) / 1000)}s and was stopped`
-                : `claude exited ${proc.exitCode}: ${(proc.stderr || proc.stray).trim() || "no output"}`,
+                : withAcceptProgram(
+                    `claude exited ${proc.exitCode}: ${(proc.stderr || proc.stray).trim() || "no output"}`,
+                    this.hostLabelFor(options.sessionId) ?? hostname(),
+                  ),
               code: proc.idleKilled ? "IDLE_TIMEOUT" : "PROVIDER_ERROR",
             },
           };
+
+      if (reason.kind === "error" && !proc.idleKilled) {
+        this.noteAcceptProgram(options.sessionId, proc.stderr || proc.stray);
+      }
 
       yield { type: "finish", reason };
     } finally {
