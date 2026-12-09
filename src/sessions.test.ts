@@ -2287,6 +2287,8 @@ console.log("sessions ok");
   const routes = fakeRouteHost();
   const { EventHub } = await import("./events.js");
   const need = { path: "/usr/local/bin/git", label: "box" };
+  const stoppedSeen = { count: 1, tasks: ["Sleep"], at: 5 };
+  const untrustedSeen = { folder: "repo", repo: "/w/repo", shown: "/w/repo", ships: ["CLAUDE.md"] };
 
   registerSessionRoutes(routes.ctx, {
     log: () => {},
@@ -2321,8 +2323,8 @@ console.log("sessions ok");
           loginNeeded: null,
           acceptNeeded: sid === "acc1" ? need : null,
           fallback: null,
-          stoppedTasks: null,
-          untrusted: null,
+          stoppedTasks: sid === "acc1" ? stoppedSeen : null,
+          untrusted: sid === "acc1" ? untrustedSeen : null,
           steers: { waiting: [], held: [] },
           suggestion: null,
         }),
@@ -2344,6 +2346,8 @@ console.log("sessions ok");
 
   let r = await respond("GET", "/dsh-oh-my-claude/side-questions?session=acc1");
   assert.deepEqual(r.body.acceptNeeded, need, "the poll carries the accept card's need");
+  assert.deepEqual(r.body.stoppedTasks, stoppedSeen, "the poll carries the stopped-tasks card");
+  assert.deepEqual(r.body.untrusted, untrustedSeen, "the poll carries the trust card");
   r = await respond("GET", "/dsh-oh-my-claude/side-questions?session=other");
   assert.equal(r.body.acceptNeeded, null, "a session with no refusal answers null");
   console.log("accept-route ok");

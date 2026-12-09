@@ -4,6 +4,7 @@
 import type { IncomingMessage } from "node:http";
 import type { AcceptReply } from "../adapter/accept-program.js";
 import { stringOf } from "../decode.js";
+import { serverText } from "../locale.js";
 import type { JsonValue } from "../dsh.js";
 import type { JsonReply } from "../sessions.js";
 import { UNHANDLED } from "./context.js";
@@ -30,13 +31,13 @@ export function acceptProgramRoutes(c: AcceptProgramRouteCtx): RouteHandler {
     const session = stringOf(body.session) ?? "";
 
     if (!session) {
-      return c.json(res, 400, { error: "session required" });
+      return c.json(res, 400, { error: serverText("acceptSessionRequired") });
     }
 
     const reply = await c.acceptProgram?.(session, body.list === true);
 
     return reply
       ? c.json(res, 200, { ...reply })
-      : c.json(res, 409, { error: "nothing to accept for this session" });
+      : c.json(res, 409, { error: serverText("acceptNothing") });
   };
 }

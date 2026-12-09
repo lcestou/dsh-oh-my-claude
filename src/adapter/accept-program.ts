@@ -6,8 +6,10 @@
 // whose button runs the command for them: their click is the consent, and the path is only ever
 // the one the CLI named, never one the browser sends.
 import { execFile } from "node:child_process";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { serverText } from "../locale.js";
-import { shq, shqCommand, sshArgs } from "../process.js";
+import { shqCommand, sshArgs } from "../process.js";
 import type { AcceptNeed } from "./types.js";
 
 /** The command every refusal names; matched in the CLI's own words, which stay English. */
@@ -74,6 +76,20 @@ export async function acceptProgram(
   };
 }
 
+/** The program and argv that run the CLI with `args`: directly here, or as one shell line over
+ *  ssh. A `~/` argument (a program path from the refusal) is expanded with `home` here, where no
+ *  shell runs the command, and left bare over ssh for the far box's shell to expand. */
+export function cliArgv(
+  command: string,
+  args: Array<string>,
+  sshHost: string | undefined,
+  home: string,
+): [string, Array<string>] {
+  return sshHost
+    ? ["ssh", sshArgs(sshHost, [shqCommand(command), ...args.map(shqCommand)].join(" "))]
+    : [command, args.map((a) => (a.startsWith("~/") ? join(home, a.slice(2)) : a))];
+}
+
 /** Run the CLI with `args`: here with `env`, or on `sshHost` over ssh, quoted for its shell.
  *  Never rejects; a spawn failure comes back as its message on stderr with no exit status. */
 export function runCli(
@@ -82,9 +98,7 @@ export function runCli(
   sshHost: string | undefined,
   env: NodeJS.ProcessEnv,
 ): Promise<CommandResult> {
-  const [cmd, argv] = sshHost
-    ? ["ssh", sshArgs(sshHost, [shqCommand(command), ...args.map(shq)].join(" "))]
-    : [command, args];
+  const [cmd, argv] = cliArgv(command, args, sshHost, homedir());
 
   return new Promise((resolve) => {
     execFile(

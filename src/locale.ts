@@ -216,6 +216,8 @@ const EN = {
   trustNoCard: "This session has no untrusted folder to trust.",
   trustUnavailable: "Folder trust is not available here.",
   trustSessionRequired: "Trust needs a session.",
+  acceptSessionRequired: "Accepting a program needs a session.",
+  acceptNothing: "There is nothing to accept for this session.",
   processNotRunning:
     "The Claude Code process for this session is not running. Send the message again to start a new one.",
   processNoTurnState:
@@ -419,6 +421,8 @@ const ZH = {
   trustNoCard: "此会话没有需要信任的文件夹。",
   trustUnavailable: "此处无法信任文件夹。",
   trustSessionRequired: "信任文件夹需要指定会话。",
+  acceptSessionRequired: "接受程序需要指定会话。",
+  acceptNothing: "此会话没有需要接受的程序。",
   processNotRunning: "此会话的 Claude Code 进程未在运行。请重新发送消息以启动新进程。",
   processNoTurnState: "此会话的 Claude Code 进程丢失了本轮状态。请重新发送消息。",
   compactAfterTurn: "Claude Code 正在处理这一轮。这一轮结束后，它会用自己的 /compact 压缩此会话。",

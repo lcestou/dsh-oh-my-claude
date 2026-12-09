@@ -2,9 +2,10 @@
 // built from it alone, and the route runs it only for a session with a refusal on record.
 import { strict as assert } from "node:assert";
 import type { IncomingMessage } from "node:http";
+import { serverText } from "../locale.js";
 import { acceptProgramRoutes } from "../routes/accept-program.js";
 import { objectOf, parseJson, serveRoutes } from "../test-context.js";
-import { acceptProgram, acceptProgramPath, withAcceptProgram } from "./accept-program.js";
+import { acceptProgram, acceptProgramPath, cliArgv, withAcceptProgram } from "./accept-program.js";
 import type { AcceptReply, CommandResult } from "./accept-program.js";
 
 // The CLI's 2.1.339 phrasings: one names the program, the others name only the command.
@@ -124,9 +125,15 @@ const recorder = (result: CommandResult) => {
 
   const none = await send("POST", "/p/accept-program", JSON.stringify({ session: "s2" }));
   assert.equal(none.status, 409);
+  assert.equal(
+    objectOf(parseJson(none.text)).error,
+    serverText("acceptNothing"),
+    "shown text is translated",
+  );
 
   const bad = await send("POST", "/p/accept-program", JSON.stringify({}));
   assert.equal(bad.status, 400);
+  assert.equal(objectOf(parseJson(bad.text)).error, serverText("acceptSessionRequired"));
 
   const other = await send("GET", "/p/accept-program");
   assert.equal(other.status, 404);
@@ -140,3 +147,16 @@ const recorder = (result: CommandResult) => {
 console.log("ok accept-program");
 
 process.exit(0);
+
+// A home-relative program path: expanded here (no shell runs the command), left bare for the far
+// box's shell to expand over ssh. Other arguments are unchanged.
+{
+  const [cmd, argv] = cliArgv("claude", ["accept-program", "~/bin/git"], undefined, "/home/u");
+  assert.equal(cmd, "claude");
+  assert.deepEqual(argv, ["accept-program", "/home/u/bin/git"]);
+
+  const [, remote] = cliArgv("claude", ["accept-program", "~/bin/git"], "box", "/home/u");
+  const line = remote.at(-1) ?? "";
+  assert.equal(line.includes("~/'bin/git'") && !line.includes("'~/"), true, `~ left bare: ${line}`);
+  console.log("accept-program home path ok");
+}
