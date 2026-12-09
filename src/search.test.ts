@@ -1,6 +1,6 @@
 // Offline self-check: bun src/search.test.ts. No network, no files.
 import assert from "node:assert/strict";
-import { recordText, queryWords, searchTranscript } from "./search.js";
+import { GREP_UNFOLDABLE, grepNeedle, recordText, queryWords, searchTranscript } from "./search.js";
 
 // 1. A user record holding both words matches: count 1, role "user", snippet holds the phrase.
 {
@@ -150,6 +150,55 @@ import { recordText, queryWords, searchTranscript } from "./search.js";
   assert(hit);
   assert(!/\n/.test(hit.snippet), "no newline in the snippet");
   assert(!/ {2}/.test(hit.snippet), "no double space in the snippet");
+}
+
+// The grep literal is the longest piece of a word as raw JSONL holds it, split at characters grep
+// cannot fold back, and without a UTF-8 grep at letters with case beyond ASCII; with no such piece
+// there is nothing to grep for.
+{
+  assert.equal(grepNeedle(["a", "wombat"]), "wombat", "the longest word");
+  assert.equal(grepNeedle(["привет"], true), "привет", "a UTF-8 grep folds Cyrillic");
+  assert.equal(grepNeedle(["привет"]), "", "a C grep does not");
+  assert.equal(grepNeedle(["éclat"], true), "éclat", "nor accents");
+  assert.equal(grepNeedle(queryWords("İstanbul"), true), "stanbul", "İ lowercases to i + U+0307");
+  assert.equal(grepNeedle(["kelvin"], true), "elv", "k may be a lowercased Kelvin sign");
+  assert.equal(grepNeedle(['"wombat"']), String.raw`\"wombat\"`, "a quote as JSON escapes it");
+  assert.equal(
+    grepNeedle([String.raw`c:\den`]),
+    String.raw`c:\\den`,
+    "a backslash as JSON escapes it",
+  );
+  assert.equal(grepNeedle(["éclaircissement"]), "ssement", "split at an accented letter and i");
+  assert.equal(grepNeedle(["搜索会话"]), "搜索会话", "caseless letters stay");
+  assert.equal(grepNeedle(["éé", "ⓐ"]), "", "nothing safe to grep");
+  assert.equal(grepNeedle([]), "", "no words");
+}
+
+// GREP_UNFOLDABLE is every character JS lowercasing makes out of a letter outside that letter's
+// simple case pair; a Unicode update to the runtime that adds one fails here.
+{
+  const made = new Set<string>();
+
+  for (let cp = 0; cp <= 0x10_ff_ff; cp += 1) {
+    if (cp >= 0xd8_00 && cp <= 0xdf_ff) {
+      continue;
+    }
+
+    const letter = String.fromCodePoint(cp);
+    const lower = letter.toLowerCase();
+
+    if (
+      lower !== letter &&
+      (lower.toUpperCase() !== letter.toUpperCase() ||
+        String.fromCodePoint(lower.codePointAt(0) ?? 0) !== lower)
+    ) {
+      for (const char of lower) {
+        made.add(char);
+      }
+    }
+  }
+
+  assert.deepEqual([...made].toSorted(), [...GREP_UNFOLDABLE].toSorted());
 }
 
 console.log("ok search");

@@ -138,7 +138,6 @@ import {
   modesUpTo,
   noteBoot,
   PERMISSION_MODES,
-  loadCommandCatalog,
   rememberStarted,
   CLAUDE_HOME,
   resolveClaudeHome,
@@ -179,7 +178,10 @@ import {
   mirrorReply,
   mirrorReplyBlocks,
   alreadyShown,
+  readTranscript,
 } from "../transcript.js";
+import { sessionSchedulesFrom } from "../scheduled-tasks.js";
+import { CLOCK_SLACK_MS } from "../cron-time.js";
 import { copyToAt, homeAt, plainSizeAt, readFromAt, readTextAt, sizeAt } from "../remote-fs.js";
 import type { FsBox } from "../remote-fs.js";
 import { checkoutRoot } from "../repo.js";
@@ -246,10 +248,11 @@ import {
   watchSettingsIn,
 } from "./routing.js";
 import type { Route, RouteFilter } from "./routing.js";
-import type { Continuation, ControlledProcess, ControlRequestEvent } from "./types.js";
+import type { Acquired, Continuation, ControlledProcess, ControlRequestEvent } from "./types.js";
 import {
   HOLD_IDLE_MS,
   inRelay,
+  CLAIM_HOLD_MS,
   isSettled,
   keepsLiveTurn,
   registryKey,
@@ -314,6 +317,7 @@ import {
   ASK_SUGGESTIONS,
   NO_PROCESS_FOR_ASIDE,
   REVIVE_KEEP,
+  REVIVE_WAIT_MS,
   SELECTION_EXPLAIN,
 } from "./asides.js";
 import { claudeOnlyRefusal } from "./claude-only.js";
@@ -349,7 +353,7 @@ import {
 import type { LoadedImage, LooseMessage, NativeCopies } from "./prompt.js";
 import { pruneReplaced, seedTranscriptText } from "./seed.js";
 import { busyEnterOf, CommandRows, commandNameOf, leavesQueue, lineReceipt } from "./lane.js";
-import { gateSettingsOf, localSpawnGate } from "./memory-gate.js";
+import { gateSettingsOf, localSpawnGate, untilAbort } from "./memory-gate.js";
 import type { Admission, MemoryGate } from "./memory-gate.js";
 import {
   accessModeOf,
@@ -596,6 +600,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    *  idle eviction killed with the spec the next turn would use. Survives eviction on purpose;
    *  lost on a dsh restart, where the keeper normally keeps the process alive anyway. */
   readonly lastTurnOptions = new Map<string, SessionOptions>();
+  /** Per registry key, the spawn `acquire` is making for it, settled once that process is
+   *  registered and set up (or the spawn failed). A second caller for the session waits on it and
+   *  then takes the registered process, instead of spawning another over it. */
+  private readonly spawning = new Map<string, Promise<void>>();
   /** Steers taken back for an edit, per session, keyed by the hold's first message id. */
   readonly heldSteers = new Map<string, Map<string, HeldSteer>>();
   /** Sessions whose last turn failed for want of a login, and the box that turn ran on. The composer
@@ -1722,7 +1730,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
           claimed: p.claimed,
           parked: p.parked !== undefined,
           relays: p.relays.size,
-          working: mount.liveTasksFor(sessionId).some((t) => t.endedAt === undefined),
+          working: mount.workingFor(sessionId, p),
           startedAt: p.startedAt,
           lastUsed: p.lastUsed,
           subagent: mount.isSubagentSession(sessionId) || mount.childKinds.has(sessionId),
@@ -1798,7 +1806,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         continue;
       }
 
-      const working = mount.liveTasksFor(sessionId).some((t) => t.endedAt === undefined);
+      const working = mount.workingFor(sessionId, p);
 
       if (
         !force &&
@@ -2522,9 +2530,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       !remoteWorkspaceFor(cwd)
         ? mcpAllowSettings(
             limits.mcp,
-            // shortcut: reads the default Claude home, not an account's own CLAUDE_CONFIG_DIR; pass the
-            // account dir here if accounts ever carry different plugin sets.
-            limits.mcp === "inherit" ? [] : mcpPluginIds(CLAUDE_HOME),
+            // The dir this mount's CLI runs against: an account's own config dir has its own plugins.
+            limits.mcp === "inherit" ? [] : mcpPluginIds(this.claudeHome),
           )
         : undefined;
 
@@ -2963,8 +2970,15 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * round settle first, so a full catalog takes about five seconds to reach the menu. The
    * `bridged` check runs after the wait, in the same slice as the register, so an init frame and
    * a `commands_changed` bridging at once cannot both claim a name.
+   *
+   * `fromFrame` is false for a restore (the saved file, or the catalog a hot reload carried): those
+   * names are bridged but not stamped as seen in the saved catalog.
    */
-  async bridgeCommands(names: Array<string>, agent: Agent | undefined): Promise<void> {
+  async bridgeCommands(
+    names: Array<string>,
+    agent: Agent | undefined,
+    fromFrame = true,
+  ): Promise<void> {
     // Optional service: cordis rejects `ctx.commands` unless it is in `inject`; `get` does not.
     const commands = this.ctx?.get("commands");
 
@@ -2990,15 +3004,16 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // The file is the union of what it already held and what this frame named, never one frame's
     // own list: `commands_changed` re-sends the catalog mid-session, and a temporary session's
     // Claude carries a catalog of its own; either can name one command, and both once wrote a
-    // menu of one over a menu of 152.
-    void loadCommandCatalog(this.stateDir).then((saved) =>
-      saveCommandCatalog(
+    // menu of one over a menu of 152. A name no frame has named for a month drops out of it.
+    //
+    // Only a frame stamps its names: a restore from the file or a hot reload re-bridges names no
+    // frame named just now, and stamping them would keep a gone command alive for good.
+    if (fromFrame) {
+      void saveCommandCatalog(
         this.stateDir,
-        [...new Set([...saved, ...names])].filter(
-          (cmd) => !ClaudeCodeAdapter.OWN_COMMANDS.has(cmd),
-        ),
-      ),
-    );
+        names.filter((cmd) => !ClaudeCodeAdapter.OWN_COMMANDS.has(cmd)),
+      );
+    }
 
     for (const cmd of names) {
       if (ClaudeCodeAdapter.OWN_COMMANDS.has(cmd) || this.bridged.has(cmd)) {
@@ -5225,12 +5240,17 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * the idle eviction (or a crash) took it, so a side question does not need a turn first. No
    * prompt is written: the process waits on stdin like any settled one. Undefined when this
    * mount never ran a turn for the session since dsh started, when a turn is running (the live
-   * process answers then), or when the spawn fails; the failure is logged.
+   * process answers then), or when the spawn fails; the failure is logged. `signal` stops a wait
+   * in the memory gate; without one the wait gives up after REVIVE_WAIT_MS.
    */
-  async revive(sessionId: string): Promise<ClaudeProcess | undefined> {
+  async revive(sessionId: string, signal?: AbortSignal): Promise<ClaudeProcess | undefined> {
     const live = this.processFor(sessionId);
 
+    // Taken for a side question or a compaction: that is use, as acquire() counts it, so the next
+    // sweep does not end an idle process (a finished subagent's, idle after one minute) under it.
     if (live?.alive) {
+      live.lastUsed = Date.now();
+
       return live;
     }
 
@@ -5241,19 +5261,41 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     try {
-      const { proc } = await this.acquire(options);
+      const { proc, claimedBefore } = await this.acquire({
+        ...options,
+        signal: signal ?? AbortSignal.timeout(REVIVE_WAIT_MS),
+      });
 
-      // No turn follows a revive, so nothing else would hand the process back to the spawn cap.
-      if (proc) {
+      // No turn follows a revive, so nothing else would hand the process back to the spawn cap. A
+      // claim a turn already held (this revive waited on its spawn) stays the turn's.
+      if (proc && !claimedBefore) {
         proc.claimed = false;
       }
 
       return proc ?? undefined;
     } catch (error) {
+      // A turn just took the process (a busy refusal while this revive waited on its spawn): the
+      // side question is asked of that process as it is, not of one switched or respawned for it.
+      // A busy one too, as revive's early return does: asides work mid-turn, and compactOnCli
+      // refuses a busy or just-claimed process on its own.
+      const taken = this.processFor(sessionId);
+
+      if (taken?.alive) {
+        return taken;
+      }
+
       this.log("warn", `revive ${sessionId}: ${errorText(error)}`);
 
       return undefined;
     }
+  }
+
+  /** When the session's live Claude process started, in ms; undefined when none is alive. The
+   *  Tasks tab lists only the session crons made since, as the earlier ones died with their process. */
+  processStartedAt(sessionId: string): number | undefined {
+    const proc = this.processFor(sessionId);
+
+    return proc?.alive ? proc.startedAt : undefined;
   }
 
   /** The live process for a session, by exact registry key, else by the `:sessionId` suffix so a session survives across mounts; undefined when none is alive. */
@@ -6010,6 +6052,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       proc.key = specKey(record.procSpec);
       proc.resuming = true;
       this.carryTotals(proc, sessionId);
+      void this.seedSchedules(proc, { sshHost: record.host }, record.startedAt);
       proc.onIdleResult = () => this.wake(sessionId, proc);
       this.hookProcess(proc, sessionId);
       this.processes.set(key2, proc);
@@ -6223,6 +6266,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       }
 
       this.carryTotals(proc, spec.sessionId);
+      void this.seedSchedules(proc, {}, proc.startedAt);
       proc.onIdleResult = () => this.wake(spec.sessionId, proc);
       this.hookProcess(proc, spec.sessionId);
       this.processes.set(key2, proc);
@@ -6716,8 +6760,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * Hold a local spawn until the memory gate finds room (only while Settings → Memory is switched
    * on; otherwise it returns at once without reading memory), naming the wait on the turn's status row
    * meanwhile. Throws an LlmError naming free memory and the reserve when the longest wait passes,
-   * and an ABORTED one when the turn is stopped while held; either way the status row is cleared,
-   * since no turn started to clear it.
+   * and an ABORTED one when the turn is stopped while held; either way a status row the wait made
+   * is cleared, since no turn started to clear it.
    */
   async admitSpawn(id: string, signal?: AbortSignal): Promise<void> {
     /** Push the session's status row to open tabs. */
@@ -6742,8 +6786,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       publish();
     };
 
-    /** Drop the status row the wait used. */
+    /** Drop the status row when the wait made it; a turn's own row is the turn's to clear. */
     const clear = () => {
+      if (!created) {
+        return;
+      }
+
       this.liveTurn.delete(id);
       publish();
     };
@@ -6784,13 +6832,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       });
     }
 
-    if (created) {
-      clear();
-    }
+    clear();
   }
 
   /** Reuse the session's process when its spec still matches; otherwise replace it. */
-  async acquire(options: SessionOptions, forceFresh?: boolean) {
+  async acquire(options: SessionOptions, forceFresh?: boolean): Promise<Acquired> {
     // The turn's abort signal is dropped: a revive long after this turn must not inherit its abort.
     this.lastTurnOptions.delete(options.sessionId);
     this.lastTurnOptions.set(options.sessionId, { ...options, signal: undefined });
@@ -6801,6 +6847,15 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       if (oldest !== undefined) {
         this.lastTurnOptions.delete(oldest);
       }
+    }
+
+    // The session's process counts as used from here: `prepare` and a model switch can take
+    // seconds, and a finished subagent's idle time is one minute, so the sweep could otherwise end
+    // the process this turn is about to take and wipe the config `prepare` just recorded.
+    const before = this.processes.get(registryKey(this.providerId, options.sessionId));
+
+    if (before) {
+      before.lastUsed = Date.now();
     }
 
     const prep = await this.prepare(options, { forceFresh });
@@ -6861,6 +6916,19 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     const key = specKey(prep.spec);
     const key2 = registryKey(this.providerId, options.sessionId);
+
+    // A spawn for this session is under way (held in the memory gate, or setting the process up):
+    // wait for it and take what it registered. The gate's await sits between the lookup below and
+    // the registration, so without this a revive (/btw, a recap, a compaction sync) racing a turn
+    // spawned a second Claude and orphaned the first. A Stop ends the wait.
+    for (let held = this.spawning.get(key2); held; held = this.spawning.get(key2)) {
+      try {
+        await untilAbort(held, options.signal);
+      } catch {
+        throw new LlmError("aborted", "ABORTED");
+      }
+    }
+
     let proc = this.processes.get(key2);
     // What a wake turn must not mistake for pending input: messages already written live, and the
     // context blocks and native copies the prompt would withhold.
@@ -6889,10 +6957,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // context stops where the transcript did not. Replace it, so the `--resume` below reads the
     // terminal turns back in. Not on a wake turn: that one exists to drain what the live process
     // already holds, and a kill here would lose it.
-    if (proc?.alive && proc.staleContext && !wakeOnlyTurn(options.messages, pendingFilter)) {
-      proc.kill();
-      proc = undefined;
-    }
+    const stale =
+      proc?.alive === true && proc.staleContext && !wakeOnlyTurn(options.messages, pendingFilter);
 
     // A process that still holds output from the gap is not ended for a spec that differs: a wake
     // turn exists only to show that output, so it keeps the process whatever changed since it was
@@ -6901,72 +6967,137 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // with turn frames queued. A respawn here killed an adopted keeper mid-reply and lost what it
     // wrote while dsh was away (#241 review).
     const keepForDrain =
+      !stale &&
       proc?.alive === true &&
       (wakeOnlyTurn(options.messages, pendingFilter) ||
         (flipOnly(proc.key, proc.spec?.child, prep.spec) && proc.hasTurnOutput()));
 
-    if (proc?.alive && proc.key !== key && !keepForDrain) {
-      await this.retarget(proc, prep.spec);
+    // Another caller was just handed this process (it is claimed, its turn not yet marked busy):
+    // replacing it would end that turn before it starts, so this caller is refused as if the turn
+    // were running. A revive that lands here falls back to the live process (see `revive`).
+    if (
+      proc?.alive &&
+      proc.claimed &&
+      Date.now() - proc.claimedAt < CLAIM_HOLD_MS &&
+      (stale || (proc.key !== key && !keepForDrain))
+    ) {
+      throw LlmError.fromFailure({
+        message: serverText("turnAlreadyRunning"),
+        code: "PROVIDER_BUSY",
+      });
     }
 
-    if (proc && (!proc.alive || (proc.key !== key && !keepForDrain))) {
-      proc.kill();
+    if (stale) {
+      proc?.kill();
       proc = undefined;
     }
 
-    if (!proc) {
-      // Evict first: idle processes past maxProcesses hold memory the gate would otherwise wait on.
-      this.evict();
+    // Replacing the process (a model or effort switch, a dead or stale one, none at all) runs one
+    // caller at a time per session, like a spawn: a second caller waits and takes what this one
+    // leaves, instead of switching or spawning over it.
+    const replacing = !proc?.alive || (proc.key !== key && !keepForDrain);
+    let settle: (() => void) | undefined;
+    // This call spawned the process below (its claim is this call's own).
+    let spawnedHere = false;
 
-      // Only a local spawn is held for memory: an SSH box's or remote workspace's is not ours.
-      if (!this.config.sshHost && !remoteWorkspaceFor(prep.cwd)) {
-        await this.admitSpawn(options.sessionId, options.signal);
+    if (replacing) {
+      this.spawning.set(
+        key2,
+        new Promise<void>((resolve) => {
+          settle = resolve;
+        }),
+      );
+    }
+
+    try {
+      if (proc?.alive && proc.key !== key && !keepForDrain) {
+        await this.retarget(proc, prep.spec);
       }
 
-      this.rememberChild(options.sessionId);
-      proc = new ClaudeProcess({
-        args: prep.args,
-        cwd: prep.cwd,
-        spec: prep.spec,
-        command: this.config.command,
-        spawner: this.spawnerFor(options.sessionId, prep.spec),
-        onExit: (p) => this.processExited(options.sessionId, key2, p),
-      });
-      proc.key = key;
-      proc.resuming = prep.session?.resuming ?? false;
-      proc.onIdleResult = () => this.wake(options.sessionId, proc);
-      this.hookProcess(proc, options.sessionId);
-      proc.claimed = true;
-      this.processes.set(key2, proc);
-      this.publishProcesses();
-      // Awaited: the write must precede the first prompt's (see sendInitialize).
-      await this.sendInitialize(proc);
-      // The spawn is where `liveMode` changes without a pick.
-      this.publishPermissionMode(options.sessionId);
-
-      if (this.config.debug) {
-        this.log("info", `spawn cwd=${prep.cwd} claude ${prep.args.join(" ")}`);
+      if (proc && (!proc.alive || (proc.key !== key && !keepForDrain))) {
+        proc.kill();
+        proc = undefined;
       }
 
-      void this.refreshCliModels(proc);
-      // A session that was set to ultracode keeps it in every process started for it.
-      void this.applyUltracode(proc, options.sessionId);
+      if (!proc) {
+        spawnedHere = true;
+        // Evict first: idle processes past maxProcesses hold memory the gate would otherwise wait on.
+        this.evict();
 
-      // Last, after the process is registered, so a second caller during the read finds this
-      // process and does not spawn another. Awaited: the first result must find the totals in place, and a result that beat the read
-      // would be measured against the stand-in, which is wrong whenever the last process died
-      // without writing its totals. One file read on a path that runs once per process.
-      if (proc.resuming) {
-        await this.seedTotals(proc, options.sessionId, prep.cwd, prep.session?.id);
+        // Only a local spawn is held for memory: an SSH box's or remote workspace's is not ours.
+        if (!this.config.sshHost && !remoteWorkspaceFor(prep.cwd)) {
+          await this.admitSpawn(options.sessionId, options.signal);
+        }
+
+        this.rememberChild(options.sessionId);
+        proc = new ClaudeProcess({
+          args: prep.args,
+          cwd: prep.cwd,
+          spec: prep.spec,
+          command: this.config.command,
+          spawner: this.spawnerFor(options.sessionId, prep.spec),
+          onExit: (p) => this.processExited(options.sessionId, key2, p),
+        });
+        proc.key = key;
+        proc.resuming = prep.session?.resuming ?? false;
+        proc.onIdleResult = () => this.wake(options.sessionId, proc);
+        this.hookProcess(proc, options.sessionId);
+        proc.claimed = true;
+        proc.claimedAt = Date.now();
+        this.processes.set(key2, proc);
+        this.publishProcesses();
+        // Awaited: the write must precede the first prompt's (see sendInitialize).
+        await this.sendInitialize(proc);
+        // The spawn is where `liveMode` changes without a pick.
+        this.publishPermissionMode(options.sessionId);
+
+        if (this.config.debug) {
+          this.log("info", `spawn cwd=${prep.cwd} claude ${prep.args.join(" ")}`);
+        }
+
+        void this.refreshCliModels(proc);
+        // A session that was set to ultracode keeps it in every process started for it.
+        void this.applyUltracode(proc, options.sessionId);
+
+        // Last, after the process is registered, so a second caller during the read finds this
+        // process and does not spawn another. Awaited: the first result must find the totals in place, and a result that beat the read
+        // would be measured against the stand-in, which is wrong whenever the last process died
+        // without writing its totals. One file read on a path that runs once per process.
+        if (proc.resuming) {
+          await this.seedTotals(proc, options.sessionId, prep.cwd, prep.session?.id);
+        }
+      }
+    } catch (error) {
+      // The spawn's setup failed after it registered the process (initialize or the totals read
+      // threw): end it and take it out of the registry. A later turn would otherwise reuse a
+      // process that never got its initialize, and a claim left on it would keep the reaper off.
+      if (spawnedHere && proc) {
+        proc.claimed = false;
+        proc.kill();
+
+        if (this.processes.get(key2) === proc) {
+          this.processes.delete(key2);
+          this.publishProcesses();
+        }
+      }
+
+      throw error;
+    } finally {
+      if (replacing) {
+        this.spawning.delete(key2);
+        settle?.();
       }
     }
 
     // A reused process is as exposed as a new one until its turn marks it busy; the fresh
-    // `lastUsed` keeps the idle reaper off it for the same stretch.
+    // `lastUsed` keeps the idle reaper off it for the same stretch. `claimedBefore`: another caller
+    // (a turn whose spawn this one waited on) holds the claim, which only that caller may hand back.
+    const claimedBefore = proc.claimed && !spawnedHere;
     proc.claimed = true;
+    proc.claimedAt = Date.now();
     proc.lastUsed = Date.now();
 
-    return { prep, proc };
+    return { prep, proc, claimedBefore };
   }
 
   /**
@@ -7005,6 +7136,53 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       proc.costSoFar = last.costTotal;
       proc.apiMsSoFar = last.apiTotal;
     })();
+  }
+
+  /**
+   * Give a process adopted after a dsh restart the session crons and `/loop` wakes its transcript
+   * shows it made, so the idle reaper keeps sparing it: the lines it wrote before the restart are
+   * not read again. Only records from `since` on count, the process's own start, since a job made by
+   * an earlier process of the session died with it. `box` is where the CLI runs and `proc.cwd` its
+   * cwd there. Never rejects; a transcript that cannot be read leaves the holds empty, as before.
+   * The adoption paths do not wait on it.
+   */
+  async seedSchedules(proc: ClaudeProcess, box: FsBox, since: number): Promise<void> {
+    const id = proc.spec.sessionId;
+
+    if (!id) {
+      return;
+    }
+
+    let folded;
+    // Until the read settles the process counts as holding a wake (bounded), so a sweep that lands
+    // first does not end a process whose schedules are still being read back.
+    proc.schedules.seedStarted();
+
+    try {
+      const home = box.sshHost ? `${await homeAt(box)}/.claude` : this.claudeHome;
+      folded = await readTranscript(
+        box,
+        `${home}/projects/${projectDirName(proc.cwd)}/${id}.jsonl`,
+      );
+    } catch (error) {
+      this.log("warn", `seed schedules ${id}: ${errorText(error)}`);
+
+      return;
+    } finally {
+      proc.schedules.seedSettled();
+    }
+
+    if (!folded) {
+      return;
+    }
+
+    const { jobs, wakes } = sessionSchedulesFrom(folded);
+    // dsh's clock against the CLI's record times: a box's skew gets CLOCK_SLACK_MS.
+    const from = since - CLOCK_SLACK_MS;
+    proc.schedules.seed({
+      jobs: jobs.filter((j) => j.at >= from),
+      wakes: wakes.filter((w) => w.at >= from),
+    });
   }
 
   /**
@@ -7739,11 +7917,25 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     return key.slice(`${this.providerId}:`.length);
   }
 
+  /**
+   * Whether a settled process still does work no turn shows: a background task (a
+   * `run_in_background` Bash, a background subagent) runs while the CLI writes nothing, and a
+   * pending session cron or `/loop` wake lives only in this process. Ending it ends or loses that
+   * work. Wrong for a task whose end frame never reached a turn: it reads as running until a turn
+   * clears it.
+   */
+  workingFor(sessionId: string, p: ClaudeProcess): boolean {
+    return (
+      this.liveTasksFor(sessionId).some((t) => t.endedAt === undefined) || p.schedules.pending()
+    );
+  }
+
   /** Kill this adapter's own processes that are dead, or settled and idle past processIdleMs, and
    *  forget their sessions. Runs before each spawn and on every WATCH_SWEEP_MS tick of `apply`'s
    *  sweep; before #241 it ran only before a spawn, so an idle process lived until another session
-   *  started one. A process mid-turn, waiting on a relayed tool, parked for a steer, running a
-   *  background task, or whose CLI wrote turn output within its idle time is never idle. A dsh
+   *  started one. A process mid-turn, claimed by a turn still preparing it, waiting on a relayed
+   *  tool, parked for a steer, running a background task, holding a session cron or `/loop` wake,
+   *  or whose CLI wrote turn output within its idle time is never idle. A dsh
    *  child agent (subagent or team member) gets the minutes set under Settings → Finished
    *  subagents instead (1 by default, read from `boxHintsSeen`): it is done once idle, and a swarm
    *  of 20 finished workers held about 6 GB for the full 30 minutes (2026-12-04). */
@@ -7755,17 +7947,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         continue;
       }
 
-      // A background task (a `run_in_background` Bash, a background subagent) runs while the CLI
-      // writes nothing, and ending the process ends it. Wrong for a task whose end frame never
-      // reached a turn: it holds the process until the spawn cap or a turn clears it.
       const id = this.ownSessionId(key);
-      const tasks = this.liveTasksFor(id);
-      const working = tasks.some((t) => t.endedAt === undefined);
+      const working = this.workingFor(id, p);
       // `childKinds` is recorded at spawn, so a child dsh has already disposed still counts.
       const child = this.childKinds.has(id) || this.isSubagentSession(id);
       const idleMs = child ? subagentIdleMs(this.boxHintsSeen) : this.config.processIdleMs;
 
-      if (!p.alive || (isSettled(p) && !working && now - p.lastUsed > idleMs)) {
+      // `claimed`: a turn has taken the process and is still preparing it (as `evict` checks).
+      if (!p.alive || (isSettled(p) && !p.claimed && !working && now - p.lastUsed > idleMs)) {
         p.kill();
         this.processes.delete(key);
         this.noteExitStopped(id);
@@ -7801,10 +7990,19 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   evict() {
     this.reapIdle();
 
-    const idle = [...this.processes.entries()]
-      .filter(([k]) => k.startsWith(`${this.providerId}:`))
-      .filter(([, p]) => isSettled(p) && !p.claimed)
-      .toSorted((a, b) => a[1].lastUsed - b[1].lastUsed);
+    // Longest idle first, but a process still working in the background (a task, a session cron, a
+    // `/loop` wake) only after every one that is not: ending it loses that work.
+    const candidates: Array<{ key: string; p: ClaudeProcess; working: boolean }> = [];
+
+    for (const [key, p] of this.processes) {
+      if (key.startsWith(`${this.providerId}:`) && isSettled(p) && !p.claimed) {
+        candidates.push({ key, p, working: this.workingFor(this.ownSessionId(key), p) });
+      }
+    }
+
+    const idle = candidates.toSorted(
+      (a, b) => Number(a.working) - Number(b.working) || a.p.lastUsed - b.p.lastUsed,
+    );
 
     while (this.ownProcessCount() >= this.config.maxProcesses && idle.length > 0) {
       const next = idle.shift();
@@ -7813,7 +8011,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         break;
       }
 
-      const [key, p] = next;
+      const { key, p } = next;
       p.kill();
       this.processes.delete(key);
       // An eviction picks settled processes, and a settled one can still run background work.
@@ -8439,6 +8637,19 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return;
     }
 
+    // The turn's only waits before it marks the process busy. acquire() claimed the process, and
+    // the spawn cap and idle reaper skip a claimed one, so a failure here hands the claim back.
+    let rowsOk: boolean;
+    let routerOnly: string | undefined;
+
+    try {
+      rowsOk = (await rowsSupported()).ok;
+      routerOnly = await this.routerOnly(prep.spec.model);
+    } catch (error) {
+      proc.claimed = false;
+      throw error;
+    }
+
     proc.prep = prep;
 
     if (cont.mode !== "relay") {
@@ -8493,7 +8704,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const rowMode = nativeToolRows(
       { toolActivity: this.config.toolActivity, toolsInline: this.toolsInline() },
       formatVersion,
-      (await rowsSupported()).ok,
+      rowsOk,
     );
 
     if (rowMode.refused && !this.rowsRefused.has(options.sessionId)) {
@@ -8569,7 +8780,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       dshCalls: proc.dshCalls,
       relayed: proc.relayed,
       hostLabel: this.hostLabelFor(options.sessionId),
-      routerOnly: await this.routerOnly(prep.spec.model),
+      routerOnly,
       settingsKey: prep.settingsKey,
       via: prep.via,
       // A 5xx or 529 asks the status page once a minute; the note lands on the next retry line.
@@ -9859,11 +10070,17 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    *  not running, and read back its summary. Undefined when the CLI could not or did not compact. */
   async compactOnCli(sessionId: string, signal?: AbortSignal): Promise<string | undefined> {
     const held = this.processFor(sessionId);
-    const proc = await this.revive(sessionId);
+    const proc = await this.revive(sessionId, signal);
 
     // A turn the CLI started on its own (a background task finished) leaves output queued with no
-    // dsh turn reading it; `/compact` would queue behind it and this loop would eat that turn.
-    if (!proc?.alive || cliMidTurn(proc) || proc.hasTurnOutput()) {
+    // dsh turn reading it; `/compact` would queue behind it and this loop would eat that turn. A
+    // process a dsh turn has just claimed (its prompt not yet written) is that turn's too.
+    if (
+      !proc?.alive ||
+      cliMidTurn(proc) ||
+      proc.hasTurnOutput() ||
+      (proc.claimed && Date.now() - proc.claimedAt < CLAIM_HOLD_MS)
+    ) {
       return undefined;
     }
 

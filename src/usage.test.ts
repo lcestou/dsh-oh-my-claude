@@ -17,7 +17,6 @@ import {
 } from "./usage.js";
 import { tempDir } from "./test-tmp.js";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { ConnectionPolicy } from "./dsh.js";
 import { fakePluginContext, objectOf, serveRoutes } from "./test-context.js";
 import type { RouteHandler } from "./test-context.js";
 
@@ -644,13 +643,11 @@ console.log("breakdown-cache ok");
   console.log("usage reader ok");
 }
 
-/** Mounts the usage route on a host double with `connection`, `identity` and the route options,
- *  and serves it over a loopback socket. The route reads the injected host's webServer, connection
- *  and effect, nothing more. */
+/** Mounts the usage route on a host double with `identity` and the route options, and serves it
+ *  over a loopback socket. The route reads the injected host's webServer and effect, nothing more. */
 const mountUsage = async (
   identity: Parameters<typeof registerUsageRoute>[2],
   options?: Parameters<typeof registerUsageRoute>[3],
-  connection: ConnectionPolicy = {},
 ) => {
   let handler: RouteHandler | undefined;
 
@@ -663,7 +660,6 @@ const mountUsage = async (
         return () => {};
       },
     },
-    connection,
     effect: (fn) => {
       fn();
     },
@@ -699,23 +695,12 @@ const weeklyAnswer = (percent: number, resetsAt: number) =>
     { status: 200 },
   );
 
-// dsh past 0.2.2-rc.5 (harness #8266) checks the login cookie before a plugin route runs and dropped
-// `connection.requestRejection`; an older dsh still leans on the plugin's own check.
+// dsh checks the login cookie before a plugin route runs; the route answers a wrong method itself.
 {
-  /** Mounts the usage route on a host double with `connection` and POSTs to it; returns the status, 405 when the route itself answered. */
-  const serve = async (connection: ConnectionPolicy) => {
-    const { send } = await mountUsage(
-      async () => ({ host: "h", email: null }),
-      undefined,
-      connection,
-    );
+  const { send } = await mountUsage(async () => ({ host: "h", email: null }));
 
-    return (await send("POST", "/dsh-oh-my-claude/usage")).status;
-  };
-
-  assert.equal(await serve({}), 405, "a dsh without requestRejection reaches the route itself");
-  assert.equal(await serve({ requestRejection: () => 401 }), 401, "an older dsh's refusal holds");
-  console.log("usage route auth ok");
+  assert.equal((await send("POST", "/dsh-oh-my-claude/usage")).status, 405, "GET only");
+  console.log("usage route method ok");
 }
 
 // The usage route folds a fresh reply into the login's history and sends the ended windows back,

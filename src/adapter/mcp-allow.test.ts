@@ -90,6 +90,8 @@ assert.ok(!args.includes("--strict-mcp-config"), "settings, skills and hooks sti
 
 const side = buildArgs({ model: "m", config: new Config({}), mcpAllow, purpose: "session-title" });
 
-assert.ok(!side.includes("--settings"), "a side call keeps its own servers");
+const sideSettings = JSON.parse(side[side.indexOf("--settings") + 1] ?? "{}");
+
+assert.equal(sideSettings.allowedMcpServers, undefined, "a side call keeps its own servers");
 
 console.log("mcp-allow ok");

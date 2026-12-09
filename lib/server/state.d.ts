@@ -54,11 +54,19 @@ export declare function pendingSelection(events: ReadonlyArray<{
     provider: string;
     model: string | undefined;
 } | undefined;
-/** The bridged slash-command names, or an empty list when the file is missing, unreadable or not
- *  an array. Never throws. */
-export declare function loadCommandCatalog(dir: string): Promise<Array<string>>;
-/** Remember the catalog; a write that fails leaves the menu to the next init frame, not an error. */
-export declare function saveCommandCatalog(dir: string, names: Array<string>): Promise<void>;
+/** How long a name stays in the saved catalog after the last init frame that named it. The catalog
+ *  is box-wide and unions every frame, so a command from a repo since deleted, or a skill since
+ *  removed, would otherwise stay in every session's menu for good. */
+export declare const COMMAND_UNSEEN_MS: number;
+/** The bridged slash-command names a frame named within `COMMAND_UNSEEN_MS` of `now`, or an empty
+ *  list when the file is missing or unreadable. A restart restores from here without a frame, so
+ *  the age filter is what drops a gone name from the menu. Never throws. */
+export declare function loadCommandCatalog(dir: string, now?: number): Promise<Array<string>>;
+/** Stamp `names` as named by an init frame at `now`, keep the other saved names, and drop every
+ *  name no frame has named for `COMMAND_UNSEEN_MS`. Writes the names to `commands.json` and their
+ *  stamps to `commands-seen.json`. A write that fails leaves the menu to the next init frame, not
+ *  an error. */
+export declare function saveCommandCatalog(dir: string, names: Array<string>, now?: number): Promise<void>;
 /** The saved holds keyed by session id, or an empty record when the file is missing, unreadable
  *  or not an object. Never throws. */
 export declare function loadHolds(dir: string): Promise<Record<string, unknown>>;

@@ -486,13 +486,6 @@ export interface WebServer {
         handler: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
     }): () => void;
 }
-/** Mirrors: @deepseek-ai/dsh-client-connection (host half): trusted-host plus login-cookie check. */
-export interface ConnectionPolicy {
-    /** Gone from dsh past 0.2.2-rc.5 (harness #8266), whose web server checks each route's `auth`
-     *  itself. Absent means that check already ran; the plugin's routes are safe to skip their own
-     *  only because of it. */
-    requestRejection?(req: IncomingMessage): number | undefined;
-}
 /** Mirrors: @deepseek-ai/dsh-session-persistence-jsonl/lib/types/index.d.ts */
 export interface SessionPersistence {
     /** dsh 0.1.5 answers `{ header, revision, sizeBytes? }` snapshots; older dsh answered headers.
@@ -729,7 +722,6 @@ export interface PluginContext {
     sessionController?: SessionController;
     sessionPersistence?: SessionPersistence;
     webServer?: WebServer;
-    connection?: ConnectionPolicy;
     on?(event: string, cb: (...args: Array<unknown>) => void, options?: {
         global?: boolean;
     }): void;

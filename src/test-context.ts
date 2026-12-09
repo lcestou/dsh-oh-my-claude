@@ -724,7 +724,6 @@ export function fakeRouteHost({
         return () => {};
       },
     },
-    connection: { requestRejection: () => undefined },
     sessions: { get: () => undefined },
     sessionPersistence: {
       list: async () =>
