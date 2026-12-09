@@ -23,7 +23,7 @@ const SPEED = /\d+(?:\.\d+)? tok\/s/;
 
 /** Where dsh writes the reading: the activity pill in the composer dock, and the rows of the
  *  dialog it opens, which is portaled to the body. */
-const SPEED_ROOTS = '[data-composer-stat="activity"], [data-session-stats-details]';
+export const SPEED_ROOTS = '[data-composer-stat="activity"], [data-session-stats-details]';
 
 /** Whether a burst of mutations reached a place `paintSpeed` writes: inside one of its roots, or
  *  one added. Undefined records (a burst too big to keep) count as yes. */

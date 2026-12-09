@@ -88,7 +88,6 @@ const idle: SubprocessHandle = {
   stderr: new PassThrough(),
   done: new Promise(() => {}),
   terminate() {},
-  waitForExit: async () => {},
 };
 
 seamSpawner(
@@ -119,6 +118,22 @@ if (process.platform !== "win32") {
       `the seam child finds ${dir}, as a node child does`,
     );
   }
+}
+
+// dsh types each stream as absent unless the spec asked for a pipe. A seam child that comes back
+// without one is stopped and refused at the spawn, rather than handed on to fail at the first write.
+{
+  let stopped = false;
+
+  const pipeless = seamSpawner({
+    spawn: () => ({ ...idle, stdin: undefined, terminate: () => void (stopped = true) }),
+  });
+
+  assert.throws(() => pipeless("claude", [], "/w"), /without its stdio pipes/, "refused");
+  assert.equal(stopped, true, "the child is stopped");
+
+  const piped = seamSpawner({ spawn: () => idle })("claude", [], "/w");
+  assert.equal(piped.stdin, idle.stdin, "a piped child's streams are handed on as they are");
 }
 
 console.log("spawn-mode ok");

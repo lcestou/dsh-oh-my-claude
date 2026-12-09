@@ -431,7 +431,10 @@ export interface ClaudeStreamPartial {
  */
 export declare function nodeSpawner(command: string, args: Array<string>, cwd: string, envOverride?: Record<string, string>): SubprocessHandle;
 /**
- * dsh's subprocess seam (`ctx.subprocess`). Same shape by definition. The seam owns the whole
+ * dsh's subprocess seam (`ctx.subprocess`). Same shape by definition, once the three pipes it asks
+ * for are there: dsh types each stream as absent when the spec did not ask for a pipe, so a child
+ * without one is a seam that changed its contract, and it is stopped and reported rather than
+ * handed on to fail at the first write. The seam owns the whole
  * process tree, so Claude and what it started end when dsh exits. It drops credential-shaped names
  * from the environment it hands a child and keeps the ones the caller passes, so the ones dsh runs
  * with are passed here (`credentialEnv`): an `ANTHROPIC_API_KEY` login keeps working, as it does

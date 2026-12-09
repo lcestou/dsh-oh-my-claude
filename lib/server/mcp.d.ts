@@ -189,8 +189,10 @@ export interface McpBridge {
  * Where a local Claude reaches the web server route. A server bound to every interface (no host, or
  * a wildcard) answers on 127.0.0.1; one bound to a single address (`dsh web --host 172.25.0.3`, as
  * in a container behind a reverse proxy) answers only there, so 127.0.0.1 would refuse the bridge.
+ * Undefined while the server has no port: dsh sets it only once it listens, and a URL built
+ * before that would read `:undefined`.
  */
-export declare function webServerBase(webServer: Pick<WebServer, "port" | "host">): string;
+export declare function webServerBase(webServer: Pick<WebServer, "port" | "host">): string | undefined;
 /**
  * Whether the bridge's own web server route answers the CLI. A keyed GET reaches `serve`, which
  * answers 405 to anything but POST; any other answer (dsh-remote's 403 `unauthorized`, a login

@@ -2,9 +2,6 @@
 
 /** English. */
 export const en = {
-  // Collapsible card
-  "main.card.show": "Show {title}",
-  "main.card.hide": "Hide {title}",
   // Session origin pills (the "dsh" pill stays the product name)
   "main.origin.imported": "imported",
   "main.origin.terminal": "terminal",
@@ -740,8 +737,6 @@ export const en = {
 
 /** Chinese, one per English key. */
 export const zh = {
-  "main.card.show": "显示 {title}",
-  "main.card.hide": "隐藏 {title}",
   "main.origin.imported": "已导入",
   "main.origin.terminal": "终端",
   "main.origin.archived": "已归档",

@@ -12,52 +12,17 @@
 // --all walks $DSH_HOME/sessions (default ~/.dsh/sessions). Stop dsh-web before --apply. The
 // original log is kept next to the repaired one as session.jsonl.zstd.bak-<timestamp>. The
 // module's own self-check is `bun src/session-repair.test.ts`.
-import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { headless, migrate, readLog, repair, writeLog } from "../src/session-repair.js";
 import type { Catalog } from "../src/session-repair.js";
+import { dshPrefix } from "./dsh-prefix.ts";
 
 const args = process.argv.slice(2);
 
-/** Return true when a flag is present on the command line, the first of three tiny argument
- *  helpers.
- */
+/** Return true when a flag is present on the command line. */
 const flag = (name: string) => args.includes(name);
-
-/** Return the value following an option flag, or undefined when it is absent, so `--dsh x` reads as
- *  `x`.
- */
-const opt = (name: string) => {
-  const i = args.indexOf(name);
-
-  return i === -1 ? undefined : args[i + 1];
-};
-
-/** Narrow `T | undefined` to `T` so a defined value can be passed where the type requires it,
- *  without an `as` assertion.
-
-/** Resolve the npm prefix holding dsh 0.1.5+, from `--dsh` or the `dsh` on PATH, so the catalog is
- *  found at dsh's own install layout.
- */
-function dshPrefix(): string {
-  const given = opt("--dsh");
-
-  if (given) {
-    return resolve(given);
-  }
-
-  const bin = execFileSync("sh", ["-c", "command -v dsh"]).toString().trim();
-  const real = execFileSync("readlink", ["-f", bin]).toString().trim();
-  // A launcher script that pins its own node names the bin.js path inside; a symlinked bin.js
-  // is that path itself. Either way: <prefix>/lib/node_modules/@deepseek-ai/dsh/lib/bin.js
-  const launcher = readFileSync(real, "utf8").slice(0, 4096);
-  const named = /(\S+)\/lib\/node_modules\/@deepseek-ai\/dsh\/lib\/bin\.js/.exec(launcher)?.[1];
-  const prefix = named?.replace(/^"?\$HOME/, homedir()).replace(/"$/, "") ?? dirname(real);
-
-  return named !== undefined ? resolve(prefix) : resolve(prefix, "..", "..", "..", "..", "..");
-}
 
 /** Import dsh's session-format catalog module by path, failing with a clear message when dsh 0.1.5+
  *  is not installed at the prefix.

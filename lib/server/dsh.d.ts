@@ -64,7 +64,7 @@ export interface SessionHeader {
     readonly cwd?: string;
     readonly parentSession?: SessionId;
     readonly isSeeded: boolean;
-    readonly origin?: "subagent";
+    readonly origin?: "subagent" | "side";
     readonly delegationDepth?: number;
     readonly agentPreset?: string;
 }
@@ -74,7 +74,12 @@ export interface SessionEvent {
     seq: number;
     time: number;
     data: Record<string, JsonValue>;
-    surfaceOp?: "append";
+    /** `"append"`, or a span of earlier events this one replaces. */
+    surfaceOp?: "append" | {
+        readonly op: "replace";
+        readonly startSeq: number;
+        readonly endSeq: number;
+    };
     sourceEventSeqs?: Array<number>;
 }
 export interface Session {
@@ -99,7 +104,6 @@ export interface Session {
     /** The folded `request/header`; `config` is the route the last request ran on, and `tools` is
      *  exactly what dsh offers the model next, so code mode shows only `run_code` there. */
     requestHeader(): {
-        version: number;
         config?: {
             provider?: string;
             model?: string;
@@ -112,26 +116,11 @@ export interface Session {
     } | undefined;
 }
 export interface SessionStore {
-    create(id?: SessionId, options?: {
-        seed?: ReadonlyArray<SessionEvent>;
-        meta?: {
-            cwd?: string;
-            createdAt?: number;
-        };
-    }): Session;
-    prepare(id?: SessionId, options?: {
-        seed?: ReadonlyArray<SessionEvent>;
-        meta?: {
-            cwd?: string;
-            createdAt?: number;
-        };
-    }): Session;
     enter(session: Session): () => void;
     announce(session: Session): void;
     flush(session: Session): Promise<boolean>;
     get(id: SessionId): Session | undefined;
     list(): Array<Session>;
-    fork(source: Session | SessionId, boundary?: number, childSessionId?: SessionId): Session;
     on?(event: string, cb: (...args: Array<unknown>) => void): void;
 }
 /** Mirrors: @deepseek-ai/dsh-session-query `SessionObservation`, the fields a wake reads. A lease:
@@ -218,10 +207,6 @@ export interface AgentRegistry {
     requireInitiator(): Agent;
     withInitiator<T>(agent: Agent, operation: () => T): T;
     withoutInitiator<T>(operation: () => T): T;
-    setFactory(factory: {
-        createAgent: (ctx: PluginContext, opts: JsonValue) => Promise<Agent>;
-        resume: (ctx: PluginContext, opts: JsonValue) => Promise<Agent>;
-    }): () => void;
     create(options: {
         sessionId: SessionId;
         meta?: {
@@ -239,22 +224,20 @@ export interface AgentRegistry {
     }>;
     register(agent: Agent): () => void;
     enter(agent: Agent, owner: Agent | undefined): () => void;
-    announce(agent: Agent): void;
     get(id: SessionId): Agent | undefined;
     list(): Array<Agent>;
-    roots(): Array<Agent>;
 }
 /** Mirrors: @deepseek-ai/dsh-subprocess/lib/types/types.d.ts */
 export interface SubprocessHandle {
-    stdin: Writable;
-    stdout: Readable;
-    stderr: Readable;
+    /** Each stream is there only when the spawn spec asked for a pipe. */
+    stdin: Writable | undefined;
+    stdout: Readable | undefined;
+    stderr: Readable | undefined;
     done: Promise<{
         exitCode: number | null;
         signal: string | null;
     }>;
     terminate(): void;
-    waitForExit(): Promise<void>;
 }
 export interface SubprocessSpawnSpec {
     argv: ReadonlyArray<string>;
@@ -344,7 +327,7 @@ export interface Workspace {
     id: WorkspaceId;
     path: string;
     title: string;
-    sessionIds: Array<SessionId>;
+    sessionIds: ReadonlyArray<SessionId>;
     /** Put a flushed session on this workspace's list; dsh checks its stored cwd is this path. */
     attachSession(sessionId: SessionId): Promise<void>;
 }
@@ -382,14 +365,15 @@ export interface SessionController {
     prompt(request: {
         sessionId: SessionId;
         requestId: string;
-        /** Required from dsh 0.1.7: queue behind the running turn, or steer into it. Optional here
-         *  so the same call types against 0.1.5 and 0.1.6, which have no such field. */
-        mode?: "queue" | "steer";
+        /** Queue behind the running turn, or steer into it. */
+        mode: "queue" | "steer";
         content: Array<{
             type: "text";
             text: string;
         }>;
-    }, signal?: AbortSignal): Promise<void>;
+    }, signal?: AbortSignal): Promise<{
+        readonly accepted: true;
+    } | void>;
     /** The session's passive state; `cursor` is the seq of its last committed event. Reading it does
      *  not wake a cold session. */
     state(request: {
@@ -438,7 +422,7 @@ export interface ImageAttachmentRef {
     readonly name?: string;
 }
 export interface StoredImageAttachment {
-    data: ArrayBuffer;
+    data: Uint8Array;
     ref: ImageAttachmentRef;
 }
 /** Mirrors: @deepseek-ai/dsh-tools/lib/types/index.d.ts (minimal tool registry shape) */
@@ -474,7 +458,8 @@ export interface DshToolsRegistry {
 }
 /** Mirrors: @deepseek-ai/dsh-host-webserver/lib/types/index.d.ts */
 export interface WebServer {
-    readonly port: number;
+    /** Undefined until the server listens. */
+    readonly port: number | undefined;
     /** The configured bind address (`dsh web --host`); undefined or a wildcard means every interface. */
     readonly host?: string | undefined;
     register(route: {
@@ -490,7 +475,7 @@ export interface WebServer {
 export interface SessionPersistence {
     /** dsh 0.1.5 answers `{ header, revision, sizeBytes? }` snapshots; older dsh answered headers.
      *  `formatStatus` says whether the stored log is at the version this dsh writes. */
-    list(): Promise<Array<SessionHeader | {
+    list(): Promise<ReadonlyArray<SessionHeader | {
         header: SessionHeader;
         formatStatus?: "current" | "migration-required";
     }>>;
@@ -504,7 +489,7 @@ export interface SessionPersistence {
     open(id: SessionId, access: "read" | "write"): Promise<SessionWriteHandle & {
         header: SessionHeader;
         read(offset?: number): Promise<{
-            events: Array<SessionEvent>;
+            events: ReadonlyArray<SessionEvent>;
         }>;
     }>;
     /** dsh 0.1.7: the stored log's absolute path from its header, without touching the disk. */
@@ -655,7 +640,7 @@ export interface PluginContext {
             /** `attachments: true` admits composer attachments; without it dsh's executor refuses
              *  an invocation carrying any ("/name does not accept attachments"). */
             input?: {
-                hint?: string;
+                hint: string;
                 attachments?: boolean;
             };
             recordInput?: boolean;

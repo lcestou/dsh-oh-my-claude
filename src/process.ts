@@ -665,7 +665,10 @@ export function nodeSpawner(
 }
 
 /**
- * dsh's subprocess seam (`ctx.subprocess`). Same shape by definition. The seam owns the whole
+ * dsh's subprocess seam (`ctx.subprocess`). Same shape by definition, once the three pipes it asks
+ * for are there: dsh types each stream as absent when the spec did not ask for a pipe, so a child
+ * without one is a seam that changed its contract, and it is stopped and reported rather than
+ * handed on to fail at the first write. The seam owns the whole
  * process tree, so Claude and what it started end when dsh exits. It drops credential-shaped names
  * from the environment it hands a child and keeps the ones the caller passes, so the ones dsh runs
  * with are passed here (`credentialEnv`): an `ANTHROPIC_API_KEY` login keeps working, as it does
@@ -675,8 +678,8 @@ export function nodeSpawner(
  */
 export const seamSpawner =
   (subprocess: Pick<SubprocessRuntime, "spawn">, base: NodeJS.ProcessEnv = process.env): Spawner =>
-  (command, args, cwd, envOverride) =>
-    subprocess.spawn({
+  (command, args, cwd, envOverride) => {
+    const child = subprocess.spawn({
       argv: [command, ...args],
       cwd,
       // An override of the empty string removes the name, as in childEnv: `isolate` clears
@@ -693,6 +696,16 @@ export const seamSpawner =
       graceMs: 5000,
       stdio: { stdin: "pipe", stdout: "pipe", stderr: "pipe" },
     });
+
+    const { stdin, stdout, stderr } = child;
+
+    if (!stdin || !stdout || !stderr) {
+      child.terminate();
+      throw new Error(`dsh's subprocess seam started ${command} without its stdio pipes`);
+    }
+
+    return { stdin, stdout, stderr, done: child.done, terminate: () => child.terminate() };
+  };
 
 /** The PATH a seam child gets: dsh's own, then the installer folders, as `childEnv` gives a node
  *  child. DSH Desktop started from the macOS Dock has `/usr/bin:/bin:/usr/sbin:/sbin`, where an npm

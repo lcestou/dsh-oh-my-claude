@@ -35,7 +35,15 @@ later by grepping a log for a line that had stopped appearing.
 Two rules follow. Accept both shapes when you learn of one, which is what those fixes did. And add
 a probe to `src/client/contract.ts` for any selector a feature depends on, so Diagnostics reports
 it missing the first time the panel opens after an upgrade. A probe must be structural: one that
-depends on what someone typed cries wolf, which is why the skill-chip hook is not in that list.
+depends on what someone typed cries wolf, which is why the skill-chip hook is not in that list. A
+mark dsh draws only in some state (a running row, a finished turn, a scrolled-up chat) gets a
+`needs` selector naming what guarantees dsh drew it, and skips until that matches.
+
+Prefer dsh's `data-*` attributes and ARIA pairs over its hashed class fragments and over element
+types. dsh 0.2.3-alpha.4 turned the running glyph from an svg into a span and the panel toggle's
+dot into a glow, with no upgrade guide; the colour rules keyed on `svg` and `_glow` would have
+gone grey. They now match `[data-state="ongoing"][aria-hidden="true"]` inside the conversation
+or a marked row, and the toggle's last `aria-hidden` child.
 
 **Anything that floats renders through `createPortal(…, document.body)`,** never beside the
 element it hangs from. A fixed-positioned node takes its coordinates from the nearest ancestor
@@ -157,5 +165,9 @@ Links in the README and under `docs/` are checked by `bun tools/check-links.ts`:
 ## Repairing session logs
 
 `tools/dsh-session-repair.ts` is the command-line front over `src/session-repair.ts`, the repair the plugin runs on its own; from a checkout it mends a session log that dsh 0.1.5's format migration refuses, one a restore seeded without its system head before 1.3.2, and one a Stop left with a tool call open before 1.3.2; the user-facing note is [Failed to load history after a dsh upgrade](how-it-works.md#failed-to-load-history-after-a-dsh-upgrade). It proves every repaired log through dsh's own migration chain before writing it and keeps a `.bak` beside each.
+
+`bun tools/mirror-check.ts [--dsh <prefix>]` type-checks the hand-written service mirrors in `src/dsh.ts` against the installed dsh's own declarations and exits 1 on drift. The plugin pins only `dsh-llm`, `dsh-brand` and cordis as dev types, so a changed return shape anywhere else keeps the gate green and fails at runtime: both server breaks so far (`resolveAgent` answering `{ agent } | { error }`, `ToolsService.schemas()` removed) were of that kind. It compiles one generated file under `node_modules/.cache/` with this repo's `tsc`, assigning dsh's type to each mirror the plugin reads and each mirror the plugin builds to dsh's type, with parameters compared both ways. `LOOSE` in the script lists the few places the check reads a mirror more loosely than it is written, each with the TypeScript rule that makes it necessary; `PAIRS` lists what is checked. It needs the installed dsh, so it is not part of the gate.
+
+`bun tools/upgrade-sweep.ts <token> [--dsh <prefix>] [--turn]` runs the checks for a dsh upgrade in one go against a scratch dsh (`DSH_ORIGIN`, `PW_WORKSPACE`, `PLAYWRIGHT_ROOT` as for the browser checks) and prints one table: `probe-notice-source.ts`, `mirror-check.ts`, then `tools/playwright/contract-live.ts`, the Diagnostics contract on the newest session of the workspace that has a finished turn. `--turn` adds `tools/playwright/running-marks.ts`, which spends one Haiku turn: Claude starts a 150 second job through dsh's bash tool and runs a 25 second command itself, and the check reads the computed colour of the sidebar row's running glyph, the session panel's job row and the toggle's glow (or alpha.3's dot, with the panel shut) against `--omc-accent`, runs the contract again while they show, and plants a running glyph outside the conversation that must keep dsh's colour. Exit 1 when any step fails. Each script also runs on its own.
 
 `bun tools/probe-notice-source.ts` asks the installed dsh whether it still accepts every message source the plugin appends (the wake and restart notices, a typed prompt), by restoring a synthetic log the way dsh loads a session. Run it after a dsh upgrade: the plugin compiles against an older dsh-llm's types, so a format rule dsh adds at runtime never fails the build. 0.1.7's v4 refused the notices while the gate stayed green.
