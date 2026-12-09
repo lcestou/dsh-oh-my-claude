@@ -380,6 +380,31 @@ for (const fn of cleanups) {
 
 cleanups.length = 0;
 
+// A web server with no port yet has no route URL to hand Claude, so the bridge starts its loopback
+// listener rather than build `http://127.0.0.1:undefined`.
+{
+  const noPortTmp = tempDir("omc-mcp-noport-");
+
+  const noPort = await registerMcpBridge(
+    fakeHost(false, 43_120, {
+      webServer: {
+        port: undefined,
+        register: () => () => {},
+      },
+    }),
+    { log: () => {}, version: "t", keyFile: join(noPortTmp, "mcp.key") },
+  );
+
+  assert.equal(noPort.via, "loopback", "no port: the loopback listener serves");
+  assert.doesNotMatch(noPort.base, /undefined/, "and the URL names a real port");
+
+  for (const fn of cleanups) {
+    fn();
+  }
+
+  cleanups.length = 0;
+}
+
 const fakeCtx = fakeHost(true);
 
 const bridge = await registerMcpBridge(fakeCtx, {

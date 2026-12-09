@@ -11,7 +11,7 @@ export interface HealHeader {
  *  wake paths still work from the error text. */
 export interface HealHost {
     persistence: {
-        list(): Promise<Array<HealHeader | {
+        list(): Promise<ReadonlyArray<HealHeader | {
             header: HealHeader;
             sizeBytes?: number;
         }>>;

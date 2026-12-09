@@ -15,4 +15,7 @@ assert.equal(webServerBase({ port: 3080, host: "127.0.0.1" }), "http://127.0.0.1
 
 assert.equal(webServerBase({ port: 3080, host: "fd00::3" }), "http://[fd00::3]:3080");
 
+// Before dsh's web server listens it has no port: no URL rather than one reading `:undefined`.
+assert.equal(webServerBase({ port: undefined }), undefined);
+
 console.log("mcp-base ok");

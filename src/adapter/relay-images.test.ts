@@ -72,7 +72,7 @@ assert.deepEqual(rpcResult(reply).content, [
         throw new Error("gone");
       }
 
-      return { data: new Uint8Array([1, 2, 3]).buffer, ref: r };
+      return { data: new Uint8Array([1, 2, 3]), ref: r };
     },
   };
 

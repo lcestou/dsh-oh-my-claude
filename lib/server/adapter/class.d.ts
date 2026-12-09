@@ -469,7 +469,7 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  its media type calls for: dsh's own stored object has no extension, and Claude Code's Read
      *  decides image-or-text by the name. Written once per attachment; a failure just leaves the
      *  image inline-only, as before. */
-    keepImageCopy(ref: ImageAttachmentRef, data: ArrayBuffer): Promise<string | undefined>;
+    keepImageCopy(ref: ImageAttachmentRef, data: Uint8Array): Promise<string | undefined>;
     /** The copy itself, as a field so the offline suite can stand in for the ssh. */
     copyToBox: (host: string, localPath: string, farName: string, capMs: number) => Promise<string>;
     /** Far paths of what this process has already copied, by box and local path.

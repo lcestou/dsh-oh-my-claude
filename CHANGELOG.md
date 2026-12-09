@@ -8,11 +8,18 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Changed
 
+- The dsh hooks line in Diagnostics checks eight more of the dsh hooks the plugin depends on: the closing line under a finished turn, the cost pill's anchor, the message anchors ultrathink reads, the text selection actions, the speed reading, the Back to bottom slot, and the running glyph on a sidebar row and the session panel toggle's glow while work runs. A hook that shows only in a certain state is checked once that state is on screen.
 - A phone notice's title now ends with the workspace's folder name, so a phone shared by several workspaces says where Claude finished or is waiting. Only the last folder name goes out, never the full path.
 - The Rewind confirmation now says that edits made by subagents are not undone, alongside shell commands and hand edits.
 
 ### Fixed
 
+- The running spinner on dsh's Plugins page, in Automation tasks and in the Trajectory view's history loader keeps dsh's own colour while a Claude session is open, instead of taking the Claude look's accent.
+- Diagnostics no longer reports the message styling and the context ring as missing dsh hooks while a session's first turn is still running.
+- The Settings cards (Boxes, Session browser, Changelog, Report a problem) now give screen readers their visible title and summary as the button name, and read open or closed from the button state. They used to announce "Show Boxes" or "Hide Boxes", which did not match the text on screen.
+- The selected kind in the Boxes add form (SSH, Tailscale, WireGuard, Link) now takes a deeper shade of the accent, so its label reads at 4.9:1 in light mode and 5.2:1 in dark mode instead of 3.1:1 and 3.9:1. Screen readers now hear which kind is selected.
+- The "(experimental)" note beside Terminal mirror in Settings is now grey instead of the error red, which read at 4.2:1 in dark mode.
+- Under the Claude look, a button's text in Settings, the plugin panel and the Claude update and sign-in cards now takes a deeper accent on hover and keyboard focus, and so do the composer's slash-command and file chips. Measured at 4.9:1 to 6.0:1 in light and dark mode; the plain orange read 2.8:1 to 4.5:1. The selected kind in the Boxes add form keeps its fill under the pointer.
 - A phone notice no longer carries a token or a private key that Claude read from a file. GitHub, npm, AWS, Slack, Anthropic and other `sk-` keys, Bearer headers and private key blocks read as `<token>` or `<private key>` in the title and the detail, on the webhook and in Web Push, whether or not secret masking is on. The problem report masks the same shapes.
 - The webhook no longer follows a redirect to another port on the same host. A redirect from `http` to `https` on the default ports is still followed.
 - The Rewind tab's labels and its confirmation, and prompt recall, no longer show the notes dsh adds to a prompt: the time note of dsh 0.2.3-alpha.4 ("Time sampled while preparing turn 1, step 1: …") and the note after a model switch ("[model changed: …]"). A restored session keeps the time note apart from a slash command's arguments.

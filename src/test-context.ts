@@ -12,7 +12,7 @@ import { MessageId } from "@deepseek-ai/dsh-llm";
 import type { GenerateOptions } from "@deepseek-ai/dsh-llm";
 import type { ClientCtx, OptionalServices as ClientServices } from "./client/shared.js";
 import { ClaudeProcess } from "./process.js";
-import type { ClaudeProcessSpec, TurnPrep } from "./process.js";
+import type { ClaudeProcessSpec, SubprocessHandle as ProcessHandle, TurnPrep } from "./process.js";
 import type { JsonRpcReply } from "./mcp.js";
 import { asSessionId } from "./dsh.js";
 import type {
@@ -126,14 +126,11 @@ export function fakePluginContext(overrides: PluginContextOverrides = {}): Plugi
     logger: {},
     sessions: overlay<SessionStore>(
       {
-        create: notFaked("sessions.create"),
-        prepare: notFaked("sessions.prepare"),
         enter: notFaked("sessions.enter"),
         announce: notFaked("sessions.announce"),
         flush: notFaked("sessions.flush"),
         get: notFaked("sessions.get"),
         list: notFaked("sessions.list"),
-        fork: notFaked("sessions.fork"),
       },
       sessions,
     ),
@@ -143,15 +140,12 @@ export function fakePluginContext(overrides: PluginContextOverrides = {}): Plugi
         requireInitiator: notFaked("agents.requireInitiator"),
         withInitiator: notFaked("agents.withInitiator"),
         withoutInitiator: notFaked("agents.withoutInitiator"),
-        setFactory: notFaked("agents.setFactory"),
         create: notFaked("agents.create"),
         resume: notFaked("agents.resume"),
         register: notFaked("agents.register"),
         enter: notFaked("agents.enter"),
-        announce: notFaked("agents.announce"),
         get: notFaked("agents.get"),
         list: notFaked("agents.list"),
-        roots: notFaked("agents.roots"),
       },
       agents,
     ),
@@ -450,14 +444,14 @@ export function fieldsOf<F extends Record<string, FieldKind>>(
 }
 
 /** A child process handle over in-memory streams that never exits on its own: `terminate` and
- *  `waitForExit` do nothing, and `done` never settles, so nothing outlives the suite. */
-export const fakeSubprocessHandle = (): SubprocessHandle => ({
+ *  `waitForExit` do nothing, and `done` never settles, so nothing outlives the suite. All three
+ *  pipes are there, so it stands in for dsh's seam handle and for the plugin's own spawner. */
+export const fakeSubprocessHandle = (): SubprocessHandle & ProcessHandle => ({
   stdin: new PassThrough(),
   stdout: new PassThrough(),
   stderr: new PassThrough(),
   done: new Promise(() => {}),
   terminate: () => {},
-  waitForExit: async () => {},
 });
 
 /** A whole process spec: no model, no effort, default mode, no session, in /tmp, with
