@@ -428,9 +428,10 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * the permission mode it was launched in, and answered the shield's route for the session, so a
      * Bypass pick reached neither dsh nor the process that ran the next turn (#409). One mid-turn,
      * claimed or parked is left alone: it has a turn or a relay to finish, and the reaper ends it
-     * later. One holding a background task or a session cron is ended all the same: two processes
-     * resuming one conversation write two diverging transcripts, and its exit names the tasks it
-     * stopped on the session's card.
+     * later. So is one still doing work no turn shows (`workingFor`: a running background task, a
+     * session cron or a scheduled wake, which live only in that process, #404), so a move between
+     * accounts never ends someone's job. The shield reads dsh's live preset and the route answers
+     * from this mount, so a process kept for its work cannot take a Bypass pick away.
      */
     private endOnOtherMounts;
     /** End every idle process across mounts, never one mid-turn, parked or running a task; returns
@@ -1250,8 +1251,10 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** The live process for a session, by exact registry key, else by the `:sessionId` suffix so a session survives across mounts; undefined when none is alive. */
     processFor(sessionId: string): ClaudeProcess | undefined;
     /**
-     * The mount holding a live process for this session, or undefined; with two, the one the
-     * session's selected model names, else the first found. The cheap half of
+     * The mount holding a live process for this session, or undefined. With two, the one whose
+     * process is mid-turn (busy, claimed, parked or relaying), so a steer, a relay and the live turn
+     * reach the loop that runs the turn; else the one the session's selected model names; else the
+     * first found. The cheap half of
      * `ownerFor`: a map walk, no session read. For a poll that only reports on a live process (the
      * steer card, once a second per open session) it is the whole answer, and it spares the event-log
      * snapshot `ownerFor` falls back to for a session with nothing running.
