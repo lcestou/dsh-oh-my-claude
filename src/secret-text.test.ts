@@ -53,6 +53,25 @@ for (const plain of [
   assert.equal(maskSecretText(plain), plain, plain);
 }
 
+// A token glued to an identifier by `_` or `=` is still masked (the report masked these before),
+// and a key of lower-case hex after `sk-` (DeepSeek's shape) is masked too.
+for (const [text, want] of [
+  ["TOKEN_sk-ant-api03-AbCdEf123456", "TOKEN_<token>"],
+  ["KEY=sk-ant-api03-AbCdEf123456", "KEY=<token>"],
+  ["GH_ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "GH_<token>"],
+  ["sk-3f9a0c1d2e4b5a6f7e8d9c0b1a2f3e4d", "<token>"],
+  ["key sk-3f9a0c1d2e4b5a6f7e8d9c0b1a2f3e4d.", "key <token>."],
+] as const) {
+  assert.equal(maskSecretText(text), want, text);
+}
+
+// One long unbroken run full of `sk-` answers quickly (the lookaheads are bounded).
+{
+  const started = performance.now();
+  maskSecretText("sk-".repeat(8000));
+  assert.ok(performance.now() - started < 100, "a long run of sk- stays fast");
+}
+
 // A header with no END line on its own line takes only the base64 lines under it, so the rest of
 // a multi-line text (the problem report) stays.
 assert.equal(

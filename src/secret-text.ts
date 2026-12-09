@@ -7,17 +7,19 @@
 const PRIVATE_KEY = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/;
 
 /** Token shapes replaced by `<token>`: Anthropic and other `sk-` keys, GitHub, npm, AWS access key
- *  ids, Slack. Each starts at a word boundary (`risk-ant-…` passes) and needs enough characters
- *  after the prefix that a word like `sk-learn` passes. Another `sk-` key must hold a digit and an
- *  upper-case letter, as a random key does and a kebab-case name such as `sk-tokenizer-v2` does not. */
+ *  ids, Slack. None may follow a letter or digit (`risk-ant-…` passes), but `_` or `=` before one
+ *  is fine (`TOKEN_sk-ant-…` is masked). Each needs enough characters after the prefix that a word
+ *  like `sk-learn` passes. Another `sk-` key holds a digit and an upper-case letter, as a random key
+ *  does and a kebab-case name such as `sk-tokenizer-v2` does not, or is 32+ lower-case hex
+ *  (DeepSeek's shape). Lookaheads stop at 200 characters, so a long run stays linear. */
 const TOKENS: ReadonlyArray<RegExp> = [
-  /\bsk-ant-[A-Za-z0-9_-]{8,}/g,
-  /\bsk-(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Z])[A-Za-z0-9_-]{20,}/g,
-  /\bgh[oprsu]_[A-Za-z0-9]{30,}/g,
-  /\bgithub_pat_[A-Za-z0-9_]{20,}/g,
-  /\bnpm_[A-Za-z0-9]{30,}/g,
-  /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
-  /\bxox[abposr]-[A-Za-z0-9-]{10,}/g,
+  /(?<![A-Za-z0-9])sk-ant-[A-Za-z0-9_-]{8,}/g,
+  /(?<![A-Za-z0-9])sk-(?:(?=[A-Za-z0-9_-]{0,200}\d)(?=[A-Za-z0-9_-]{0,200}[A-Z])[A-Za-z0-9_-]{20,}|[0-9a-f]{32,}(?![A-Za-z0-9_-]))/g,
+  /(?<![A-Za-z0-9])gh[oprsu]_[A-Za-z0-9]{30,}/g,
+  /(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{20,}/g,
+  /(?<![A-Za-z0-9])npm_[A-Za-z0-9]{30,}/g,
+  /(?<![A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
+  /(?<![A-Za-z0-9])xox[abposr]-[A-Za-z0-9-]{10,}/g,
 ];
 
 /** Whether `text` holds a private key block, whatever the file is called. */
