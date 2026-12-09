@@ -3,7 +3,7 @@
 // and under a pinned mode a pick must neither fall back to the pin nor widen dsh's shield.
 import assert from "node:assert/strict";
 import type { PermissionModeState } from "../events.js";
-import { clearsOverride, keepsShield } from "./mode-pick.js";
+import { clearsOverride, keepsShield, pickStep, shownMode } from "./mode-pick.js";
 
 const MODES = ["plan", "default", "acceptEdits", "auto", "dontAsk", "bypassPermissions"];
 const SHIELDS = ["read-only", "workspace-write", "danger-full-access"];
@@ -82,3 +82,30 @@ assert.equal(keepsShield("dontAsk", autoOn("workspace-write")), false);
 
 // Before the first prompt names a shield nothing is known to widen, so the old path runs.
 assert.equal(keepsShield("auto", snap({ accessMode: null, mode: "auto" })), false);
+
+// #409: a bound session's pick always moves dsh's shield, even when the snapshot already names the
+// preset. That access mode was stale on a second account, and a Bypass pick that matched it never
+// reached dsh, so the next turn ran without Full access.
+assert.equal(pickStep("danger-full-access", "danger-full-access", true), "command");
+
+assert.equal(pickStep("workspace-write", "danger-full-access", true), "command");
+
+// No live session: only a pick whose preset the snapshot already shows can store the mode.
+assert.equal(pickStep("workspace-write", "workspace-write", false), "set");
+
+assert.equal(pickStep("danger-full-access", "workspace-write", false), "unbound");
+
+// The label after a Bypass pick the running process cannot take live: Bypass, which the next turn
+// respawns in, not the process's old mode (the pick used to read as one that did not land).
+assert.equal(
+  shownMode(snap({ mode: "bypassPermissions", liveMode: "acceptEdits", respawns: true })),
+  "bypassPermissions",
+);
+
+// Otherwise the process's own mode wins: a CLI that entered plan mode itself shows Plan.
+assert.equal(
+  shownMode(snap({ mode: "bypassPermissions", liveMode: "plan", respawns: false })),
+  "plan",
+);
+
+assert.equal(shownMode(snap({ mode: "acceptEdits", liveMode: null })), "acceptEdits");

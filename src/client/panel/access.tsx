@@ -17,12 +17,16 @@ import {
 } from "../icons.js";
 import type { FeatureSwitches } from "../../switches.js";
 import type { PermissionRules, HooksListing } from "../../process.js";
-import { clearsOverride, keepsShield, PRESET_FOR_MODE, presetForMode } from "./mode-pick.js";
+import {
+  clearsOverride,
+  keepsShield,
+  pickStep,
+  PRESET_FOR_MODE,
+  presetForMode,
+  shownMode,
+} from "./mode-pick.js";
 import { useStickyAnchorFix } from "./menu-anchor.js";
 import { isHTMLElement } from "../dom-guards.js";
-
-/** The mode to show for a session: the process's own when one runs, else the one the next spawn gets. */
-const shownMode = (snap: PermissionModeState): string => snap.liveMode ?? snap.mode;
 
 /** The stored mode when it differs from the running process's, else empty: what the footer notes. */
 const pendingMode = (snap: PermissionModeState): string =>
@@ -529,15 +533,16 @@ export function AccessShield({ sessionId, ctx }: { sessionId: string; ctx: Clien
                 reapplyLabel();
               };
 
-              if (need !== have) {
-                const live = ctx.sessions.binding?.(sessionId)?.session;
+              const live = ctx.sessions.binding?.(sessionId)?.session;
+              const step = pickStep(need, have, live !== undefined);
 
-                if (!live) {
-                  fail(t("panel.access.notMaterialized"));
+              if (step === "unbound") {
+                fail(t("panel.access.notMaterialized"));
 
-                  return;
-                }
+                return;
+              }
 
+              if (live && step === "command") {
                 /** Moves dsh's shield to the mode's preset, then writes the mode once dsh has
                  *  settled. Never rejects: a refused command goes to `fail`. */
                 const shieldThenSet = async () => {
@@ -872,7 +877,7 @@ export function AccessTrigger({ sessionId, ctx }: { sessionId: string; ctx: Clie
 
   /**
    * Pick a mode, doing exactly what the shield's `pick` did: optimistically show it, send
-   * `/permission <preset>` through the live session when dsh's preset must change, then PUT the mode
+   * `/permission <preset>` through the live session (on every pick, see `pickStep`), then PUT the mode
    * with the clearDefault rule, reverting and showing the error on any failure.
    */
   const pick = (m: string) => {
@@ -930,15 +935,16 @@ export function AccessTrigger({ sessionId, ctx }: { sessionId: string; ctx: Clie
         }
       };
 
-      if (need === snap.accessMode) {
+      const live = ctx.sessions.binding?.(sessionId)?.session;
+      const step = pickStep(need, snap.accessMode, live !== undefined);
+
+      if (step === "set") {
         await settle();
 
         return;
       }
 
-      const live = ctx.sessions.binding?.(sessionId)?.session;
-
-      if (!live) {
+      if (!live || step === "unbound") {
         revert();
         setError(t("panel.access.notMaterialized"));
 

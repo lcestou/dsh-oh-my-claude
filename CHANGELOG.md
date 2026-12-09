@@ -19,6 +19,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Fixed
 
+- Picking Bypass on a Claude session whose turns moved to a second Claude account now gives the next turn full access. The session's old process on the first account kept running and answered the shield with the access mode of its last turn, so a Bypass pick that matched it never reached dsh, and the next turn asked for approval on every command. A turn on one account or box now ends the session's idle process on the others, the shield always moves dsh's access mode, and every account reads dsh's current one. After a Bypass pick the running process cannot take until the next turn, the permission label shows Bypass at once instead of the old mode. Thanks to @panzport (#409)
 - The card that names the background tasks a Claude process took with it when it ended now shows above the composer, and stays until the next prompt or ×. It only showed when another card was already up, and then the dock's next refresh, within 30 seconds, took it down again. Tested by killing a Claude process during a background `sleep`: the card appears within a second and is still there 45 seconds later.
 - The running spinner on dsh's Plugins page, in Automation tasks and in the Trajectory view's history loader keeps dsh's own colour while a Claude session is open, instead of taking the Claude look's accent.
 - Diagnostics no longer reports the message styling and the context ring as missing dsh hooks while a session's first turn is still running.
