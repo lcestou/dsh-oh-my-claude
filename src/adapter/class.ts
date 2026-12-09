@@ -1923,10 +1923,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * the permission mode it was launched in, and answered the shield's route for the session, so a
    * Bypass pick reached neither dsh nor the process that ran the next turn (#409). One mid-turn,
    * claimed or parked is left alone: it has a turn or a relay to finish, and the reaper ends it
-   * later. So is one holding a session cron or a scheduled wake, which lives only in that process
-   * (#404); the shield reads dsh's live preset and the route answers from this mount, so a held
-   * process staying cannot take a Bypass pick away. One holding only a background task is ended:
-   * its exit names the tasks it stopped on the session's card.
+   * later. So is one still doing work no turn shows (`workingFor`: a running background task, a
+   * session cron or a scheduled wake, which live only in that process, #404), so a move between
+   * accounts never ends someone's job. The shield reads dsh's live preset and the route answers
+   * from this mount, so a process kept for its work cannot take a Bypass pick away.
    */
   private endOnOtherMounts(sessionId: string): void {
     for (const mount of ClaudeCodeAdapter.mounts(this)) {
@@ -1944,7 +1944,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
           claimed: p.claimed,
           parked: p.parked !== undefined,
           relays: p.relays.size,
-          working: p.schedules.pending(),
+          working: mount.workingFor(sessionId, p),
         }) !== "idle"
       ) {
         continue;
@@ -1952,8 +1952,6 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
       p.kill();
       this.processes.delete(key);
-      // Before the forget, which drops the task list the card is named from.
-      mount.noteExitStopped(sessionId);
       mount.forgetSession(sessionId);
       mount.publishProcesses();
       this.log(

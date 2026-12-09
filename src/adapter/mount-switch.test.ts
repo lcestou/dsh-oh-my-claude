@@ -141,6 +141,34 @@ mounts.set("claude-code-second", second);
   assert.equal(main.processes.get(registryKey("claude-code-second", "cron")), held);
   main.processes.delete(registryKey("claude-code-second", "cron"));
   main.processes.delete(registryKey("claude-code", "cron"));
+
+  // A running background task (a `run_in_background` Bash) is someone's job: that process stays.
+  const job = fakeClaudeProcess();
+
+  job.kill = () => {
+    killed++;
+  };
+
+  second.sessionTasks.set(
+    "job",
+    new Map([
+      [
+        "t1",
+        { id: "t1", description: "build", backgrounded: true, status: "running", at: Date.now() },
+      ],
+    ]),
+  );
+  main.processes.set(registryKey("claude-code-second", "job"), job);
+  await main.acquire({
+    provider: "claude-code",
+    model: "m",
+    messages: [],
+    sessionId: asSessionId("job"),
+  });
+  assert.equal(killed, 1, "a process running a background task on the other mount is not killed");
+  assert.equal(main.processes.get(registryKey("claude-code-second", "job")), job);
+  main.processes.delete(registryKey("claude-code-second", "job"));
+  main.processes.delete(registryKey("claude-code", "job"));
 }
 
 // The access mode a turn recorded on one mount is what every mount reports for the session.
