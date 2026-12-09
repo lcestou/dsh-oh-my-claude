@@ -48,11 +48,6 @@ export function secretName(path: string): boolean {
   return SECRET_EXTENSIONS.some((ext) => name.endsWith(ext));
 }
 
-/** Whether a file's text holds a private key block (PEM, OpenSSH, PGP), whatever the file is
- *  called. A public key or a certificate does not match. */
-export const privateKeyText = (text: string): boolean =>
-  /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/.test(text);
-
 /** How the review names a withheld file to the reviewing model. English only: a model reads it. */
 export const WITHHELD_NOTE: Record<Withheld, string> = {
   secret: "not sent: looks like a secret",

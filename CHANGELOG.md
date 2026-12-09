@@ -7,16 +7,18 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 ## [Unreleased]
 
 ### Added
-
 - Settings → Oh My Claude → Ask before using a folder's own files, off by default. Turn it on if you open repositories you did not write yourself: dsh never shows Claude Code's trust question, so without it a cloned repository's `.mcp.json` servers and settings hooks run on the first message. With it on, a folder that Claude Code has not trusted, and that you have not trusted from the plugin, starts Claude with your user settings only (`--setting-sources user`). The folder's `CLAUDE.md` files (and those in the folders above it), `.mcp.json` servers, hooks, settings, commands, skills and agents wait. When the session opens, a card above the composer lists them with a Trust folder button, so trusting before the first message lets that message load everything. Trusting adds the folder to the plugin's list (`trusted-folders.json` in the state folder); `~/.claude.json` is not written. A folder trusted in Claude Code runs as before, and a Claude Code too old to leave project settings out is not started in an untrusted folder. Tested with Claude Code 2.1.339: a folder whose only project file is a `CLAUDE.md` shows the card as soon as the session opens, and after Trust the first message sees that file. With the switch off, Claude starts with the same arguments as before.
-
 ### Changed
-
 - A session on dsh's full-access shield whose Claude runs in auto mode now refuses an action that auto mode asks about, instead of allowing it. Since Claude Code 2.1.337, auto mode asks where it used to refuse when its safety check cannot judge an action, and full access would have run exactly those actions unchecked. Claude is told why. Bypass mode is unchanged.
-
 ### Fixed
-
 - The card that names the background tasks a Claude process took with it when it ended now shows above the composer, and stays until the next prompt or ×. It only showed when another card was already up, and then the dock's next refresh, within 30 seconds, took it down again. Tested by killing a Claude process during a background `sleep`: the card appears within a second and is still there 45 seconds later.
+### Changed
+- A phone notice's title now ends with the workspace's folder name, so a phone shared by several workspaces says where Claude finished or is waiting. Only the last folder name goes out, never the full path.
+- The Rewind confirmation now says that edits made by subagents are not undone, alongside shell commands and hand edits.
+### Fixed
+- A phone notice no longer carries a token or a private key that Claude read from a file. GitHub, npm, AWS, Slack, Anthropic and other `sk-` keys, Bearer headers and private key blocks read as `<token>` or `<private key>` in the title and the detail, on the webhook and in Web Push, whether or not secret masking is on. The problem report masks the same shapes.
+- The webhook no longer follows a redirect to another port on the same host. A redirect from `http` to `https` on the default ports is still followed.
+- The Rewind tab's labels and its confirmation, and prompt recall, no longer show the notes dsh adds to a prompt: the time note of dsh 0.2.3-alpha.4 ("Time sampled while preparing turn 1, step 1: …") and the note after a model switch ("[model changed: …]"). A restored session keeps the time note apart from a slash command's arguments.
 - Log in from Settings works again with Claude Code 2.1.339, which prints its sign-in link on claude.ai instead of claude.com; the button used to wait 15 seconds and then fail.
 - A box with no Claude Code installed is now named `Oh My Claude (Claude Code not found)` in the model picker, and its model list points to Settings → Oh My Claude → Boxes instead of telling you to log in. That row shows the install command for the box's system with a Copy button. A Claude Code that is installed but cannot start, such as an npm install whose `node` is not on the PATH dsh runs with, is named `Oh My Claude (Claude Code cannot start)`, and both the model list and the Boxes row show the shell's error.
 - Claude Code installed after dsh started is found on the next Retry, Settings refresh or turn, without restarting dsh. The same holds when the `claude` that was found moves.

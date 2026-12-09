@@ -45,6 +45,7 @@ const req = (over: Partial<NotifyRequest> = {}): NotifyRequest => ({
   tool: undefined,
   still: () => true,
   title: () => "Fix the build",
+  cwd: () => undefined,
   isChild: async () => false,
   log: quiet,
   ...over,

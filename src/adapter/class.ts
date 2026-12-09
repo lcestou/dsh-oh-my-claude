@@ -4906,6 +4906,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
         return titles && session ? titles.get(session)?.title : undefined;
       },
+      cwd: () => this.sessionCwd(sessionId),
       isChild: async () => (await this.subagentLink(sessionId)) !== undefined,
       log: (level, msg) => this.log(level, msg),
     });
