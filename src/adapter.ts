@@ -360,7 +360,7 @@ export function apply(ctx: PluginContext, config: Schemastery.TypeT<typeof Confi
         adapter.ownerFor(sessionId).relay(sessionId, toolName, args, signal, toolUseId),
       // The live process's mode, else the one its next spawn would get.
       mode: (sessionId) => {
-        const info = adapter.ownerFor(sessionId).permissionModeInfo(sessionId);
+        const info = adapter.modeOwnerFor(sessionId).permissionModeInfo(sessionId);
 
         return info.liveMode ?? info.mode;
       },
@@ -529,9 +529,9 @@ export function apply(ctx: PluginContext, config: Schemastery.TypeT<typeof Confi
       // mount that owns that session rather than on this one: these routes are registered once,
       // by the default mount, and a session on a box's model lives under the box's instance.
       permissionModes: {
-        info: (sessionId: string) => adapter.ownerFor(sessionId).permissionModeInfo(sessionId),
+        info: (sessionId: string) => adapter.modeOwnerFor(sessionId).permissionModeInfo(sessionId),
         set: (sessionId: string, mode: string | null) =>
-          adapter.ownerFor(sessionId).setPermissionMode(sessionId, mode),
+          adapter.modeOwnerFor(sessionId).setPermissionMode(sessionId, mode),
         restore: (sessionId: string, mode: string) =>
           adapter.ownerFor(sessionId).restorePermissionMode(sessionId, mode),
       },
@@ -541,7 +541,7 @@ export function apply(ctx: PluginContext, config: Schemastery.TypeT<typeof Confi
       checkTrust: (sessionId: string) => adapter.ownerFor(sessionId).checkTrust(sessionId),
       workspaceDiff: (sessionId: string) => adapter.ownerFor(sessionId).workspaceDiff(sessionId),
       permissionReadout: (sessionId: string) =>
-        adapter.ownerFor(sessionId).permissionReadout(sessionId),
+        adapter.modeOwnerFor(sessionId).permissionReadout(sessionId),
       hookRuns: (sessionId: string) => adapter.ownerFor(sessionId).hookRunsFor(sessionId),
       mcp: {
         status: (sessionId: string) => adapter.ownerFor(sessionId).mcpStatus(sessionId),

@@ -62,6 +62,41 @@ mounts.set("claude-code-second", second);
   main.sessionProvider = () => "claude-code";
 }
 
+// A process kept on the old account for its background task answers the Tasks routes, so its Stop
+// reaches it; the permission routes still answer from the mount the turns run on.
+{
+  const kept = fakeClaudeProcess();
+
+  main.processes.set(registryKey("claude-code-second", "keep"), kept);
+  main.processes.set(registryKey("claude-code", "keep"), fakeClaudeProcess());
+  second.sessionTasks.set(
+    "keep",
+    new Map([
+      ["t1", { id: "t1", description: "build", backgrounded: true, status: "running", at: 1 }],
+    ]),
+  );
+  main.sessionProvider = () => "claude-code";
+  let reached: unknown;
+
+  second.control = async (proc) => {
+    reached = proc;
+
+    return { ok: true };
+  };
+
+  assert.equal(main.ownerFor("keep"), second, "the working process's mount owns the tasks");
+  assert.deepEqual(await main.ownerFor("keep").stopTask("keep", "t1"), { ok: true });
+  assert.equal(reached, kept, "Stop reached the kept process");
+  assert.equal(
+    main.modeOwnerFor("keep"),
+    main,
+    "the permission mode answers from the turn's mount",
+  );
+  second.sessionTasks.delete("keep");
+  main.processes.delete(registryKey("claude-code-second", "keep"));
+  main.processes.delete(registryKey("claude-code", "keep"));
+}
+
 // A process still in its turn on the other mount keeps the session until that turn ends, so a
 // steer or a relay reaches the loop running it, whichever model is selected now.
 {
