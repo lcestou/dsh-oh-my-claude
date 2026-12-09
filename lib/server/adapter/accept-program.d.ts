@@ -23,6 +23,10 @@ export interface AcceptReply {
  * the CLI named in the refusal, so nothing the browser sends reaches the command line.
  */
 export declare function acceptProgram(need: AcceptNeed, list: boolean, run: (args: Array<string>) => Promise<CommandResult>): Promise<AcceptReply>;
+/** The program and argv that run the CLI with `args`: directly here, or as one shell line over
+ *  ssh. A `~/` argument (a program path from the refusal) is expanded with `home` here, where no
+ *  shell runs the command, and left bare over ssh for the far box's shell to expand. */
+export declare function cliArgv(command: string, args: Array<string>, sshHost: string | undefined, home: string): [string, Array<string>];
 /** Run the CLI with `args`: here with `env`, or on `sshHost` over ssh, quoted for its shell.
  *  Never rejects; a spawn failure comes back as its message on stderr with no exit status. */
 export declare function runCli(command: string, args: Array<string>, sshHost: string | undefined, env: NodeJS.ProcessEnv): Promise<CommandResult>;

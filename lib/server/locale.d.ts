@@ -159,6 +159,8 @@ declare const EN: {
     readonly trustNoCard: "This session has no untrusted folder to trust.";
     readonly trustUnavailable: "Folder trust is not available here.";
     readonly trustSessionRequired: "Trust needs a session.";
+    readonly acceptSessionRequired: "Accepting a program needs a session.";
+    readonly acceptNothing: "There is nothing to accept for this session.";
     readonly processNotRunning: "The Claude Code process for this session is not running. Send the message again to start a new one.";
     readonly processNoTurnState: "The Claude Code process for this session lost its turn state. Send the message again.";
     readonly compactAfterTurn: "Claude Code is mid-turn. It compacts this session with its own /compact as soon as the turn ends.";
