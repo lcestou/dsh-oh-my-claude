@@ -57,6 +57,9 @@ for (const plain of [
 // and a key of lower-case hex after `sk-` (DeepSeek's shape) is masked too.
 for (const [text, want] of [
   ["TOKEN_sk-ant-api03-AbCdEf123456", "TOKEN_<token>"],
+  ["xsk-ant-api03-AbCdEf123456", "x<token>"],
+  ["sk-ant-oat01-AbCdEf123456", "<token>"],
+  ["sk-ant-admin01-AbCdEf123456", "<token>"],
   ["KEY=sk-ant-api03-AbCdEf123456", "KEY=<token>"],
   ["GH_ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "GH_<token>"],
   ["sk-3f9a0c1d2e4b5a6f7e8d9c0b1a2f3e4d", "<token>"],
@@ -69,7 +72,9 @@ for (const [text, want] of [
 {
   const started = performance.now();
   maskSecretText("sk-".repeat(8000));
-  assert.ok(performance.now() - started < 100, "a long run of sk- stays fast");
+  // Bounded lookaheads run this in about 10 ms; unbounded ones took 167 ms. The margin absorbs a
+  // loaded box.
+  assert.ok(performance.now() - started < 120, "a long run of sk- stays fast");
 }
 
 // A header with no END line on its own line takes only the base64 lines under it, so the rest of
