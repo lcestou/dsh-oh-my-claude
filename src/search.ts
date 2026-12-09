@@ -109,6 +109,63 @@ export function queryWords(q: string): Array<string> {
     .map((word) => word.toLowerCase());
 }
 
+/**
+ * The characters JS lowercasing makes out of a letter that is not their simple case pair, which
+ * `grep -i` therefore never matches back: `İ` lowercases to `i` plus U+0307, the Kelvin sign to
+ * `k`, the Angstrom sign to `å`, the Ohm sign to `ω`, `ϴ` to `θ`, `ẞ` to `ß`. A query holding one
+ * of them can match such a letter in the scan but not in grep, so it splits a grep piece. Probed
+ * with GNU grep 3.11 under C.UTF-8; `search.test.ts` recomputes the set from Unicode.
+ */
+export const GREP_UNFOLDABLE = new Set([
+  "i",
+  "k",
+  "\u0307",
+  "\u03b8",
+  "\u00df",
+  "\u03c9",
+  "\u00e5",
+]);
+
+/**
+ * The literal that `grep -ilF` narrows transcripts with, or "" when no part of the words is safe
+ * to grep for. Grep reads raw JSONL, so each piece is JSON-escaped (`"` is `\"` there, `\` is
+ * `\\`). A character in `GREP_UNFOLDABLE` splits a word. Without `utf8` (grep runs under a
+ * locale that folds ASCII only) a letter with case beyond ASCII splits it too; ASCII and caseless
+ * letters (CJK) match in any locale. Every hit holds every word, so a piece of any word is a
+ * filter with no false miss; the longest is the most selective.
+ */
+export function grepNeedle(words: ReadonlyArray<string>, utf8 = false): string {
+  let best = "";
+
+  /** Keeps `piece`, JSON-escaped, when it is the longest so far. */
+  const offer = (piece: string): void => {
+    const escaped = JSON.stringify(piece).slice(1, -1);
+
+    if (escaped.length > best.length) {
+      best = escaped;
+    }
+  };
+
+  for (const word of words) {
+    let piece = "";
+
+    for (const char of word) {
+      const folds = utf8 || char <= "\u007f" || char.toLowerCase() === char.toUpperCase();
+
+      if (folds && !GREP_UNFOLDABLE.has(char)) {
+        piece += char;
+      } else {
+        offer(piece);
+        piece = "";
+      }
+    }
+
+    offer(piece);
+  }
+
+  return best;
+}
+
 /** A window of a record's text around its first match: `radius` characters each side, every run of
  *  whitespace collapsed to one space and trimmed, `…` where the cut is inside the record, capped at
  *  400 bytes so a record of hundreds of kilobytes cannot blow up the snippet. */

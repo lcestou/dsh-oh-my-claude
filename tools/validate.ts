@@ -32,12 +32,14 @@
  */
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 // `node:child_process` rather than Bun's `$`: this repo has `@types/node` and no
 // `@types/bun`, and the gate type-checks itself like everything else under
 // `tools/`. A dev-only script is not worth a dependency to get nicer quoting for
 // six fixed commands.
-const ROOT = new URL("..", import.meta.url).pathname;
+// fileURLToPath, not `.pathname`: a checkout under a folder with a space would read as %20.
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 const t0 = Date.now();
 const results: Array<{ name: string; ok: boolean; ms: number }> = [];
@@ -64,9 +66,12 @@ async function step(name: string, ...argv: Array<string>): Promise<boolean> {
   const ok = code === 0;
   results.push({ name, ok, ms: Date.now() - start });
 
-  // Quiet on success, loud on failure — the point of a gate is the failure.
+  // Quiet on success, loud on failure — the point of a gate is the failure. The test runner already
+  // prints only the files that failed, each whole, so its output is shown in full: cutting it to the
+  // last 4000 characters could drop the one assertion that failed.
   if (!ok) {
-    console.error(`\n─── ${name} FAILED ───\n${out.trim().slice(-4000)}\n`);
+    const shown = name === "test" ? out.trim() : out.trim().slice(-4000);
+    console.error(`\n─── ${name} FAILED ───\n${shown}\n`);
   }
 
   return ok;

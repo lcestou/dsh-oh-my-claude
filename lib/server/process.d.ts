@@ -2,6 +2,7 @@ import { Writable } from "node:stream";
 import type { Readable } from "node:stream";
 import type { AskUserQuestionItem, ImageAttachmentRef, JsonValue, SubprocessRuntime } from "./dsh.js";
 import type { ContextSizes, ContextSource } from "./context-sources.js";
+import { ScheduleHolds } from "./schedule-hold.js";
 export type { JsonValue } from "./dsh.js";
 /** Errors reach us as `unknown`; this is the one place they become text. */
 export declare const errorText: (e: unknown) => string;
@@ -1070,6 +1071,12 @@ export declare class ClaudeProcess {
      *  turn ended as "claude exited 143: no output" (2026-11-10, eleven subagents started at once
      *  against a cap of four). */
     claimed: boolean;
+    /** When acquire() last claimed this process, in ms; how old a claim is, apart from `lastUsed`,
+     *  which every caller and every output line refresh. */
+    claimedAt: number;
+    /** Session cron jobs and `/loop` wakes this CLI holds in memory; the idle reaper spares the
+     *  process while one is pending, since ending it loses them. */
+    readonly schedules: ScheduleHolds;
     /** When this Claude started, in ms: construction time, or the keeper's own start for a process
      *  adopted after a dsh restart, so the load view's age is the process's, not this object's. */
     startedAt: number;
