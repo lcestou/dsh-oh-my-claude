@@ -1388,6 +1388,24 @@ assert.equal(
   "the cleared form is cut",
 );
 
+// dsh-time-context (dsh 0.2.3-alpha.4) adds its own reminder to a turn's first prompt; as seen in
+// the Rewind tab's labels on 2026-12-08, beside the runtime-context one.
+assert.equal(
+  typedPrompt(
+    "pw: what is the code word?\n\n<system-reminder>\nTime sampled while preparing turn 1, step 1: 2026-12-08T21:26:08-05:00[America/New_York]\nBrowser time zone for this request: America/New_York. Interpret otherwise-unqualified dates and times in this zone.\nElapsed since the preceding model-visible message: unavailable.\n</system-reminder>",
+  ),
+  "pw: what is the code word?",
+  "dsh's time reminder is cut",
+);
+
+assert.equal(
+  typedPrompt(
+    "Next.\n\n<system-reminder>\nTime sampled while preparing turn 12, step 1: 2026-12-08T21:30:00-05:00[America/New_York]\nElapsed since the preceding model-visible message: 4m 2s.\n</system-reminder>\n\n<system-reminder>\nCurrent runtime context: none. Earlier runtime-context snapshots no longer apply.\n</system-reminder>",
+  ),
+  "Next.",
+  "the time reminder and the runtime one together are both cut",
+);
+
 assert.equal(
   typedPrompt(`${snapshot}\n\nText after the block.`),
   "Text after the block.",

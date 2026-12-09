@@ -8,6 +8,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Fixed
 
+- The Rewind tab's labels and its confirmation, and prompt recall, no longer show the time note dsh 0.2.3-alpha.4 adds to a prompt ("Time sampled while preparing turn 1, step 1: …").
 - Log in from Settings works again with Claude Code 2.1.339, which prints its sign-in link on claude.ai instead of claude.com; the button used to wait 15 seconds and then fail.
 - A Claude session whose turn has ended but whose Claude subagents are still working now shows its running spinner in the Claude look's accent in the sidebar, as it does while its own turn runs. The running subagent rows in the session panel's Subagents list take the accent too. A subagent on another provider keeps dsh's grey.
 - A Claude session no longer gets a second Claude process when a side question, a recap or a compaction starts one while a turn is starting it too. The second process used to run outside the Claude processes list, never ended when idle, and wrote into the same session.
