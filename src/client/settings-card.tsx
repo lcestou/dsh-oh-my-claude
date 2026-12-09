@@ -2316,7 +2316,9 @@ export function TerminalSyncSwitch() {
       <div>
         <div>
           {t("main.settingsUi.terminalTitle")}{" "}
-          <span style={{ color: T.err }}>{t("main.settingsUi.experimental")}</span>
+          {/* Faint, not the error colour: experimental is a note, not a fault, and T.err read
+              4.2:1 on the dark card. */}
+          <span style={{ color: T.faint }}>{t("main.settingsUi.experimental")}</span>
         </div>
         <div style={{ color: T.faint, fontSize: 12 }}>
           {err || t("main.settingsUi.terminalDesc")}

@@ -8,6 +8,9 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Fixed
 
+- The Settings cards (Boxes, Session browser, Changelog, Report a problem) now give screen readers their visible title and summary as the button name, and read open or closed from the button state. They used to announce "Show Boxes" or "Hide Boxes", which did not match the text on screen.
+- The selected kind in the Boxes add form (SSH, Tailscale, WireGuard, Link) now takes a deeper shade of the accent, so its label reads at 4.9:1 in light mode and 5.2:1 in dark mode instead of 3.1:1 and 3.9:1. Screen readers now hear which kind is selected.
+- The "(experimental)" note beside Terminal mirror in Settings is now grey instead of the error red, which read at 4.2:1 in dark mode.
 - Log in from Settings works again with Claude Code 2.1.339, which prints its sign-in link on claude.ai instead of claude.com; the button used to wait 15 seconds and then fail.
 - A Claude session whose turn has ended but whose Claude subagents are still working now shows its running spinner in the Claude look's accent in the sidebar, as it does while its own turn runs. The running subagent rows in the session panel's Subagents list take the accent too. A subagent on another provider keeps dsh's grey.
 - A Claude session no longer gets a second Claude process when a side question, a recap or a compaction starts one while a turn is starting it too. The second process used to run outside the Claude processes list, never ended when idle, and wrote into the same session.
