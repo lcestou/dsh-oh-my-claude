@@ -245,7 +245,8 @@ export function withClaudeDirs(path: string | undefined, dirs = claudeDirs()): s
 }
 
 /** The absolute path of `command` when it is a bare name found on `path` or in `dirs`, else
- *  `command` unchanged: a path is trusted as given, and a name found nowhere is left for spawn to
+ *  `command` unchanged: a path is trusted as given (a `~/` one expanded with `home`), and a name
+ *  found nowhere is left for spawn to
  *  fail on with the usual ENOENT. On Windows a bare name matches only `<name>.exe`: npm's global
  *  folder holds an extension-less `#!/bin/sh` shim beside `claude.cmd`, which Windows cannot run,
  *  so for `claude` that folder answers with the binary npm installed under its `node_modules`. */
@@ -255,7 +256,13 @@ export function resolveCommand(
   dirs = claudeDirs(),
   exists: (p: string) => boolean = existsSync,
   platform: NodeJS.Platform = process.platform,
+  home: string = homedir(),
 ): string {
+  // `~/` is a shell's expansion and no shell spawns the CLI here, so it is expanded first.
+  if (command.startsWith("~/")) {
+    return join(home, command.slice(2));
+  }
+
   if (!command || command.includes("/") || command.includes(sep)) {
     return command;
   }

@@ -7240,6 +7240,11 @@ console.log("hook-rows ok");
     "a path is trusted",
   );
   assert.equal(
+    resolveCommand("~/bin/claude", "", dirs, on(), "linux", "/h"),
+    "/h/bin/claude",
+    "a home-relative path is expanded: no shell spawns it",
+  );
+  assert.equal(
     resolveCommand("", "/usr/bin", dirs, on("/usr/bin/"), "darwin"),
     "",
     "empty stays empty",

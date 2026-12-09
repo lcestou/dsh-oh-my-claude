@@ -35,6 +35,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - A turn whose `claude` cannot start now ends with the reason, such as `spawn /home/you/.local/bin/claude ENOENT`, instead of `claude exited -1: no output`.
 - `claude` installed through pnpm, mise, asdf, fnm or nvm is found when dsh runs without your shell's PATH, as a service or from the macOS Dock.
 - A `claude` path with a space in it no longer reads as "not on PATH" in Settings, and Log in works with it.
+- A `command` setting that starts with `~/` now starts Claude Code on this box; it failed with ENOENT, since nothing expanded the `~`.
 - Log in errors ("login did not start", "invalid code", "no login in progress") are shown in Chinese when dsh is set to Chinese.
 - On Windows, where there is no `script`, Log in runs `claude auth login` over plain pipes, and on any box whose `script` ends before printing the link (Apple's refuses a socket stdin) it tries plain pipes once.
 - When Claude Code refuses to run a `git` or `bwrap` that moved or was newly installed, a card above the composer offers Accept, which runs `claude accept-program` with the path Claude Code named on the machine the session runs on, and Show what changed. After Accept, send the message again: it starts a fresh Claude Code process.
