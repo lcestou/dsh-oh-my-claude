@@ -62,6 +62,21 @@ mounts.set("claude-code-second", second);
   main.sessionProvider = () => "claude-code";
 }
 
+// A process still in its turn on the other mount keeps the session until that turn ends, so a
+// steer or a relay reaches the loop running it, whichever model is selected now.
+{
+  const busy = fakeClaudeProcess({ busy: true });
+
+  main.processes.set(registryKey("claude-code-second", "turn"), busy);
+  main.processes.set(registryKey("claude-code", "turn"), fakeClaudeProcess());
+  main.sessionProvider = () => "claude-code";
+  assert.equal(main.ownerIfLive("turn"), second, "the mid-turn process's mount answers");
+  busy.busy = false;
+  assert.equal(main.ownerIfLive("turn"), main, "once idle, the selected provider's answers");
+  main.processes.delete(registryKey("claude-code-second", "turn"));
+  main.processes.delete(registryKey("claude-code", "turn"));
+}
+
 // A turn on the default mount ends the session's idle process on the second account; a process
 // mid-turn there is left alone.
 {
@@ -106,12 +121,41 @@ mounts.set("claude-code-second", second);
   main.processes.delete(registryKey("claude-code-second", "mid"));
   main.processes.delete(registryKey("claude-code", "mid"));
   main.processes.delete(registryKey("claude-code", "moved"));
+
+  // A session cron or scheduled wake lives only in its process (#404): that process survives too.
+  const held = fakeClaudeProcess();
+
+  held.schedules.pending = () => true;
+  held.kill = () => {
+    killed++;
+  };
+
+  main.processes.set(registryKey("claude-code-second", "cron"), held);
+  await main.acquire({
+    provider: "claude-code",
+    model: "m",
+    messages: [],
+    sessionId: asSessionId("cron"),
+  });
+  assert.equal(killed, 1, "a process holding a schedule on the other mount is not killed");
+  assert.equal(main.processes.get(registryKey("claude-code-second", "cron")), held);
+  main.processes.delete(registryKey("claude-code-second", "cron"));
+  main.processes.delete(registryKey("claude-code", "cron"));
 }
 
 // The access mode a turn recorded on one mount is what every mount reports for the session.
 {
   main.accessModes.set("acc", "workspace-write");
   assert.equal(second.currentAccessMode("acc"), "workspace-write");
+}
+
+// No mount has dsh's preset service: every mount reports the access mode the last turn recorded.
+{
+  main.accessModes.set("nosvc", "read-only");
+  assert.equal(main.permissionPresets, undefined);
+  assert.equal(second.permissionPresets, undefined);
+  assert.equal(second.currentAccessMode("nosvc"), "read-only");
+  assert.equal(main.currentAccessMode("nosvc"), "read-only");
 }
 
 // dsh hands its preset service to the default mount only; an account mount reads dsh's live

@@ -1923,9 +1923,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * the permission mode it was launched in, and answered the shield's route for the session, so a
    * Bypass pick reached neither dsh nor the process that ran the next turn (#409). One mid-turn,
    * claimed or parked is left alone: it has a turn or a relay to finish, and the reaper ends it
-   * later. One holding a background task or a session cron is ended all the same: two processes
-   * resuming one conversation write two diverging transcripts, and its exit names the tasks it
-   * stopped on the session's card.
+   * later. So is one holding a session cron or a scheduled wake, which lives only in that process
+   * (#404); the shield reads dsh's live preset and the route answers from this mount, so a held
+   * process staying cannot take a Bypass pick away. One holding only a background task is ended:
+   * its exit names the tasks it stopped on the session's card.
    */
   private endOnOtherMounts(sessionId: string): void {
     for (const mount of ClaudeCodeAdapter.mounts(this)) {
@@ -1943,7 +1944,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
           claimed: p.claimed,
           parked: p.parked !== undefined,
           relays: p.relays.size,
-          working: false,
+          working: p.schedules.pending(),
         }) !== "idle"
       ) {
         continue;
@@ -5661,8 +5662,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   }
 
   /**
-   * The mount holding a live process for this session, or undefined; with two, the one the
-   * session's selected model names, else the first found. The cheap half of
+   * The mount holding a live process for this session, or undefined. With two, the one whose
+   * process is mid-turn (busy, claimed, parked or relaying), so a steer, a relay and the live turn
+   * reach the loop that runs the turn; else the one the session's selected model names; else the
+   * first found. The cheap half of
    * `ownerFor`: a map walk, no session read. For a poll that only reports on a live process (the
    * steer card, once a second per open session) it is the whole answer, and it spares the event-log
    * snapshot `ownerFor` falls back to for a session with nothing running.
@@ -5675,8 +5678,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     const mounts = g[ADAPTER_CURRENT];
     const suffix = `:${sessionId}`;
-    let first: ClaudeCodeAdapter | undefined;
-    let more = false;
+    const live: Array<{ mount: ClaudeCodeAdapter; proc: ClaudeProcess }> = [];
 
     for (const [key, proc] of this.processes) {
       if (!key.endsWith(suffix) || !proc.alive) {
@@ -5685,27 +5687,37 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
       const mount = mounts?.get(key.slice(0, key.length - suffix.length));
 
-      if (mount && first) {
-        more = true;
-        break;
+      if (mount) {
+        live.push({ mount, proc });
       }
-
-      first ??= mount;
     }
 
-    if (!more) {
-      return first;
+    if (live.length < 2) {
+      return live[0]?.mount;
     }
 
     // Two mounts run the session (its turns moved to another account or box, and the old process
-    // has not ended yet): the selected provider's is the one its next turn uses. Only this case pays
-    // for the session read, so the once-a-second poll stays a map walk.
-    const selected = mounts?.get(this.sessionProvider(sessionId) ?? "");
+    // has not ended yet). One still in its turn owns the session until the turn ends.
+    const midTurn = live.find(
+      ({ proc }) =>
+        loadState({
+          busy: proc.busy,
+          claimed: proc.claimed,
+          parked: proc.parked !== undefined,
+          relays: proc.relays.size,
+          working: false,
+        }) !== "idle",
+    );
 
-    return selected &&
-      this.processes.get(registryKey(selected.providerId, sessionId))?.alive === true
-      ? selected
-      : first;
+    if (midTurn) {
+      return midTurn.mount;
+    }
+
+    // Otherwise the selected provider's is the one its next turn uses. Only this case pays for the
+    // session read, so the once-a-second poll stays a map walk.
+    const provider = this.sessionProvider(sessionId);
+
+    return (live.find(({ mount }) => mount.providerId === provider) ?? live[0])?.mount;
   }
 
   /** Whether any mount still runs a live Claude process for the session. */
