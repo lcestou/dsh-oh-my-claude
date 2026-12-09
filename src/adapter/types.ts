@@ -276,6 +276,9 @@ export interface PermissionModeInfo {
   /** The mode the session's running Claude process is in, or null when no process is alive. It
    *  lags `mode` after a pick the CLI could not take live; the next turn spawns with `mode`. */
   liveMode: string | null;
+  /** The next turn respawns the running process in `mode`: a Bypass pick the process cannot take
+   *  live, because it was not launched in bypass. False with no process. */
+  respawns: boolean;
 }
 
 export interface PermissionModeReply extends PermissionModeInfo {

@@ -149,6 +149,9 @@ export interface PermissionModeState {
   /** The mode the running process is in; null without a process. Differs from `mode` after a pick
    *  the CLI could not take live, until the next turn respawns. */
   liveMode?: string | null;
+  /** The next turn respawns the process in `mode`: a Bypass pick it could not take live. Absent
+   *  from a server older than this client. */
+  respawns?: boolean;
   live?: boolean;
   error?: string;
 }

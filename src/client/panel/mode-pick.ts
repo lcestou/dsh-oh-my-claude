@@ -62,3 +62,27 @@ export const keepsShield = (mode: string, snap: PermissionModeState): boolean =>
   mode === snap.mode &&
   snap.accessMode !== null &&
   rankOf(PRESET_BY_MODE.get(mode) ?? "", 0) > rankOf(snap.accessMode, 2);
+
+/** The mode the label shows: the running process's own, else the one the next spawn gets. A Bypass
+ *  pick the process cannot take live is shown at once, since the next turn respawns in it: showing
+ *  the process's old mode read as a pick that did not land, with dsh already on Full access. */
+export const shownMode = (snap: PermissionModeState): string =>
+  snap.respawns ? snap.mode : (snap.liveMode ?? snap.mode);
+
+/** What a pick does before it stores the mode: `command` moves dsh's shield with `/permission`,
+ *  `set` only stores the mode, `unbound` fails because dsh has no live session to send to. A bound
+ *  session always gets the command, even when the snapshot already names the preset: that access
+ *  mode can be out of date (a mount answering from its last turn), and a pick that matched it never
+ *  reached dsh (#409). A same-preset command changes nothing in dsh. Without a live session only a
+ *  pick the snapshot already shows the preset for can go through. */
+export const pickStep = (
+  need: string,
+  have: string | null,
+  bound: boolean,
+): "command" | "set" | "unbound" => {
+  if (bound) {
+    return "command";
+  }
+
+  return need === have ? "set" : "unbound";
+};

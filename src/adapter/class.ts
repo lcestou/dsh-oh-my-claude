@@ -110,6 +110,7 @@ import type {
   SubprocessRuntime,
 } from "../dsh.js";
 import {
+  ACCESS_MODES,
   ADAPTER_CURRENT,
   COMMAND_CATALOG,
   COMPACT_OWNED,
@@ -699,7 +700,6 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       );
     }
 
-    this.accessModes = new Map();
     this.approvalsOff = new Set();
     this.controlWaiters = new Map();
     restoreQuietly(async () => {
@@ -768,6 +768,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       [TEMPORARY_SESSIONS]?: Set<string>;
       [COMPACT_OWNED]?: WeakSet<Agent>;
       [PERMISSION_MODE_OVERRIDES]?: Map<string, string | null>;
+      [ACCESS_MODES]?: Map<string, string | undefined>;
     } = globalThis;
 
     this.processes = registry[PROCESS_REGISTRY] ??= new Map<string, ClaudeProcess>(); // providerId:sessionId → ClaudeProcess
@@ -776,6 +777,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // for a session on that box's model, is the one that reads it back. A per-instance map left
     // the box spawning under the config default while the shield reported the chosen mode.
     this.permissionModes = registry[PERMISSION_MODE_OVERRIDES] ??= new Map<string, string | null>();
+    // Shared too: a session whose turns moved to another account still had its old mount answer the
+    // shield with the access mode of that mount's last turn, and a pick matching it sent nothing (#409).
+    this.accessModes = registry[ACCESS_MODES] ??= new Map<string, string | undefined>();
     this.turnBuffer = registry[TURN_RECORDS] ??= new Map<string, Array<TurnRecord>>();
     this.temporary = registry[TEMPORARY_SESSIONS] ??= new Set<string>();
     this.compactOwned = registry[COMPACT_OWNED] ??= new WeakSet<Agent>();
@@ -1911,6 +1915,53 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     return "missing";
+  }
+
+  /**
+   * End the session's processes on every other mount: its turn runs on this one now (the person
+   * moved it to another account or box). The old process was left until its idle timeout, kept
+   * the permission mode it was launched in, and answered the shield's route for the session, so a
+   * Bypass pick reached neither dsh nor the process that ran the next turn (#409). One mid-turn,
+   * claimed or parked is left alone: it has a turn or a relay to finish, and the reaper ends it
+   * later. So is one still doing work no turn shows (`workingFor`: a running background task, a
+   * session cron or a scheduled wake, which live only in that process, #404). That trades a short
+   * overlap, two processes on one conversation, for not killing someone's job: the kept process
+   * stays until its work ends, and then the idle reaper or the session's next move ends it. The
+   * permission routes answer from this mount (`modeOwnerFor`) and the shield reads dsh's live
+   * preset, so a kept process cannot take a Bypass pick away; the Tasks routes follow the kept
+   * process through `ownerFor`.
+   */
+  private endOnOtherMounts(sessionId: string): void {
+    for (const mount of ClaudeCodeAdapter.mounts(this)) {
+      if (mount.providerId === this.providerId) {
+        continue;
+      }
+
+      const key = registryKey(mount.providerId, sessionId);
+      const p = this.processes.get(key);
+
+      if (
+        !p ||
+        loadState({
+          busy: p.busy,
+          claimed: p.claimed,
+          parked: p.parked !== undefined,
+          relays: p.relays.size,
+          working: mount.workingFor(sessionId, p),
+        }) !== "idle"
+      ) {
+        continue;
+      }
+
+      p.kill();
+      this.processes.delete(key);
+      mount.forgetSession(sessionId);
+      mount.publishProcesses();
+      this.log(
+        "info",
+        `session ${sessionId} moved to ${this.providerId}: ended its ${mount.providerId} process`,
+      );
+    }
   }
 
   /** End every idle process across mounts, never one mid-turn, parked or running a task; returns
@@ -3313,7 +3364,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   currentAccessMode(sessionId: string): string | null {
     try {
       const session = this.ctx.sessions.get(asSessionId(sessionId));
-      const preset = session ? this.permissionPresets?.current(session) : undefined;
+
+      // Only the default mount is handed dsh's service; an account or box mount borrows it, or it
+      // answered from its last turn's snapshot while dsh had moved on (#409).
+      const presets =
+        this.permissionPresets ??
+        [...ClaudeCodeAdapter.mounts(this)].find((m) => m.permissionPresets)?.permissionPresets;
+
+      const preset = session ? presets?.current(session) : undefined;
 
       if (preset && modeForAccess(preset) !== undefined) {
         return preset;
@@ -3334,15 +3392,21 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const ceiling = permissionModeFor(this.config, accessMode ?? undefined);
     const allowed = isPermissionMode(ceiling) ? modesUpTo(ceiling) : PERMISSION_MODES;
     const proc = this.processes.get(registryKey(this.providerId, sessionId));
+    const mode = this.getPermissionMode(sessionId, accessMode ?? undefined);
 
     return {
-      mode: this.getPermissionMode(sessionId, accessMode ?? undefined),
+      mode,
       override,
       accessMode,
       ceiling,
       defaultModes: defaultModesFor(this.config),
       allowed,
       liveMode: proc?.alive ? proc.liveMode : null,
+      // The same test `applyPermissionMode` uses to hold Bypass back for the next spawn.
+      respawns:
+        proc?.alive === true &&
+        mode === "bypassPermissions" &&
+        proc.spec.mode !== "bypassPermissions",
     };
   }
 
@@ -4833,7 +4897,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** The permission mode info the capsule draws, from the session's mount, with the pickable modes
    *  under the `modes` name the client reads. */
   permissionModeReply(sessionId: string): PermissionModeState {
-    const info = this.ownerFor(sessionId).permissionModeInfo(sessionId);
+    const info = this.modeOwnerFor(sessionId).permissionModeInfo(sessionId);
 
     return { ...info, modes: info.allowed };
   }
@@ -5599,12 +5663,24 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   }
 
   /**
-   * The mount holding a live process for this session, or undefined. The cheap half of
-   * `ownerFor`: a map walk, no session read. For a poll that only reports on a live process (the
-   * steer card, once a second per open session) it is the whole answer, and it spares the event-log
-   * snapshot `ownerFor` falls back to for a session with nothing running.
+   * The mount holding a live process for this session, or undefined. With two, the one whose
+   * process is mid-turn (busy, claimed, parked or relaying), so a steer, a relay and the live turn
+   * reach the loop that runs the turn; else the one still doing work no turn shows (`workingFor`: a
+   * background task or a schedule kept when the session moved accounts), so the Tasks tab, its Stop
+   * and its output reach that task; else the one the session's selected model names; else the
+   * first found. The cheap half of `ownerFor`: a map walk, no session read. For a poll that only
+   * reports on a live process (the steer card, once a second per open session) it is the whole
+   * answer, and it spares the event-log snapshot `ownerFor` falls back to for a session with
+   * nothing running.
    */
   ownerIfLive(sessionId: string): ClaudeCodeAdapter | undefined {
+    return this.liveOwner(sessionId, true);
+  }
+
+  /** The live mount `ownerIfLive` picks, with the working-process preference only when `working`.
+   *  Without it the answer is the mount whose loop runs the session's turns: the one mid-turn, else
+   *  the selected model's. */
+  private liveOwner(sessionId: string, working: boolean): ClaudeCodeAdapter | undefined {
     // The registry symbol is this plugin's own key on globalThis, typed here once
     const g: typeof globalThis & {
       [ADAPTER_CURRENT]?: Map<string, ClaudeCodeAdapter>;
@@ -5612,6 +5688,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     const mounts = g[ADAPTER_CURRENT];
     const suffix = `:${sessionId}`;
+    const live: Array<{ mount: ClaudeCodeAdapter; proc: ClaudeProcess }> = [];
 
     for (const [key, proc] of this.processes) {
       if (!key.endsWith(suffix) || !proc.alive) {
@@ -5621,11 +5698,54 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       const mount = mounts?.get(key.slice(0, key.length - suffix.length));
 
       if (mount) {
-        return mount;
+        live.push({ mount, proc });
       }
     }
 
-    return undefined;
+    if (live.length < 2) {
+      return live[0]?.mount;
+    }
+
+    // Two mounts run the session (its turns moved to another account or box, and the old process
+    // has not ended yet). One still in its turn owns the session until the turn ends.
+    const midTurn = live.find(
+      ({ proc }) =>
+        loadState({
+          busy: proc.busy,
+          claimed: proc.claimed,
+          parked: proc.parked !== undefined,
+          relays: proc.relays.size,
+          working: false,
+        }) !== "idle",
+    );
+
+    if (midTurn) {
+      return midTurn.mount;
+    }
+
+    const busyWith = working
+      ? live.find(({ mount, proc }) => mount.workingFor(sessionId, proc))
+      : undefined;
+
+    if (busyWith) {
+      return busyWith.mount;
+    }
+
+    // Otherwise the selected provider's is the one its next turn uses. Only this case pays for the
+    // session read, so the once-a-second poll stays a map walk.
+    const provider = this.sessionProvider(sessionId);
+
+    return (live.find(({ mount }) => mount.providerId === provider) ?? live[0])?.mount;
+  }
+
+  /**
+   * The mount whose process the session's turns run on, for the permission mode: the one mid-turn,
+   * else the selected model's, else what `ownerFor` answers. Unlike `ownerFor` it skips a process
+   * kept on the old account for its background work, whose launch mode says nothing about the next
+   * turn: answering from it showed its mode on the shield and sent a pick's live switch to it.
+   */
+  modeOwnerFor(sessionId: string): ClaudeCodeAdapter {
+    return this.liveOwner(sessionId, false) ?? this.ownerFor(sessionId);
   }
 
   /** Whether any mount still runs a live Claude process for the session. */
@@ -5642,8 +5762,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   }
 
   /**
-   * The mount a session belongs to: the one whose live process it is, else the one its selected
-   * model names, else this one.
+   * The mount a session belongs to: the one whose live process it is (the selected model's when
+   * two mounts run it), else the one its selected model names, else this one.
    *
    * The panel's routes are registered once, by the default mount, but a session on an SSH box's
    * model runs under that box's instance. A control request written from the wrong instance is
@@ -5657,22 +5777,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       [ADAPTER_CURRENT]?: Map<string, ClaudeCodeAdapter>;
     } = globalThis;
 
-    const mounts = g[ADAPTER_CURRENT];
-    const suffix = `:${sessionId}`;
-
-    for (const [key, proc] of this.processes) {
-      if (!key.endsWith(suffix) || !proc.alive) {
-        continue;
-      }
-
-      const mount = mounts?.get(key.slice(0, key.length - suffix.length));
-
-      if (mount) {
-        return mount;
-      }
-    }
-
-    return mounts?.get(this.sessionProvider(sessionId) ?? "") ?? this;
+    return (
+      this.ownerIfLive(sessionId) ??
+      g[ADAPTER_CURRENT]?.get(this.sessionProvider(sessionId) ?? "") ??
+      this
+    );
   }
 
   /** Record a side question in the session's aside ring (evicting the oldest session when the ring is full) and send it to the CLI through the mount that owns the process; the answer or error is written back onto the ring. A blank `question` with a `quote` asks Claude to explain the passage; the ring keeps the blank. */
@@ -7237,6 +7346,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         code: "PROVIDER_BUSY",
       });
     }
+
+    this.endOnOtherMounts(options.sessionId);
 
     // The watcher saw a terminal write turns into this session since the process last spoke: its
     // context stops where the transcript did not. Replace it, so the `--resume` below reads the

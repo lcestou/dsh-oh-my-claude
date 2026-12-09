@@ -67,6 +67,10 @@ export const TEMPORARY_SESSIONS = Symbol.for("dsh-oh-my-claude.temporary");
  * mount while the mount that spawns the session reads them, so the map cannot be per-instance. */
 export const PERMISSION_MODE_OVERRIDES = Symbol.for("dsh-oh-my-claude.permission-modes");
 
+/** Each session's dsh access mode from its last turn, on globalThis for the same reason: the mount a
+ * session's turn ran on records it, and whichever mount answers the shield's route reads it. */
+export const ACCESS_MODES = Symbol.for("dsh-oh-my-claude.access-modes");
+
 /** The agents whose agent-scoped `/compact` is mounted, on globalThis: the registration lives under the agent, so it outlasts the adapter instance that made it and a reloaded instance must find it there instead of mounting a second. */
 export const COMPACT_OWNED = Symbol.for("dsh-oh-my-claude.compact-owned");
 
