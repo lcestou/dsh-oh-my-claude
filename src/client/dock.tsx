@@ -538,8 +538,11 @@ export function AsideBubble({
 
   const anySteers = steers.waiting.length > 0 || steers.held.length > 0;
 
+  const acceptCard = accept && acceptDismissed !== acceptKey(accept) ? accept : null;
+
   if (
     shown.length === 0 &&
+    !acceptCard &&
     !loginCard &&
     !claudeUpdate &&
     !limitCard &&
@@ -622,11 +625,11 @@ export function AsideBubble({
       {loginCard && (
         <LoginCard need={loginCard} onDismiss={() => setNeedDismissed(loginCard.host)} />
       )}
-      {accept && acceptDismissed !== acceptKey(accept) && (
+      {acceptCard && (
         <AcceptCard
-          need={accept}
+          need={acceptCard}
           sessionId={sessionId}
-          onDismiss={() => setAcceptDismissed(acceptKey(accept))}
+          onDismiss={() => setAcceptDismissed(acceptKey(acceptCard))}
         />
       )}
       {stopped && stoppedDismissed !== stopped.at && (

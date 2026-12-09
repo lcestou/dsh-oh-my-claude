@@ -511,6 +511,8 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
         suggestion: asides?.suggestion ?? null,
         claudeUpdate: card && !(await updatesOff()) ? card : null,
         fallback: sessionFallbacks?.get(sid) ?? null,
+        // The dock takes this read's value over the event's, so a field left out here is wiped.
+        acceptNeeded: asides?.acceptNeeded ?? null,
         steers: asides ? asides.steers : (steersFor?.(sid) ?? { waiting: [], held: [] }),
       });
     }
