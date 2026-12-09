@@ -429,9 +429,12 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * Bypass pick reached neither dsh nor the process that ran the next turn (#409). One mid-turn,
      * claimed or parked is left alone: it has a turn or a relay to finish, and the reaper ends it
      * later. So is one still doing work no turn shows (`workingFor`: a running background task, a
-     * session cron or a scheduled wake, which live only in that process, #404), so a move between
-     * accounts never ends someone's job. The shield reads dsh's live preset and the route answers
-     * from this mount, so a process kept for its work cannot take a Bypass pick away.
+     * session cron or a scheduled wake, which live only in that process, #404). That trades a short
+     * overlap, two processes on one conversation, for not killing someone's job: the kept process
+     * stays until its work ends, and then the idle reaper or the session's next move ends it. The
+     * permission routes answer from this mount (`modeOwnerFor`) and the shield reads dsh's live
+     * preset, so a kept process cannot take a Bypass pick away; the Tasks routes follow the kept
+     * process through `ownerFor`.
      */
     private endOnOtherMounts;
     /** End every idle process across mounts, never one mid-turn, parked or running a task; returns
@@ -1253,13 +1256,26 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /**
      * The mount holding a live process for this session, or undefined. With two, the one whose
      * process is mid-turn (busy, claimed, parked or relaying), so a steer, a relay and the live turn
-     * reach the loop that runs the turn; else the one the session's selected model names; else the
-     * first found. The cheap half of
-     * `ownerFor`: a map walk, no session read. For a poll that only reports on a live process (the
-     * steer card, once a second per open session) it is the whole answer, and it spares the event-log
-     * snapshot `ownerFor` falls back to for a session with nothing running.
+     * reach the loop that runs the turn; else the one still doing work no turn shows (`workingFor`: a
+     * background task or a schedule kept when the session moved accounts), so the Tasks tab, its Stop
+     * and its output reach that task; else the one the session's selected model names; else the
+     * first found. The cheap half of `ownerFor`: a map walk, no session read. For a poll that only
+     * reports on a live process (the steer card, once a second per open session) it is the whole
+     * answer, and it spares the event-log snapshot `ownerFor` falls back to for a session with
+     * nothing running.
      */
     ownerIfLive(sessionId: string): ClaudeCodeAdapter | undefined;
+    /** The live mount `ownerIfLive` picks, with the working-process preference only when `working`.
+     *  Without it the answer is the mount whose loop runs the session's turns: the one mid-turn, else
+     *  the selected model's. */
+    private liveOwner;
+    /**
+     * The mount whose process the session's turns run on, for the permission mode: the one mid-turn,
+     * else the selected model's, else what `ownerFor` answers. Unlike `ownerFor` it skips a process
+     * kept on the old account for its background work, whose launch mode says nothing about the next
+     * turn: answering from it showed its mode on the shield and sent a pick's live switch to it.
+     */
+    modeOwnerFor(sessionId: string): ClaudeCodeAdapter;
     /** Whether any mount still runs a live Claude process for the session. */
     hasLiveProcess(sessionId: string): boolean;
     /**
