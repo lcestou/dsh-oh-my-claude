@@ -216,6 +216,11 @@ export const SHIMMER = "var(--omc-shimmer, #F59575)";
 // currentColor, not T.text's `inherit` fallback, which color-mix cannot take.
 export const ACCENT_TEXT = `color-mix(in srgb, ${ACCENT} 75%, var(--dsw-alias-label-primary, currentColor))`;
 
+/** The accent for text on dsh's hover shade, which is darker than the page in light mode and
+ *  lighter in dark mode: ACCENT_TEXT read 4.4:1 there in light mode. A third toward the text
+ *  colour keeps both themes above 4.5:1. */
+export const ACCENT_TEXT_HOVER = `color-mix(in srgb, ${ACCENT} 65%, var(--dsw-alias-label-primary, currentColor))`;
+
 /** The accent as the panel and its trigger see it: `--omc-accent-panel` where ensurePanelStyle
  *  sets it (the panel group switch can point that at dsh's brand colour), the page accent elsewhere. */
 export const PANEL_ACCENT = "var(--omc-accent-panel, var(--omc-accent, #D97757))";
