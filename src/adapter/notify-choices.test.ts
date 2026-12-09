@@ -53,6 +53,7 @@ const req = (id: string, event: NotifyRequest["event"]): NotifyRequest => ({
   detail: () => "Which branch should I use?",
   still: () => true,
   title: () => "Fix the build",
+  cwd: () => undefined,
   isChild: async () => false,
   log: quiet,
 });
@@ -204,6 +205,20 @@ const req = (id: string, event: NotifyRequest["event"]): NotifyRequest => ({
       return new Response(null, { status: 308, headers: { location: "https://hook.example/up" } });
     }
 
+    if (url === "https://hook.example/port") {
+      return new Response(null, {
+        status: 307,
+        headers: { location: "https://hook.example:9999/x" },
+      });
+    }
+
+    if (url === "https://hook.example/explicit") {
+      return new Response(null, {
+        status: 307,
+        headers: { location: "https://hook.example:443/ok" },
+      });
+    }
+
     return new Response(null, { status: 200 });
   };
 
@@ -226,6 +241,86 @@ const req = (id: string, event: NotifyRequest["event"]): NotifyRequest => ({
   const down = await deliver(dir, note, quiet, fake);
   assert.equal(down.webhook, "HTTP 302", "an https webhook is never followed down to http");
   assert.ok(!seen.some((s) => s.startsWith("http://")), "nothing sent in clear");
+
+  // Another port on the same hostname is another service: not followed.
+  await writeNotifyConfig(dir, { webhookUrl: "https://hook.example/port", openUrl: null });
+  seen.length = 0;
+  const port = await deliver(dir, note, quiet, fake);
+  assert.equal(port.webhook, "HTTP 307", "a redirect to another port is not followed");
+  assert.ok(!seen.some((s) => s.includes(":9999")), "nothing sent to the other port");
+
+  // The default port written out is the same host.
+  await writeNotifyConfig(dir, { webhookUrl: "https://hook.example/explicit", openUrl: null });
+  const explicit = await deliver(dir, note, quiet, fake);
+  assert.equal(explicit.webhook, "ok", "https://host:443 is the saved host");
+}
+
+// What leaves the box has tokens masked, whatever `redactSecrets` says: the title and the detail
+// both reach the webhook's `title`, `message` and `detail` and the push body.
+{
+  const dir = await mkdtemp(join(tmpdir(), "omc-notify-mask-"));
+  await writeNotifyConfig(dir, { webhookUrl: "https://hook.example/m", openUrl: null });
+  let sent = "";
+
+  /** A stand-in fetch that keeps the webhook body. */
+  const fake: typeof fetch = async (_input, init) => {
+    sent = typeof init?.body === "string" ? init.body : "";
+
+    return new Response(null, { status: 200 });
+  };
+
+  const gh = `ghp_${"a".repeat(36)}`;
+  const npm = `npm_${"b".repeat(36)}`;
+
+  const note = noteFor(
+    "question",
+    "s",
+    `Use ${gh} please`,
+    undefined,
+    `Set NPM_TOKEN=${npm} and AWS AKIAABCDEFGHIJKLMNOP`,
+  );
+
+  await deliver(dir, note, quiet, fake);
+  assert.ok(!sent.includes(gh), "a GitHub token in the title does not leave the box");
+  assert.ok(!sent.includes(npm), "an npm token in the detail does not leave the box");
+  assert.ok(!sent.includes("AKIAABCDEFGHIJKLMNOP"), "an AWS key id does not leave the box");
+  assert.match(JSON.parse(sent).detail, /<token>/);
+}
+
+// The workspace folder joins the title; never the full path.
+{
+  // A token-shaped folder name is masked like the title.
+  const gh = `ghp_${"a".repeat(36)}`;
+  assert.ok(!noteFor("finished", "s", "T", undefined, undefined, `/w/${gh}`).title.includes(gh));
+
+  // Cuts fall between code points, never inside a surrogate pair.
+  const emoji = "😀".repeat(300);
+  assert.ok(
+    !/[\uD800-\uDBFF]$/.test(noteFor("question", "s", `x${emoji}`, undefined, emoji).title),
+  );
+  assert.ok(
+    !/[\uD800-\uDBFF]$/.test(noteFor("question", "s", "T", undefined, `x${emoji}`).detail ?? ""),
+  );
+
+  const n = noteFor("finished", "s", "Fix tests", undefined, undefined, "/home/al/Projects/shop");
+  assert.equal(n.title, "Fix tests · shop");
+  assert.equal(
+    noteFor("finished", "s", undefined, undefined, undefined, String.raw`C:\w\shop`).title,
+    "Claude Code session · shop",
+  );
+  assert.equal(
+    noteFor("finished", "s", "Fix tests", undefined, undefined, undefined).title,
+    "Fix tests",
+  );
+  assert.equal(
+    noteFor("finished", "s", "x".repeat(500), undefined, undefined, "/a/shop").title.length,
+    120,
+  );
+  assert.ok(
+    noteFor("finished", "s", "x".repeat(500), undefined, undefined, "/a/shop").title.endsWith(
+      " · shop",
+    ),
+  );
 }
 
 {

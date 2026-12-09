@@ -15,7 +15,8 @@ import type { PluginContext } from "../dsh.js";
 import type { WorkspaceDiff } from "../process.js";
 import type { WorkspaceDiffReply } from "./types.js";
 import type { OpinionFinding } from "../prompts.js";
-import { privateKeyText, secretName, WITHHELD_NOTE } from "./opinion-secrets.js";
+import { secretName, WITHHELD_NOTE } from "./opinion-secrets.js";
+import { privateKeyText } from "../secret-text.js";
 import type { Withheld } from "./opinion-secrets.js";
 
 /** The model that reviews, and whether it runs on its own after every turn that changed files.

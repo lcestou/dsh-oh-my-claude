@@ -17,6 +17,7 @@ import {
 } from "../notify-store.js";
 import { encryptPayload, vapidAuthorization } from "./web-push.js";
 import { DETAIL_KEY, eventWanted } from "../notify-events.js";
+import { maskSecretText } from "../secret-text.js";
 
 /** What a notice is about. `test` is the Settings button's, never scheduled. */
 export type NotifyEvent = "finished" | "failed" | "approval" | "question" | "plan" | "test";
@@ -58,23 +59,42 @@ const TITLE_MAX = 120;
 /** The longest detail line a notice carries; with the title it keeps the push body far under 4 KB. */
 const DETAIL_MAX = 200;
 
+/** The longest workspace folder name the title carries, so the session title keeps most of it. */
+const FOLDER_MAX = 40;
+
 /** Webhook redirects taken before giving up; each must stay on the saved URL's host. */
 const WEBHOOK_HOPS = 3;
 
 /** No push or webhook call may hold a notice longer than this. */
 const SEND_TIMEOUT_MS = 10_000;
 
+/** Splits text into what a reader sees as one character each. */
+const graphemes = new Intl.Segmenter();
+
+/** How many characters `text` shows, counted as `cut` counts them. */
+const shown = (text: string): number => [...graphemes.segment(text)].length;
+
+/** `text` cut to `max` characters as a reader sees them, so an emoji is never split into half a
+ *  surrogate pair or a broken joined sequence. */
+const cut = (text: string, max: number): string =>
+  [...graphemes.segment(text)]
+    .slice(0, max)
+    .map((g) => g.segment)
+    .join("");
+
 /** The notice for `event`, in the server's stored language. The tool name is a code token and is
  *  never translated. What leaves the box is the session title (dsh often writes it from the
  *  first message) and this one event line, plus `detail` when given: the caller passes it only
  *  when the person opted in. Detail is folded to one line and cut at DETAIL_MAX characters; an
- *  empty one is dropped. */
+ *  empty one is dropped. Token shapes in the title and the detail read as `<token>`. `cwd` adds the workspace's last folder name to the title, so a phone
+ *  with several workspaces says where; the rest of the path never leaves the box. */
 export function noteFor(
   event: NotifyEvent,
   session: string | null,
   title: string | undefined,
   tool?: string,
   detail?: string,
+  cwd?: string,
 ): Note {
   const message =
     event === "finished"
@@ -89,14 +109,33 @@ export function noteFor(
               ? serverText("notifyPlan")
               : serverText("notifyTest");
 
-  const named = title?.trim() || (event === "test" ? "Oh My Claude" : serverText("notifyUntitled"));
-  const note: Note = { event, session, title: named.slice(0, TITLE_MAX), message };
+  // Token shapes are masked before any cut, so a token split at the limit cannot slip past, and
+  // whatever `redactSecrets` says: a token Claude read from a file is no env value the box knows.
+  const named =
+    maskSecretText(title?.trim() ?? "") ||
+    (event === "test" ? "Oh My Claude" : serverText("notifyUntitled"));
+
+  // Split on either slash: a Windows workspace path reaches here too. A folder can be named
+  // anything, a token included, so it is masked like the title.
+  const folder = cut(
+    maskSecretText(cwd?.split(/[\\/]/).findLast((p) => p !== "") ?? ""),
+    FOLDER_MAX,
+  );
+
+  const tail = folder ? ` · ${folder}` : "";
+
+  const note: Note = {
+    event,
+    session,
+    title: cut(named, TITLE_MAX - shown(tail)) + tail,
+    message,
+  };
 
   if (tool !== undefined) {
     note.tool = tool;
   }
 
-  const line = detail?.replaceAll(/\s+/g, " ").trim().slice(0, DETAIL_MAX);
+  const line = cut(maskSecretText(detail?.replaceAll(/\s+/g, " ").trim() ?? ""), DETAIL_MAX);
 
   if (line) {
     note.detail = line;
@@ -122,9 +161,9 @@ export function questionOf(input: Readonly<Record<string, JsonValue>>): string |
   return isRec(first) ? stringOf(first.question) : undefined;
 }
 
-/** `detail` read through the secret mask when masking is on, the question as much as the reply:
- *  the line leaves the box for a push service, a webhook and a lock screen. Unchanged when masking
- *  is off or there is no detail. */
+/** `detail` read through the env-value mask when `redactSecrets` is on, the question as much as
+ *  the reply: the line leaves the box for a push service, a webhook and a lock screen. Unchanged
+ *  when that switch is off or there is no detail; `noteFor` masks token shapes either way. */
 export function maskedDetail(
   detail: (() => string | undefined) | undefined,
   redact: ((s: string) => string) | undefined,
@@ -166,7 +205,8 @@ const shownText = (note: Note): string =>
 
 /** POST `note` to the webhook as JSON; resolves `ok`, or the failure as text (after one `warn`
  *  line). Never rejects. Redirects are followed by hand, at most WEBHOOK_HOPS, and only to the
- *  saved URL's own hostname (an `http:` to `https:` upgrade, a moved path), never from `https:`
+ *  saved URL's own host and port (an `http:` to `https:` upgrade on default ports, a moved path;
+ *  another port is another service), never from `https:`
  *  down to `http:`: a redirect to another host would hand the session title and the dsh address to
  *  a receiver the person never named, so it ends the send as `HTTP 3xx`. */
 async function sendWebhook(
@@ -195,7 +235,8 @@ async function sendWebhook(
     });
 
     const signal = AbortSignal.timeout(SEND_TIMEOUT_MS);
-    const host = new URL(url).hostname;
+    // `host` leaves out a scheme's default port, so https://h and https://h:443 are one host.
+    const host = new URL(url).host;
     let target = url;
 
     let res = await fetchImpl(target, {
@@ -214,12 +255,7 @@ async function sendWebhook(
       // post the title and the detail in clear because its server answered with an http Location.
       const downgrade = new URL(target).protocol === "https:" && next?.protocol !== "https:";
 
-      if (
-        next === null ||
-        next.hostname !== host ||
-        !/^https?:$/.test(next.protocol) ||
-        downgrade
-      ) {
+      if (next === null || next.host !== host || !/^https?:$/.test(next.protocol) || downgrade) {
         break;
       }
 
@@ -352,6 +388,8 @@ export interface NotifyRequest {
   detail?: () => string | undefined;
   still: () => boolean;
   title: () => string | undefined;
+  /** The session's workspace path; only its last folder name reaches the notice. */
+  cwd: () => string | undefined;
   isChild: () => Promise<boolean>;
   log: (level: "info" | "warn", msg: string) => void;
 }
@@ -464,7 +502,7 @@ export class Notifier {
     const detail = h[DETAIL_KEY] === true ? req.detail?.() : undefined;
     await send(
       this.deps.dir,
-      noteFor(req.event, req.sessionId, req.title(), req.tool, detail),
+      noteFor(req.event, req.sessionId, req.title(), req.tool, detail, req.cwd()),
       req.log,
     );
   }
