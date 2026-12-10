@@ -6,6 +6,10 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ## [Unreleased]
 
+## [1.7.6] - 2026-12-10
+
+dsh: runs on 0.2.3-alpha.3 through 0.2.3-alpha.4; built and tested on 0.2.3-alpha.4.
+
 ### Added
 
 - Settings → Oh My Claude → Ask before using a folder's own files, off by default. Turn it on if you open repositories you did not write yourself: dsh never shows Claude Code's trust question, so without it a cloned repository's `.mcp.json` servers and settings hooks run on the first message. With it on, a folder that Claude Code has not trusted, and that you have not trusted from the plugin, starts Claude with your user settings only (`--setting-sources user`). The folder's `CLAUDE.md` files (and those in the folders above it), `.mcp.json` servers, hooks, settings, commands, skills and agents wait. When the session opens, a card above the composer lists them with a Trust folder button, so trusting before the first message lets that message load everything. Trusting adds the folder to the plugin's list (`trusted-folders.json` in the state folder); `~/.claude.json` is not written. A folder trusted in Claude Code runs as before, and a Claude Code too old to leave project settings out is not started in an untrusted folder. Tested with Claude Code 2.1.339: a folder whose only project file is a `CLAUDE.md` shows the card as soon as the session opens, and after Trust the first message sees that file. With the switch off, Claude starts with the same arguments as before.
