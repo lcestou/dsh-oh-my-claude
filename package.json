@@ -63,14 +63,14 @@
     "@deepseek-ai/dsh-client-ui-primitives": "^0.1.2-rc.1",
     "@deepseek-ai/dsh-llm": "0.2.3-alpha.4",
     "@oxlint/plugins": "1.96.0",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "@types/react": "19",
-    "fallow": "^3.54.0",
+    "fallow": "^3.56.0",
     "oxfmt": "^0.82.0",
     "oxlint": "1.96.0",
     "react": "19",
     "react-dom": "19",
-    "tsrs": "7.1.0-rc.1",
+    "tsrs": "7.1.0-rc.3",
     "typescript": "^7.0.2"
   },
   "peerDependencies": {
