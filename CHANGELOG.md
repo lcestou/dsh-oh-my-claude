@@ -52,6 +52,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - Settings → Lighter subagents lists the plugins installed in every account's Claude config dir on this box, not only the default one, and switches off the MCP plugins installed in an extra account's own config dir for that account's subagents. Both used to read the default Claude home only.
 - A Claude Code slash command that no Claude session has listed for 30 days leaves dsh's command menu at the next restart. The saved list of bridged commands used to keep every name it had ever seen, including commands from a project that was since deleted.
 - The plugin's one-turn helper calls to Claude Code (a session title made on the title model, a compaction summary) no longer send an extra request for a session title of their own. Under the plugin's entrypoint, Claude Code 2.1.339 asked the model to title every new session, even one that keeps no transcript.
+- A Claude session no longer hangs in compaction when a message reached Claude Code just as its turn ended. Claude Code runs that message as a turn of its own before `/compact`, and a dsh tool it called there waited on dsh, which waited on the compaction, until dsh restarted. dsh's compaction now waits until that turn has run. Thanks to @panzport (#411)
 
 ## [1.7.5] - 2026-12-07
 

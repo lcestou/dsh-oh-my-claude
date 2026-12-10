@@ -97,7 +97,7 @@ assert.equal(compactionRoute(facts({ mirrored: true })).kind, "fallback");
 
 assert.equal(compactionRoute(facts({ reachable: false })).kind, "fallback");
 
-const idleCli = { busy: false, relays: { size: 0 }, parked: undefined };
+const idleCli = { busy: false, relays: { size: 0 }, parked: undefined, steerPending: false };
 
 assert.equal(cliMidTurn(idleCli), false);
 
@@ -106,6 +106,9 @@ assert.equal(cliMidTurn({ ...idleCli, busy: true }), true);
 assert.equal(cliMidTurn({ ...idleCli, relays: { size: 1 } }), true);
 
 assert.equal(cliMidTurn({ ...idleCli, parked: "steer" }), true);
+
+// A steer on stdin that no tool result took: the CLI runs it as its own turn next (#411).
+assert.equal(cliMidTurn({ ...idleCli, steerPending: true }), true);
 
 const stateDir = tempDir("omc-cli-compaction-");
 const resumeLog = () => readFile(join(stateDir, "resume.log"), "utf8").catch(() => "");
@@ -341,6 +344,9 @@ const midTurn: Array<Partial<ClaudeProcess>> = [
   { busy: true },
   { relays: new Map([["t1", waitingRelay("t1")]]) },
   { parked: "steer" },
+  // The turn ended with a steer still queued in the CLI: `/compact` would wait behind the turn the
+  // CLI runs for it, and a dsh tool called there would wait on this compaction (#411).
+  { steerPending: true },
 ];
 
 for (const state of midTurn) {
@@ -697,6 +703,29 @@ for (const mode of ["relay", "steer", "prompt"] as const) {
   a.revive = async () => proc;
   assert.equal(await a.compactOnCli("s1"), undefined);
   assert.equal(wrote, 0, "nothing written behind the CLI's own turn");
+}
+
+// A turn that ended with a steer still on the CLI's stdin: the CLI runs the steer next, so the owed
+// sync's /compact is not written behind it either (#411).
+{
+  const a = adapterWith();
+  let wrote = 0;
+
+  const proc = fakeClaudeProcess({
+    busy: false,
+    steerPending: true,
+    hasTurnOutput: () => false,
+    spec: { cwd: "/tmp", sessionId: "c1" },
+    write: () => {
+      wrote++;
+
+      return true;
+    },
+  });
+
+  a.revive = async () => proc;
+  assert.equal(await a.compactOnCli("s1"), undefined);
+  assert.equal(wrote, 0, "nothing written behind the steer the CLI is about to run");
 }
 
 console.log("cli-compaction ok");
