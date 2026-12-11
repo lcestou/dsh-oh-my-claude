@@ -373,9 +373,11 @@ export function AsideBubble({
     }
 
     // The snapshot's update card for every mount: this dock takes the one for the provider it
-    // would have named in its read, `updateBoxOf`'s three cases.
+    // would have named in its read, `updateBoxOf`'s three cases. Once the dock's own read went out
+    // (the part took longer than the grace, or the stream failed), that answer is the newer one and
+    // a frame landing later is left alone; the 30 s read keeps the card current from then on.
     const offUpdate = subscribe("claude-update", (session, data) => {
-      if (session !== sessionId || !alive) {
+      if (session !== sessionId || !alive || mountRead) {
         return;
       }
 
