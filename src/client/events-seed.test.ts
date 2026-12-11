@@ -1,0 +1,175 @@
+// `seed` lets a widget skip its first read while the event stream is opening for its session, and
+// sends that read in every case where the stream will not answer: no stream, an open one, another
+// session's, an error, a reopen elsewhere, or no frame within the grace. A fake EventSource stands
+// in for the browser's, since the test runner has none.
+import assert from "node:assert/strict";
+import { setTimeout as sleep } from "node:timers/promises";
+import { openStream, seed, streamOpening } from "./events.js";
+
+/** A stand-in EventSource the test opens, answers and fails by hand. */
+class FakeSource {
+  static readonly CONNECTING = 0;
+  static readonly OPEN = 1;
+  static readonly CLOSED = 2;
+  static last: FakeSource | undefined;
+  readyState = FakeSource.CONNECTING;
+  readonly url: string;
+  private readonly listeners = new Map<
+    string,
+    Array<(ev: { type: string; data?: string }) => void>
+  >();
+
+  /** Remembers itself as the newest stream, as each `openStream` makes one. */
+  constructor(url: string) {
+    this.url = url;
+    FakeSource.last = this;
+  }
+
+  /** Keeps every listener by event name, as the real one does. */
+  addEventListener(type: string, fn: (ev: { type: string; data?: string }) => void): void {
+    this.listeners.set(type, [...(this.listeners.get(type) ?? []), fn]);
+  }
+
+  /** Closed for good, as `openStream` leaves the one it replaces. */
+  close(): void {
+    this.readyState = FakeSource.CLOSED;
+  }
+
+  /** Delivers one frame of `kind` for `session`, as the server writes it. */
+  frame(kind: string, session: string | null): void {
+    this.readyState = FakeSource.OPEN;
+
+    for (const fn of this.listeners.get(kind) ?? []) {
+      fn({ type: kind, data: JSON.stringify({ session, data: { deadline: 1, timeoutMs: 1 } }) });
+    }
+  }
+
+  /** Fails for good, as a 404 in the reload gap does. */
+  fail(): void {
+    this.readyState = FakeSource.CLOSED;
+
+    for (const fn of this.listeners.get("error") ?? []) {
+      fn({ type: "error" });
+    }
+  }
+}
+
+const g: { EventSource?: unknown } = globalThis;
+
+g.EventSource = FakeSource;
+
+/** A seeded read that counts its runs and keeps the last `fresh` it was handed. */
+const counter = () => {
+  const c = { runs: 0, fresh: (): boolean => true };
+
+  return {
+    c,
+    read: (fresh: () => boolean) => {
+      c.runs += 1;
+      c.fresh = fresh;
+    },
+  };
+};
+
+// No stream: the read goes at once.
+{
+  const { c, read } = counter();
+  seed("idle", "a", read, 30);
+  assert.equal(c.runs, 1, "with no stream the read goes now");
+}
+
+// Connecting for this session: the read waits, and the snapshot frame means it never goes.
+{
+  openStream("a");
+  assert.equal(streamOpening("a"), true);
+  assert.equal(
+    streamOpening("b"),
+    false,
+    "a stream for another session is not opening for this one",
+  );
+  assert.equal(streamOpening(null), true, "every stream carries the tab-wide kinds");
+  const { c, read } = counter();
+  const cancel = seed("idle", "a", read, 30);
+  assert.equal(c.runs, 0, "the read waits while the stream connects");
+  FakeSource.last?.frame("idle", "a");
+  await sleep(60);
+  assert.equal(c.runs, 0, "the snapshot frame stands in for the read");
+  cancel();
+}
+
+// Open, or for another session: the read goes at once.
+{
+  const { c, read } = counter();
+  seed("idle", "a", read, 30);
+  assert.equal(c.runs, 1, "an open stream never defers");
+  const other = counter();
+  seed("idle", "b", other.read, 30);
+  assert.equal(other.c.runs, 1, "a stream for another session never defers");
+}
+
+// Connecting, nothing lands: the read goes after the grace.
+{
+  openStream("c");
+  const { c, read } = counter();
+  seed("turns", "c", read, 30);
+  await sleep(60);
+  assert.equal(c.runs, 1, "no frame within the grace sends the read");
+}
+
+// Connecting, then the stream fails: the waiting read goes at once, not after the grace.
+{
+  openStream("d");
+  const { c, read } = counter();
+  seed("turns", "d", read, 10_000);
+  FakeSource.last?.fail();
+  assert.equal(c.runs, 1, "an error sends every waiting read now");
+}
+
+// A stream that failed without a frame stops the waiting until one delivers again: every switch
+// on a broken stream would otherwise wait for its error before reading.
+{
+  openStream("d2");
+  assert.equal(
+    streamOpening("d2"),
+    false,
+    "after a stream failed unheard, an opening one is not trusted",
+  );
+  const { c, read } = counter();
+  seed("turns", "d2", read, 10_000);
+  assert.equal(c.runs, 1, "the read goes at once");
+  FakeSource.last?.frame("idle", "d2");
+  openStream("d3");
+  assert.equal(streamOpening("d3"), true, "a stream that delivered restores the trust");
+}
+
+// Connecting, then the stream reopens for another session: the waiting read goes at once.
+{
+  openStream("e");
+  const { c, read } = counter();
+  seed("turns", "e", read, 10_000);
+  openStream("f");
+  assert.equal(c.runs, 1, "a reopen elsewhere sends the old session's waiting reads");
+}
+
+// A frame after the read went out makes its answer stale.
+{
+  openStream("g");
+  FakeSource.last?.frame("idle", "g");
+  const { c, read } = counter();
+  seed("idle", "g", read, 30);
+  assert.equal(c.fresh(), true);
+  FakeSource.last?.frame("idle", "g");
+  assert.equal(c.fresh(), false, "a newer push wins over the read's answer");
+}
+
+// The cancel stops a waiting read.
+{
+  openStream("h");
+  const { c, read } = counter();
+  const cancel = seed("idle", "h", read, 30);
+  cancel();
+  await sleep(60);
+  assert.equal(c.runs, 0, "a cancelled read never goes");
+}
+
+console.log("client events: seed ok");

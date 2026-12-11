@@ -6,6 +6,10 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ## [Unreleased]
 
+### Changed
+
+- Switching sessions sends about half the requests it did (about 7 instead of 12). The cost pill, the access capsule, the idle chip, the second-opinion card, the working line and the prompt notices now take their first state from the plugin's event stream, which reopens for the new session as soon as the switch happens, instead of each asking the server again. When the stream is down or fails, each one reads for itself as before. The side-questions dock no longer reads a second time one second after a switch.
+
 ### Fixed
 
 - Switching sessions is faster, most of all on a phone. Three of the plugin's style rules (moving dsh's Back-to-bottom button around the working-line strip and the cost dialog) used `:has()` on the page body, so each button dsh drew anywhere made the browser restyle the whole page, several times per switch. They now key off marks the plugin sets itself, the send button's colour rule finds the composer by dsh's own `data-composer-card` instead of `:has()`, and the working-line strip's height sits on the Back-to-bottom button instead of the page body, so scrolling a running session up and down no longer restyles every element either. Opening a running session also no longer reads the page's styles while dsh is still drawing it (theme, accent, the working line's font, the chat's scroll box).

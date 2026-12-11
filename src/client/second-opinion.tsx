@@ -17,7 +17,7 @@ import {
   rowBtn,
   select,
 } from "./shared.js";
-import { subscribe } from "./events.js";
+import { seed, subscribe } from "./events.js";
 import type { OpinionCardData, OpinionSettingData } from "./events.js";
 import { HEADER_TOGGLE, iconBtn } from "./cards.js";
 import { Chevron } from "./boxes.js";
@@ -103,11 +103,15 @@ export function SecondOpinionCard({
   const draft = useInput?.((s) => s.draft) ?? "";
   useEffect(() => {
     let live = true;
-    // Read once on mount, then follow the stream: every change to the card is published.
-    fetch(`${ROUTE}/second-opinion?session=${encodeURIComponent(sessionId)}`)
-      .then((r) => readJson<OpinionCardData>(r))
-      .then((d) => live && setCard(d.card))
-      .catch(() => {});
+
+    // Read once on mount, then follow the stream: every change to the card is published. While the
+    // stream is opening for this session its snapshot carries the card, so the read waits on it.
+    const cancelRead = seed("second-opinion", sessionId, (fresh) => {
+      fetch(`${ROUTE}/second-opinion?session=${encodeURIComponent(sessionId)}`)
+        .then((r) => readJson<OpinionCardData>(r))
+        .then((d) => live && fresh() && setCard(d.card))
+        .catch(() => {});
+    });
 
     const off = subscribe("second-opinion", (session, d) => {
       if (live && session === sessionId) {
@@ -117,6 +121,7 @@ export function SecondOpinionCard({
 
     return () => {
       live = false;
+      cancelRead();
       off();
     };
   }, [sessionId]);
