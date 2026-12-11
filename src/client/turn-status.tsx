@@ -996,11 +996,13 @@ const wireTurnStatus = (
 };
 
 /**
- * While the strip is on the page, its height rides on `<body>` as `--omc-dock-height`, so the
- * sheet can hold dsh's Back-to-bottom button where it sat before the strip: dsh anchors that
- * button `--dsh-composer-height` above the page bottom and measures that height off the composer
- * stack, strip included, so the button rose by the strip's height every time the strip appeared
- * (owner, 2026-09-23). A callback ref: set on mount, cleared on unmount, resized with the strip.
+ * While the strip is on the page, its height rides on dsh's Back-to-bottom slot as
+ * `--omc-dock-height`, so the sheet can hold the button where it sat before the strip: dsh anchors
+ * that button `--dsh-composer-height` above the page bottom and measures that height off the
+ * composer stack, strip included, so the button rose by the strip's height every time the strip
+ * appeared (owner, 2026-09-23). A callback ref: set on mount, cleared on unmount, resized with the
+ * strip. The height sat on `<body>` until 2026-12-11; a custom property there is inherited by every
+ * element, so each strip mount or resize restyled the whole page.
  */
 const publishDockHeight = (el: HTMLDivElement | null): void => {
   if (dockHeightWatch) {
@@ -1012,7 +1014,12 @@ const publishDockHeight = (el: HTMLDivElement | null): void => {
   bottomButtonWatch = undefined;
 
   if (el === null) {
-    document.body.style.removeProperty("--omc-dock-height");
+    for (const slot of document.querySelectorAll<HTMLElement>(BOTTOM_SLOT_SELECTOR)) {
+      slot.style.removeProperty(DOCK_HEIGHT);
+    }
+
+    // Where an older bundle put it, so a hot reload leaves nothing behind.
+    document.body.style.removeProperty(DOCK_HEIGHT);
     document.body.removeAttribute(DOCK_SHOWN);
 
     return;
@@ -1022,23 +1029,37 @@ const publishDockHeight = (el: HTMLDivElement | null): void => {
   // restyle the whole page whenever dsh drew a button anywhere, several times a session switch
   // (2026-12-11). The body says the strip is up; the strip says dsh's button is drawn.
   document.body.setAttribute(DOCK_SHOWN, "");
+  let height = `${el.offsetHeight}px`;
 
-  const markButton = () =>
-    el.toggleAttribute(BOTTOM_BUTTON, document.querySelector(BOTTOM_BUTTON_SELECTOR) !== null);
+  // dsh mounts the slot only while the chat is scrolled off its tail, so each new slot is stamped
+  // as it arrives. A sync scan runs in the observer's microtask, before the slot's first paint.
+  const sync = () => {
+    let button = false;
 
-  markButton();
-  bottomButtonWatch = onBodyMutation(markButton);
+    for (const slot of document.querySelectorAll<HTMLElement>(BOTTOM_SLOT_SELECTOR)) {
+      button ||= slot.querySelector("button") !== null;
 
-  const write = () => document.body.style.setProperty("--omc-dock-height", `${el.offsetHeight}px`);
-  write();
-  dockHeightWatch = new ResizeObserver(write);
+      if (slot.style.getPropertyValue(DOCK_HEIGHT) !== height) {
+        slot.style.setProperty(DOCK_HEIGHT, height);
+      }
+    }
+
+    el.toggleAttribute(BOTTOM_BUTTON, button);
+  };
+
+  sync();
+  bottomButtonWatch = onBodyMutation(sync, true);
+  dockHeightWatch = new ResizeObserver(() => {
+    height = `${el.offsetHeight}px`;
+    sync();
+  });
   dockHeightWatch.observe(el);
 };
 
 /** The observer behind `publishDockHeight`; one strip at a time. */
 let dockHeightWatch: ResizeObserver | undefined;
 
-/** Removes the scan that marks the strip while dsh's Back-to-bottom button is drawn. */
+/** Removes the scan that stamps dsh's Back-to-bottom slot and marks the strip while it is drawn. */
 let bottomButtonWatch: (() => void) | undefined;
 
 /** On the body while the dock strip is mounted; the sheet moves dsh's Back-to-bottom button for it. */
@@ -1047,8 +1068,11 @@ const DOCK_SHOWN = "data-omc-dock-shown";
 /** On the dock strip while dsh's Back-to-bottom button is drawn; the sheet clears its footprint. */
 const BOTTOM_BUTTON = "data-omc-bottom-button";
 
-/** dsh's Back-to-bottom button, matched by its slot's module suffix like the sheet's rules. */
-const BOTTOM_BUTTON_SELECTOR = '[class*="_toBottomSlot"] button';
+/** dsh's Back-to-bottom slot, matched by its module suffix like the sheet's rules. */
+const BOTTOM_SLOT_SELECTOR = '[class*="_toBottomSlot"]';
+
+/** The strip's height, on the slot that holds dsh's Back-to-bottom button. */
+const DOCK_HEIGHT = "--omc-dock-height";
 
 /** The nearest ancestor that scrolls vertically, which clips `el` on top of the viewport; null when
  *  none does and the viewport is the only clip. */
