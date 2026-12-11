@@ -1,12 +1,13 @@
 // The settings routes: settings.json and its scopes, awaiting turns, plugins and marketplaces,
 // feature switches and CLAUDE.md. The blocks are the chain's own, in its order.
+import { featureSwitchesReply } from "./late-parts.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { UNHANDLED } from "./context.js";
 import type { RouteHandler } from "./context.js";
 import type { RouteCtx, SettingsScopeInfo } from "../sessions.js";
 import { listInstructions } from "../instructions.js";
 import { isMarketplaceSource, isPluginId, pluginRoster } from "../plugins.js";
-import { claudeMdDisabledBy, featureSwitches } from "../switches.js";
+import { claudeMdDisabledBy } from "../switches.js";
 import type { ClaudeMdState } from "../switches.js";
 
 /** The settings group of the session routes, built once per registration. Returns `UNHANDLED` when no
@@ -22,7 +23,6 @@ export function settingsRoutes(c: RouteCtx): RouteHandler {
       claudeHomeOf,
       cliEnvFor,
       command,
-      continueAfterLimit,
       isSettingsScope,
       json,
       knownCwd,
@@ -356,20 +356,9 @@ export function settingsRoutes(c: RouteCtx): RouteHandler {
         return json(res, 405, { error: "method not allowed" });
       }
 
-      const { box, cwd } = targetOf(
-        url,
-        await knownCwd(url.searchParams.get("cwd"), sessionPersistence),
-      );
+      const cwd = await knownCwd(url.searchParams.get("cwd"), sessionPersistence);
 
-      const texts = await settingsTexts(box, (await userSettingsPathOf(box)) ?? settingsPath, cwd);
-
-      // The child inherits dsh's environment, so dsh's is where the disable would be.
-      // An absent option means an adapter that did not pass one, so read the config
-      // default rather than reporting the feature off.
-      return json(res, 200, {
-        ok: true,
-        ...featureSwitches(texts, process.env, continueAfterLimit ?? true),
-      });
+      return json(res, 200, await featureSwitchesReply(c, url, cwd, settingsPath));
     }
 
     // What Claude Code loads for itself, for the one row on the context card that this

@@ -6,6 +6,8 @@ import type { FallbackRecord, LiveMode, LiveTask, SuggestionRow } from "../trans
 import type { StoppedTasks } from "../adapter/stopped-tasks.js";
 import type { UntrustedFolder } from "../adapter/trust.js";
 import type { TestGateRun } from "../test-gate.js";
+import type { FeatureSwitches } from "../switches.js";
+import type { ClaudeUpdateCardData } from "./cards.js";
 
 export type { LiveTask, SuggestionRow };
 
@@ -246,6 +248,21 @@ export interface EventData {
     /** False for a blank session under engine mode: its preset is not known yet. */
     exact: boolean;
   };
+  /** In the snapshot: the `GET /feature-switches` body for the session's own folder, which `cwd`
+   *  names (null: none known), so a reader applies it only when its own folder is the same. */
+  "feature-switches": { ok: true; cwd: string | null } & FeatureSwitches;
+  /** In the snapshot: the dock's open-time trust check ran for this session; its card, if any,
+   *  came as `asides`. Sent only when it ran and answered ok. */
+  "trust-checked": { ok: true };
+  /** In the snapshot: the Claude update card `GET /side-questions` would carry, for every mount
+   *  id, for a provider that is no mount (`local`), and for no provider (`unnamed`). */
+  "claude-update": {
+    byProvider: Record<string, ClaudeUpdateCardData | null>;
+    local: ClaudeUpdateCardData | null;
+    unnamed: ClaudeUpdateCardData | null;
+  };
+  /** Every late snapshot part has been written; ends the wait for them. */
+  "snapshot-done": Record<string, never>;
   /** A session's second-opinion card; null when it has none. */
   "second-opinion": OpinionCardData;
   /** The second-opinion setting after a save from any tab; null when it is off. */
@@ -277,6 +294,10 @@ export const KINDS = [
   "test-gate-run",
   "starter",
   "system-prompt",
+  "feature-switches",
+  "trust-checked",
+  "claude-update",
+  "snapshot-done",
   "second-opinion",
   "second-opinion-setting",
   "boxes",
@@ -306,6 +327,10 @@ const subscribers = {
   "test-gate-run": new Set(),
   starter: new Set(),
   "system-prompt": new Set(),
+  "feature-switches": new Set(),
+  "trust-checked": new Set(),
+  "claude-update": new Set(),
+  "snapshot-done": new Set(),
   "second-opinion": new Set(),
   "second-opinion-setting": new Set(),
   boxes: new Set(),
@@ -325,6 +350,9 @@ let lastMessageAt = 0;
 
 /** When the current source was created; a CONNECTING source younger than the grace is opening. */
 let openedAt = 0;
+
+/** Whether the current stream said its late snapshot parts are all written (`snapshot-done`). */
+let lateDone = false;
 
 /** False once a stream closed for good without delivering a frame (a 404 in the reload gap, a
  *  proxy that refuses it), until one delivers again: reads stop waiting on a stream that fails, so a
@@ -404,6 +432,10 @@ export function dispatch<K extends keyof EventData>(
   const key = seenKey(kind, session);
   seen.add(key);
 
+  if (kind === "snapshot-done") {
+    lateDone = true;
+  }
+
   // The widget's own subscription takes this frame, so its first read is no longer needed.
   for (const w of waiting) {
     if (w.key === key) {
@@ -467,6 +499,7 @@ export function openStream(session: string | null): void {
 
   openSession = session;
   seen.clear();
+  lateDone = false;
   openedAt = Date.now();
   const q = session ? `?session=${encodeURIComponent(session)}` : "";
   const s = new EventSource(`${ROUTE}/events${q}`);
@@ -528,16 +561,28 @@ export function openStream(session: string | null): void {
 export const streamSession = (): string | null => openSession;
 
 /** Whether the stream is still connecting for `session` (null: the tab-wide kinds, which every
- *  stream carries) and younger than OPEN_GRACE_MS, so its snapshot is on the way. An OPEN stream
- *  is not opening: its snapshot follows the headers at once. Never while the last stream failed
- *  without a frame (`trusted`). */
+ *  stream carries) and younger than OPEN_GRACE_MS, so its snapshot is on the way: connecting, or
+ *  open with its late parts (the ones that need a read on the server) not yet all written, which
+ *  `snapshot-done` says. Never while the last stream failed without a frame (`trusted`). */
 export function streamOpening(session: string | null, now = Date.now()): boolean {
   return (
     trusted &&
     source !== undefined &&
-    source.readyState === EventSource.CONNECTING &&
+    (source.readyState === EventSource.CONNECTING ||
+      (source.readyState === EventSource.OPEN && !lateDone)) &&
     (session === null || openSession === session) &&
     now - openedAt < OPEN_GRACE_MS
+  );
+}
+
+/** Whether the open stream for `session` has already delivered a frame of `kind`: a widget that
+ *  mounts after it can take that as done, where the frame stands for an action the server ran. */
+export function streamHas(kind: keyof EventData, session: string): boolean {
+  return (
+    source !== undefined &&
+    source.readyState === EventSource.OPEN &&
+    openSession === session &&
+    seen.has(seenKey(kind, session))
   );
 }
 

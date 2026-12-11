@@ -218,7 +218,7 @@ h.close();
     release = r;
   });
 
-  h.attach(a.res, "s1", [], () => late);
+  h.attach(a.res, "s1", [], [() => late]);
   assert.equal(h.connections.size, 1, "the connection is registered before the late part is read");
   h.publish({ kind: "starter", session: "s1", data: { session: "new", fallback: "" } });
   release([
@@ -246,7 +246,7 @@ h.close();
     release = r;
   });
 
-  h.attach(a.res, "s1", [], () => late);
+  h.attach(a.res, "s1", [], [() => late]);
   a.onClose?.();
   const before = a.chunks.length;
   release([{ kind: "test-gate-run", session: "s1", data: { run: null } }]);
@@ -254,7 +254,7 @@ h.close();
   assert.equal(a.chunks.length, before, "a closed response gets no late frames");
   assert.equal(h.connections.size, 0, "and is not kept");
   const b = fakeRes();
-  h.attach(b.res, "s1", [], () => Promise.reject(new Error("read failed")));
+  h.attach(b.res, "s1", [], [() => Promise.reject(new Error("read failed"))]);
   await sleep(5);
   assert.equal(
     b.chunks.some((c) => c.includes("test-gate-run")),
@@ -264,4 +264,66 @@ h.close();
   h.close();
 }
 
-console.log("events: frame, attach, publish, close, drain, coalesce, flush, late ok");
+// K. late parts: each written when it is read, a slow one holds up none, a failing one drops none,
+// each skips only what was published while it read, and snapshot-done follows them all
+{
+  const h = new EventHub();
+  const a = fakeRes();
+  let releaseSlow: (v: Array<OmcEvent>) => void = () => {};
+
+  const slow = new Promise<Array<OmcEvent>>((r) => {
+    releaseSlow = r;
+  });
+
+  h.attach(
+    a.res,
+    "s1",
+    [],
+    [
+      () => slow,
+      async () => [{ kind: "feature-switches", session: "s1", data: { ok: true, cwd: null } }],
+      () => Promise.reject(new Error("ssh down")),
+    ],
+  );
+
+  await sleep(5);
+  let text = a.chunks.join("");
+  assert.equal(
+    text.includes("feature-switches"),
+    true,
+    "the fast part is written before the slow one",
+  );
+  assert.equal(text.includes("snapshot-done"), false, "not done while a part still reads");
+  h.publish({ kind: "claude-update", session: "s1", data: { local: "newer" } });
+  releaseSlow([
+    { kind: "claude-update", session: "s1", data: { local: "older" } },
+    { kind: "trust-checked", session: "s1", data: { ok: true } },
+  ]);
+  await sleep(5);
+  text = a.chunks.join("");
+  assert.equal(
+    text.includes('"older"'),
+    false,
+    "the slow part skips a kind published while it read",
+  );
+  assert.equal(text.includes("trust-checked"), true, "and writes the rest of what it read");
+  assert.equal(text.includes("snapshot-done"), true, "snapshot-done once every part settled");
+  assert.equal(
+    text.indexOf("trust-checked") < text.indexOf("snapshot-done"),
+    true,
+    "after the parts",
+  );
+  h.close();
+}
+
+// L. no late parts: no snapshot-done, and the tab-wide stream gets none either
+{
+  const h = new EventHub();
+  const a = fakeRes();
+  h.attach(a.res, null, []);
+  await sleep(5);
+  assert.equal(a.chunks.join("").includes("snapshot-done"), false);
+  h.close();
+}
+
+console.log("events: frame, attach, publish, close, drain, coalesce, flush, late, parts ok");

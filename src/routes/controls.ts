@@ -1,5 +1,6 @@
 // The session control routes: hints, Claude updates, asides, steers, MCP servers, modes and the
 // per-session switches. The blocks are the chain's own, in its order.
+import { updateCardFor } from "./late-parts.js";
 import { starterReply } from "../adapter/late-snapshot.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { hostname } from "node:os";
@@ -8,7 +9,6 @@ import { UNHANDLED } from "./context.js";
 import type { RouteHandler } from "./context.js";
 import type { RouteCtx } from "../sessions.js";
 import { livingModelId } from "../model-ids.js";
-import { cardFor } from "../claude-update.js";
 import { buildAddServer, isMcpName, scopeNeedsCwd } from "../mcp-add-remove.js";
 import { errorText } from "../process.js";
 import {
@@ -91,7 +91,6 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
       updateBoxOf,
       updateHints,
       updaterFor,
-      updaters,
       updatesOff,
       validCwd,
       validId,
@@ -506,9 +505,8 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
       }
 
       const items: Array<AsideEntry> = sideQuestions?.get(sid) ?? [];
-      const box = updateBoxOf(url, sid);
       // The hints file is read only while a card would show, not on every 3 s poll.
-      const card = cardFor(updaters.get(box.host)?.state());
+      const claudeUpdate = await updateCardFor(ctx, url, sid);
       // One build per poll: `steersFor` inside it re-arms every hold's idle timer.
       const asides = events?.replies.asides(sid);
 
@@ -516,7 +514,7 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
         items,
         loginNeeded: loginNeeded?.get(sid) ?? null,
         suggestion: asides?.suggestion ?? null,
-        claudeUpdate: card && !(await updatesOff()) ? card : null,
+        claudeUpdate,
         fallback: sessionFallbacks?.get(sid) ?? null,
         // The dock takes this read's value over the event's, so a field left out here is wiped.
         stoppedTasks: asides?.stoppedTasks ?? null,

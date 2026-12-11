@@ -2049,6 +2049,9 @@ export interface RouteCtx {
   setStarter: SessionRouteOptions["setStarter"];
   settingsPath: SessionRouteOptions["settingsPath"];
   settingsTexts: typeof settingsTexts;
+  checkTrust: SessionRouteOptions["checkTrust"];
+  mountIds: SessionRouteOptions["mountIds"];
+  claudeSession: SessionRouteOptions["claudeSession"];
   sideQuestions: SessionRouteOptions["sideQuestions"];
   skillDoctor: SessionRouteOptions["skillDoctor"];
   sshBoxesPath: SessionRouteOptions["sshBoxesPath"];
@@ -2702,6 +2705,10 @@ export interface SessionRouteOptions {
   trustFolder?: (sessionId: string) => Promise<{ ok: boolean; error?: string }>;
   /** The session's trust state when the dock opens it, before any turn (`routes/trust.ts`). */
   checkTrust?: (sessionId: string) => Promise<{ ok: boolean }>;
+  /** Every Claude mount's provider id, the ids a browser names as `provider`. */
+  mountIds?: () => Array<string>;
+  /** Whether a session runs on one of this plugin's Claude mounts. */
+  claudeSession?: (sessionId: string) => boolean;
   /** The CLI's working-tree diff for a session with a live process. */
   workspaceDiff?: (sessionId: string) => Promise<WorkspaceDiffReply>;
   /** Permission rules and hooks for a session with a live process. */
@@ -2955,6 +2962,8 @@ export function registerSessionRoutes(
     skillDoctor,
     trustFolder,
     checkTrust,
+    mountIds,
+    claudeSession,
     workspaceDiff,
     permissionReadout,
     hookRuns,
@@ -3608,6 +3617,9 @@ export function registerSessionRoutes(
       setStarter,
       settingsPath,
       settingsTexts,
+      checkTrust,
+      mountIds,
+      claudeSession,
       sideQuestions,
       skillDoctor,
       spawnMode,

@@ -671,6 +671,9 @@ export interface RouteCtx {
     setStarter: SessionRouteOptions["setStarter"];
     settingsPath: SessionRouteOptions["settingsPath"];
     settingsTexts: typeof settingsTexts;
+    checkTrust: SessionRouteOptions["checkTrust"];
+    mountIds: SessionRouteOptions["mountIds"];
+    claudeSession: SessionRouteOptions["claudeSession"];
     sideQuestions: SessionRouteOptions["sideQuestions"];
     skillDoctor: SessionRouteOptions["skillDoctor"];
     sshBoxesPath: SessionRouteOptions["sshBoxesPath"];
@@ -914,6 +917,10 @@ export interface SessionRouteOptions {
     checkTrust?: (sessionId: string) => Promise<{
         ok: boolean;
     }>;
+    /** Every Claude mount's provider id, the ids a browser names as `provider`. */
+    mountIds?: () => Array<string>;
+    /** Whether a session runs on one of this plugin's Claude mounts. */
+    claudeSession?: (sessionId: string) => boolean;
     /** The CLI's working-tree diff for a session with a live process. */
     workspaceDiff?: (sessionId: string) => Promise<WorkspaceDiffReply>;
     /** Permission rules and hooks for a session with a live process. */
@@ -1124,7 +1131,7 @@ declare function sessionTranscript(box: MountBox, dir: string, sessionId: string
 /** True when this session already had one within the gap. Records the ask when it does not. */
 declare function recapIsRepeat(sessionId: string, now: number): boolean;
 /** `projectDir(cwd)` → Claude Code project dir; `startedIds()` → ids the adapter started itself. */
-export declare function registerSessionRoutes(ctx: PluginContext, { log, onHeal, projectDir, projectsDir, startedIds, claudeIdOf, settingsPath, configDir, boxesPath, importedDir, sshBoxesPath, onSshBoxes, accounts, remoteWorkspacesPath, onRemoteWorkspaces, command: commandAtLoad, commandNow, boxCommand, sshHost, turnRecords, dshVersion, liveTurn, events, idle, toolMode, spawnMode, terminalSync, permissionModes, thinking, rewind, contextUsage, skillDoctor, trustFolder, checkTrust, workspaceDiff, permissionReadout, hookRuns, askAside, mcp, permissionAsks, sideQuestions, liveTasks, taskTokens, processStartedAt, load, stopTask, taskOutput, compactNow, steersFor, holdSteers, releaseHold, sendSteerNow, loginNeeded, acceptProgram, sessionFallbacks, boxOfSession, claudeUpdated, loginDone, logoutDone, liveCount, persistAsides, starters, setStarter, models, offeredModels, pickerModels, modelsUpdated, setCustomModels, providerId, reloadPlugins, reloadSkills, pluginErrors, pluginWarnings, awaiting, continueAfterLimit, instanceFor, instanceForHost, onLoginStatus, }: SessionRouteOptions): void;
+export declare function registerSessionRoutes(ctx: PluginContext, { log, onHeal, projectDir, projectsDir, startedIds, claudeIdOf, settingsPath, configDir, boxesPath, importedDir, sshBoxesPath, onSshBoxes, accounts, remoteWorkspacesPath, onRemoteWorkspaces, command: commandAtLoad, commandNow, boxCommand, sshHost, turnRecords, dshVersion, liveTurn, events, idle, toolMode, spawnMode, terminalSync, permissionModes, thinking, rewind, contextUsage, skillDoctor, trustFolder, checkTrust, mountIds, claudeSession, workspaceDiff, permissionReadout, hookRuns, askAside, mcp, permissionAsks, sideQuestions, liveTasks, taskTokens, processStartedAt, load, stopTask, taskOutput, compactNow, steersFor, holdSteers, releaseHold, sendSteerNow, loginNeeded, acceptProgram, sessionFallbacks, boxOfSession, claudeUpdated, loginDone, logoutDone, liveCount, persistAsides, starters, setStarter, models, offeredModels, pickerModels, modelsUpdated, setCustomModels, providerId, reloadPlugins, reloadSkills, pluginErrors, pluginWarnings, awaiting, continueAfterLimit, instanceFor, instanceForHost, onLoginStatus, }: SessionRouteOptions): void;
 /** One settings file as the Diagnostics tab reports it: where it is, and why the CLI refuses it. */
 export interface DiagnosticFile {
     scope: SettingsScope;
