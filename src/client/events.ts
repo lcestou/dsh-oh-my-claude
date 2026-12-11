@@ -303,6 +303,36 @@ let source: EventSource | undefined;
 let openSession: string | null = null;
 let lastMessageAt = 0;
 
+/** When the current source was created; a CONNECTING source younger than the grace is opening. */
+let openedAt = 0;
+
+/** False once a stream closed for good without delivering a frame (a 404 in the reload gap, a
+ *  proxy that refuses it), until one delivers again: reads stop waiting on a stream that fails, so a
+ *  broken stream costs at most one wait, not one per session switch. */
+let trusted = true;
+
+/** How long a widget's first read waits for an opening stream's snapshot before it goes out. */
+export const OPEN_GRACE_MS = 1500;
+
+/** The kinds the current stream has delivered, by `seenKey`. Cleared whenever it (re)opens. */
+const seen = new Set<string>();
+
+/** First reads waiting on the opening stream, by `seenKey`; `run` sends the read. */
+const waiting = new Set<{ key: string; run: () => void }>();
+
+/** One kind for one session ("" for the tab-wide kinds), as `seen` and `waiting` key it. */
+const seenKey = (kind: string, session: string | null): string => `${kind}:${session ?? ""}`;
+
+/** Send every waiting read now: the stream that was to answer them errored or moved on. */
+const flushWaiting = () => {
+  const all = [...waiting];
+  waiting.clear();
+
+  for (const w of all) {
+    w.run();
+  }
+};
+
 /** Without a message or a heartbeat for this long the stream counts as down and the timers run at
  *  their old rates; the server pings every 25 s (HEARTBEAT_MS in src/events.ts). */
 export const STALE_MS = 60_000;
@@ -351,6 +381,16 @@ export function dispatch<K extends keyof EventData>(
   session: string | null,
   data: EventData[K],
 ): void {
+  const key = seenKey(kind, session);
+  seen.add(key);
+
+  // The widget's own subscription takes this frame, so its first read is no longer needed.
+  for (const w of waiting) {
+    if (w.key === key) {
+      waiting.delete(w);
+    }
+  }
+
   for (const fn of listenersOf(subscribers, kind)) {
     fn(session, data);
   }
@@ -399,13 +439,31 @@ export function openStream(session: string | null): void {
   }
 
   source?.close();
+
+  // Reads waiting for the old session's snapshot will not get it from the new stream.
+  if (session !== openSession) {
+    flushWaiting();
+  }
+
   openSession = session;
+  seen.clear();
+  openedAt = Date.now();
   const q = session ? `?session=${encodeURIComponent(session)}` : "";
   const s = new EventSource(`${ROUTE}/events${q}`);
   source = s;
+  /** Whether this source has delivered a frame, which is what `trusted` is about. */
+  let heard = false;
+  // A stream a proxy holds in CONNECTING never errors; untrust it too, so it costs one wait.
+  setTimeout(() => {
+    if (source === s && !heard && s.readyState === EventSource.CONNECTING) {
+      trusted = false;
+    }
+  }, OPEN_GRACE_MS);
 
   const onAny = (ev: MessageEvent) => {
     lastMessageAt = Date.now();
+    heard = true;
+    trusted = true;
     const kind = kindOf(ev.type);
 
     if (kind === undefined) {
@@ -438,8 +496,77 @@ export function openStream(session: string | null): void {
     // CLOSED and not retrying: forget it so the next `openStream` opens a new one.
     if (s.readyState === EventSource.CLOSED && source === s) {
       source = undefined;
+      trusted = trusted && heard;
+      flushWaiting();
     }
   });
   // `onopen`, every event and the ping refresh the clock; a stream with none of them for STALE_MS
   // falls back to the timers, which is the intent.
+}
+
+/** The session the current stream was opened for (null: the tab-wide kinds only). */
+export const streamSession = (): string | null => openSession;
+
+/** Whether the stream is still connecting for `session` (null: the tab-wide kinds, which every
+ *  stream carries) and younger than OPEN_GRACE_MS, so its snapshot is on the way. An OPEN stream
+ *  is not opening: its snapshot follows the headers at once. Never while the last stream failed
+ *  without a frame (`trusted`). */
+export function streamOpening(session: string | null, now = Date.now()): boolean {
+  return (
+    trusted &&
+    source !== undefined &&
+    source.readyState === EventSource.CONNECTING &&
+    (session === null || openSession === session) &&
+    now - openedAt < OPEN_GRACE_MS
+  );
+}
+
+/**
+ * A widget's first read of `kind` for `session`, for a widget that also subscribes to `kind`.
+ * While the stream is connecting for that session and no frame of the kind has landed, the read
+ * waits, because the stream's snapshot reaches the widget's subscription. It runs at once when the
+ * stream errors or reopens for another session, and after `graceMs` when the frame has not landed;
+ * in every other case it runs now, as the widget's read always did. `read` gets `fresh`, which
+ * turns false once a frame of the kind lands after the read went out, so an older answer never
+ * overwrites a newer push. Returns the cancel for the widget's cleanup.
+ */
+export function seed(
+  kind: keyof EventData,
+  session: string | null,
+  read: (fresh: () => boolean) => void,
+  graceMs = OPEN_GRACE_MS,
+): () => void {
+  const key = seenKey(kind, session);
+  const order = newestWins();
+  const offPush = subscribe(kind, (s) => s === session && order.pushed());
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Send the read now, with its freshness check, and stop the grace timer if one is armed. */
+  const run = () => {
+    clearTimeout(timer);
+    read(order.ask());
+  };
+
+  if (streamOpening(session) && !seen.has(key)) {
+    const entry = { key, run };
+    waiting.add(entry);
+    timer = setTimeout(() => {
+      if (waiting.delete(entry)) {
+        run();
+      }
+    }, graceMs);
+
+    return () => {
+      clearTimeout(timer);
+      waiting.delete(entry);
+      offPush();
+    };
+  }
+
+  run();
+
+  return () => {
+    clearTimeout(timer);
+    offPush();
+  };
 }

@@ -24,7 +24,7 @@ import { reportError } from "./console-report.js";
 import { hexToRgb, gated, hasTheme } from "./theme.js";
 import { TURN_STATUS_SELECTOR } from "./contract.js";
 import type { LiveMode } from "../translator.js";
-import { openStream, pollEvery, subscribe } from "./events.js";
+import { openStream, pollEvery, streamOpening, streamSession, subscribe } from "./events.js";
 import type { LiveTurnBody } from "./events.js";
 import { useHintFlag } from "./hints.js";
 import { changedElements, onBodyMutation, pageIsDark, setText } from "./dom.js";
@@ -958,8 +958,9 @@ const wireTurnStatus = (
     }
 
     // The figures arrive on the event stream; this read is the fallback and runs every 30 s while
-    // the stream is up, once a second when it is not.
-    if (Date.now() - lastRead < pollEvery(true, 1000, 1000)) {
+    // the stream is up, once a second when it is not. While the stream is still connecting for
+    // this session its snapshot is on the way, so the read waits for the next beat.
+    if (Date.now() - lastRead < pollEvery(true, 1000, 1000) || streamOpening(sessionId)) {
       return;
     }
 
@@ -983,6 +984,9 @@ const wireTurnStatus = (
     if (session !== sessionId || !el.isConnected) {
       return;
     }
+
+    // A pushed body is as good as a read: the fallback clock starts again from it.
+    lastRead = Date.now();
 
     if (applyBody(data)) {
       paint();
@@ -1328,14 +1332,31 @@ export function DockStatus({ sessionId, ctx }: { sessionId: string; ctx: ClientC
 
 /** Keep one event stream open for the Claude session on screen, reopening when it changes. Reads
  *  the open session the way the status row does (`activeClaudeSession`; undefined for a llama
- *  session or none open, which opens a stream for the tab-wide kinds only). Once a second whether
- *  or not the store can be subscribed to: the beat also reopens a source the server-reload gap
- *  closed for good, which no store change announces. */
+ *  session or none open, which opens a stream for the tab-wide kinds only). On every change to
+ *  dsh's session list, so the stream switches with the screen and the new session's widgets mount
+ *  while its snapshot is on the way (`seed`); and once a second whether or not the store can be
+ *  subscribed to, since the beat also reopens a source the server-reload gap closed for good, which
+ *  no store change announces. `openStream` returns at once when nothing changed. */
 export function watchEventStream(ctx: ClientCtx) {
-  const sync = () => openStream(activeClaudeSession(ctx) ?? null);
+  /** Open the stream for the session on screen, or keep the one that serves it. */
+  const sync = guard(() => openStream(activeClaudeSession(ctx) ?? null));
+
+  /** On a list change, open a stream only when the session on screen moved. A stream that closed
+   *  for good is left to the beat: the list changes several times a second during a turn, and
+   *  reopening on each change would send a request per change while the route keeps failing. */
+  const onList = guard(() => {
+    if ((activeClaudeSession(ctx) ?? null) !== streamSession()) {
+      sync();
+    }
+  });
+
   sync();
-  const beat = setInterval(guard(sync), 1000);
-  whenContextGone(() => clearInterval(beat));
+  const offList = ctx.sessions.list.subscribe?.(onList);
+  const beat = setInterval(sync, 1000);
+  whenContextGone(() => {
+    clearInterval(beat);
+    offList?.();
+  });
 }
 
 /** On a finished turn's process-group button once it carries the closing line with its time, so the

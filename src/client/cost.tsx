@@ -19,7 +19,7 @@ import {
   useNarrow,
 } from "./shared.js";
 import type { ClientCtx } from "./shared.js";
-import { pollEvery, subscribe } from "./events.js";
+import { pollEvery, seed, subscribe } from "./events.js";
 import type { TurnRecord, TurnsReply } from "./events.js";
 import { paintSpeed, touchesSpeed, tokensPerSecond } from "./speed.js";
 import { Spark, sparkNode } from "./spark.js";
@@ -317,8 +317,9 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
     // costs one request per ten seconds and removes the dead window.
     let alive = true;
 
-    /** Never rejects: a refused or failed read keeps the turns on screen. */
-    const fetchTurns = async () => {
+    /** Never rejects: a refused or failed read keeps the turns on screen. An answer is taken only
+     *  while `fresh` says no newer push landed after the read went out. */
+    const fetchTurns = async (fresh: () => boolean = () => true) => {
       try {
         const body = await readJson<TurnsReply | { error: string }>(
           await fetch(`${ROUTE}/turns?session=${encodeURIComponent(sessionId)}`),
@@ -333,7 +334,7 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
         // zeroing the total took the cost off the row under the pointer. Only records replace records.
         const next = body.turns ?? [];
 
-        if (alive && (next.length > 0 || turnsRef.current.length === 0)) {
+        if (alive && fresh() && (next.length > 0 || turnsRef.current.length === 0)) {
           setTurns(next);
         }
       } catch {
@@ -341,7 +342,8 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
       }
     };
 
-    void fetchTurns();
+    // While the stream is opening for this session its snapshot carries the records.
+    const cancelFirst = seed("turns", sessionId, (fresh) => void fetchTurns(fresh));
 
     // A new record arrives on the event stream when a turn ends; the read is the fallback: every
     // 30 s while the stream is up, every 10 s when it is not. The same rule as the read: only
@@ -382,6 +384,7 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
 
     return () => {
       alive = false;
+      cancelFirst();
       offTurns();
 
       if (timer !== undefined) {

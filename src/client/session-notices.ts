@@ -13,7 +13,7 @@ import {
 import type { ClientCtx } from "./shared.js";
 import { livingModelId } from "../model-ids.js";
 import type { FallbackRecord } from "../translator.js";
-import { newestWins, pollEvery, streamUp, subscribe } from "./events.js";
+import { newestWins, pollEvery, streamOpening, streamUp, subscribe } from "./events.js";
 import { draftPending } from "./draft.js";
 import {
   awaitingBody,
@@ -89,6 +89,8 @@ export function watchSessionNotices(ctx: ClientCtx) {
   const order = newestWins();
   whenContextGone(
     subscribe("awaiting", (_session, data) => {
+      // The pushed map is the read's own answer: the fallback clock starts again from it.
+      lastRead = Date.now();
       order.pushed();
       onSnapshot(data);
     }),
@@ -155,7 +157,8 @@ export function watchSessionNotices(ctx: ClientCtx) {
     if (anyClaudeRunning && !document.hidden) {
       // The map arrives on the event stream; this read is the fallback and runs every 30 s while
       // the stream is up, once a second when it is not.
-      if (Date.now() - lastRead >= pollEvery(true, 1000, 1000)) {
+      // A stream still connecting carries the map in its snapshot, so the read waits a beat.
+      if (Date.now() - lastRead >= pollEvery(true, 1000, 1000) && !streamOpening(null)) {
         lastRead = Date.now();
         const fresh = order.ask();
         void fetch(`${ROUTE}/awaiting`)
