@@ -7,7 +7,7 @@ import type { OmcEvent } from "../events.js";
 import { SESSION_ID } from "../test-gate.js";
 import type { TestGateRun } from "../test-gate.js";
 import { readRunFile, runDirIn } from "../test-gate-files.js";
-import { engineSendsDshPrompt, presetOfSession } from "./engine-mode.js";
+import { ENGINE_ON_KEY, engineSendsDshPrompt, presetOfSession } from "./engine-mode.js";
 
 /** Whose system prompt a session's turns carry: dsh's, or Claude Code's own. */
 export type SystemPromptMode = "claude" | "dsh";
@@ -80,8 +80,9 @@ export async function lateSnapshot(
   }
 
   try {
-    const hints = await deps.hints().catch(() => ({}));
-    const sends = engineSendsDshPrompt(hints, presetOfSession(deps.ctx, session));
+    const hints: Readonly<Record<string, boolean | number>> = await deps.hints().catch(() => ({}));
+    const preset = presetOfSession(deps.ctx, session);
+    const sends = engineSendsDshPrompt(hints, preset);
 
     const modes = Object.fromEntries(
       [...deps.mounts()].map(([id, own]) => [id, systemPromptMode(own ?? "claude", sends)]),
@@ -90,7 +91,14 @@ export async function lateSnapshot(
     out.push({
       kind: "system-prompt",
       session,
-      data: { modes, fallback: systemPromptMode("claude", sends) },
+      // `exact`: the answer holds for the session's whole life, since its preset is known or engine
+      // mode is off (then the preset does not matter). A blank session has no preset yet, so with
+      // engine mode on its answer is the mount's alone and the client reads again once it has rows.
+      data: {
+        modes,
+        fallback: systemPromptMode("claude", sends),
+        exact: preset !== null || hints[ENGINE_ON_KEY] !== true,
+      },
     });
   } catch {
     // the row reads its route

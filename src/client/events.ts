@@ -240,7 +240,12 @@ export interface EventData {
   starter: { session?: string; fallback: string };
   /** In the snapshot: the session's system-prompt mode on every Claude mount, by mount id, and the
    *  answer for a mount not listed; the route answers one mount's `{ mode }`. */
-  "system-prompt": { modes: Record<string, "claude" | "dsh">; fallback: "claude" | "dsh" };
+  "system-prompt": {
+    modes: Record<string, "claude" | "dsh">;
+    fallback: "claude" | "dsh";
+    /** False for a blank session under engine mode: its preset is not known yet. */
+    exact: boolean;
+  };
   /** A session's second-opinion card; null when it has none. */
   "second-opinion": OpinionCardData;
   /** The second-opinion setting after a save from any tab; null when it is off. */

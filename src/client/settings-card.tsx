@@ -34,6 +34,7 @@ import { BOXES_EVENT, SETTINGS_EVENT } from "./picker.js";
 import { LiveNote } from "./live-note.js";
 import { useReducedMotion } from "./reduced-motion.js";
 import { newestWins, seed, subscribe } from "./events.js";
+import type { EventData } from "./events.js";
 import { useViewRead } from "./view-read.js";
 import { CustomModelsEditor, putCustomModels } from "./custom-models.js";
 import type { CustomModelEntry } from "./custom-models.js";
@@ -1138,6 +1139,28 @@ const ROW_MASK_STYLE_ID = "dsh-oh-my-claude-context-rows";
  *  mode ticked or cleared there moves its sessions in or out of engine mode. */
 const promptModes = new Map<string, Promise<boolean>>();
 
+/** The newest exact system-prompt frame per session. The row that asks mounts with the chat's
+ *  rows, usually after the stream's snapshot went by, so the frame is kept for it here; a frame
+ *  that is not exact (a blank session under engine mode) drops the entry. Cleared with
+ *  `promptModes` on `HINTS_EVENT`. A hot reload brings a new module and a new stream registry. */
+const promptFrames = new Map<string, EventData["system-prompt"]>();
+
+subscribe("system-prompt", (session, data) => {
+  if (session === null) {
+    return;
+  }
+
+  if (data.exact) {
+    promptFrames.set(session, data);
+  } else {
+    promptFrames.delete(session);
+  }
+});
+
+/** Whether `frame` says mount `provider` sends dsh's system prompt. */
+const promptSentIn = (frame: EventData["system-prompt"], provider: string): boolean =>
+  (Object.hasOwn(frame.modes, provider) ? frame.modes[provider] : frame.fallback) === "dsh";
+
 /** Whether session `sessionId` on mount `provider` sends dsh's system prompt to Claude; false until
  *  the answer lands, and false on a failed read, which keeps the row folded as it always was.
  *  Asked only once the session has rows (`started`): a blank session has no mode on the server
@@ -1178,6 +1201,16 @@ function useSystemPromptSent(
         return;
       }
 
+      const frame = promptFrames.get(sessionId);
+
+      if (frame !== undefined) {
+        const value = promptSentIn(frame, provider);
+        promptModes.set(key, Promise.resolve(value));
+        setSent({ key, value });
+
+        return;
+      }
+
       cancelRead?.();
       cancelRead = seed("system-prompt", sessionId, (fresh) => {
         const q = `provider=${encodeURIComponent(provider)}&session=${encodeURIComponent(sessionId)}`;
@@ -1198,18 +1231,18 @@ function useSystemPromptSent(
 
     const changed = () => {
       promptModes.clear();
+      promptFrames.clear();
       show();
     };
 
     // The snapshot answers for every mount; this row takes its own. Only once the session has
     // rows: a blank session has no preset yet, so the answer would be the mount's alone.
     const offSnapshot = subscribe("system-prompt", (session, data) => {
-      if (session !== sessionId || provider === undefined || !started || !live) {
+      if (session !== sessionId || provider === undefined || !started || !data.exact || !live) {
         return;
       }
 
-      const mode = Object.hasOwn(data.modes, provider) ? data.modes[provider] : data.fallback;
-      const value = mode === "dsh";
+      const value = promptSentIn(data, provider);
       latest += 1;
       promptModes.set(key, Promise.resolve(value));
       setSent({ key, value });

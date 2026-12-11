@@ -72,6 +72,7 @@ assert.deepEqual(await lateSnapshot(deps, null), [], "the tab-wide stream gets n
   assert.deepEqual(prompt, {
     modes: { "claude-code": "claude", "claude-code-box": "dsh" },
     fallback: "claude",
+    exact: true,
   });
 }
 
@@ -84,6 +85,7 @@ hints = { [ENGINE_ON_KEY]: true, [`${ENGINE_PRESET_PREFIX}code`]: true };
   assert.deepEqual(prompt, {
     modes: { "claude-code": "dsh", "claude-code-box": "dsh" },
     fallback: "dsh",
+    exact: true,
   });
 }
 
@@ -94,6 +96,17 @@ hints = { [ENGINE_ON_KEY]: true, [`${ENGINE_PRESET_PREFIX}code`]: true };
     out.map((e) => e.kind),
     ["starter", "system-prompt"],
   );
+}
+
+// A blank session (no preset yet) under engine mode: the answer is the mount's alone, not exact.
+{
+  const blank: LateSnapshotDeps = { ...deps, ctx: undefined };
+  const out = await lateSnapshot(blank, "s1");
+  const prompt = out.find((e) => e.kind === "system-prompt")?.data;
+  assert.equal(prompt !== undefined && "exact" in prompt && prompt.exact, false);
+  hints = {};
+  const off = (await lateSnapshot(blank, "s1")).find((e) => e.kind === "system-prompt")?.data;
+  assert.equal(off !== undefined && "exact" in off && off.exact, true, "engine mode off: exact");
 }
 
 console.log("late snapshot ok");
