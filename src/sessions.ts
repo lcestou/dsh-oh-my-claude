@@ -2572,6 +2572,8 @@ const projectDirAt = async (box: MountBox, cwd: string): Promise<string> =>
 export interface EventsDeps {
   hub: EventHub;
   snapshot: (session: string | null) => Array<OmcEvent>;
+  /** The snapshot part that needs a read, written once the connection is registered. */
+  late?: (session: string | null) => Promise<Array<OmcEvent>>;
   replies: {
     liveTurn: (sessionId: string) => LiveTurnReply | Record<string, never>;
     turns: (sessionId: string) => TurnsReply;

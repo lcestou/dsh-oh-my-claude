@@ -1,5 +1,6 @@
 // The status routes: the box status the panel shows, with the boxStatus helper they share, and the
 // turn records. The blocks are the chain's own, in its order.
+import { systemPromptMode } from "../adapter/late-snapshot.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { constants } from "node:fs";
 import { access } from "node:fs/promises";
@@ -169,7 +170,7 @@ export function statusRoutes(c: RouteCtx): RouteHandler {
       const hints = await readHints(join(STATE_DIR, "hints.json")).catch(() => ({}));
       const sent = engineSendsDshPrompt(hints, presetOfSession(c.ctx, session));
 
-      return json(res, 200, { mode: sent ? "dsh" : own });
+      return json(res, 200, { mode: systemPromptMode(own, sent) });
     }
 
     if (req.method === "GET" && url.pathname === `${ROUTE_PREFIX}/models`) {

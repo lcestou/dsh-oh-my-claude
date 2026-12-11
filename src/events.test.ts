@@ -208,4 +208,60 @@ h.close();
   assert.equal(HEARTBEAT_MS, 25_000, "heartbeat period under nginx's 60 s read timeout");
 }
 
-console.log("events: frame, attach, publish, close, drain, coalesce, flush ok");
+// I. the late snapshot part: written after the connection is registered, never over a newer push
+{
+  const h = new EventHub();
+  const a = fakeRes();
+  let release: (v: Array<OmcEvent>) => void = () => {};
+
+  const late = new Promise<Array<OmcEvent>>((r) => {
+    release = r;
+  });
+
+  h.attach(a.res, "s1", [], () => late);
+  assert.equal(h.connections.size, 1, "the connection is registered before the late part is read");
+  h.publish({ kind: "starter", session: "s1", data: { session: "new", fallback: "" } });
+  release([
+    { kind: "starter", session: "s1", data: { session: "old", fallback: "" } },
+    { kind: "test-gate-run", session: "s1", data: { run: null } },
+  ]);
+  await sleep(5);
+  const text = a.chunks.join("");
+  assert.equal(text.includes('"old"'), false, "a kind published while it read is left out");
+  assert.equal(text.includes('"new"'), true, "the push reached the connection");
+  assert.equal(text.includes("test-gate-run"), true, "the other late kinds are written");
+  a.chunks.length = 0;
+  h.publish({ kind: "starter", session: "s1", data: { session: "later", fallback: "" } });
+  assert.equal(a.chunks.length, 1, "after the late part, publishes go out as before");
+  h.close();
+}
+
+// J. a late part for a closed response or a failed read writes nothing
+{
+  const h = new EventHub();
+  const a = fakeRes();
+  let release: (v: Array<OmcEvent>) => void = () => {};
+
+  const late = new Promise<Array<OmcEvent>>((r) => {
+    release = r;
+  });
+
+  h.attach(a.res, "s1", [], () => late);
+  a.onClose?.();
+  const before = a.chunks.length;
+  release([{ kind: "test-gate-run", session: "s1", data: { run: null } }]);
+  await sleep(5);
+  assert.equal(a.chunks.length, before, "a closed response gets no late frames");
+  assert.equal(h.connections.size, 0, "and is not kept");
+  const b = fakeRes();
+  h.attach(b.res, "s1", [], () => Promise.reject(new Error("read failed")));
+  await sleep(5);
+  assert.equal(
+    b.chunks.some((c) => c.includes("test-gate-run")),
+    false,
+    "a failed read writes nothing",
+  );
+  h.close();
+}
+
+console.log("events: frame, attach, publish, close, drain, coalesce, flush, late ok");

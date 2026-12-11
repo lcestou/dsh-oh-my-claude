@@ -1,9 +1,11 @@
 // A read of box-wide state for a row whose value nothing pushes: read on mount, and again each time
 // the tab comes back into view, so a change made in another tab or on another device shows without
-// reopening Settings. Rows whose state is pushed (hints, the event hub) do not need this.
+// reopening Settings. Rows whose state is pushed (hints, the event hub) do not need this; a row
+// whose value is pushed but whose stream can be down passes the stream kind (`streamed`).
 import { useEffect, useRef, useState } from "react";
 
-import { newestWins } from "./events.js";
+import { newestWins, seed } from "./events.js";
+import type { EventData } from "./events.js";
 
 /**
  * Runs `read` on mount, when `key` changes, and whenever the tab becomes visible again. `read` is
@@ -11,11 +13,13 @@ import { newestWins } from "./events.js";
  * false once the row wrote the value itself after that read was sent, since the answer then holds
  * the value from before the write; and the key it reads for. Returns `wrote`, which the row calls
  * as it applies its own write. `read` is taken from the latest committed render, so it may close
- * over props without being listed.
+ * over props without being listed. With `streamed`, `key` is a session id and the stream's snapshot
+ * carries that kind for it: the mount read goes through `seed`, waiting while the stream opens.
  */
 export function useViewRead(
   key: string,
   read: (fresh: () => boolean, key: string) => void,
+  streamed?: keyof EventData,
 ): () => void {
   const [order] = useState(newestWins);
   const latest = useRef(read);
@@ -27,10 +31,11 @@ export function useViewRead(
   useEffect(() => {
     let live = true;
 
-    /** One read, handed a check that goes false on unmount or once the row wrote after it. */
-    const run = () => {
+    /** One read, handed a check that goes false on unmount, once the row wrote after it, or once
+     *  `pushed` says a frame of the streamed kind landed after it went out. */
+    const run = (pushed: () => boolean = () => true) => {
       const asked = order.ask();
-      latest.current(() => live && asked(), key);
+      latest.current(() => live && asked() && pushed(), key);
     };
 
     /** Reads again when the tab is shown, not when it is hidden. */
@@ -40,14 +45,20 @@ export function useViewRead(
       }
     };
 
-    run();
+    const cancelFirst = streamed ? seed(streamed, key, run) : undefined;
+
+    if (!streamed) {
+      run();
+    }
+
     document.addEventListener("visibilitychange", onVisible);
 
     return () => {
       live = false;
+      cancelFirst?.();
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [key, order]);
+  }, [key, order, streamed]);
 
   return order.pushed;
 }

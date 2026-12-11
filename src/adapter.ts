@@ -1,7 +1,7 @@
 // dsh LLM adapter that drives the Claude Code CLI (`claude -p --input-format stream-json --output-format stream-json`).
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
-import { accountIdentity, readSshBoxes, registerSessionRoutes } from "./sessions.js";
+import { accountIdentity, readHints, readSshBoxes, registerSessionRoutes } from "./sessions.js";
 import { hub } from "./events.js";
 import { registerUsageRoute } from "./usage.js";
 import { registerMcpBridge } from "./mcp.js";
@@ -24,6 +24,7 @@ export {
   type ToolResultMeta,
 } from "./translator.js";
 
+import { lateSnapshot } from "./adapter/late-snapshot.js";
 import type { Config } from "./adapter/config.js";
 import { DSH_VERSION, setRemoteWorkspaces } from "./adapter/config.js";
 
@@ -502,6 +503,20 @@ export function apply(ctx: PluginContext, config: Schemastery.TypeT<typeof Confi
       events: {
         hub,
         snapshot: (session: string | null) => adapter.snapshot(session),
+        late: (session: string | null) =>
+          lateSnapshot(
+            {
+              starters: adapter.starters,
+              stateDir: STATE_DIR,
+              hints: () => readHints(join(STATE_DIR, "hints.json")),
+              ctx,
+              mounts: () =>
+                [...(g[ADAPTER_CURRENT]?.entries() ?? [])].map(
+                  ([id, a]) => [id, a.config.systemPrompt] as const,
+                ),
+            },
+            session,
+          ),
         replies: {
           liveTurn: (sessionId: string) => adapter.liveTurnReply(sessionId),
           turns: (sessionId: string) => adapter.turnsReply(sessionId),

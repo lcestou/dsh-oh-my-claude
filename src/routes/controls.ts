@@ -1,5 +1,6 @@
 // The session control routes: hints, Claude updates, asides, steers, MCP servers, modes and the
 // per-session switches. The blocks are the chain's own, in its order.
+import { starterReply } from "../adapter/late-snapshot.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
@@ -409,10 +410,7 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
         return json(res, 400, { error: "session param required" });
       }
 
-      return json(res, 200, {
-        session: starters?.get(sid) ?? "",
-        fallback: starters?.get("default") ?? "",
-      });
+      return json(res, 200, starterReply(starters, sid));
     }
 
     if (req.method === "POST" && url.pathname === `${ROUTE_PREFIX}/starter`) {
@@ -441,6 +439,15 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
       // brand-new tab, which has no key of its own yet, show anything at all.
       if (body.asDefault !== false) {
         setStarter?.("default", text);
+      }
+
+      // Read back from the store (blank text is dropped there, and the route then answers ""), so a
+      // tab showing this session takes the same value a read would; a new default reaches every tab.
+      const now = starterReply(starters, sid);
+      events?.hub.publish({ kind: "starter", session: sid, data: now });
+
+      if (body.asDefault !== false) {
+        events?.hub.publish({ kind: "starter", session: null, data: { fallback: now.fallback } });
       }
 
       return json(res, 200, { ok: true });

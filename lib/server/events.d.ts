@@ -11,6 +11,9 @@ export interface OmcEvent {
 interface Connection {
     res: ServerResponse;
     session: string | null;
+    /** While the connection's late snapshot part is being read: the `kind:session` of every event
+     *  published to it meanwhile, so that part does not write an older value over a newer one. */
+    published?: Set<string>;
 }
 /** Heartbeat period, an SSE `ping` event (not a comment: a comment never reaches an EventSource
  *  listener, and the client's staleness clock has to hear the beat). Under nginx's default 60 s
@@ -35,8 +38,15 @@ export declare class EventHub {
     private beat;
     /** Hold `res` open as an event stream for `session` (null: only tab-wide kinds). Writes the
      *  headers, a `: connected` comment and every snapshot event, then keeps the response until the
-     *  socket closes. Starts the heartbeat with the first connection and stops it with the last. */
-    attach(res: ServerResponse, session: string | null, snapshot: Array<OmcEvent>): void;
+     *  socket closes. Starts the heartbeat with the first connection and stops it with the last.
+     *  `late` is the part of the snapshot that needs a read (a file, the hints store): it starts
+     *  once the connection is registered, so nothing published meanwhile is lost, and an event of
+     *  its kind published in that window is newer than what it read, so that one is left out. */
+    attach(res: ServerResponse, session: string | null, snapshot: Array<OmcEvent>, late?: () => Promise<Array<OmcEvent>>): void;
+    /** Write a connection's late snapshot part once it is read, leaving out any kind published to
+     *  it meanwhile. Nothing is written to a response that closed, and a failed read writes nothing:
+     *  each of those kinds has a route its widget reads when no frame lands. */
+    private writeLate;
     /** Send `e` to every connection whose session matches, or to all when `e.session` is null. */
     publish(e: OmcEvent): void;
     /** Publish `build()` under `key` at most once per `ms`; a call while one is pending replaces

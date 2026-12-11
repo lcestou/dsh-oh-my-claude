@@ -157,7 +157,13 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
       }
 
       const session = url.searchParams.get("session");
-      events.hub.attach(res, session, events.snapshot(session));
+      const { late } = events;
+      events.hub.attach(
+        res,
+        session,
+        events.snapshot(session),
+        late ? () => late(session) : undefined,
+      );
 
       return;
     }

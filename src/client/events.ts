@@ -202,8 +202,9 @@ export interface OpinionSettingData {
 }
 
 /** Each kind's body: what the matching GET route answers today, so a reader parses one shape
- *  whether it came from the stream or from its fallback fetch. `ping` is the heartbeat and has no
- *  readers. */
+ *  whether it came from the stream or from its fallback fetch, with three exceptions noted on
+ *  their kinds (`awaiting`, the tab-wide `starter`, `system-prompt`). `ping` is the heartbeat and
+ *  has no readers. */
 export interface EventData {
   "live-turn": LiveTurnBody;
   awaiting: Record<string, AwaitingRow>;
@@ -232,6 +233,14 @@ export interface EventData {
   "test-gate": TestGateRun;
   /** A workspace's gate was saved or cleared from any tab; readers fetch it again. */
   "test-gate-config": { cwd: string };
+  /** The `GET /test-gate/run` body, in the connect snapshot only; later runs come as "test-gate". */
+  "test-gate-run": { run: TestGateRun | null };
+  /** The `GET /starter` body for a session, in the snapshot and after every save; a tab-wide frame
+   *  (session null) carries only the new default, `fallback`. */
+  starter: { session?: string; fallback: string };
+  /** In the snapshot: the session's system-prompt mode on every Claude mount, by mount id, and the
+   *  answer for a mount not listed; the route answers one mount's `{ mode }`. */
+  "system-prompt": { modes: Record<string, "claude" | "dsh">; fallback: "claude" | "dsh" };
   /** A session's second-opinion card; null when it has none. */
   "second-opinion": OpinionCardData;
   /** The second-opinion setting after a save from any tab; null when it is off. */
@@ -260,6 +269,9 @@ export const KINDS = [
   "permission-mode",
   "test-gate",
   "test-gate-config",
+  "test-gate-run",
+  "starter",
+  "system-prompt",
   "second-opinion",
   "second-opinion-setting",
   "boxes",
@@ -286,6 +298,9 @@ const subscribers = {
   "permission-mode": new Set(),
   "test-gate": new Set(),
   "test-gate-config": new Set(),
+  "test-gate-run": new Set(),
+  starter: new Set(),
+  "system-prompt": new Set(),
   "second-opinion": new Set(),
   "second-opinion-setting": new Set(),
   boxes: new Set(),

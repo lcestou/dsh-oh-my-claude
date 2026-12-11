@@ -8,7 +8,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Changed
 
-- Switching sessions sends about half the requests it did (about 7 instead of 12). The cost pill, the access capsule, the idle chip, the second-opinion card, the working line and the prompt notices now take their first state from the plugin's event stream, which reopens for the new session as soon as the switch happens, instead of each asking the server again. When the stream is down or fails, each one reads for itself as before. The side-questions dock no longer reads a second time one second after a switch.
+- Switching sessions sends about a third of the requests it did (about 5 instead of 12). The cost pill, the access capsule, the idle chip, the second-opinion card, the working line, the prompt notices, the prompt starter, the test gate card and the "System prompt" row now take their first state from the plugin's event stream, which reopens for the new session as soon as the switch happens, instead of each asking the server again. When the stream is down or fails, each one reads for itself as before. The side-questions dock no longer reads a second time one second after a switch. A prompt starter saved in one tab now shows in every other tab on that session at once.
 
 ### Fixed
 
