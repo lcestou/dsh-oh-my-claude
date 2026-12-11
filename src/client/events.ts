@@ -453,6 +453,12 @@ export function openStream(session: string | null): void {
   source = s;
   /** Whether this source has delivered a frame, which is what `trusted` is about. */
   let heard = false;
+  // A stream a proxy holds in CONNECTING never errors; untrust it too, so it costs one wait.
+  setTimeout(() => {
+    if (source === s && !heard && s.readyState === EventSource.CONNECTING) {
+      trusted = false;
+    }
+  }, OPEN_GRACE_MS);
 
   const onAny = (ev: MessageEvent) => {
     lastMessageAt = Date.now();

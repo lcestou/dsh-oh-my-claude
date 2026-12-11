@@ -4,7 +4,7 @@
 // in for the browser's, since the test runner has none.
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
-import { openStream, seed, streamOpening } from "./events.js";
+import { OPEN_GRACE_MS, openStream, seed, streamOpening } from "./events.js";
 
 /** A stand-in EventSource the test opens, answers and fails by hand. */
 class FakeSource {
@@ -170,6 +170,16 @@ const counter = () => {
   cancel();
   await sleep(60);
   assert.equal(c.runs, 0, "a cancelled read never goes");
+}
+
+// A stream held in CONNECTING past the grace, with no error, is untrusted too: the next opening
+// one does not make its widgets wait.
+{
+  openStream("hung");
+  await sleep(OPEN_GRACE_MS + 100);
+  openStream("after-hung");
+  assert.equal(streamOpening("after-hung"), false, "a stream that hung unheard costs one wait");
+  FakeSource.last?.frame("idle", "after-hung");
 }
 
 console.log("client events: seed ok");

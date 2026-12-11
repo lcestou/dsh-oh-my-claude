@@ -89,6 +89,8 @@ export function watchSessionNotices(ctx: ClientCtx) {
   const order = newestWins();
   whenContextGone(
     subscribe("awaiting", (_session, data) => {
+      // The pushed map is the read's own answer: the fallback clock starts again from it.
+      lastRead = Date.now();
       order.pushed();
       onSnapshot(data);
     }),

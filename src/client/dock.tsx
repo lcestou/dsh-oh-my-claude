@@ -236,6 +236,8 @@ export function AsideBubble({
     const order = newestWins();
     /** When the last read went out, so the fallback below keeps its rate from any read. */
     let lastRead = 0;
+    /** Whether the last read went out with the session's Claude mount known. */
+    let readAsClaude = false;
 
     const fetchItems = async () => {
       lastRead = Date.now();
@@ -248,6 +250,7 @@ export function AsideBubble({
         // poll that was already happening: no extra request, and the server answers it with a map
         // lookup against updaters its own tick keeps fresh, so nothing here probes a box.
         const picked = claudeProviderOf(ctx, sessionId);
+        readAsClaude = picked !== undefined;
 
         // A refused read throws, and the catch below keeps the last items on screen.
         const body = await readJson<
@@ -363,7 +366,12 @@ export function AsideBubble({
     const tick = () => {
       const running = ctx.sessions.list.getSnapshot()?.byId[sessionId]?.running === true;
 
-      if (visibleRef.current && Date.now() - lastRead >= pollEvery(running, 1000, 3000)) {
+      const due = Date.now() - lastRead >= pollEvery(running, 1000, 3000);
+      // The mount read can go out before the provider binding resolves (a dsh reconnect), and
+      // only this read carries the Claude update card: read once more as soon as it resolves.
+      const late = !readAsClaude && isClaudeSession(ctx, sessionId);
+
+      if (visibleRef.current && (due || late)) {
         void fetchItems();
       }
 
