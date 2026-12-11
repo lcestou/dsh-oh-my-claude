@@ -554,6 +554,9 @@ export function apply(ctx: PluginContext, config: Schemastery.TypeT<typeof Confi
       skillDoctor: (sessionId: string) => adapter.ownerFor(sessionId).skillDoctor(sessionId),
       trustFolder: (sessionId: string) => adapter.ownerFor(sessionId).trustFolder(sessionId),
       checkTrust: (sessionId: string) => adapter.ownerFor(sessionId).checkTrust(sessionId),
+      mountIds: () => [...(g[ADAPTER_CURRENT]?.keys() ?? [])],
+      claudeSession: (sessionId: string) =>
+        g[ADAPTER_CURRENT]?.has(adapter.sessionProvider(sessionId) ?? "") ?? false,
       workspaceDiff: (sessionId: string) => adapter.ownerFor(sessionId).workspaceDiff(sessionId),
       permissionReadout: (sessionId: string) =>
         adapter.modeOwnerFor(sessionId).permissionReadout(sessionId),
