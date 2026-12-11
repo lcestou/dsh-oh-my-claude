@@ -6,6 +6,11 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ## [Unreleased]
 
+### Fixed
+
+- Switching sessions is faster, most of all on a phone. Three of the plugin's style rules (moving dsh's Back-to-bottom button around the working-line strip and the cost dialog) used `:has()` on the page body, so each button dsh drew anywhere made the browser restyle the whole page, several times per switch. They now key off marks the plugin sets itself, the send button's colour rule finds the composer by dsh's own `data-composer-card` instead of `:has()`, and the working-line strip's height sits on the Back-to-bottom button instead of the page body, so scrolling a running session up and down no longer restyles every element either. Opening a running session also no longer reads the page's styles while dsh is still drawing it (theme, accent, the working line's font, the chat's scroll box).
+- A slow tool call shows one "running" row that grows with the elapsed time again, instead of a new row every 30 seconds marked as a subagent's. Claude Code 2.1.345 gives each 30-second heartbeat an id of its own.
+
 ## [1.7.6] - 2026-12-10
 
 dsh: runs on 0.2.3-alpha.3 through 0.2.3-alpha.4; built and tested on 0.2.3-alpha.4.

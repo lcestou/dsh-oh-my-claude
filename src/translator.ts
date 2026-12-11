@@ -471,6 +471,18 @@ const TASK_STATUS = new Map<string, ServerKey>([
 const HEARTBEAT_STEPS = [30, 60, 120, 300, 600];
 const HEARTBEAT_REPEAT = 300;
 
+/**
+ * The call a heartbeat belongs to. CLI 2.1.345 gives every beat an id of its own,
+ * `<call>-heartbeat-<n>`, and names the call in `parent_tool_use_id`. Keyed by the beat's id, each
+ * beat looked like a new call and drew a fresh "running" row every 30 seconds (owner, 2026-12-11).
+ * Only that exact shape is folded back to the call; any other id is the call's own, as older CLIs
+ * sent it.
+ */
+const heartbeatCallId = (id: string, parent: string | undefined | null): string =>
+  parent && id.startsWith(`${parent}-heartbeat-`) && /^\d+$/.test(id.slice(parent.length + 11))
+    ? parent
+    : id;
+
 /** The next heartbeat mark after `elapsed` seconds. */
 const nextHeartbeat = (elapsed: number): number =>
   HEARTBEAT_STEPS.find((s) => s > elapsed) ??
@@ -2473,7 +2485,7 @@ export class Translator {
       );
     }
 
-    const id = event.tool_use_id;
+    const id = heartbeatCallId(event.tool_use_id ?? "", event.parent_tool_use_id);
 
     if (!event.heartbeat || !id) {
       return [];
@@ -2483,7 +2495,10 @@ export class Translator {
     const entry = this.heartbeatBlocks.get(id);
 
     if (!entry) {
-      const tag = event.parent_tool_use_id ? "↳ " : "";
+      // A beat names its own call as parent (see `heartbeatCallId`); only a different parent is a
+      // subagent's call.
+      const parent = event.parent_tool_use_id;
+      const tag = parent && parent !== id ? "↳ " : "";
 
       const { block, events } = this.startBlock(
         "reasoning",

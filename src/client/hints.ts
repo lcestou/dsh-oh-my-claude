@@ -101,9 +101,23 @@ export function useHintFlag(flag: string): [boolean, (on: boolean) => void] {
  *  root. Read by the sheets through `[data-omc-theme~="…"]` and `var(--omc-accent)`. */
 export function applyTheme(hints: Record<string, boolean | number>): void {
   const theme = themeOf(hints);
-  document.body.setAttribute("data-omc-theme", theme.groups.join(" "));
+  const groups = theme.groups.join(" ");
+
+  // Written only when it moves: every hints write anywhere re-runs this, and an attribute write
+  // invalidates the style of everything the theme rules can match even when the value is the same.
+  if (document.body.getAttribute("data-omc-theme") !== groups) {
+    document.body.setAttribute("data-omc-theme", groups);
+  }
+
   const root = document.documentElement.style;
-  root.setProperty("--omc-accent", theme.accent);
-  root.setProperty("--omc-shimmer", theme.shimmer);
-  root.setProperty("--omc-shimmer-dark", theme.shimmerDark);
+
+  for (const [name, value] of [
+    ["--omc-accent", theme.accent],
+    ["--omc-shimmer", theme.shimmer],
+    ["--omc-shimmer-dark", theme.shimmerDark],
+  ] as const) {
+    if (root.getPropertyValue(name) !== value) {
+      root.setProperty(name, value);
+    }
+  }
 }

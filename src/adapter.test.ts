@@ -489,6 +489,7 @@ const deltaTextOf = (c: StreamChunk | undefined): string => {
 
 import { PassThrough } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 import { tmpdir } from "node:os";
 import { firstPartyOf, forgetFirstParty } from "./first-party.js";
 import { unwatchSettings } from "./adapter/routing.js";
@@ -4391,6 +4392,62 @@ console.log("ok");
   );
   assert.equal(t2.heartbeatBlocks.size, 0);
 
+  // CLI 2.1.345 numbers each beat (`<call>-heartbeat-<n>`) and names the call as its parent: the
+  // beats still grow one row, unmarked as a subagent's, and the call's result closes it.
+  const t4 = new Translator();
+
+  /** One numbered beat of call4 at `s` seconds, in the CLI 2.1.345 shape. */
+  const beat4 = (n: number, s: number) =>
+    t4.translate({
+      type: "tool_progress",
+      tool_use_id: `call4-heartbeat-${n}`,
+      parent_tool_use_id: "call4",
+      tool_name: "mcp__dsh__job_output",
+      elapsed_time_seconds: s,
+      heartbeat: true,
+    });
+
+  assert.equal(deltaTextOf(beat4(0, 30).at(-1)), "⏱ mcp__dsh__job_output running · 30s");
+  assert.equal(deltaTextOf(beat4(1, 60).at(-1)), "\n⏱ 1m", "the second beat extends the row");
+  assert.deepEqual(beat4(2, 90), [], "a beat short of the next mark is silent");
+  assert.equal(t4.heartbeatBlocks.size, 1, "one row for the call, not one per beat");
+
+  const done4 = t4.translate({
+    type: "user",
+    message: { content: [{ type: "tool_result", tool_use_id: "call4", content: "ok" }] },
+  });
+
+  assert.equal(done4[0]?.type, "block-end", "the call's result closes its row");
+  assert.equal(t4.heartbeatBlocks.size, 0);
+
+  // A subagent's call names a different parent and keeps its mark.
+  const t5 = new Translator();
+
+  const sub = t5.translate({
+    type: "tool_progress",
+    tool_use_id: "inner-heartbeat-0",
+    parent_tool_use_id: "task1",
+    tool_name: "Bash",
+    elapsed_time_seconds: 30,
+    heartbeat: true,
+  });
+
+  assert.equal(deltaTextOf(sub.at(-1)), "↳ ⏱ Bash running · 30s");
+
+  // Only the exact CLI shape folds back to the call: a suffix with no number keeps the id it has.
+  const t6 = new Translator();
+
+  t6.translate({
+    type: "tool_progress",
+    tool_use_id: "call6-heartbeat-x",
+    parent_tool_use_id: "call6",
+    tool_name: "Bash",
+    elapsed_time_seconds: 30,
+    heartbeat: true,
+  });
+
+  assert.deepEqual([...t6.heartbeatBlocks.keys()], ["call6-heartbeat-x"]);
+
   // The retry variant carries no heartbeat and gets one closed line of its own.
   const t3 = new Translator();
 
@@ -7022,10 +7079,26 @@ console.log("command-catalog-live ok");
   // No process yet: remembered for the next one.
   assert.ok(run("").text?.includes(serverText("ultracodeStateOn")), "nothing after it flips to on");
   assert.deepEqual(a.ultracode.get("ultracode-session"), { wanted: true });
-  await sleep(30);
-  assert.deepEqual(JSON.parse(await readFile(joinPath(dir, "ultracode.json"), "utf8")), {
-    "ultracode-session": true,
-  });
+
+  /** Whether ultracode.json reads `want` within two seconds: the save is async, and a fixed 30 ms
+   *  wait read a file not yet written on a loaded box (2026-12-11). */
+  const saved = async (want: Record<string, boolean>): Promise<boolean> => {
+    const path = joinPath(dir, "ultracode.json");
+
+    for (let waited = 0; waited < 2000; waited += 20) {
+      const text = await readFile(path, "utf8").catch(() => "");
+
+      if (text !== "" && isDeepStrictEqual(JSON.parse(text), want)) {
+        return true;
+      }
+
+      await sleep(20);
+    }
+
+    return false;
+  };
+
+  assert.ok(await saved({ "ultracode-session": true }), "the session is saved as on");
   // A live process: the setting goes out and the read-back is recorded.
   let available = true;
   let cli = false;
@@ -7066,9 +7139,7 @@ console.log("command-catalog-live ok");
   assert.equal(run("off").text, serverText("ultracodeOff"));
   await sleep(30);
   assert.equal(run("status").text, serverText("ultracodeStatusOff"));
-  assert.deepEqual(JSON.parse(await readFile(joinPath(dir, "ultracode.json"), "utf8")), {
-    "ultracode-session": false,
-  });
+  assert.ok(await saved({ "ultracode-session": false }), "the session is saved as off");
   // A model that does not offer it: asked for, acknowledged, not in force.
   available = false;
   run("on");
