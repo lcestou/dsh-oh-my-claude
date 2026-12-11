@@ -4391,6 +4391,48 @@ console.log("ok");
   );
   assert.equal(t2.heartbeatBlocks.size, 0);
 
+  // CLI 2.1.345 numbers each beat (`<call>-heartbeat-<n>`) and names the call as its parent: the
+  // beats still grow one row, unmarked as a subagent's, and the call's result closes it.
+  const t4 = new Translator();
+
+  /** One numbered beat of call4 at `s` seconds, in the CLI 2.1.345 shape. */
+  const beat4 = (n: number, s: number) =>
+    t4.translate({
+      type: "tool_progress",
+      tool_use_id: `call4-heartbeat-${n}`,
+      parent_tool_use_id: "call4",
+      tool_name: "mcp__dsh__job_output",
+      elapsed_time_seconds: s,
+      heartbeat: true,
+    });
+
+  assert.equal(deltaTextOf(beat4(0, 30).at(-1)), "⏱ mcp__dsh__job_output running · 30s");
+  assert.equal(deltaTextOf(beat4(1, 60).at(-1)), "\n⏱ 1m", "the second beat extends the row");
+  assert.deepEqual(beat4(2, 90), [], "a beat short of the next mark is silent");
+  assert.equal(t4.heartbeatBlocks.size, 1, "one row for the call, not one per beat");
+
+  const done4 = t4.translate({
+    type: "user",
+    message: { content: [{ type: "tool_result", tool_use_id: "call4", content: "ok" }] },
+  });
+
+  assert.equal(done4[0]?.type, "block-end", "the call's result closes its row");
+  assert.equal(t4.heartbeatBlocks.size, 0);
+
+  // A subagent's call names a different parent and keeps its mark.
+  const t5 = new Translator();
+
+  const sub = t5.translate({
+    type: "tool_progress",
+    tool_use_id: "inner-heartbeat-0",
+    parent_tool_use_id: "task1",
+    tool_name: "Bash",
+    elapsed_time_seconds: 30,
+    heartbeat: true,
+  });
+
+  assert.equal(deltaTextOf(sub.at(-1)), "↳ ⏱ Bash running · 30s");
+
   // The retry variant carries no heartbeat and gets one closed line of its own.
   const t3 = new Translator();
 

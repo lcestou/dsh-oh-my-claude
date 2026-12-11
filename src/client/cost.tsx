@@ -536,6 +536,19 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
       panelRef.current?.focus({ preventScroll: true });
     }
   }, [open]);
+  // dsh's Back-to-bottom button steps aside while the dialog is open. A mark on the body, set before
+  // paint, stands in for `body:has([data-omc-cost-dialog])`: a `:has()` on the body made Chrome
+  // restyle the whole page whenever dsh drew a button anywhere, several times a session switch
+  // (2026-12-11).
+  useLayoutEffect(() => {
+    if (!open) {
+      return undefined;
+    }
+
+    document.body.setAttribute("data-omc-cost-open", "");
+
+    return () => document.body.removeAttribute("data-omc-cost-open");
+  }, [open]);
 
   // A cost that left the row takes its dialog with it.
   if (!text && open) {
