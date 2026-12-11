@@ -326,4 +326,37 @@ h.close();
   h.close();
 }
 
-console.log("events: frame, attach, publish, close, drain, coalesce, flush, late, parts ok");
+// M. the trust part raises the untrusted card the way `untrustedAt` does, by publishing asides
+// while it reads: the card reaches the opening connection before trust-checked and snapshot-done
+{
+  const h = new EventHub();
+  const a = fakeRes();
+  const card = { folder: "/w/proj", shown: "~/proj", ships: ["CLAUDE.md"], host: null };
+
+  h.attach(
+    a.res,
+    "s1",
+    [{ kind: "asides", session: "s1", data: { untrusted: null } }],
+    [
+      async () => {
+        h.publish({ kind: "asides", session: "s1", data: { untrusted: card } });
+
+        return [{ kind: "trust-checked", session: "s1", data: { ok: true } }];
+      },
+    ],
+  );
+
+  await sleep(5);
+  const text = a.chunks.join("");
+  const at = (s: string) => text.indexOf(s);
+  assert.equal(
+    at('"untrusted":null') < at('"shown":"~/proj"'),
+    true,
+    "the card follows the snapshot",
+  );
+  assert.equal(at('"shown":"~/proj"') < at("trust-checked"), true, "before trust-checked");
+  assert.equal(at("trust-checked") < at("snapshot-done"), true, "and snapshot-done last");
+  h.close();
+}
+
+console.log("events: frame, attach, publish, close, drain, coalesce, flush, late, parts, card ok");
