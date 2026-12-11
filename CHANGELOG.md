@@ -6,6 +6,10 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ## [Unreleased]
 
+### Fixed
+
+- Opening a Claude session that is running is faster, most of all on a phone. Wiring the session's working line read the page's styles three to four times while dsh was still drawing the session (theme, accent, the line's font, the chat's scroll box), and each read made the browser restyle the whole page. The line now takes those values from places that need no restyle. At phone speed, the plugin's script time per switch dropped from about 550 ms to about 110 ms.
+
 ## [1.7.6] - 2026-12-10
 
 dsh: runs on 0.2.3-alpha.3 through 0.2.3-alpha.4; built and tested on 0.2.3-alpha.4.

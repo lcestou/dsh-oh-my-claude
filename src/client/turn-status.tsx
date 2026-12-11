@@ -98,9 +98,11 @@ const loadSpinnerSettings = async (): Promise<{
   }
 };
 
-/** The page's accent as channels for the spinner's mixing, or `fallback` when none is set yet. */
+/** The page's accent as channels for the spinner's mixing, or `fallback` when none is set yet.
+ *  `applyTheme` writes `--omc-accent` inline on the root and no sheet declares it, so the inline
+ *  value is the whole answer and reading it forces no style recalc. */
 const accentRgb = (fallback: Rgb): Rgb => {
-  const v = getComputedStyle(document.documentElement).getPropertyValue("--omc-accent").trim();
+  const v = document.documentElement.style.getPropertyValue("--omc-accent").trim();
 
   return /^#[0-9a-f]{6}$/i.test(v) ? hexToRgb(v) : fallback;
 };
@@ -285,6 +287,52 @@ const noBeat = (): void => undefined;
  *  0.2 draws that button only once the turn closes. */
 const TURN_ROW_SELECTOR = `${TURN_STATUS_SELECTOR}, [data-chat-running]`;
 
+/** The type a turn line copies off dsh's sentence beside it. */
+type LabelFace = Pick<
+  CSSStyleDeclaration,
+  "fontSize" | "fontWeight" | "fontFamily" | "lineHeight" | "letterSpacing"
+>;
+
+/** The last face read, and the page state it was read under. */
+let faceCache: { key: string; face: LabelFace } | undefined;
+
+/**
+ * The computed type of dsh's sentence in a turn row, read once per kind of row and page state.
+ * `getComputedStyle` forces a style recalc, and a running row is wired while dsh draws the session
+ * just switched to, so reading it on every switch cost about 45 ms at phone speed (2026-12-11).
+ * The key is the row kind plus the root's and body's classes and inline style, which is where dsh
+ * and the plugin write theme and scale; a change there reads afresh.
+ */
+const labelFace = (row: HTMLElement, label: HTMLElement): LabelFace => {
+  const root = document.documentElement;
+
+  const key = [
+    row.tagName,
+    root.className,
+    root.style.cssText,
+    document.body.className,
+    document.body.style.cssText,
+  ].join("|");
+
+  if (faceCache?.key === key) {
+    return faceCache.face;
+  }
+
+  const c = getComputedStyle(label.querySelector("[data-shimmer]") ?? label);
+
+  const face = {
+    fontSize: c.fontSize,
+    fontWeight: c.fontWeight,
+    fontFamily: c.fontFamily,
+    lineHeight: c.lineHeight,
+    letterSpacing: c.letterSpacing,
+  };
+
+  faceCache = { key, face };
+
+  return face;
+};
+
 /**
  * The element that shows this turn's status to the eye, or undefined when the candidate shows
  * nothing.
@@ -334,7 +382,7 @@ const turnStatusRow = (found: HTMLElement): HTMLElement | undefined => {
     // here: the line would take the button's instead and read at a different size from the one it
     // replaces. Copied from the node on screen rather than assumed, the way the bracket takes the
     // clock's face.
-    const face = getComputedStyle(label.querySelector("[data-shimmer]") ?? label);
+    const face = labelFace(found, label);
     line.style.fontSize = face.fontSize;
     line.style.fontWeight = face.fontWeight;
     line.style.fontFamily = face.fontFamily;
@@ -597,8 +645,7 @@ const wireTurnStatus = (
     el.style.setProperty("--omc-shimmer", "var(--omc-shimmer-dark)");
   }
 
-  // Read once per wired row: `accentRgb` is a getComputedStyle on the root, which forces a style
-  // recalc, and the beat below paints eight times a second. The accent only moves when the Claude
+  // Read once per wired row, not per beat (eight a second). The accent only moves when the Claude
   // look switch flips, and the next turn's row reads the new one.
   const claude = accentRgb(palette.claude);
   /** What the bracket last showed, so a beat that changes nothing writes nothing. */
@@ -979,6 +1026,15 @@ let dockHeightWatch: ResizeObserver | undefined;
 /** The nearest ancestor that scrolls vertically, which clips `el` on top of the viewport; null when
  *  none does and the viewport is the only clip. */
 const scrollerOf = (el: HTMLElement): HTMLElement | null => {
+  // dsh marks the conversation's scrollport; finding it by that mark reads no style. The walk below
+  // reads each ancestor's computed overflow, which forces a style recalc when the header is looked
+  // up right after a session switch.
+  const port = el.closest<HTMLElement>("[data-conversation-scroll]");
+
+  if (port !== null) {
+    return port;
+  }
+
   for (let up = el.parentElement; up !== null; up = up.parentElement) {
     if (/auto|scroll/.test(getComputedStyle(up).overflowY)) {
       return up;

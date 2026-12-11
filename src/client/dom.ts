@@ -148,9 +148,17 @@ export const onBodyMutation = (scan: FrameScan, sync = false): (() => void) => {
   return off;
 };
 
-/** Dark page or light, from the body's own background: dsh keeps its theme in CSS variables and
- *  exposes no flag, and the luminance of what is actually painted is what the eye compares to. */
+/** Dark page or light. dsh writes the active scheme inline on the root (`style.colorScheme`), which
+ *  reads without a style recalc; the fallback measures the body's painted background, and
+ *  `getComputedStyle` there forces one. A running row is wired while dsh draws the session just
+ *  opened, so that recalc landed mid-switch: about 100 ms a switch at phone speed (2026-12-11). */
 export const pageIsDark = (): boolean => {
+  const scheme = document.documentElement.style.colorScheme;
+
+  if (scheme === "dark" || scheme === "light") {
+    return scheme === "dark";
+  }
+
   const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(getComputedStyle(document.body).backgroundColor);
 
   if (!m) {

@@ -2,7 +2,7 @@
 // replaced text node makes Chrome re-check every `:has()` rule above it, so the in-place path is
 // the one that matters; plain objects stand in for nodes, as the test runner has no DOM.
 import assert from "node:assert/strict";
-import { setText } from "./dom.js";
+import { pageIsDark, setText } from "./dom.js";
 
 /** What every stand-in below carries. */
 type FakeNode = { nodeType: number };
@@ -91,6 +91,39 @@ const element = (children: Array<{ nodeType: number }>) => {
   setText(asNode(mixed), "b");
 
   assert.equal(mixed.replaced, 1);
+}
+
+// pageIsDark answers from dsh's inline colour scheme and never calls getComputedStyle for it: that
+// call forces a style recalc, and it ran while dsh drew a session just switched to.
+{
+  const g: { document?: unknown; getComputedStyle?: unknown } = globalThis;
+  const saved = { document: g.document, getComputedStyle: g.getComputedStyle };
+  let computed = 0;
+  g.getComputedStyle = () => {
+    computed += 1;
+
+    return { backgroundColor: "rgb(255, 255, 255)" };
+  };
+
+  /** A page whose root carries `scheme` inline, as dsh writes it. */
+  const page = (scheme: string) => ({
+    documentElement: { style: { colorScheme: scheme } },
+    body: {},
+  });
+
+  g.document = page("dark");
+  assert.equal(pageIsDark(), true);
+  g.document = page("light");
+  assert.equal(pageIsDark(), false);
+  assert.equal(computed, 0);
+
+  // No inline scheme (an older page state): the painted background decides.
+  g.document = page("");
+  assert.equal(pageIsDark(), false);
+  assert.equal(computed, 1);
+
+  g.document = saved.document;
+  g.getComputedStyle = saved.getComputedStyle;
 }
 
 console.log("dom setText ok");
