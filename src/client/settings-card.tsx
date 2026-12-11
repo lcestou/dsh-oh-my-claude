@@ -321,6 +321,8 @@ export function StarterCard({
   const [fallbackOrder] = useState(newestWins);
   // Session frames since a save went out; the save's own re-set yields to a newer frame.
   const [frameOrder] = useState(newestWins);
+  // The newest tab-wide default, kept for a read that lands before the card has a value to move.
+  const pushedFallback = useRef<string | undefined>(undefined);
 
   const wrote = useViewRead(
     sessionId,
@@ -333,7 +335,9 @@ export function StarterCard({
             fresh() &&
             setStarter((cur) => ({
               session: b.session,
-              fallback: fallbackFresh() || cur === null ? b.fallback : cur.fallback,
+              fallback: fallbackFresh()
+                ? b.fallback
+                : (cur?.fallback ?? pushedFallback.current ?? b.fallback),
             })),
         )
         .catch(() => {}); // no store yet: the card simply does not appear
@@ -351,6 +355,7 @@ export function StarterCard({
           setStarter({ session, fallback: data.fallback });
         } else if (s === null) {
           fallbackOrder.pushed();
+          pushedFallback.current = data.fallback;
           setStarter((cur) => (cur === null ? cur : { ...cur, fallback: data.fallback }));
         }
       }),

@@ -218,7 +218,8 @@ export function AsideBubble({
     }
 
     // The stream runs the same check for a Claude session when it opens and says so with
-    // `trust-checked`; it says nothing when the check did not run there, and the dock runs it.
+    // `trust-checked`; it says nothing when the check did not run there or could not finish (no
+    // folder for the session yet), and the dock runs it.
     if (streamHas("trust-checked", sessionId)) {
       return undefined;
     }
