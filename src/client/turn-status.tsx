@@ -24,7 +24,7 @@ import { reportError } from "./console-report.js";
 import { hexToRgb, gated, hasTheme } from "./theme.js";
 import { TURN_STATUS_SELECTOR } from "./contract.js";
 import type { LiveMode } from "../translator.js";
-import { openStream, pollEvery, streamOpening, subscribe } from "./events.js";
+import { openStream, pollEvery, streamOpening, streamSession, subscribe } from "./events.js";
 import type { LiveTurnBody } from "./events.js";
 import { useHintFlag } from "./hints.js";
 import { changedElements, onBodyMutation, pageIsDark, setText } from "./dom.js";
@@ -1338,9 +1338,20 @@ export function DockStatus({ sessionId, ctx }: { sessionId: string; ctx: ClientC
  *  subscribed to, since the beat also reopens a source the server-reload gap closed for good, which
  *  no store change announces. `openStream` returns at once when nothing changed. */
 export function watchEventStream(ctx: ClientCtx) {
+  /** Open the stream for the session on screen, or keep the one that serves it. */
   const sync = guard(() => openStream(activeClaudeSession(ctx) ?? null));
+
+  /** On a list change, open a stream only when the session on screen moved. A stream that closed
+   *  for good is left to the beat: the list changes several times a second during a turn, and
+   *  reopening on each change would send a request per change while the route keeps failing. */
+  const onList = guard(() => {
+    if ((activeClaudeSession(ctx) ?? null) !== streamSession()) {
+      sync();
+    }
+  });
+
   sync();
-  const offList = ctx.sessions.list.subscribe?.(sync);
+  const offList = ctx.sessions.list.subscribe?.(onList);
   const beat = setInterval(sync, 1000);
   whenContextGone(() => {
     clearInterval(beat);

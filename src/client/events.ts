@@ -504,6 +504,9 @@ export function openStream(session: string | null): void {
   // falls back to the timers, which is the intent.
 }
 
+/** The session the current stream was opened for (null: the tab-wide kinds only). */
+export const streamSession = (): string | null => openSession;
+
 /** Whether the stream is still connecting for `session` (null: the tab-wide kinds, which every
  *  stream carries) and younger than OPEN_GRACE_MS, so its snapshot is on the way. An OPEN stream
  *  is not opening: its snapshot follows the headers at once. Never while the last stream failed
@@ -538,6 +541,7 @@ export function seed(
   const offPush = subscribe(kind, (s) => s === session && order.pushed());
   let timer: ReturnType<typeof setTimeout> | undefined;
 
+  /** Send the read now, with its freshness check, and stop the grace timer if one is armed. */
   const run = () => {
     clearTimeout(timer);
     read(order.ask());

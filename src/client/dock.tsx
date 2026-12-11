@@ -238,6 +238,8 @@ export function AsideBubble({
     let lastRead = 0;
     /** Whether the last read went out with the session's Claude mount known. */
     let readAsClaude = false;
+    /** Whether the one extra read for a mount that resolved after the mount read has gone out. */
+    let lateRead = false;
 
     const fetchItems = async () => {
       lastRead = Date.now();
@@ -360,18 +362,19 @@ export function AsideBubble({
 
     let timer: ReturnType<typeof setTimeout> | undefined;
 
-    // Checked each second and read only once the rate has passed since the last read: a first
-    // tick that always read a second after mount doubled the read on every session switch, while
-    // the stream it was the fallback for was already up (2026-12-11).
+    /** Checked each second; reads only once the rate has passed since the last read. A first tick
+     *  that always read a second after mount doubled the read on every session switch, while the
+     *  stream it was the fallback for was already up (2026-12-11). */
     const tick = () => {
       const running = ctx.sessions.list.getSnapshot()?.byId[sessionId]?.running === true;
 
       const due = Date.now() - lastRead >= pollEvery(running, 1000, 3000);
       // The mount read can go out before the provider binding resolves (a dsh reconnect), and
       // only this read carries the Claude update card: read once more as soon as it resolves.
-      const late = !readAsClaude && isClaudeSession(ctx, sessionId);
+      const late = !readAsClaude && !lateRead && isClaudeSession(ctx, sessionId);
 
       if (visibleRef.current && (due || late)) {
+        lateRead ||= late;
         void fetchItems();
       }
 
