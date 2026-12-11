@@ -1,5 +1,6 @@
 // The transcript routes: the event stream, the session list, open, reseed, search and the transcript readers.
 // The blocks are the chain's own, in its order; the dispatch in sessions.ts calls this group first.
+import { lateParts } from "./late-parts.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { hostname } from "node:os";
@@ -157,7 +158,14 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
       }
 
       const session = url.searchParams.get("session");
-      events.hub.attach(res, session, events.snapshot(session));
+      const { late } = events;
+
+      // The parts that need a read: the adapter's (starter, test-gate run, system prompt) and the
+      // routes' own (feature switches, the Claude update card, the trust check).
+      events.hub.attach(res, session, events.snapshot(session), [
+        ...(late ? [() => late(session)] : []),
+        ...lateParts(c, session),
+      ]);
 
       return;
     }

@@ -821,23 +821,57 @@ export function AccessTrigger({ sessionId, ctx }: { sessionId: string; ctx: Clie
     });
 
     const cwd = ctx.sessions.list.getSnapshot()?.byId[sessionId]?.cwd;
-    void (async () => {
-      try {
-        const s = await readJson<FeatureSwitches>(
-          await fetch(`${ROUTE}/feature-switches${cwd ? `?cwd=${encodeURIComponent(cwd)}` : ""}`),
-        );
+    let switchesRead = false;
+    // Set once a snapshot frame for this capsule's own folder is on screen; only that frame is newer
+    // than the read. A frame for another folder must not void a read already out (seed's `fresh`
+    // would), or the badge never shows.
+    let frameShown = false;
 
-        if (live) {
-          setBypassRefusedIn(s.bypassDisabled?.scope ?? "");
-        }
-      } catch {
-        // no badge
+    /** The feature-switches read this capsule always made, sent at most once; its answer yields
+     *  only to a frame for the same folder. */
+    const readSwitches = () => {
+      if (switchesRead) {
+        return;
       }
-    })();
+
+      switchesRead = true;
+      void (async () => {
+        try {
+          const s = await readJson<FeatureSwitches>(
+            await fetch(`${ROUTE}/feature-switches${cwd ? `?cwd=${encodeURIComponent(cwd)}` : ""}`),
+          );
+
+          if (live && !frameShown) {
+            setBypassRefusedIn(s.bypassDisabled?.scope ?? "");
+          }
+        } catch {
+          // no badge
+        }
+      })();
+    };
+
+    // The snapshot reads the switches for the session's own folder; it stands in for this read
+    // only when that folder is the one this capsule would have named (or neither names one).
+    const offSwitches = subscribe("feature-switches", (session, data) => {
+      if (session !== sessionId || !live) {
+        return;
+      }
+
+      if (data.cwd === (cwd || null)) {
+        frameShown = true;
+        setBypassRefusedIn(data.bypassDisabled?.scope ?? "");
+      } else {
+        readSwitches();
+      }
+    });
+
+    const cancelSwitches = seed("feature-switches", sessionId, () => readSwitches());
 
     return () => {
       live = false;
       cancelMode();
+      cancelSwitches();
+      offSwitches();
     };
   }, [sessionId, ctx]);
 

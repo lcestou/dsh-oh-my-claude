@@ -208,4 +208,200 @@ h.close();
   assert.equal(HEARTBEAT_MS, 25_000, "heartbeat period under nginx's 60 s read timeout");
 }
 
-console.log("events: frame, attach, publish, close, drain, coalesce, flush ok");
+// I. the late snapshot part: written after the connection is registered, never over a newer push
+{
+  const h = new EventHub();
+  const a = fakeRes();
+  let release: (v: Array<OmcEvent>) => void = () => {};
+
+  const late = new Promise<Array<OmcEvent>>((r) => {
+    release = r;
+  });
+
+  h.attach(a.res, "s1", [], [() => late]);
+  assert.equal(h.connections.size, 1, "the connection is registered before the late part is read");
+  h.publish({ kind: "starter", session: "s1", data: { session: "new", fallback: "" } });
+  release([
+    { kind: "starter", session: "s1", data: { session: "old", fallback: "" } },
+    { kind: "test-gate-run", session: "s1", data: { run: null } },
+  ]);
+  await sleep(5);
+  const text = a.chunks.join("");
+  assert.equal(text.includes('"old"'), false, "a kind published while it read is left out");
+  assert.equal(text.includes('"new"'), true, "the push reached the connection");
+  assert.equal(text.includes("test-gate-run"), true, "the other late kinds are written");
+  a.chunks.length = 0;
+  h.publish({ kind: "starter", session: "s1", data: { session: "later", fallback: "" } });
+  assert.equal(a.chunks.length, 1, "after the late part, publishes go out as before");
+  h.close();
+}
+
+// J. a late part for a closed response or a failed read writes nothing
+{
+  const h = new EventHub();
+  const a = fakeRes();
+  let release: (v: Array<OmcEvent>) => void = () => {};
+
+  const late = new Promise<Array<OmcEvent>>((r) => {
+    release = r;
+  });
+
+  h.attach(a.res, "s1", [], [() => late]);
+  a.onClose?.();
+  const before = a.chunks.length;
+  release([{ kind: "test-gate-run", session: "s1", data: { run: null } }]);
+  await sleep(5);
+  assert.equal(a.chunks.length, before, "a closed response gets no late frames");
+  assert.equal(h.connections.size, 0, "and is not kept");
+  const b = fakeRes();
+  h.attach(b.res, "s1", [], [() => Promise.reject(new Error("read failed"))]);
+  await sleep(5);
+  assert.equal(
+    b.chunks.some((c) => c.includes("test-gate-run")),
+    false,
+    "a failed read writes nothing",
+  );
+  h.close();
+}
+
+// K. late parts: each written when it is read, a slow one holds up none, a failing one drops none,
+// each skips only what was published while it read, and snapshot-done follows them all
+{
+  const h = new EventHub();
+  const a = fakeRes();
+  let releaseSlow: (v: Array<OmcEvent>) => void = () => {};
+
+  const slow = new Promise<Array<OmcEvent>>((r) => {
+    releaseSlow = r;
+  });
+
+  h.attach(
+    a.res,
+    "s1",
+    [],
+    [
+      () => slow,
+      async () => [{ kind: "feature-switches", session: "s1", data: { ok: true, cwd: null } }],
+      () => Promise.reject(new Error("ssh down")),
+    ],
+  );
+
+  await sleep(5);
+  let text = a.chunks.join("");
+  assert.equal(
+    text.includes("feature-switches"),
+    true,
+    "the fast part is written before the slow one",
+  );
+  assert.equal(text.includes("snapshot-done"), false, "not done while a part still reads");
+  h.publish({ kind: "claude-update", session: "s1", data: { local: "newer" } });
+  releaseSlow([
+    { kind: "claude-update", session: "s1", data: { local: "older" } },
+    { kind: "trust-checked", session: "s1", data: { ok: true } },
+  ]);
+  await sleep(5);
+  text = a.chunks.join("");
+  assert.equal(
+    text.includes('"older"'),
+    false,
+    "the slow part skips a kind published while it read",
+  );
+  assert.equal(text.includes("trust-checked"), true, "and writes the rest of what it read");
+  assert.equal(text.includes("snapshot-done"), true, "snapshot-done once every part settled");
+  assert.equal(
+    text.indexOf("trust-checked") < text.indexOf("snapshot-done"),
+    true,
+    "after the parts",
+  );
+  h.close();
+}
+
+// L. no late parts: no snapshot-done, and the tab-wide stream gets none either
+{
+  const h = new EventHub();
+  const a = fakeRes();
+  h.attach(a.res, null, []);
+  await sleep(5);
+  assert.equal(a.chunks.join("").includes("snapshot-done"), false);
+  h.close();
+}
+
+// M. the trust part raises the untrusted card the way `untrustedAt` does, by publishing asides
+// while it reads: the card reaches the opening connection before trust-checked and snapshot-done
+{
+  const h = new EventHub();
+  const a = fakeRes();
+  const card = { folder: "/w/proj", shown: "~/proj", ships: ["CLAUDE.md"], host: null };
+
+  h.attach(
+    a.res,
+    "s1",
+    [{ kind: "asides", session: "s1", data: { untrusted: null } }],
+    [
+      async () => {
+        h.publish({ kind: "asides", session: "s1", data: { untrusted: card } });
+
+        return [{ kind: "trust-checked", session: "s1", data: { ok: true } }];
+      },
+    ],
+  );
+
+  await sleep(5);
+  const text = a.chunks.join("");
+  const at = (s: string) => text.indexOf(s);
+  assert.equal(
+    at('"untrusted":null') < at('"shown":"~/proj"'),
+    true,
+    "the card follows the snapshot",
+  );
+  assert.equal(at('"shown":"~/proj"') < at("trust-checked"), true, "before trust-checked");
+  assert.equal(at("trust-checked") < at("snapshot-done"), true, "and snapshot-done last");
+  h.close();
+}
+
+// N. a late frame is left out for a newer value under another key too: a `test-gate` write voids
+// the `test-gate-run` read, and a tab-wide `starter` voids the session's starter frame
+{
+  const h = new EventHub();
+  const a = fakeRes();
+  let release: (v: Array<OmcEvent>) => void = () => {};
+
+  const late = new Promise<Array<OmcEvent>>((r) => {
+    release = r;
+  });
+
+  h.attach(a.res, "s1", [], [() => late]);
+  h.publish({ kind: "test-gate", session: "s1", data: { state: "passed" } });
+  h.publish({ kind: "starter", session: null, data: { fallback: "newer" } });
+  release([
+    { kind: "test-gate-run", session: "s1", data: { run: { state: "running" } } },
+    { kind: "starter", session: "s1", data: { session: "", fallback: "older" } },
+    { kind: "trust-checked", session: "s1", data: { ok: true } },
+  ]);
+  await sleep(5);
+  const text = a.chunks.join("");
+  assert.equal(text.includes("test-gate-run"), false, "the run read before a write is left out");
+  assert.equal(text.includes('"older"'), false, "the session starter read before a tab-wide one");
+  assert.equal(text.includes("trust-checked"), true, "the part's other kinds are written");
+  h.close();
+}
+
+// A write for another session voids nothing on this one.
+{
+  const h = new EventHub();
+  const a = fakeRes();
+  let release: (v: Array<OmcEvent>) => void = () => {};
+
+  const late = new Promise<Array<OmcEvent>>((r) => {
+    release = r;
+  });
+
+  h.attach(a.res, "s1", [], [() => late]);
+  h.publish({ kind: "test-gate", session: "s2", data: { state: "passed" } });
+  release([{ kind: "test-gate-run", session: "s1", data: { run: null } }]);
+  await sleep(5);
+  assert.equal(a.chunks.join("").includes("test-gate-run"), true, "another session's write is not");
+  h.close();
+}
+
+console.log("events: frame, attach, publish, close, drain, coalesce, flush, late, parts, card ok");

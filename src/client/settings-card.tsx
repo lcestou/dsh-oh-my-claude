@@ -33,6 +33,8 @@ import { COMPACT_AT, COMPACT_AT_CHOICES, compactThreshold } from "./nudge.js";
 import { BOXES_EVENT, SETTINGS_EVENT } from "./picker.js";
 import { LiveNote } from "./live-note.js";
 import { useReducedMotion } from "./reduced-motion.js";
+import { newestWins, seed, subscribe } from "./events.js";
+import type { EventData } from "./events.js";
 import { useViewRead } from "./view-read.js";
 import { CustomModelsEditor, putCustomModels } from "./custom-models.js";
 import type { CustomModelEntry } from "./custom-models.js";
@@ -312,14 +314,53 @@ export function StarterCard({
   const [starter, setStarter] = useState<StarterReply | null>(null);
   const [note, setNote] = useState("");
 
-  // Nothing pushes the starter, so it is read again when the tab comes back into view: a save from
-  // a second tab on the same session shows then.
-  const wrote = useViewRead(sessionId, (fresh) => {
-    fetch(`${ROUTE}/starter?session=${encodeURIComponent(sessionId)}`)
-      .then((r) => readJson<StarterReply>(r))
-      .then((b) => fresh() && setStarter(b))
-      .catch(() => {}); // no store yet: the card simply does not appear
-  });
+  // A save from any tab is pushed (`starter`), and the stream's snapshot carries the opener when it
+  // opens for this session, so the mount read waits on it; the read on the tab's return to view
+  // stays as the fallback for a stream that is down. A new default arrives tab-wide and moves only
+  // `fallback`, so a read that went out before it keeps the newer default (`fallbackOrder`).
+  const [fallbackOrder] = useState(newestWins);
+  // Session frames since a save went out; the save's own re-set yields to a newer frame.
+  const [frameOrder] = useState(newestWins);
+  // The newest tab-wide default, kept for a read that lands before the card has a value to move.
+  const pushedFallback = useRef<string | undefined>(undefined);
+
+  const wrote = useViewRead(
+    sessionId,
+    (fresh) => {
+      const fallbackFresh = fallbackOrder.ask();
+      fetch(`${ROUTE}/starter?session=${encodeURIComponent(sessionId)}`)
+        .then((r) => readJson<StarterReply>(r))
+        .then(
+          (b) =>
+            fresh() &&
+            setStarter((cur) => ({
+              session: b.session,
+              fallback: fallbackFresh()
+                ? b.fallback
+                : (cur?.fallback ?? pushedFallback.current ?? b.fallback),
+            })),
+        )
+        .catch(() => {}); // no store yet: the card simply does not appear
+    },
+    "starter",
+  );
+
+  useEffect(
+    () =>
+      subscribe("starter", (s, data) => {
+        if (s === sessionId && data.session !== undefined) {
+          const { session } = data;
+          frameOrder.pushed();
+          wrote();
+          setStarter({ session, fallback: data.fallback });
+        } else if (s === null) {
+          fallbackOrder.pushed();
+          pushedFallback.current = data.fallback;
+          setStarter((cur) => (cur === null ? cur : { ...cur, fallback: data.fallback }));
+        }
+      }),
+    [sessionId, wrote, frameOrder, fallbackOrder],
+  );
 
   // The session on screen now, for a save that answers after the card moved to another one.
   const shownSession = useRef(sessionId);
@@ -334,6 +375,7 @@ export function StarterCard({
     wrote();
     setStarter({ session: text, fallback: text });
     setNote(t("main.settings.saving"));
+    const noFrameSince = frameOrder.ask();
     // Never rejects: a save that failed to send says so in the note.
     void (async () => {
       try {
@@ -345,7 +387,8 @@ export function StarterCard({
 
         // A read sent while the save was out may have answered with the opener from before it.
         // Not after a switch to another session: this card then shows that session's opener.
-        if (r.ok && shownSession.current === sessionId) {
+        // Nor after the store's own value arrived on the stream, which is newer than this text.
+        if (r.ok && shownSession.current === sessionId && noFrameSince()) {
           wrote();
           setStarter({ session: text, fallback: text });
         }
@@ -1101,6 +1144,28 @@ const ROW_MASK_STYLE_ID = "dsh-oh-my-claude-context-rows";
  *  mode ticked or cleared there moves its sessions in or out of engine mode. */
 const promptModes = new Map<string, Promise<boolean>>();
 
+/** The newest exact system-prompt frame per session. The row that asks mounts with the chat's
+ *  rows, usually after the stream's snapshot went by, so the frame is kept for it here. The server
+ *  sends only exact frames (none for a blank session under engine mode, which reads). Cleared with
+ *  `promptModes` on `HINTS_EVENT`. A hot reload brings a new module and a new stream registry. */
+const promptFrames = new Map<string, EventData["system-prompt"]>();
+
+subscribe("system-prompt", (session, data) => {
+  if (session === null) {
+    return;
+  }
+
+  if (data.exact) {
+    promptFrames.set(session, data);
+  } else {
+    promptFrames.delete(session);
+  }
+});
+
+/** Whether `frame` says mount `provider` sends dsh's system prompt. */
+const promptSentIn = (frame: EventData["system-prompt"], provider: string): boolean =>
+  (Object.hasOwn(frame.modes, provider) ? frame.modes[provider] : frame.fallback) === "dsh";
+
 /** Whether session `sessionId` on mount `provider` sends dsh's system prompt to Claude; false until
  *  the answer lands, and false on a failed read, which keeps the row folded as it always was.
  *  Asked only once the session has rows (`started`): a blank session has no mode on the server
@@ -1121,7 +1186,11 @@ function useSystemPromptSent(
     // must not land after and put the old answer back.
     let latest = 0;
 
-    /** Puts this key's answer on screen, asking the server only when no read is cached. */
+    /** The read the stream answers in its place, while one waits on the opening stream. */
+    let cancelRead: (() => void) | undefined;
+
+    /** Puts this key's answer on screen, asking the server only when no read is cached. While the
+     *  stream is opening for the session, its snapshot answers instead (see the subscription). */
     const show = () => {
       if (provider === undefined || sessionId === undefined || !started) {
         return;
@@ -1129,12 +1198,29 @@ function useSystemPromptSent(
 
       latest += 1;
       const mine = latest;
+      const cached = promptModes.get(key);
 
-      let read = promptModes.get(key);
+      if (cached !== undefined) {
+        void cached.then((value) => live && mine === latest && setSent({ key, value }));
 
-      if (read === undefined) {
+        return;
+      }
+
+      const frame = promptFrames.get(sessionId);
+
+      if (frame !== undefined) {
+        const value = promptSentIn(frame, provider);
+        promptModes.set(key, Promise.resolve(value));
+        setSent({ key, value });
+
+        return;
+      }
+
+      cancelRead?.();
+      cancelRead = seed("system-prompt", sessionId, (fresh) => {
         const q = `provider=${encodeURIComponent(provider)}&session=${encodeURIComponent(sessionId)}`;
-        read = fetch(`${ROUTE}/system-prompt?${q}`)
+
+        const read = fetch(`${ROUTE}/system-prompt?${q}`)
           .then((r) => readJson<{ mode?: string }>(r))
           .then((r) => r.mode === "dsh")
           .catch(() => {
@@ -1142,22 +1228,38 @@ function useSystemPromptSent(
 
             return false;
           });
-        promptModes.set(key, read);
-      }
 
-      void read.then((value) => live && mine === latest && setSent({ key, value }));
+        promptModes.set(key, read);
+        void read.then((value) => live && mine === latest && fresh() && setSent({ key, value }));
+      });
     };
 
     const changed = () => {
       promptModes.clear();
+      promptFrames.clear();
       show();
     };
+
+    // The snapshot answers for every mount; this row takes its own. Only once the session has
+    // rows: a blank session has no preset yet, so the answer would be the mount's alone.
+    const offSnapshot = subscribe("system-prompt", (session, data) => {
+      if (session !== sessionId || provider === undefined || !started || !data.exact || !live) {
+        return;
+      }
+
+      const value = promptSentIn(data, provider);
+      latest += 1;
+      promptModes.set(key, Promise.resolve(value));
+      setSent({ key, value });
+    });
 
     show();
     window.addEventListener(HINTS_EVENT, changed);
 
     return () => {
       live = false;
+      cancelRead?.();
+      offSnapshot();
       window.removeEventListener(HINTS_EVENT, changed);
     };
   }, [provider, sessionId, key, started]);

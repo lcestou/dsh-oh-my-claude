@@ -11,6 +11,9 @@ export interface OmcEvent {
 interface Connection {
     res: ServerResponse;
     session: string | null;
+    /** One set per late snapshot part still being read: the `kind:session` of every event published
+     *  to the connection meanwhile, so that part does not write an older value over a newer one. */
+    published?: Set<Set<string>>;
 }
 /** Heartbeat period, an SSE `ping` event (not a comment: a comment never reaches an EventSource
  *  listener, and the client's staleness clock has to hear the beat). Under nginx's default 60 s
@@ -35,8 +38,19 @@ export declare class EventHub {
     private beat;
     /** Hold `res` open as an event stream for `session` (null: only tab-wide kinds). Writes the
      *  headers, a `: connected` comment and every snapshot event, then keeps the response until the
-     *  socket closes. Starts the heartbeat with the first connection and stops it with the last. */
-    attach(res: ServerResponse, session: string | null, snapshot: Array<OmcEvent>): void;
+     *  socket closes. Starts the heartbeat with the first connection and stops it with the last.
+     *  `late` lists the parts of the snapshot that need a read (a file, the hints store, an ssh
+     *  box): they start once the connection is registered, so nothing published meanwhile is lost;
+     *  each is written as soon as it is read, so a slow one holds up no other; and an event of one
+     *  of its kinds published while it read is newer than what it read, so that one is left out.
+     *  Once every part has settled the stream says so (`snapshot-done`), which ends the client's
+     *  wait for them. */
+    attach(res: ServerResponse, session: string | null, snapshot: Array<OmcEvent>, late?: Array<() => Promise<Array<OmcEvent>>>): void;
+    /** Write each of a connection's late snapshot parts once it is read, leaving out any kind
+     *  published to it while that part read; then `snapshot-done`. Nothing is written to a response
+     *  that closed, and a part whose read fails writes nothing: each of those kinds has a route its
+     *  widget reads when no frame lands. */
+    private writeLate;
     /** Send `e` to every connection whose session matches, or to all when `e.session` is null. */
     publish(e: OmcEvent): void;
     /** Publish `build()` under `key` at most once per `ms`; a call while one is pending replaces

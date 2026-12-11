@@ -19,6 +19,9 @@ export interface OmcEvent {
 interface Connection {
   res: ServerResponse;
   session: string | null;
+  /** One set per late snapshot part still being read: the `kind:session` of every event published
+   *  to the connection meanwhile, so that part does not write an older value over a newer one. */
+  published?: Set<Set<string>>;
 }
 
 /** Heartbeat period, an SSE `ping` event (not a comment: a comment never reaches an EventSource
@@ -26,6 +29,10 @@ interface Connection {
  *  read timeout, so a proxied stream stays up while nothing happens; a client that hears neither
  *  a message nor a ping for 60 s treats the stream as down (`streamUp()` in src/client/events.ts). */
 export const HEARTBEAT_MS = 25_000;
+
+/** Live kinds that carry a newer value of a late snapshot kind: a `test-gate` event is a write of
+ *  the run the `test-gate-run` part reads, so one published while that part reads voids its frame. */
+const SUPERSEDES = new Map([["test-gate", ["test-gate-run"]]]);
 
 /** Format one event as SSE text. `data` is one line: JSON has no raw newlines. */
 export const frame = (e: OmcEvent): string =>
@@ -51,8 +58,19 @@ export class EventHub {
 
   /** Hold `res` open as an event stream for `session` (null: only tab-wide kinds). Writes the
    *  headers, a `: connected` comment and every snapshot event, then keeps the response until the
-   *  socket closes. Starts the heartbeat with the first connection and stops it with the last. */
-  attach(res: ServerResponse, session: string | null, snapshot: Array<OmcEvent>): void {
+   *  socket closes. Starts the heartbeat with the first connection and stops it with the last.
+   *  `late` lists the parts of the snapshot that need a read (a file, the hints store, an ssh
+   *  box): they start once the connection is registered, so nothing published meanwhile is lost;
+   *  each is written as soon as it is read, so a slow one holds up no other; and an event of one
+   *  of its kinds published while it read is newer than what it read, so that one is left out.
+   *  Once every part has settled the stream says so (`snapshot-done`), which ends the client's
+   *  wait for them. */
+  attach(
+    res: ServerResponse,
+    session: string | null,
+    snapshot: Array<OmcEvent>,
+    late: Array<() => Promise<Array<OmcEvent>>> = [],
+  ): void {
     res.writeHead(200, {
       "content-type": "text/event-stream",
       "cache-control": "no-cache, no-store",
@@ -67,7 +85,9 @@ export class EventHub {
       res.write(frame(e));
     }
 
-    const c: Connection = { res, session };
+    const c: Connection =
+      late.length > 0 ? { res, session, published: new Set() } : { res, session };
+
     this.connections.add(c);
     // `res` alone, as dsh's twin does: the response's close is the socket's.
     res.on("close", () => {
@@ -90,6 +110,52 @@ export class EventHub {
       }, HEARTBEAT_MS);
       this.beat.unref?.();
     }
+
+    if (late.length > 0) {
+      void this.writeLate(c, late);
+    }
+  }
+
+  /** Write each of a connection's late snapshot parts once it is read, leaving out any kind
+   *  published to it while that part read; then `snapshot-done`. Nothing is written to a response
+   *  that closed, and a part whose read fails writes nothing: each of those kinds has a route its
+   *  widget reads when no frame lands. */
+  private async writeLate(
+    c: Connection,
+    parts: Array<() => Promise<Array<OmcEvent>>>,
+  ): Promise<void> {
+    /** Whether the connection is still there to write to. */
+    const open = () => this.connections.has(c) && !c.res.destroyed;
+
+    await Promise.allSettled(
+      parts.map(async (part) => {
+        const seenHere = new Set<string>();
+        c.published?.add(seenHere);
+
+        try {
+          const events = await part();
+
+          if (!open()) {
+            return;
+          }
+
+          for (const e of events) {
+            // Newer than this frame: the same kind for the session, or for every session.
+            if (!seenHere.has(`${e.kind}:${e.session ?? ""}`) && !seenHere.has(`${e.kind}:`)) {
+              c.res.write(frame(e));
+            }
+          }
+        } finally {
+          c.published?.delete(seenHere);
+        }
+      }),
+    );
+
+    delete c.published;
+
+    if (open()) {
+      c.res.write(frame({ kind: "snapshot-done", session: c.session, data: {} }));
+    }
   }
 
   /** Send `e` to every connection whose session matches, or to all when `e.session` is null. */
@@ -103,6 +169,14 @@ export class EventHub {
 
       if (c.res.writableNeedDrain) {
         continue;
+      }
+
+      for (const seenHere of c.published ?? []) {
+        seenHere.add(`${e.kind}:${e.session ?? ""}`);
+
+        for (const k of SUPERSEDES.get(e.kind) ?? []) {
+          seenHere.add(`${k}:${e.session ?? ""}`);
+        }
       }
 
       c.res.write(text);

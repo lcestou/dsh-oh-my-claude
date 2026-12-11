@@ -3,7 +3,7 @@
 // prompt before it. Follows the run file through the `test-gate` event.
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { t, useLocale } from "./i18n.js";
-import { subscribe } from "./events.js";
+import { seed, subscribe } from "./events.js";
 import { OpenPanelEvent } from "./edit-last.js";
 import { DOCK_ATTR, DOCK_CARD, ROUTE, T, readJson } from "./shared.js";
 import type { ClientCtx } from "./shared.js";
@@ -111,11 +111,24 @@ export function TestGateCard({ sessionId, ctx }: { sessionId: string; ctx: Clien
     let live = true;
     // Once an event lands it is newer than the first read, which then must not write over it.
     let heard = false;
-    // The first read covers a tab opened mid-run; the event carries every write after it.
-    fetch(`${ROUTE}/test-gate/run?session=${encodeURIComponent(sessionId)}`)
-      .then((r) => readJson<{ run: TestGateRun | null }>(r))
-      .then((r) => live && !heard && setRun(r.run))
-      .catch(() => {});
+    // The first read covers a tab opened mid-run; the event carries every write after it. While
+    // the stream is opening for this session its snapshot carries the run, so the read waits.
+
+    const cancelRead = seed("test-gate-run", sessionId, (fresh) => {
+      fetch(`${ROUTE}/test-gate/run?session=${encodeURIComponent(sessionId)}`)
+        .then((r) => readJson<{ run: TestGateRun | null }>(r))
+        .then((r) => live && !heard && fresh() && setRun(r.run))
+        .catch(() => {});
+    });
+
+    // A snapshot's run, on this stream's open and on every reopen: frames on one stream come in
+    // the server's order, so it applies whole, over an earlier event too.
+    const offSnapshot = subscribe("test-gate-run", (s, data) => {
+      if (s === sessionId) {
+        heard = true;
+        setRun(data.run);
+      }
+    });
 
     const off = subscribe("test-gate", (s, data) => {
       if (s !== sessionId) {
@@ -128,6 +141,8 @@ export function TestGateCard({ sessionId, ctx }: { sessionId: string; ctx: Clien
 
     return () => {
       live = false;
+      cancelRead();
+      offSnapshot();
       off();
     };
   }, [sessionId]);
