@@ -475,9 +475,13 @@ const HEARTBEAT_REPEAT = 300;
  * The call a heartbeat belongs to. CLI 2.1.345 gives every beat an id of its own,
  * `<call>-heartbeat-<n>`, and names the call in `parent_tool_use_id`. Keyed by the beat's id, each
  * beat looked like a new call and drew a fresh "running" row every 30 seconds (owner, 2026-12-11).
- * An id without the suffix is the call's own, as older CLIs sent it.
+ * Only that exact shape is folded back to the call; any other id is the call's own, as older CLIs
+ * sent it.
  */
-const heartbeatCallId = (id: string): string => /^(.+)-heartbeat-\d+$/.exec(id)?.[1] ?? id;
+const heartbeatCallId = (id: string, parent: string | undefined | null): string =>
+  parent && id.startsWith(`${parent}-heartbeat-`) && /^\d+$/.test(id.slice(parent.length + 11))
+    ? parent
+    : id;
 
 /** The next heartbeat mark after `elapsed` seconds. */
 const nextHeartbeat = (elapsed: number): number =>
@@ -2481,7 +2485,7 @@ export class Translator {
       );
     }
 
-    const id = heartbeatCallId(event.tool_use_id ?? "");
+    const id = heartbeatCallId(event.tool_use_id ?? "", event.parent_tool_use_id);
 
     if (!event.heartbeat || !id) {
       return [];

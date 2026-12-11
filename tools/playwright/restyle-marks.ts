@@ -63,9 +63,9 @@ for (let waited = 0; waited < 15_000 && (await row.count()) === 0; waited += 500
 }
 
 if ((await row.count()) === 0) {
-  console.log("no running session to open; the dock checks need one");
+  check(false, "a running Claude session to open (the dock checks need one)");
   await b.close();
-  process.exit(failed ? 1 : 0);
+  process.exit(1);
 }
 
 await row.click({ force: true });
@@ -109,7 +109,7 @@ if (dock.strip) {
   );
   check(dock.marked === dock.button, "the strip is marked exactly while dsh's button is drawn");
 } else {
-  console.log("the strip did not come up (the running row may still be on screen)");
+  check(false, "the strip comes up once the running row is scrolled away");
 }
 
 const pill = p.locator("[data-omc-cost-pill]").first();

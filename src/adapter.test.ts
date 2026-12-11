@@ -489,6 +489,7 @@ const deltaTextOf = (c: StreamChunk | undefined): string => {
 
 import { PassThrough } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 import { tmpdir } from "node:os";
 import { firstPartyOf, forgetFirstParty } from "./first-party.js";
 import { unwatchSettings } from "./adapter/routing.js";
@@ -4433,6 +4434,20 @@ console.log("ok");
 
   assert.equal(deltaTextOf(sub.at(-1)), "↳ ⏱ Bash running · 30s");
 
+  // Only the exact CLI shape folds back to the call: a suffix with no number keeps the id it has.
+  const t6 = new Translator();
+
+  t6.translate({
+    type: "tool_progress",
+    tool_use_id: "call6-heartbeat-x",
+    parent_tool_use_id: "call6",
+    tool_name: "Bash",
+    elapsed_time_seconds: 30,
+    heartbeat: true,
+  });
+
+  assert.deepEqual([...t6.heartbeatBlocks.keys()], ["call6-heartbeat-x"]);
+
   // The retry variant carries no heartbeat and gets one closed line of its own.
   const t3 = new Translator();
 
@@ -7064,10 +7079,26 @@ console.log("command-catalog-live ok");
   // No process yet: remembered for the next one.
   assert.ok(run("").text?.includes(serverText("ultracodeStateOn")), "nothing after it flips to on");
   assert.deepEqual(a.ultracode.get("ultracode-session"), { wanted: true });
-  await sleep(30);
-  assert.deepEqual(JSON.parse(await readFile(joinPath(dir, "ultracode.json"), "utf8")), {
-    "ultracode-session": true,
-  });
+
+  /** Whether ultracode.json reads `want` within two seconds: the save is async, and a fixed 30 ms
+   *  wait read a file not yet written on a loaded box (2026-12-11). */
+  const saved = async (want: Record<string, boolean>): Promise<boolean> => {
+    const path = joinPath(dir, "ultracode.json");
+
+    for (let waited = 0; waited < 2000; waited += 20) {
+      const text = await readFile(path, "utf8").catch(() => "");
+
+      if (text !== "" && isDeepStrictEqual(JSON.parse(text), want)) {
+        return true;
+      }
+
+      await sleep(20);
+    }
+
+    return false;
+  };
+
+  assert.ok(await saved({ "ultracode-session": true }), "the session is saved as on");
   // A live process: the setting goes out and the read-back is recorded.
   let available = true;
   let cli = false;
@@ -7108,9 +7139,7 @@ console.log("command-catalog-live ok");
   assert.equal(run("off").text, serverText("ultracodeOff"));
   await sleep(30);
   assert.equal(run("status").text, serverText("ultracodeStatusOff"));
-  assert.deepEqual(JSON.parse(await readFile(joinPath(dir, "ultracode.json"), "utf8")), {
-    "ultracode-session": false,
-  });
+  assert.ok(await saved({ "ultracode-session": false }), "the session is saved as off");
   // A model that does not offer it: asked for, acknowledged, not in force.
   available = false;
   run("on");

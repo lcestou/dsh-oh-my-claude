@@ -296,18 +296,28 @@ type LabelFace = Pick<
 /** The last face read, and the page state it was read under. */
 let faceCache: { key: string; face: LabelFace } | undefined;
 
+/** Forget the cached face, for a resize that may cross a media query dsh sizes its text by. Reading
+ *  the viewport width into the key instead would itself force a layout. */
+const forgetFace = () => {
+  faceCache = undefined;
+};
+
 /**
  * The computed type of dsh's sentence in a turn row, read once per kind of row and page state.
  * `getComputedStyle` forces a style recalc, and a running row is wired while dsh draws the session
  * just switched to, so reading it on every switch cost about 45 ms at phone speed (2026-12-11).
- * The key is the row kind plus the root's and body's classes and inline style, which is where dsh
- * and the plugin write theme and scale; a change there reads afresh.
+ * The key is the row kind, the sentence's own classes, and the root's and body's classes and inline
+ * style, which is where dsh and the plugin write theme and scale; a change there reads afresh.
  */
 const labelFace = (row: HTMLElement, label: HTMLElement): LabelFace => {
   const root = document.documentElement;
 
+  const shimmer = label.querySelector<HTMLElement>("[data-shimmer]");
+
   const key = [
     row.tagName,
+    label.className,
+    shimmer?.className ?? "",
     root.className,
     root.style.cssText,
     document.body.className,
@@ -318,7 +328,7 @@ const labelFace = (row: HTMLElement, label: HTMLElement): LabelFace => {
     return faceCache.face;
   }
 
-  const c = getComputedStyle(label.querySelector("[data-shimmer]") ?? label);
+  const c = getComputedStyle(shimmer ?? label);
 
   const face = {
     fontSize: c.fontSize,
@@ -1031,8 +1041,9 @@ const publishDockHeight = (el: HTMLDivElement | null): void => {
   document.body.setAttribute(DOCK_SHOWN, "");
   let height = `${el.offsetHeight}px`;
 
-  // dsh mounts the slot only while the chat is scrolled off its tail, so each new slot is stamped
-  // as it arrives. A sync scan runs in the observer's microtask, before the slot's first paint.
+  /** Stamp the strip's height on every Back-to-bottom slot and mark the strip while dsh's button is
+   *  drawn. dsh mounts the slot only while the chat is off its tail, so this runs as a sync scan, in
+   *  the observer's microtask, which lands before the new slot's first paint. */
   const sync = () => {
     let button = false;
 
@@ -1442,6 +1453,8 @@ const dropSpinner = () => {
  *  session, keep the body marked to the active Claude session, and tear both down on unmount. */
 export function watchTurnStatus(ctx: ClientCtx) {
   ensureTurnStatusStyle(); // a hot reload keeps the old module's sheet (no data-plugin on it) and its marked elements
+  window.addEventListener("resize", forgetFace);
+  whenContextGone(() => window.removeEventListener("resize", forgetFace));
 
   // Keep a body flag in step with the open session so the first-paint colour rule applies before
   // the observer runs (the flash of dsh's blue the owner saw on first load).
