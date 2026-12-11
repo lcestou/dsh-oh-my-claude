@@ -306,8 +306,8 @@ const forgetFace = () => {
  * The computed type of dsh's sentence in a turn row, read once per kind of row and page state.
  * `getComputedStyle` forces a style recalc, and a running row is wired while dsh draws the session
  * just switched to, so reading it on every switch cost about 45 ms at phone speed (2026-12-11).
- * The key is the row kind, the sentence's own classes, and the root's and body's classes and inline
- * style, which is where dsh and the plugin write theme and scale; a change there reads afresh.
+ * The key is the row's and the sentence's classes and inline style, and the root's and body's, which
+ * is where dsh and the plugin write theme and scale; a change there reads afresh.
  */
 const labelFace = (row: HTMLElement, label: HTMLElement): LabelFace => {
   const root = document.documentElement;
@@ -316,8 +316,11 @@ const labelFace = (row: HTMLElement, label: HTMLElement): LabelFace => {
 
   const key = [
     row.tagName,
+    row.className,
     label.className,
+    label.style.cssText,
     shimmer?.className ?? "",
+    shimmer?.style.cssText ?? "",
     root.className,
     root.style.cssText,
     document.body.className,
