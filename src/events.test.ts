@@ -359,4 +359,49 @@ h.close();
   h.close();
 }
 
+// N. a late frame is left out for a newer value under another key too: a `test-gate` write voids
+// the `test-gate-run` read, and a tab-wide `starter` voids the session's starter frame
+{
+  const h = new EventHub();
+  const a = fakeRes();
+  let release: (v: Array<OmcEvent>) => void = () => {};
+
+  const late = new Promise<Array<OmcEvent>>((r) => {
+    release = r;
+  });
+
+  h.attach(a.res, "s1", [], [() => late]);
+  h.publish({ kind: "test-gate", session: "s1", data: { state: "passed" } });
+  h.publish({ kind: "starter", session: null, data: { fallback: "newer" } });
+  release([
+    { kind: "test-gate-run", session: "s1", data: { run: { state: "running" } } },
+    { kind: "starter", session: "s1", data: { session: "", fallback: "older" } },
+    { kind: "trust-checked", session: "s1", data: { ok: true } },
+  ]);
+  await sleep(5);
+  const text = a.chunks.join("");
+  assert.equal(text.includes("test-gate-run"), false, "the run read before a write is left out");
+  assert.equal(text.includes('"older"'), false, "the session starter read before a tab-wide one");
+  assert.equal(text.includes("trust-checked"), true, "the part's other kinds are written");
+  h.close();
+}
+
+// A write for another session voids nothing on this one.
+{
+  const h = new EventHub();
+  const a = fakeRes();
+  let release: (v: Array<OmcEvent>) => void = () => {};
+
+  const late = new Promise<Array<OmcEvent>>((r) => {
+    release = r;
+  });
+
+  h.attach(a.res, "s1", [], [() => late]);
+  h.publish({ kind: "test-gate", session: "s2", data: { state: "passed" } });
+  release([{ kind: "test-gate-run", session: "s1", data: { run: null } }]);
+  await sleep(5);
+  assert.equal(a.chunks.join("").includes("test-gate-run"), true, "another session's write is not");
+  h.close();
+}
+
 console.log("events: frame, attach, publish, close, drain, coalesce, flush, late, parts, card ok");

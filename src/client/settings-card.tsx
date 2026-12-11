@@ -1140,8 +1140,8 @@ const ROW_MASK_STYLE_ID = "dsh-oh-my-claude-context-rows";
 const promptModes = new Map<string, Promise<boolean>>();
 
 /** The newest exact system-prompt frame per session. The row that asks mounts with the chat's
- *  rows, usually after the stream's snapshot went by, so the frame is kept for it here; a frame
- *  that is not exact (a blank session under engine mode) drops the entry. Cleared with
+ *  rows, usually after the stream's snapshot went by, so the frame is kept for it here. The server
+ *  sends only exact frames (none for a blank session under engine mode, which reads). Cleared with
  *  `promptModes` on `HINTS_EVENT`. A hot reload brings a new module and a new stream registry. */
 const promptFrames = new Map<string, EventData["system-prompt"]>();
 

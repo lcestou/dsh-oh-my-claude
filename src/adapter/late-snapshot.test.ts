@@ -98,12 +98,16 @@ hints = { [ENGINE_ON_KEY]: true, [`${ENGINE_PRESET_PREFIX}code`]: true };
   );
 }
 
-// A blank session (no preset yet) under engine mode: the answer is the mount's alone, not exact.
+// A blank session (no preset yet) under engine mode: the answer would be the mount's alone, so no
+// frame goes and the row reads its route.
 {
   const blank: LateSnapshotDeps = { ...deps, ctx: undefined };
   const out = await lateSnapshot(blank, "s1");
-  const prompt = out.find((e) => e.kind === "system-prompt")?.data;
-  assert.equal(prompt !== undefined && "exact" in prompt && prompt.exact, false);
+  assert.equal(
+    out.some((e) => e.kind === "system-prompt"),
+    false,
+    "no frame for an answer that is not exact",
+  );
   hints = {};
   const off = (await lateSnapshot(blank, "s1")).find((e) => e.kind === "system-prompt")?.data;
   assert.equal(off !== undefined && "exact" in off && off.exact, true, "engine mode off: exact");

@@ -432,8 +432,11 @@ export function dispatch<K extends keyof EventData>(
   const key = seenKey(kind, session);
   seen.add(key);
 
+  // Every late part is written: a read still waiting has no frame coming (its part answered
+  // nothing, or failed), so it goes now rather than at the end of its grace.
   if (kind === "snapshot-done") {
     lateDone = true;
+    flushWaiting();
   }
 
   // The widget's own subscription takes this frame, so its first read is no longer needed.

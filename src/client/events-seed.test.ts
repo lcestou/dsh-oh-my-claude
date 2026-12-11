@@ -191,10 +191,19 @@ const counter = () => {
   const { c, read } = counter();
   const cancel = seed("claude-update", "late", read, 10_000);
   assert.equal(c.runs, 0, "a late kind waits on the open stream");
+  const unanswered = counter();
+  seed("trust-checked", "late", unanswered.read, 10_000);
   FakeSource.last?.frame("claude-update", "late");
   assert.equal(c.runs, 0, "its frame stands in for the read");
+  assert.equal(unanswered.c.runs, 0, "a kind with no frame yet still waits");
   FakeSource.last?.frame("snapshot-done", "late");
   assert.equal(streamOpening("late"), false, "snapshot-done ends the opening");
+  assert.equal(
+    unanswered.c.runs,
+    1,
+    "and sends a read whose frame never came, not after the grace",
+  );
+  assert.equal(c.runs, 0, "but not one its frame answered");
   const after = counter();
   seed("feature-switches", "late", after.read, 10_000);
   assert.equal(after.c.runs, 1, "a kind the snapshot did not carry reads at once after it");

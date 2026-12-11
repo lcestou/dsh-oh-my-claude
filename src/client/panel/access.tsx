@@ -822,9 +822,14 @@ export function AccessTrigger({ sessionId, ctx }: { sessionId: string; ctx: Clie
 
     const cwd = ctx.sessions.list.getSnapshot()?.byId[sessionId]?.cwd;
     let switchesRead = false;
+    // Set once a snapshot frame for this capsule's own folder is on screen; only that frame is newer
+    // than the read. A frame for another folder must not void a read already out (seed's `fresh`
+    // would), or the badge never shows.
+    let frameShown = false;
 
-    /** The feature-switches read this capsule always made, sent at most once. */
-    const readSwitches = (fresh: () => boolean = () => true) => {
+    /** The feature-switches read this capsule always made, sent at most once; its answer yields
+     *  only to a frame for the same folder. */
+    const readSwitches = () => {
       if (switchesRead) {
         return;
       }
@@ -836,7 +841,7 @@ export function AccessTrigger({ sessionId, ctx }: { sessionId: string; ctx: Clie
             await fetch(`${ROUTE}/feature-switches${cwd ? `?cwd=${encodeURIComponent(cwd)}` : ""}`),
           );
 
-          if (live && fresh()) {
+          if (live && !frameShown) {
             setBypassRefusedIn(s.bypassDisabled?.scope ?? "");
           }
         } catch {
@@ -853,13 +858,14 @@ export function AccessTrigger({ sessionId, ctx }: { sessionId: string; ctx: Clie
       }
 
       if (data.cwd === (cwd || null)) {
+        frameShown = true;
         setBypassRefusedIn(data.bypassDisabled?.scope ?? "");
       } else {
         readSwitches();
       }
     });
 
-    const cancelSwitches = seed("feature-switches", sessionId, readSwitches);
+    const cancelSwitches = seed("feature-switches", sessionId, () => readSwitches());
 
     return () => {
       live = false;

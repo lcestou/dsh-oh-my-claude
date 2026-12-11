@@ -30,6 +30,10 @@ interface Connection {
  *  a message nor a ping for 60 s treats the stream as down (`streamUp()` in src/client/events.ts). */
 export const HEARTBEAT_MS = 25_000;
 
+/** Live kinds that carry a newer value of a late snapshot kind: a `test-gate` event is a write of
+ *  the run the `test-gate-run` part reads, so one published while that part reads voids its frame. */
+const SUPERSEDES = new Map([["test-gate", ["test-gate-run"]]]);
+
 /** Format one event as SSE text. `data` is one line: JSON has no raw newlines. */
 export const frame = (e: OmcEvent): string =>
   `event: ${e.kind}\ndata: ${JSON.stringify({ session: e.session, data: e.data })}\n\n`;
@@ -136,7 +140,8 @@ export class EventHub {
           }
 
           for (const e of events) {
-            if (!seenHere.has(`${e.kind}:${e.session ?? ""}`)) {
+            // Newer than this frame: the same kind for the session, or for every session.
+            if (!seenHere.has(`${e.kind}:${e.session ?? ""}`) && !seenHere.has(`${e.kind}:`)) {
               c.res.write(frame(e));
             }
           }
@@ -168,6 +173,10 @@ export class EventHub {
 
       for (const seenHere of c.published ?? []) {
         seenHere.add(`${e.kind}:${e.session ?? ""}`);
+
+        for (const k of SUPERSEDES.get(e.kind) ?? []) {
+          seenHere.add(`${k}:${e.session ?? ""}`);
+        }
       }
 
       c.res.write(text);

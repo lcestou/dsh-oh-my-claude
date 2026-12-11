@@ -88,18 +88,17 @@ export async function lateSnapshot(
       [...deps.mounts()].map(([id, own]) => [id, systemPromptMode(own ?? "claude", sends)]),
     );
 
-    out.push({
-      kind: "system-prompt",
-      session,
-      // `exact`: the answer holds for the session's whole life, since its preset is known or engine
-      // mode is off (then the preset does not matter). A blank session has no preset yet, so with
-      // engine mode on its answer is the mount's alone and the client reads again once it has rows.
-      data: {
-        modes,
-        fallback: systemPromptMode("claude", sends),
-        exact: preset !== null || hints[ENGINE_ON_KEY] !== true,
-      },
-    });
+    // Sent only when exact: the answer holds for the session's whole life, since its preset is
+    // known or engine mode is off (then the preset does not matter). A blank session, or one dsh
+    // has not loaded, has no preset here, so with engine mode on its answer would be the mount's
+    // alone: no frame then, and the row reads its route as it always did.
+    if (preset !== null || hints[ENGINE_ON_KEY] !== true) {
+      out.push({
+        kind: "system-prompt",
+        session,
+        data: { modes, fallback: systemPromptMode("claude", sends), exact: true },
+      });
+    }
   } catch {
     // the row reads its route
   }
