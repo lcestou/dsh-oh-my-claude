@@ -238,8 +238,6 @@ export function AsideBubble({
     let lastRead = 0;
     /** Whether the last read went out with the session's Claude mount known. */
     let readAsClaude = false;
-    /** Whether the one extra read for a mount that resolved after the mount read has gone out. */
-    let lateRead = false;
 
     const fetchItems = async () => {
       lastRead = Date.now();
@@ -370,11 +368,11 @@ export function AsideBubble({
 
       const due = Date.now() - lastRead >= pollEvery(running, 1000, 3000);
       // The mount read can go out before the provider binding resolves (a dsh reconnect), and
-      // only this read carries the Claude update card: read once more as soon as it resolves.
-      const late = !readAsClaude && !lateRead && isClaudeSession(ctx, sessionId);
+      // only this read carries the Claude update card: read once more as soon as it resolves. That
+      // read sets `readAsClaude`, so it goes out once, and never while the binding stays unknown.
+      const late = !readAsClaude && claudeProviderOf(ctx, sessionId) !== undefined;
 
       if (visibleRef.current && (due || late)) {
-        lateRead ||= late;
         void fetchItems();
       }
 
