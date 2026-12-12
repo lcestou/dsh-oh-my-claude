@@ -117,7 +117,12 @@ const fakeRow = (label: string, ongoing: boolean) => {
   const localRow = fakeRow("Build it l1 · one-shot · running", true);
   const idleRow = fakeRow("agent-2 continuable · inactive", false);
   idleRow.setAttribute("data-omc-claude", "1");
-  const panel = { hidden: false, rows: [claudeRow, localRow, idleRow] };
+
+  const panel = {
+    hidden: false,
+    rows: [claudeRow, localRow, idleRow],
+    activity: [] as Array<unknown>,
+  };
 
   // The module reads `document` as a global; tests run without a DOM, so a stand-in is enough.
   Object.assign(globalThis, {
@@ -126,7 +131,8 @@ const fakeRow = (label: string, ongoing: boolean) => {
         return panel.hidden;
       },
       body: { getAttribute: () => null },
-      querySelectorAll: () => panel.rows,
+      querySelectorAll: (s: string) =>
+        s.includes("data-activity-row") ? panel.activity : panel.rows,
     },
   });
 
@@ -169,6 +175,37 @@ const fakeRow = (label: string, ongoing: boolean) => {
 
   markPanelSubagents(openChild);
   assert.equal(claudeRow.getAttribute("data-omc-claude"), "1", "the lineage from the top parent");
+
+  // dsh 0.3's session panel list: each row names its subagent's session id and status, so the
+  // match is by id. A running Claude subagent is marked; a running local one, a Claude one shown
+  // finished, and an id dsh does not know are not, and a stale mark is cleared.
+  /** A stand-in for one activity row: its session id, its status, and its attributes. */
+  const activityRow = (id: string, status: string) => {
+    const attrs = new Map<string, string>([
+      ["data-activity-row", id],
+      ["data-activity-status", status],
+    ]);
+
+    return {
+      getAttribute: (k: string) => attrs.get(k) ?? null,
+      hasAttribute: (k: string) => attrs.has(k),
+      setAttribute: (k: string, v: string) => attrs.set(k, v),
+      removeAttribute: (k: string) => attrs.delete(k),
+    };
+  };
+
+  const onClaude = activityRow("c1", "running");
+  const onLocal = activityRow("l1", "running");
+  const finished = activityRow("c2", "done");
+  const unknown = activityRow("zz", "running");
+  finished.setAttribute("data-omc-claude", "1");
+  panel.activity = [onClaude, onLocal, finished, unknown];
+  markPanelSubagents(openP);
+  assert.equal(onClaude.getAttribute("data-omc-claude"), "1", "a running Claude subagent's row");
+  assert.equal(onLocal.hasAttribute("data-omc-claude"), false, "a running local subagent's row");
+  assert.equal(finished.hasAttribute("data-omc-claude"), false, "a finished row loses its mark");
+  assert.equal(unknown.hasAttribute("data-omc-claude"), false, "an id dsh does not list");
+  panel.activity = [];
 
   panel.hidden = true;
   claudeRow.removeAttribute("data-omc-claude");

@@ -1,6 +1,6 @@
 // Which running glyphs dsh draws for subagent work count as Claude's, so the stylesheet can paint
 // them in the accent: a sidebar row spinning only because its subagents run, and the rows of the
-// session panel's subagent tree.
+// session panel's subagent list and the header dropdown's subagent tree.
 import { isClaudeSession, openSessionId } from "./shared.js";
 import type { ClientCtx } from "./shared.js";
 import { hasTheme } from "./theme.js";
@@ -89,19 +89,31 @@ export const lineageRoot = (ctx: ClientCtx, id: string): string => {
   return root;
 };
 
-/** The two places dsh draws its subagent tree (dsh-client-ui-subagent's CatalogTree): the
- *  session panel's Subagents section, and the header switcher's dropdown, which shows the whole
- *  lineage from its top session. */
-const SUBAGENT_ROWS =
-  '[data-subagents-section] [role="treeitem"],[data-subagent-panel] [role="treeitem"]';
+/** Where dsh draws its subagent tree (dsh-client-ui-subagent's CatalogTree): the header
+ *  switcher's dropdown, which shows the whole lineage from its top session. */
+const SUBAGENT_ROWS = '[data-subagent-panel] [role="treeitem"]';
+
+/** The session panel's Subagents list (dsh 0.3's activity rows): one row per subagent of the open
+ *  session, keyed by the subagent's session id, with its status beside it. */
+const PANEL_ROWS = '[data-session-panel-activities="subagents"] [data-activity-row]';
+
+/** Set or clear the Claude mark on one row, writing only on a change. */
+const markRow = (row: Element, want: boolean): void => {
+  if (want && !row.hasAttribute(ROW_MARK)) {
+    row.setAttribute(ROW_MARK, "1");
+  } else if (!want && row.hasAttribute(ROW_MARK)) {
+    row.removeAttribute(ROW_MARK);
+  }
+};
 
 /**
- * Mark the running subagent tree rows that are Claude's with `data-omc-claude`, and clear the mark
- * from the rest. The rows carry no session id, so each is matched to its subagent by the name in
- * its label, among the running subagents of the open session's whole lineage.
- * shortcut: name match, not id; two running subagents with one name share a tint, and so does a
- * row whose description starts with another running subagent's name. Swap for an id the day dsh
- * puts one on the row.
+ * Mark the running subagent rows that are Claude's with `data-omc-claude`, and clear the mark from
+ * the rest. A session panel row names its subagent's session id, so it is matched exactly. A tree
+ * row in the header dropdown carries no id, so it is matched by the name in its label, among the
+ * running subagents of the open session's whole lineage.
+ * shortcut: name match in the dropdown, not id; two running subagents with one name share a tint,
+ * and so does a row whose description starts with another running subagent's name. Swap for an id
+ * the day dsh puts one on the tree row.
  * A hidden tab is skipped.
  */
 export const markPanelSubagents = (ctx: ClientCtx): void => {
@@ -121,14 +133,21 @@ export const markPanelSubagents = (ctx: ClientCtx): void => {
   for (const row of document.querySelectorAll(SUBAGENT_ROWS)) {
     const label = row.getAttribute("aria-label") ?? "";
 
-    const want =
+    markRow(
+      row,
       row.querySelector('[data-state="ongoing"]') !== null &&
-      claudeNames.some((name) => labelNames(label, name));
+        claudeNames.some((name) => labelNames(label, name)),
+    );
+  }
 
-    if (want && !row.hasAttribute(ROW_MARK)) {
-      row.setAttribute(ROW_MARK, "1");
-    } else if (!want && row.hasAttribute(ROW_MARK)) {
-      row.removeAttribute(ROW_MARK);
-    }
+  const themed = open !== undefined && hasTheme("row");
+
+  for (const row of document.querySelectorAll(PANEL_ROWS)) {
+    markRow(
+      row,
+      themed &&
+        row.getAttribute("data-activity-status") === "running" &&
+        runningOnClaude(ctx, row.getAttribute("data-activity-row") ?? ""),
+    );
   }
 };
