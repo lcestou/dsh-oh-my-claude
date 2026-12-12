@@ -42,10 +42,14 @@ export const readMarks = (p: Page): Promise<Reading> =>
     const marks: Array<{ where: string; color: string }> = [];
 
     for (const el of document.querySelectorAll('[data-state="ongoing"][aria-hidden="true"]')) {
-      const where = el.closest('[role="treeitem"][data-omc-claude]')
+      // A session panel subagent row (dsh 0.3) may run on another model, so like a sidebar row it
+      // takes the accent only when the plugin marked it.
+      const where = el.closest(
+        '[role="treeitem"][data-omc-claude], [data-activity-row][data-omc-claude]',
+      )
         ? "row"
         : !el.closest("[data-trajectory-scroll], [data-global-panel]")
-          ? el.closest('[role="treeitem"]')
+          ? el.closest('[role="treeitem"], [data-session-panel-activities="subagents"]')
             ? "other-row"
             : "session"
           : "outside";
