@@ -153,13 +153,13 @@ const probes: Array<ContractProbe> = [
 // waits on; and the running marks match on dsh's attributes, never its element type or hashed
 // class, which is what broke them when alpha.4 swapped the svg for a span and the dot for a glow.
 {
-  for (const id of ["running-row", "panel-glow", "to-bottom-slot"]) {
+  for (const id of ["running-row", "running-panel-subagent", "panel-glow", "to-bottom-slot"]) {
     const probe = DSH_CONTRACT.find((p) => p.id === id);
     assert.ok(probe?.needs, `${id} names what it waits on`);
     assert.notEqual(probe.needs, probe.selector, `${id} does not wait on its own selector`);
   }
 
-  for (const id of ["running-row", "panel-glow"]) {
+  for (const id of ["running-row", "running-panel-subagent", "panel-glow"]) {
     const sel = DSH_CONTRACT.find((p) => p.id === id)!.selector;
     assert.ok(!/class\*=|\bsvg\b|_spinner|_glow/.test(sel), `${id} matches on attributes: ${sel}`);
   }

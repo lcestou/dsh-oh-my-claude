@@ -219,6 +219,19 @@ export const DSH_CONTRACT: ReadonlyArray<ContractProbe> = [
     detects: "exact",
   },
   {
+    id: "running-panel-subagent",
+    get breaks() {
+      return t("contract.runningRow");
+    },
+    scope: "always",
+    kind: "data",
+    // dsh 0.3 draws the session panel's subagents as activity rows keyed by session id; a row the
+    // plugin marked as a running Claude subagent must hold the same running glyph.
+    selector: '[data-activity-row][data-omc-claude] [data-state="ongoing"][aria-hidden="true"]',
+    needs: "[data-activity-row][data-omc-claude]",
+    detects: "exact",
+  },
+  {
     id: "panel-glow",
     get breaks() {
       return t("contract.panelGlow");
