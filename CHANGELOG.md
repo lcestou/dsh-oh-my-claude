@@ -6,8 +6,13 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-12
+
+dsh: runs on 0.3.0-alpha.1; built and tested on 0.3.0-alpha.1. On dsh 0.2.3, stay on 1.7.6 (npm tag `dsh-0.2.3`).
+
 ### Changed
 
+- Needs dsh 0.3: the plugin follows dsh 0.3's redrawn session panel, and its peer range now asks for `@deepseek-ai/dsh-brand` and `@deepseek-ai/dsh-llm` 0.3.
 - Switching sessions sends far fewer requests than it did (about 2.5 instead of 12). The cost pill, the access capsule and its bypass badge, the idle chip, the second-opinion card, the working line, the prompt notices, the prompt starter, the test gate card, the "System prompt" row, the Claude update card and the folder trust check now take their first state from the plugin's event stream, which reopens for the new session as soon as the switch happens, instead of each asking the server again. When the stream is down or fails, each one reads for itself as before. The side-questions dock no longer reads a second time one second after a switch. A prompt starter saved in one tab now shows in every other tab on that session at once.
 
 ### Fixed

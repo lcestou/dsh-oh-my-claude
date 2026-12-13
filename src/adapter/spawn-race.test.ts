@@ -368,7 +368,6 @@ const turn = (id: string): SessionOptions => ({
     return r;
   };
 
-  // oxlint-disable-next-line unicorn/prefer-top-level-await -- the turn must run beside the revive, so it is started here and awaited below.
   const turnSide = takeAndRun();
 
   await new Promise((resolve) => {

@@ -1,6 +1,6 @@
 {
   "name": "dsh-oh-my-claude",
-  "version": "1.7.6",
+  "version": "1.8.0",
   "type": "module",
   "description": "Claude Code for dsh (DeepSeek Harness): runs your logged-in Claude Code CLI as a model provider, with live models, session resume, approvals, rewind, memory and remote SSH workspaces",
   "icon": "icon.svg",
@@ -57,7 +57,7 @@
   },
   "dependencies": {},
   "devDependencies": {
-    "@cloudflare/oxlint-config": "0.2.0",
+    "@cloudflare/oxlint-config": "0.3.0",
     "@deepseek-ai/cordis": "4.2.0-alpha.3",
     "@deepseek-ai/dsh-brand": "0.2.3-alpha.4",
     "@deepseek-ai/dsh-client-ui-primitives": "^0.1.2-rc.1",
@@ -65,17 +65,17 @@
     "@oxlint/plugins": "1.96.0",
     "@types/node": "^26.6.12",
     "@types/react": "19",
-    "fallow": "^3.56.0",
+    "fallow": "^3.57.0",
     "oxfmt": "^0.82.0",
     "oxlint": "1.96.0",
     "react": "19",
     "react-dom": "19",
-    "tsrs": "7.1.0-rc.3",
+    "tsrs": "7.1.0-rc.4",
     "typescript": "^7.0.2"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-brand": ">=0.2.3-alpha.3 <0.3.0",
-    "@deepseek-ai/dsh-llm": ">=0.2.3-alpha.3 <0.3.0",
+    "@deepseek-ai/dsh-brand": ">=0.3.0-alpha.1 <0.4.0",
+    "@deepseek-ai/dsh-llm": ">=0.3.0-alpha.1 <0.4.0",
     "@deepseek-ai/cordis": "^4.0.2",
     "@deepseek-ai/schemastery": "^3.18.0",
     "react": "^18.3.1 || ^19.0.0",
