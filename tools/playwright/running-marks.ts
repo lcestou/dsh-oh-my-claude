@@ -1,5 +1,5 @@
 // The running marks in Claude's accent, read off a live turn: the sidebar row's running glyph, the
-// session panel's job row and the panel toggle's glow (dsh 0.2.3-alpha.4; alpha.3 has a dot) must
+// session panel's job row and the panel toggle's glow (dsh 0.2.3-alpha.4 and later) must
 // compute to `--omc-accent`, as must a glyph in a portal on the body, while one on a dsh page
 // (Plugins, Automation tasks) or in the Trajectory view keeps dsh's colour. dsh redrew
 // these marks without notice in alpha.3 and alpha.4, and the owner found both breaks by eye.
@@ -18,8 +18,8 @@ import type { Page } from "./pw.js";
 /** One running mark as the page computes it. */
 export interface Mark {
   /** `row` (a treeitem marked as Claude's), `session` (any other loader the open session shows),
-   *  `other-row` (an unmarked treeitem), `glow` (the panel toggle's alpha.4 glow), `dot`
-   *  (alpha.3's toggle dot) or `outside` (a dsh page or the Trajectory view). */
+   *  `other-row` (an unmarked treeitem), `glow` (the panel toggle's glow)
+   *  or `outside` (a dsh page or the Trajectory view). */
   where: string;
   color: string;
 }
@@ -30,8 +30,8 @@ interface Reading {
   marks: Array<Mark>;
 }
 
-/** Every running mark on the page now, classified by where it sits, with its computed colour (the
- *  dot's background, since it is a filled disc), and the accent resolved to the same rgb form. */
+/** Every running mark on the page now, classified by where it sits, with its computed colour, and the
+ *  accent resolved to the same rgb form. */
 export const readMarks = (p: Page): Promise<Reading> =>
   p.evaluate(() => {
     const swatch = document.createElement("span");
@@ -61,10 +61,6 @@ export const readMarks = (p: Page): Promise<Reading> =>
       '[data-session-panel-toggle][data-running] > [aria-hidden="true"]:last-child',
     )) {
       marks.push({ where: "glow", color: getComputedStyle(el).color });
-    }
-
-    for (const el of document.querySelectorAll("[data-jobs-running], [data-subagents-running]")) {
-      marks.push({ where: "dot", color: getComputedStyle(el).backgroundColor });
     }
 
     return { accent, marks };
@@ -226,8 +222,8 @@ export async function runningMarks(token: string): Promise<{ ok: boolean; lines:
         seen.set(m.where, (seen.get(m.where) ?? new Set()).add(m.color));
       }
 
-      // Once the row runs and the toggle's glow shows (or four seconds pass, for alpha.3's dot
-      // that shows only with the panel shut), so the running probes have their state to read.
+      // Once the row runs and the toggle's glow shows (or a few seconds pass, so the contract still
+      // reports when the glow never shows), the running probes have their state to read.
       const glowing = reading.marks.some((m) => m.where === "glow");
 
       if (!contractDone && reading.marks.some((m) => m.where === "row") && (glowing || i >= 1)) {
@@ -238,30 +234,15 @@ export async function runningMarks(token: string): Promise<{ ok: boolean; lines:
         lines.push(...contractLines(results).map((l) => `      ${l}`));
       }
 
-      if (i >= 15 && seen.has("row") && (seen.has("glow") || seen.has("dot"))) {
+      if (i >= 15 && seen.has("row") && seen.has("glow")) {
         break;
       }
-    }
-
-    // dsh 0.2.3-alpha.3 draws its toggle dot only while the panel is shut; alpha.4's glow shows
-    // either way. Shut it for a look when neither has shown, then open it again.
-    const toggle = p.locator("[data-session-panel-toggle]").first();
-
-    if (!seen.has("glow") && !seen.has("dot") && (await toggle.count())) {
-      await toggle.click();
-      await p.waitForTimeout(2000);
-
-      for (const m of (await readMarks(p)).marks) {
-        seen.set(m.where, (seen.get(m.where) ?? new Set()).add(m.color));
-      }
-
-      await toggle.click();
     }
 
     verdict(contractDone, "the contract ran while a row was running", String(contractDone));
     verdict(seen.has("row"), "a running sidebar row was seen", seen.has("row") ? "yes" : "never");
 
-    for (const where of ["row", "session", "glow", "dot"]) {
+    for (const where of ["row", "session", "glow"]) {
       const colours = [...(seen.get(where) ?? [])];
 
       if (colours.length > 0) {
@@ -273,11 +254,7 @@ export async function runningMarks(token: string): Promise<{ ok: boolean; lines:
       }
     }
 
-    verdict(
-      seen.has("glow") || seen.has("dot"),
-      "a panel toggle mark was seen",
-      [...seen.keys()].join(" "),
-    );
+    verdict(seen.has("glow"), "a panel toggle mark was seen", [...seen.keys()].join(" "));
     const planted = await plantedColours(p);
 
     verdict(
