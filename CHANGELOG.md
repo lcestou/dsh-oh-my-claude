@@ -6,6 +6,11 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ## [Unreleased]
 
+### Fixed
+
+- On macOS and Linux, Add workspace lists this computer's folders under dsh's native directory picker, the one dsh picks on DSH Desktop for macOS. On Windows it still needs dsh's browse picker. That picker can only open the system chooser, so the dialog showed `directoryPicker.list needs the browse capability` instead of folders, and pinning `directory-picker-browse` to get around it hid every Add workspace entry on dsh 0.3. The pin is no longer needed. Thanks to @MingxuanXie (#419)
+- The package's `engines.dsh` range now names dsh 0.3 (`>=0.3.0-alpha.1 <0.4.0`). 1.8.0 still declared `<0.3.0`, so dsh 0.3's plugin manager counted it as made for dsh 0.2. Thanks to @MingxuanXie (#419)
+
 ## [1.8.0] - 2026-12-12
 
 dsh: runs on 0.3.0-alpha.1; built and tested on 0.3.0-alpha.1. On dsh 0.2.3, stay on 1.7.6 (npm tag `dsh-0.2.3`).

@@ -217,3 +217,25 @@ assert.equal(atLeast("garbage", "0.1.6"), false);
   assert.deepEqual(await latestRelease("x", bare, 0), { version: "1.3.0", dshFloor: undefined });
   forgetLatest();
 }
+
+// dsh 0.3's plugin manager checks `engines.dsh` as well as the dsh peers, so the two ranges are one
+// claim and move together: 1.8.0 raised the peers to 0.3 and left engines on 0.2 (#419).
+{
+  const { readFileSync } = await import("node:fs");
+  const { default: z } = await import("@deepseek-ai/schemastery");
+  const { parsedWith } = await import("./schema-fits.js");
+
+  const Pkg = z.object({
+    engines: z.object({ dsh: z.string() }),
+    peerDependencies: z.object({
+      "@deepseek-ai/dsh-llm": z.string(),
+      "@deepseek-ai/dsh-brand": z.string(),
+    }),
+  });
+
+  const pkg = parsedWith(Pkg, readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+
+  assert.ok(pkg, "package.json names engines.dsh and both dsh peers");
+  assert.equal(pkg.engines.dsh, pkg.peerDependencies["@deepseek-ai/dsh-llm"]);
+  assert.equal(pkg.engines.dsh, pkg.peerDependencies["@deepseek-ai/dsh-brand"]);
+}

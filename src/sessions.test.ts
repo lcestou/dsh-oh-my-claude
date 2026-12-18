@@ -10,6 +10,7 @@ import {
   mkdir,
   readFile,
   rm,
+  stat,
   utimes,
   writeFile,
 } from "node:fs/promises";
@@ -3284,6 +3285,52 @@ console.log("sessions ok");
   setClientLocale(undefined);
   f.dispose();
   console.log("route auth on old and new dsh ok");
+}
+
+// The Add workspace dialog lists this PC through /box-dirs when dsh's native picker cannot list
+// (#419): an empty host is this PC, any other host must still be a saved box.
+{
+  const { fakeDsh } = await import("./test-dsh.js");
+  const { STATE_DIR } = await import("./state.js");
+  const f = fakeDsh(join(STATE_DIR, "box-dirs-local"));
+  const routes = await f.routes({ sshBoxesPath: join(f.root, "ssh-boxes.json") });
+  const at = join(f.root, "pick");
+  await mkdir(join(at, "alpha"), { recursive: true });
+  await writeFile(join(at, "file.txt"), "", "utf8");
+
+  let r = await routes.respond(
+    "GET",
+    `/dsh-oh-my-claude/box-dirs?host=&path=${encodeURIComponent(at)}`,
+  );
+
+  assert.equal(r.status, 200, "an empty host lists this PC");
+  assert.equal(r.body.path, at);
+  assert.deepEqual(
+    r.body.entries,
+    [{ name: "alpha", path: `${at}/alpha`, hidden: false }],
+    "folders only",
+  );
+  r = await routes.respond(
+    "POST",
+    "/dsh-oh-my-claude/box-dirs?host=",
+    JSON.stringify({ path: at, name: "beta" }),
+  );
+  assert.equal(r.status, 200, "and makes a folder on it");
+  assert.equal((await stat(join(at, "beta"))).isDirectory(), true);
+  r = await routes.respond(
+    "GET",
+    `/dsh-oh-my-claude/box-dirs?host=nobox&path=${encodeURIComponent(at)}`,
+  );
+  assert.equal(r.status, 400, "a host that is not a saved box is still refused");
+  r = await routes.respond("GET", "/dsh-oh-my-claude/box-dirs?host=&path=pick");
+  assert.equal(r.status, 400, "a relative path on this PC is refused");
+  r = await routes.respond(
+    "GET",
+    `/dsh-oh-my-claude/box-dirs?host=&path=${encodeURIComponent(`${at}/none\n`)}`,
+  );
+  assert.equal(r.status, 404, "a folder that is not there answers 404");
+  f.dispose();
+  console.log("box-dirs lists this PC ok");
 }
 
 // knownCwd and sessionCwd share one `list()` of dsh's sessions, and ask dsh again only about a
