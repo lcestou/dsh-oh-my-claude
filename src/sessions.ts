@@ -4097,6 +4097,11 @@ export function registerSessionRoutes(
               if (req.method === "GET") {
                 const dir = url.searchParams.get("path") ?? "";
 
+                // On this PC a relative path would be read against dsh's own working directory.
+                if (dirsHost === "" && dir !== "" && !dir.startsWith("/")) {
+                  return json(res, 400, { error: "path must be an absolute directory" });
+                }
+
                 const level = await listDirsAt(box, dir).catch((error: unknown) =>
                   errorText(error),
                 );

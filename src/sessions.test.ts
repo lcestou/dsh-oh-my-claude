@@ -3322,6 +3322,13 @@ console.log("sessions ok");
     `/dsh-oh-my-claude/box-dirs?host=nobox&path=${encodeURIComponent(at)}`,
   );
   assert.equal(r.status, 400, "a host that is not a saved box is still refused");
+  r = await routes.respond("GET", "/dsh-oh-my-claude/box-dirs?host=&path=pick");
+  assert.equal(r.status, 400, "a relative path on this PC is refused");
+  r = await routes.respond(
+    "GET",
+    `/dsh-oh-my-claude/box-dirs?host=&path=${encodeURIComponent(`${at}/none\n`)}`,
+  );
+  assert.equal(r.status, 404, "a folder that is not there answers 404");
   f.dispose();
   console.log("box-dirs lists this PC ok");
 }
