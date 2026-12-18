@@ -3334,6 +3334,7 @@ console.log("sessions ok");
     assert.equal(r.status, 200, "a backslash is a legal folder name off Windows");
     assert.equal((await stat(join(at, String.raw`a\b`))).isDirectory(), true);
   }
+
   r = await routes.respond(
     "GET",
     `/dsh-oh-my-claude/box-dirs?host=nobox&path=${encodeURIComponent(at)}`,
