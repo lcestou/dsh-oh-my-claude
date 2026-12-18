@@ -4099,7 +4099,7 @@ export function registerSessionRoutes(
 
                 // On this PC a relative path would be read against dsh's own working directory.
                 if (dirsHost === "" && dir !== "" && !dir.startsWith("/")) {
-                  return json(res, 400, { error: "path must be an absolute directory" });
+                  return json(res, 400, { error: serverText("absoluteDir") });
                 }
 
                 const level = await listDirsAt(box, dir).catch((error: unknown) =>

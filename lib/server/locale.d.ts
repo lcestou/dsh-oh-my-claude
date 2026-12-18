@@ -36,6 +36,7 @@ declare const EN: {
     readonly accountName: "Give the account a name of up to 40 characters, with a letter or digit in it.";
     readonly accountTaken: "{name} is already the name of a box or an account.";
     readonly localDirsWindows: "On Windows, listing this PC needs dsh's browse directory picker.";
+    readonly absoluteDir: "The path must be an absolute directory.";
     readonly accountProfile: "{provider} is already set up in cordis.patch.yml. Use that row, or remove it there first.";
     readonly accountDir: "{dir} is not a config dir. Start it with ~/ or /.";
     readonly accountDirHome: "{dir} is a whole home folder. Pick a folder inside it, such as ~/.claude-work.";

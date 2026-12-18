@@ -70,6 +70,7 @@ const EN = {
   accountName: "Give the account a name of up to 40 characters, with a letter or digit in it.",
   accountTaken: "{name} is already the name of a box or an account.",
   localDirsWindows: "On Windows, listing this PC needs dsh's browse directory picker.",
+  absoluteDir: "The path must be an absolute directory.",
   accountProfile:
     "{provider} is already set up in cordis.patch.yml. Use that row, or remove it there first.",
   accountDir: "{dir} is not a config dir. Start it with ~/ or /.",
@@ -287,6 +288,7 @@ const ZH = {
   accountName: "账号名称最多 40 个字符，且需包含字母或数字。",
   accountTaken: "{name} 已被某个主机或账号使用。",
   localDirsWindows: "在 Windows 上，列出本机目录需要 dsh 的浏览式目录选择器。",
+  absoluteDir: "路径必须是绝对目录。",
   accountProfile: "{provider} 已在 cordis.patch.yml 中设置。请使用该条目，或先在那里移除。",
   accountDir: "{dir} 不是配置目录。请以 ~/ 或 / 开头。",
   accountDirHome: "{dir} 是整个主目录。请选其中的一个文件夹，例如 ~/.claude-work。",
