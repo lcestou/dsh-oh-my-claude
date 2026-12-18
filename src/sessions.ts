@@ -4074,12 +4074,22 @@ export function registerSessionRoutes(
             // One directory level on an SSH box, for the Add workspace dialog's box dropdown. dsh's
             // own picker lists this PC only (its listing seam takes a path and nothing else), so a
             // level on a box comes from here instead. The host must be a saved box, which is what
-            // keeps this from being an ssh-anywhere route.
+            // keeps this from being an ssh-anywhere route. An empty host is this PC: dsh's native
+            // picker serves `pick` only and refuses to list (#419), so the dialog asks here then.
             if (sshBoxesPath && url.pathname === `${ROUTE_PREFIX}/box-dirs`) {
               const dirsHost = url.searchParams.get("host") ?? "";
 
-              if (!(await readSshBoxes(sshBoxesPath)).some((b) => b.host === dirsHost)) {
+              if (
+                dirsHost !== "" &&
+                !(await readSshBoxes(sshBoxesPath)).some((b) => b.host === dirsHost)
+              ) {
                 return json(res, 400, { error: `unknown box ${dirsHost}` });
+              }
+
+              // The dialog's crumbs and child paths are POSIX; a Windows path would come back with
+              // mixed separators and pin a workspace to it.
+              if (dirsHost === "" && process.platform === "win32") {
+                return json(res, 501, { error: serverText("localDirsWindows") });
               }
 
               const box: FsBox = { sshHost: dirsHost };
@@ -4097,7 +4107,7 @@ export function registerSessionRoutes(
 
                 if (level === null) {
                   return json(res, 404, {
-                    error: `${dir || "~"}: no such directory on ${dirsHost}`,
+                    error: `${dir || "~"}: no such directory${dirsHost ? ` on ${dirsHost}` : ""}`,
                   });
                 }
 
