@@ -3292,6 +3292,7 @@ console.log("sessions ok");
 {
   const { fakeDsh } = await import("./test-dsh.js");
   const { STATE_DIR } = await import("./state.js");
+  const { localCrumbs } = await import("./remote-fs.js");
   const f = fakeDsh(join(STATE_DIR, "box-dirs-local"));
   const routes = await f.routes({ sshBoxesPath: join(f.root, "ssh-boxes.json") });
   const at = join(f.root, "pick");
@@ -3310,6 +3311,11 @@ console.log("sessions ok");
     [{ name: "alpha", path: `${at}/alpha`, hidden: false }],
     "folders only",
   );
+  assert.deepEqual(
+    r.body.crumbs,
+    localCrumbs(at),
+    "this PC's crumbs come with the listing, split by the host's own path rules",
+  );
   r = await routes.respond(
     "POST",
     "/dsh-oh-my-claude/box-dirs?host=",
@@ -3317,6 +3323,18 @@ console.log("sessions ok");
   );
   assert.equal(r.status, 200, "and makes a folder on it");
   assert.equal((await stat(join(at, "beta"))).isDirectory(), true);
+
+  // A backslash is a separator on Windows only; here it is an ordinary character in a name.
+  if (process.platform !== "win32") {
+    r = await routes.respond(
+      "POST",
+      "/dsh-oh-my-claude/box-dirs?host=",
+      JSON.stringify({ path: at, name: String.raw`a\b` }),
+    );
+    assert.equal(r.status, 200, "a backslash is a legal folder name off Windows");
+    assert.equal((await stat(join(at, String.raw`a\b`))).isDirectory(), true);
+  }
+
   r = await routes.respond(
     "GET",
     `/dsh-oh-my-claude/box-dirs?host=nobox&path=${encodeURIComponent(at)}`,

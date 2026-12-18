@@ -23,7 +23,7 @@ import {
   rm,
 } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import {
   assistantMessageText,
   CLI_ECHO,
@@ -60,6 +60,7 @@ import {
   homeAt,
   isEnoent,
   listDirsAt,
+  localCrumbs,
   makeDirAt,
   readAt,
   writeAt,
@@ -4086,19 +4087,23 @@ export function registerSessionRoutes(
                 return json(res, 400, { error: `unknown box ${dirsHost}` });
               }
 
-              // The dialog's crumbs and child paths are POSIX; a Windows path would come back with
-              // mixed separators and pin a workspace to it.
-              if (dirsHost === "" && process.platform === "win32") {
-                return json(res, 501, { error: serverText("localDirsWindows") });
-              }
-
               const box: FsBox = { sshHost: dirsHost };
+              // This PC follows its own path rules (drive letters and backslashes on Windows); a box
+              // is always reached over a POSIX shell.
+              const local = dirsHost === "";
+
+              /** Whether `p` is absolute by this PC's own rules, or a POSIX absolute path on a box. */
+              const absolute = (p: string): boolean => (local ? isAbsolute(p) : p.startsWith("/"));
+
+              /** A folder's child path, joined the way the box that holds it writes paths. */
+              const child = (dir: string, name: string): string =>
+                local ? join(dir, name) : childPath(dir, name);
 
               if (req.method === "GET") {
                 const dir = url.searchParams.get("path") ?? "";
 
                 // On this PC a relative path would be read against dsh's own working directory.
-                if (dirsHost === "" && dir !== "" && !dir.startsWith("/")) {
+                if (local && dir !== "" && !absolute(dir)) {
                   return json(res, 400, { error: serverText("absoluteDir") });
                 }
 
@@ -4117,15 +4122,17 @@ export function registerSessionRoutes(
                 }
 
                 // The same shape dsh's own listing answers in, so the dialog reads one type
-                // whichever box is picked (crumbs it builds from the path itself).
+                // whichever box is picked. A box's crumbs the dialog builds from the POSIX path
+                // itself; this PC's come from here, split by this host's own path rules.
                 return json(res, 200, {
                   path: level.path,
                   home: level.home,
                   entries: level.names.map((name) => ({
                     name,
-                    path: childPath(level.path, name),
+                    path: child(level.path, name),
                     hidden: name.startsWith("."),
                   })),
+                  ...(local ? { crumbs: localCrumbs(level.path) } : null),
                 });
               }
 
@@ -4134,23 +4141,28 @@ export function registerSessionRoutes(
                 const parent = stringOf(body.path) ?? "";
                 const name = stringOf(body.name) ?? "";
 
-                if (!parent.startsWith("/")) {
-                  return json(res, 400, { error: "path must be an absolute directory" });
+                if (!absolute(parent)) {
+                  return json(res, 400, { error: serverText("absoluteDir") });
                 }
 
                 // A name is one path segment: a slash or a control byte would write outside the
-                // level the dialog is showing.
+                // level the dialog is showing. A backslash is a separator only in a Windows path on
+                // this PC; elsewhere it is a legal, if odd, folder name.
+                const backslash = local && process.platform === "win32";
+
                 const segment =
                   name !== "" &&
                   name !== "." &&
                   name !== ".." &&
-                  !name.split("").some((ch) => ch === "/" || ch < " ");
+                  !name
+                    .split("")
+                    .some((ch) => ch === "/" || (backslash && ch === "\\") || ch < " ");
 
                 if (!segment) {
                   return json(res, 400, { error: `"${name}" is not a folder name` });
                 }
 
-                const dir = childPath(parent, name);
+                const dir = child(parent, name);
 
                 const failed = await makeDirAt(box, dir).then(
                   () => "",

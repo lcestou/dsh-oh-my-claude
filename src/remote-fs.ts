@@ -28,6 +28,7 @@ import {
 } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, relative, sep } from "node:path";
+import nodePath from "node:path";
 import { pipeline } from "node:stream/promises";
 import { nodeSpawner, shq, sshArgs } from "./process.js";
 import type { SubprocessHandle } from "./process.js";
@@ -84,6 +85,42 @@ export interface DirLevel {
   path: string;
   home: string;
   names: Array<string>;
+}
+
+/** One breadcrumb in the Add workspace dialog, in the shape dsh's own directory listing uses. */
+export interface DirCrumb {
+  name: string;
+  path: string;
+  hidden: boolean;
+}
+
+/**
+ * The breadcrumb for a directory on this PC, root first, every crumb a jump target, the root named
+ * by its own path (`/`, `C:\`). Built with the host's own path rules (`flavour`, for tests), so a
+ * Windows path splits on its drive and backslashes; the client's own split knows only `/`.
+ */
+export function localCrumbs(
+  dir: string,
+  flavour: typeof nodePath.posix = nodePath,
+): Array<DirCrumb> {
+  const chain: Array<string> = [];
+
+  for (let at = flavour.normalize(dir); ;) {
+    chain.unshift(at);
+    const up = flavour.dirname(at);
+
+    if (up === at) {
+      break;
+    }
+
+    at = up;
+  }
+
+  return chain.map((path, i) => ({
+    name: i === 0 ? path : flavour.basename(path),
+    path,
+    hidden: false,
+  }));
 }
 
 /**
