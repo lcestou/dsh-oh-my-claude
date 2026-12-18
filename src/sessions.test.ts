@@ -3323,6 +3323,17 @@ console.log("sessions ok");
   );
   assert.equal(r.status, 200, "and makes a folder on it");
   assert.equal((await stat(join(at, "beta"))).isDirectory(), true);
+
+  // A backslash is a separator on Windows only; here it is an ordinary character in a name.
+  if (process.platform !== "win32") {
+    r = await routes.respond(
+      "POST",
+      "/dsh-oh-my-claude/box-dirs?host=",
+      JSON.stringify({ path: at, name: String.raw`a\b` }),
+    );
+    assert.equal(r.status, 200, "a backslash is a legal folder name off Windows");
+    assert.equal((await stat(join(at, String.raw`a\b`))).isDirectory(), true);
+  }
   r = await routes.respond(
     "GET",
     `/dsh-oh-my-claude/box-dirs?host=nobox&path=${encodeURIComponent(at)}`,
