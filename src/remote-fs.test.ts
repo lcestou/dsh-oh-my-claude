@@ -5,10 +5,11 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, posix, win32 } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import {
   ABSENT,
+  localCrumbs,
   afterMark,
   childPath,
   copyScript,
@@ -340,6 +341,23 @@ import { tempDir } from "./test-tmp.js";
   await assert.rejects(copyToAt({ sshHost: "far" }, local, "x.bin", 50, stuck));
   assert.equal(calls.at(-1)?.terminated, true, "the cap terminates the ssh");
   console.log("copy-to-box ok");
+}
+
+// The Add workspace dialog's crumbs for this PC split by the host's own path rules (#419 on
+// Windows): a drive root first, backslash paths, every crumb a jump target.
+{
+  assert.deepEqual(localCrumbs(String.raw`C:\Users\admin`, win32), [
+    { name: "C:\\", path: "C:\\", hidden: false },
+    { name: "Users", path: String.raw`C:\Users`, hidden: false },
+    { name: "admin", path: String.raw`C:\Users\admin`, hidden: false },
+  ]);
+  assert.deepEqual(localCrumbs("C:\\", win32), [{ name: "C:\\", path: "C:\\", hidden: false }]);
+  assert.deepEqual(localCrumbs("/home/x/", posix), [
+    { name: "/", path: "/", hidden: false },
+    { name: "home", path: "/home", hidden: false },
+    { name: "x", path: "/home/x/", hidden: false },
+  ]);
+  console.log("local crumbs ok");
 }
 
 console.log("remote-fs ok");

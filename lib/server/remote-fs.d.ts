@@ -1,3 +1,4 @@
+import nodePath from "node:path";
 import type { SubprocessHandle } from "./process.js";
 /** The part of a mount this module needs: an empty `sshHost` means this PC. */
 export interface FsBox {
@@ -38,6 +39,18 @@ export interface DirLevel {
     home: string;
     names: Array<string>;
 }
+/** One breadcrumb in the Add workspace dialog, in the shape dsh's own directory listing uses. */
+export interface DirCrumb {
+    name: string;
+    path: string;
+    hidden: boolean;
+}
+/**
+ * The breadcrumb for a directory on this PC, root first, every crumb a jump target, the root named
+ * by its own path (`/`, `C:\`). Built with the host's own path rules (`flavour`, for tests), so a
+ * Windows path splits on its drive and backslashes; the client's own split knows only `/`.
+ */
+export declare function localCrumbs(dir: string, flavour?: typeof nodePath.posix): Array<DirCrumb>;
 /**
  * Split `dirsScript`'s answer: the level, then `$HOME`, then the names. The names are sorted here
  * rather than by the box, whose glob lists the dotted ones after the rest.

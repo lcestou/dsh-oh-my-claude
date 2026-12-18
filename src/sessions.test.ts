@@ -3292,6 +3292,7 @@ console.log("sessions ok");
 {
   const { fakeDsh } = await import("./test-dsh.js");
   const { STATE_DIR } = await import("./state.js");
+  const { localCrumbs } = await import("./remote-fs.js");
   const f = fakeDsh(join(STATE_DIR, "box-dirs-local"));
   const routes = await f.routes({ sshBoxesPath: join(f.root, "ssh-boxes.json") });
   const at = join(f.root, "pick");
@@ -3309,6 +3310,11 @@ console.log("sessions ok");
     r.body.entries,
     [{ name: "alpha", path: `${at}/alpha`, hidden: false }],
     "folders only",
+  );
+  assert.deepEqual(
+    r.body.crumbs,
+    localCrumbs(at),
+    "this PC's crumbs come with the listing, split by the host's own path rules",
   );
   r = await routes.respond(
     "POST",
