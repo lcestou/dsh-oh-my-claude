@@ -31,6 +31,7 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
       IMPORT_LIMIT,
       ROUTE_PREFIX,
       applyReloadSkills,
+      boxOf,
       claudeHomeOf,
       cliEnvFor,
       idIn,
@@ -187,14 +188,14 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
       }
 
       const cwd = await knownCwd(body.cwd, sessionPersistence);
-      const { box, cwd: at } = await targetOf(url, cwd);
-
       // Outside a remote workspace a box session can run in the box's home, where a project skill
       // would land among the user's own. Settings refuse a project write there for the same reason.
-      if (box.sshHost && scope === "project" && workspaceAt(cwd) === undefined) {
+
+      if (boxOf(url).sshHost && scope === "project" && workspaceAt(cwd) === undefined) {
         return json(res, 400, { error: serverText("projectSkillNotOnBox") });
       }
 
+      const { box, cwd: at } = await targetOf(url, cwd);
       const target = skillTargetPath(scope, name, await claudeHomeOf(box), at ?? undefined);
 
       if (target === null) {

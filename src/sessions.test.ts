@@ -3351,6 +3351,30 @@ console.log("sessions ok");
   console.log("box-dirs lists this PC ok");
 }
 
+// A project skill on a box session with no workspace there is refused before the box is asked: the
+// folder it would go to is the box's home, whose skills are the user's.
+{
+  const { fakeDsh } = await import("./test-dsh.js");
+  const { STATE_DIR } = await import("./state.js");
+  const f = fakeDsh(join(STATE_DIR, "box-project-skill"));
+
+  const routes = await f.routes({
+    sshHost: "no-such-box.invalid",
+    sshBoxesPath: join(f.root, "ssh-boxes.json"),
+  });
+
+  const r = await routes.respond(
+    "POST",
+    "/dsh-oh-my-claude/skills/create",
+    JSON.stringify({ scope: "project", name: "from-a-box", cwd: f.root }),
+  );
+
+  assert.equal(r.status, 400);
+  assert.match(JSON.stringify(r.body), /needs a workspace on that box/);
+  f.dispose();
+  console.log("project skill on a box ok");
+}
+
 // knownCwd and sessionCwd share one `list()` of dsh's sessions, and ask dsh again only about a
 // cwd or session that list did not hold.
 {
