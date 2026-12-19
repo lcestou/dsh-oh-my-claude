@@ -99,7 +99,7 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
         });
       }
 
-      const { box, cwd: at } = targetOf(url, cwd);
+      const { box, cwd: at } = await targetOf(url, cwd);
       const dir = await memoryDirAt(box, at);
       const name = url.searchParams.get("name") ?? body.name;
 
@@ -158,7 +158,7 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
         });
       }
 
-      const { box, cwd: at } = targetOf(url, cwd);
+      const { box, cwd: at } = await targetOf(url, cwd);
 
       return json(res, 200, {
         skills: await listSkills(at, await claudeHomeOf(box), box),
@@ -185,7 +185,7 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
       }
 
       const cwd = await knownCwd(body.cwd, sessionPersistence);
-      const { box, cwd: at } = targetOf(url, cwd);
+      const { box, cwd: at } = await targetOf(url, cwd);
       const target = skillTargetPath(scope, name, await claudeHomeOf(box), at ?? undefined);
 
       if (target === null) {
@@ -221,7 +221,7 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
         });
       }
 
-      const { box, cwd: at } = targetOf(url, cwd);
+      const { box, cwd: at } = await targetOf(url, cwd);
       const skills = await listSkills(at, await claudeHomeOf(box), box);
       const path = req.method === "GET" ? url.searchParams.get("path") : body.path;
       const entry = skills.find((s) => s.path === path);
@@ -278,7 +278,7 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
         });
       }
 
-      const { box, cwd: at } = targetOf(url, cwd);
+      const { box, cwd: at } = await targetOf(url, cwd);
       const skills = await listSkills(at, await claudeHomeOf(box), box);
       const entry = skills.find((s) => s.path === body.path);
 
@@ -316,7 +316,7 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
         });
       }
 
-      const { box, cwd: at } = targetOf(url, cwd);
+      const { box, cwd: at } = await targetOf(url, cwd);
 
       // Where that instance's CLI keeps .claude.json: inside an exported config dir,
       // else beside the home's .claude, the same rule cliEnvFor applies to the calls.
@@ -340,7 +340,7 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
         });
       }
 
-      const { box, cwd: at } = targetOf(url, cwd);
+      const { box, cwd: at } = await targetOf(url, cwd);
       const files = await listInstructions(at, await claudeHomeOf(box), box);
 
       if (req.method === "GET" && url.pathname === `${ROUTE_PREFIX}/instructions`) {

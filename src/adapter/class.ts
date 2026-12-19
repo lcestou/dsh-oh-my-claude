@@ -187,7 +187,15 @@ import {
 } from "../transcript.js";
 import { sessionSchedulesFrom } from "../scheduled-tasks.js";
 import { CLOCK_SLACK_MS } from "../cron-time.js";
-import { copyToAt, homeAt, plainSizeAt, readFromAt, readTextAt, sizeAt } from "../remote-fs.js";
+import {
+  copyToAt,
+  farCwd,
+  homeAt,
+  plainSizeAt,
+  readFromAt,
+  readTextAt,
+  sizeAt,
+} from "../remote-fs.js";
 import type { FsBox } from "../remote-fs.js";
 import { checkoutRoot } from "../repo.js";
 import { NEW_FILE_MAX_BYTES, opinions, requestText } from "./second-opinion.js";
@@ -7650,7 +7658,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return undefined;
     }
 
-    const dir = projectDirName(remoteCwdFor(host, cwd));
+    const dir = projectDirName(await farCwd(box, remoteCwdFor(host, cwd)));
 
     return { box, path: `${home}/.claude/projects/${dir}/${id}.jsonl` };
   }

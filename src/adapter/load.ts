@@ -4,6 +4,7 @@
 import { execFile } from "node:child_process";
 import { readFile, readdir } from "node:fs/promises";
 import { freemem, platform, totalmem } from "node:os";
+import { readAvailableMb } from "./memory-gate.js";
 
 /** What a process is doing right now, as the load view names it. Only `idle` ends without a confirm. */
 export type LoadState = "busy" | "parked" | "background" | "idle";
@@ -305,8 +306,9 @@ export function descendants(table: Map<number, OsProc>, root: number): Array<num
 
 /**
  * Free and total memory. Linux reads MemAvailable from /proc/meminfo, which counts reclaimable
- * cache as free; `os.freemem` there is MemFree and reads near zero on any busy box. Elsewhere it is
- * `os.freemem`, which on macOS also leaves out inactive pages and so reads low.
+ * cache as free; `os.freemem` there is MemFree and reads near zero on any busy box. macOS has the
+ * same trap (146 MiB shown on a Mac with two thirds free, 2026-12-19), so the free figure elsewhere
+ * is the memory gate's, with `os.freemem` when that has no reading.
  */
 export async function boxMemory(): Promise<{ free: number; total: number }> {
   try {
@@ -321,7 +323,9 @@ export async function boxMemory(): Promise<{ free: number; total: number }> {
     // Not Linux.
   }
 
-  return { free: freemem(), total: totalmem() };
+  const mb = await readAvailableMb();
+
+  return { free: mb === undefined ? freemem() : mb * 1024 * 1024, total: totalmem() };
 }
 
 /**

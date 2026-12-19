@@ -785,7 +785,7 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
         });
       }
 
-      const { box } = targetOf(url, cwd);
+      const { box } = await targetOf(url, cwd);
 
       const result = await run(
         box.command || command || "claude",
@@ -823,7 +823,7 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
         return json(res, 400, { error: "no session open in a directory" });
       }
 
-      const { box } = targetOf(url, cwd);
+      const { box } = await targetOf(url, cwd);
 
       const result = await run(
         box.command || command || "claude",
@@ -946,7 +946,7 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
       // each row's transcript uuid to rewind to, which dsh's log does not have, so it never takes
       // this path.
       const recall = full && url.searchParams.get("recall") === "1";
-      const { box, cwd: at } = targetOf(url, cwd);
+      const { box, cwd: at } = await targetOf(url, cwd);
       const dir = await projectDirAt(box, at);
 
       // The owner, looked up by either id: a fresh session's recall passes the workspace's newest

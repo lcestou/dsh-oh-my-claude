@@ -79,8 +79,9 @@ export declare function matchPids(table: Map<number, OsProc>, ids: Set<string>):
 export declare function descendants(table: Map<number, OsProc>, root: number): Array<number>;
 /**
  * Free and total memory. Linux reads MemAvailable from /proc/meminfo, which counts reclaimable
- * cache as free; `os.freemem` there is MemFree and reads near zero on any busy box. Elsewhere it is
- * `os.freemem`, which on macOS also leaves out inactive pages and so reads low.
+ * cache as free; `os.freemem` there is MemFree and reads near zero on any busy box. macOS has the
+ * same trap (146 MiB shown on a Mac with two thirds free, 2026-12-19), so the free figure elsewhere
+ * is the memory gate's, with `os.freemem` when that has no reading.
  */
 export declare function boxMemory(): Promise<{
     free: number;

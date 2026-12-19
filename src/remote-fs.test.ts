@@ -9,6 +9,8 @@ import { join, posix, win32 } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import {
   ABSENT,
+  farCwd,
+  farCwdScript,
   localCrumbs,
   afterMark,
   childPath,
@@ -358,6 +360,42 @@ import { tempDir } from "./test-tmp.js";
     { name: "x", path: "/home/x/", hidden: false },
   ]);
   console.log("local crumbs ok");
+}
+
+// A box without the workspace's folder runs Claude in its home, so that is where its transcripts are.
+{
+  const at = (cwd: string) =>
+    spawnSync("sh", ["-c", farCwdScript(cwd)], {
+      encoding: "utf8",
+      env: { ...process.env, HOME: "/home/far" },
+    }).stdout;
+
+  assert.equal(at("/"), "entered", "a folder the box has is kept");
+  assert.equal(at("/no/such it's folder"), "/home/far", "a missing one answers the box's home");
+  assert.equal(at(String.raw`C:\Users\admin`), "/home/far", "as does a Windows path");
+
+  let asked = 0;
+
+  const answering = (code: number, out: string) => async () => {
+    asked++;
+
+    return { code, out, err: "" };
+  };
+
+  const box = { sshHost: "far-cwd-test" };
+  assert.equal(await farCwd({}, "/Users/x", answering(0, "/home/far")), "/Users/x");
+  assert.equal(asked, 0, "this PC is never asked");
+  assert.equal(await farCwd(box, "/Users/x", answering(0, "/home/far")), "/home/far");
+  assert.equal(await farCwd(box, "/Users/x", answering(0, "entered")), "/home/far");
+  assert.equal(asked, 1, "one answer serves the reads of one panel");
+  assert.equal(await farCwd(box, "/srv/app", answering(0, "entered")), "/srv/app");
+  assert.equal(await farCwd(box, "/down", answering(255, "")), "/down", "a box that is down");
+  assert.equal(
+    await farCwd(box, "/down", answering(0, "/home/far")),
+    "/home/far",
+    "is asked again",
+  );
+  console.log("far cwd ok");
 }
 
 console.log("remote-fs ok");

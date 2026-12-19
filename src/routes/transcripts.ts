@@ -368,7 +368,7 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
         return json(res, 400, { error: "session must be a dsh session id or a transcript id" });
       }
 
-      const { box, cwd: at } = targetOf(url, cwd);
+      const { box, cwd: at } = await targetOf(url, cwd);
       // A remote box's transcripts live there, and only the session scope reads through the
       // box's own reader; the workspace and box walks list this box's dirs alone, so on a
       // remote session they are refused rather than answered with this box's history.
@@ -705,7 +705,7 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
         return json(res, 400, { error: "id required" });
       }
 
-      const { box, cwd: at } = targetOf(url, cwd);
+      const { box, cwd: at } = await targetOf(url, cwd);
 
       const dirs = box.sshHost
         ? [join(await projectDirAt(box, at), `${id}.jsonl`)]
@@ -742,7 +742,7 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
         return json(res, 400, { error: "id required" });
       }
 
-      const { box, cwd: at } = targetOf(url, cwd);
+      const { box, cwd: at } = await targetOf(url, cwd);
 
       const dirs = box.sshHost
         ? [join(await projectDirAt(box, at), `${id}.jsonl`)]
