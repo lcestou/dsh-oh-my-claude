@@ -9,7 +9,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 ### Fixed
 
 - A session on an SSH box whose workspace folder does not exist on that box now finds its own history. Claude runs in the box's home folder there, but Rewind, Memory, Instructions and the other panel tabs looked under the local path and came back empty.
-- On Windows, the panel reads an SSH box's files again. Paths on the box were built with backslashes, so Memory, Instructions and Rewind were empty for every session on a box.
+- On Windows, the panel reads an SSH box's files again. Paths on the box were built with backslashes, so Memory, Instructions, Rewind and the scheduled tasks were empty for every session on a box.
 - On macOS, Diagnostics shows the memory that is really available. It counted only untouched pages, so a Mac with 1.5 GB available showed about 150 MB.
 - Add workspace lists this computer's folders under dsh's native directory picker, the one dsh picks on DSH Desktop for macOS and Windows. That picker can only open the system chooser, so the dialog showed `directoryPicker.list needs the browse capability` instead of folders, and pinning `directory-picker-browse` to get around it hid every Add workspace entry on dsh 0.3. The pin is no longer needed. Thanks to @MingxuanXie (#419)
 - The package's `engines.dsh` range now names dsh 0.3 (`>=0.3.0-alpha.1 <0.4.0`). 1.8.0 still declared `<0.3.0`, so dsh 0.3's plugin manager counted it as made for dsh 0.2. Thanks to @MingxuanXie (#419)
