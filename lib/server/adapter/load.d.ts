@@ -80,7 +80,7 @@ export declare function descendants(table: Map<number, OsProc>, root: number): A
 /**
  * Free and total memory. Linux reads MemAvailable from /proc/meminfo, which counts reclaimable
  * cache as free; `os.freemem` there is MemFree and reads near zero on any busy box. macOS has the
- * same trap (146 MiB shown on a Mac with two thirds free, 2026-12-19), so the free figure elsewhere
+ * same trap (146 MiB shown on a Mac with 1.5 GiB available, 2026-12-19), so the free figure elsewhere
  * is the memory gate's, with `os.freemem` when that has no reading.
  */
 export declare function boxMemory(): Promise<{
