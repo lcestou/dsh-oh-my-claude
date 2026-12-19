@@ -29,7 +29,7 @@ export async function featureSwitchesReply(
   cwd: string | null,
   settingsPath: string,
 ): Promise<{ ok: true } & FeatureSwitches> {
-  const { box, cwd: at } = c.targetOf(url, cwd);
+  const { box, cwd: at } = await c.targetOf(url, cwd);
   const texts = await c.settingsTexts(box, (await c.userSettingsPathOf(box)) ?? settingsPath, at);
 
   // The child inherits dsh's environment, so dsh's is where the disable would be. An absent option

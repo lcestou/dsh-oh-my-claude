@@ -30,7 +30,10 @@ const stand = {
   sessionPersistence: {},
   sessionCwd: async (session: string) => (session === "s1" ? "/work/app" : null),
   knownCwd: async (cwd: string | null) => cwd,
-  targetOf: (_url: URL, cwd: string | null) => ({ box: { configDir: "/home/x/.claude" }, cwd }),
+  targetOf: async (_url: URL, cwd: string | null) => ({
+    box: { configDir: "/home/x/.claude" },
+    cwd,
+  }),
   userSettingsPathOf: async () => undefined,
   settingsTexts: async () => [
     { scope: "user", text: '{"permissions":{"disableBypassPermissionsMode":"disable"}}' },

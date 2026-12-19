@@ -14,7 +14,7 @@
 // later can change how an earlier one folds, and the trailing turn it dropped as unfinished becomes
 // a turn once its reply lands.
 import { stat } from "node:fs/promises";
-import { join } from "node:path";
+import { join } from "./host-path.js";
 import { isEnoent, readAt } from "./remote-fs.js";
 import type { FsBox } from "./remote-fs.js";
 import { foldTranscript } from "./transcript.js";

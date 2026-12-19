@@ -4,7 +4,8 @@ import { stringOf } from "../decode.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { serverText } from "../locale.js";
+import { dirname, join } from "../host-path.js";
 import { UNHANDLED } from "./context.js";
 import type { RouteHandler } from "./context.js";
 import type { RouteCtx } from "../sessions.js";
@@ -30,6 +31,7 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
       IMPORT_LIMIT,
       ROUTE_PREFIX,
       applyReloadSkills,
+      boxOf,
       claudeHomeOf,
       cliEnvFor,
       idIn,
@@ -47,6 +49,7 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
       targetOf,
       validId,
       validMemoryName,
+      workspaceAt,
       writeWithBackup,
     } = c;
 
@@ -99,7 +102,7 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
         });
       }
 
-      const { box, cwd: at } = targetOf(url, cwd);
+      const { box, cwd: at } = await targetOf(url, cwd);
       const dir = await memoryDirAt(box, at);
       const name = url.searchParams.get("name") ?? body.name;
 
@@ -158,7 +161,7 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
         });
       }
 
-      const { box, cwd: at } = targetOf(url, cwd);
+      const { box, cwd: at } = await targetOf(url, cwd);
 
       return json(res, 200, {
         skills: await listSkills(at, await claudeHomeOf(box), box),
@@ -185,7 +188,14 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
       }
 
       const cwd = await knownCwd(body.cwd, sessionPersistence);
-      const { box, cwd: at } = targetOf(url, cwd);
+      // Outside a remote workspace a box session can run in the box's home, where a project skill
+      // would land among the user's own. Settings refuse a project write there for the same reason.
+
+      if (boxOf(url).sshHost && scope === "project" && workspaceAt(cwd) === undefined) {
+        return json(res, 400, { error: serverText("projectSkillNotOnBox") });
+      }
+
+      const { box, cwd: at } = await targetOf(url, cwd);
       const target = skillTargetPath(scope, name, await claudeHomeOf(box), at ?? undefined);
 
       if (target === null) {
@@ -221,7 +231,7 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
         });
       }
 
-      const { box, cwd: at } = targetOf(url, cwd);
+      const { box, cwd: at } = await targetOf(url, cwd);
       const skills = await listSkills(at, await claudeHomeOf(box), box);
       const path = req.method === "GET" ? url.searchParams.get("path") : body.path;
       const entry = skills.find((s) => s.path === path);
@@ -278,7 +288,7 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
         });
       }
 
-      const { box, cwd: at } = targetOf(url, cwd);
+      const { box, cwd: at } = await targetOf(url, cwd);
       const skills = await listSkills(at, await claudeHomeOf(box), box);
       const entry = skills.find((s) => s.path === body.path);
 
@@ -316,7 +326,7 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
         });
       }
 
-      const { box, cwd: at } = targetOf(url, cwd);
+      const { box, cwd: at } = await targetOf(url, cwd);
 
       // Where that instance's CLI keeps .claude.json: inside an exported config dir,
       // else beside the home's .claude, the same rule cliEnvFor applies to the calls.
@@ -340,7 +350,7 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
         });
       }
 
-      const { box, cwd: at } = targetOf(url, cwd);
+      const { box, cwd: at } = await targetOf(url, cwd);
       const files = await listInstructions(at, await claudeHomeOf(box), box);
 
       if (req.method === "GET" && url.pathname === `${ROUTE_PREFIX}/instructions`) {

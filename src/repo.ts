@@ -8,7 +8,7 @@
 // Every read goes through `remote-fs`, so a session on an SSH box is placed in that box's checkout.
 import { lstat, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "./host-path.js";
 import { homeAt, isEnoent, readTextAt } from "./remote-fs.js";
 import type { FsBox } from "./remote-fs.js";
 

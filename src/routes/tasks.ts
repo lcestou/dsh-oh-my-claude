@@ -111,7 +111,7 @@ export function tasksRoutes(c: RouteCtx): RouteHandler {
       }
 
       try {
-        const { box, cwd: at } = targetOf(url, cwd);
+        const { box, cwd: at } = await targetOf(url, cwd);
         const dir = await projectDirAt(box, at);
         const ids = [claudeIdOf(sid), sid];
         const agent = url.searchParams.get("agent");
@@ -156,7 +156,7 @@ export function tasksRoutes(c: RouteCtx): RouteHandler {
       try {
         // The durable file and the transcript answer different halves: the file holds
         // what survives a restart, the transcript is the only record of the rest.
-        const { box, cwd: at } = targetOf(url, cwd);
+        const { box, cwd: at } = await targetOf(url, cwd);
         const durable = await readDurableTasks(box, at);
         const folded = await sessionTranscript(box, await projectDirAt(box, at), sid, claudeIdOf);
 

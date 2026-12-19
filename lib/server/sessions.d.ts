@@ -682,8 +682,8 @@ export interface RouteCtx {
     steersFor: SessionRouteOptions["steersFor"];
     stopTask: SessionRouteOptions["stopTask"];
     targetOf: {
-        (url: URL, cwd: string): CwdTarget<string>;
-        (url: URL, cwd: string | null): CwdTarget<string | null>;
+        (url: URL, cwd: string): Promise<CwdTarget<string>>;
+        (url: URL, cwd: string | null): Promise<CwdTarget<string | null>>;
     };
     taskOutput: SessionRouteOptions["taskOutput"];
     spawnMode: SessionRouteOptions["spawnMode"];

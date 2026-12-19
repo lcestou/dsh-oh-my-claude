@@ -194,7 +194,7 @@ export function statusRoutes(c: RouteCtx): RouteHandler {
     // it would refuse to start on. The MCP servers and the denied calls are read from
     // the routes that already serve them, so nothing is answered twice.
     if (req.method === "GET" && url.pathname === `${ROUTE_PREFIX}/diagnostics`) {
-      const { box, cwd } = targetOf(
+      const { box, cwd } = await targetOf(
         url,
         await knownCwd(url.searchParams.get("cwd"), sessionPersistence),
       );

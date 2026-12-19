@@ -6,7 +6,7 @@
 // tab shows these beside the servers the running process has, so a server added a moment ago has a
 // row before Claude next starts.
 import { parsedWith } from "./schema-fits.js";
-import { dirname, join } from "node:path";
+import { dirname, join } from "./host-path.js";
 import z from "@deepseek-ai/schemastery";
 import { readTextAt } from "./remote-fs.js";
 import type { FsBox } from "./remote-fs.js";

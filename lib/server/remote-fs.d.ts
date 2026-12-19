@@ -76,8 +76,22 @@ export declare const sizeScript: (path: string) => string;
 export declare const plainSizeScript: (root: string, path: string) => string;
 /** The bytes past `offset` (tail counts from 1); nothing when the file is shorter or missing. */
 export declare const tailScript: (path: string, offset: number) => string;
+/** What a remote command returned: `code` is the remote exit status when ssh itself connected. */
+interface Ran {
+    code: number;
+    out: string;
+    err: string;
+}
 /** The script's own output, or null when the marker never arrived and there is no answer to read. */
 export declare const afterMark: (out: string) => string | null;
+/**
+ * Run `script` on `host` and answer what it printed, with the box's own chatter cut away. Rejects
+ * when the marker never arrived: the script did not get as far as its first statement, so `out` is
+ * the box talking to itself rather than an answer, and reading that as one is how an unreachable
+ * box shows up as an empty file that the next save then overwrites. `input`, when given, is written
+ * to the remote shell's stdin and closed; without it stdin is closed at once.
+ */
+declare const ssh: (host: string, script: string, timeout?: number, input?: string) => Promise<Ran>;
 /** Split the read script's answer: the first line is the mtime in seconds, the rest is the file. */
 export declare function splitRead(out: string): FileRead;
 /** The file with its mtime, or null when it does not exist. Throws when the box cannot be reached. */
@@ -116,6 +130,16 @@ export declare function writeAt(box: FsBox, path: string, text: string): Promise
  * rather than assumed: the account there is often not the account here.
  */
 export declare function homeAt(box: FsBox): Promise<string>;
+/** Enters `cwd` the way `sshInvocation` does before it starts Claude, and says whether it could. */
+export declare const farCwdScript: (cwd: string) => string;
+/**
+ * The folder Claude really runs in on this box. A plain local workspace's path usually does not
+ * exist on an SSH box, and the spawn falls back to the box's `$HOME`, so its transcripts, memory
+ * and project files are filed under the home folder. A reader that used the local path found
+ * nothing (Rewind said "No completed prompts yet" after a completed one, seen 2026-12-19). This PC
+ * keeps `cwd`, and so does a box that cannot be asked: the caller's own read reports that fault.
+ */
+export declare function farCwd(box: FsBox, cwd: string, run?: typeof ssh): Promise<string>;
 /** Delete the file; a file that was already gone is not an error. */
 export declare function removeAt(box: FsBox, path: string): Promise<void>;
 /** Delete a directory and everything under it; a directory already gone is not an error. The caller

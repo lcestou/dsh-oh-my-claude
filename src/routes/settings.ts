@@ -73,7 +73,7 @@ export function settingsRoutes(c: RouteCtx): RouteHandler {
         // box that directory is on: a remote workspace's path is real over there and the
         // write is an ssh write like any other. Any other session on a box still has a
         // local cwd that need not exist there, which is what this refuses.
-        const target = targetOf(url, cwd);
+        const target = await targetOf(url, cwd);
         const onWorkspace = workspaceAt(cwd) !== undefined;
 
         if (target.box.sshHost && scope !== "user" && !onWorkspace) {
@@ -120,7 +120,7 @@ export function settingsRoutes(c: RouteCtx): RouteHandler {
 
       // Project and local scope hang off the session's directory, which for a remote
       // workspace is its real path on its box; user scope stays with the named mount.
-      const { box, cwd } = targetOf(
+      const { box, cwd } = await targetOf(
         url,
         await knownCwd(url.searchParams.get("cwd"), sessionPersistence),
       );
@@ -171,7 +171,7 @@ export function settingsRoutes(c: RouteCtx): RouteHandler {
         return json(res, 405, { error: "method not allowed" });
       }
 
-      const { box, cwd } = targetOf(
+      const { box, cwd } = await targetOf(
         url,
         await knownCwd(url.searchParams.get("cwd"), sessionPersistence),
       );
@@ -378,7 +378,7 @@ export function settingsRoutes(c: RouteCtx): RouteHandler {
         });
       }
 
-      const { box, cwd: at } = targetOf(url, cwd);
+      const { box, cwd: at } = await targetOf(url, cwd);
 
       const [files, texts] = await Promise.all([
         claudeHomeOf(box).then((home) => listInstructions(at, home, box)),

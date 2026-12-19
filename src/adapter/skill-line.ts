@@ -3,7 +3,7 @@
 // reads the same file and hands its text to the model beside the line. dsh expands a skill it has
 // itself (its `/name` gesture), so this is only for what Claude Code alone has.
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join } from "../host-path.js";
 
 /**
  * Where Claude Code looks for `/command`: the project's `.claude/skills` and `.claude/commands`,

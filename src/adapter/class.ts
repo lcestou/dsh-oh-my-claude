@@ -5,9 +5,9 @@ import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { access, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { existsSync, watch } from "node:fs";
-import { dirname } from "node:path";
+import { dirname } from "../host-path.js";
 import { hostname, tmpdir, totalmem } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join } from "../host-path.js";
 import type { FarEnv, Spawner, SubprocessHandle, CliModel, WaitingSteer } from "../process.js";
 import { acceptProgram, acceptProgramPath, runCli, withAcceptProgram } from "./accept-program.js";
 import type { AcceptReply } from "./accept-program.js";
@@ -187,7 +187,15 @@ import {
 } from "../transcript.js";
 import { sessionSchedulesFrom } from "../scheduled-tasks.js";
 import { CLOCK_SLACK_MS } from "../cron-time.js";
-import { copyToAt, homeAt, plainSizeAt, readFromAt, readTextAt, sizeAt } from "../remote-fs.js";
+import {
+  copyToAt,
+  farCwd,
+  homeAt,
+  plainSizeAt,
+  readFromAt,
+  readTextAt,
+  sizeAt,
+} from "../remote-fs.js";
 import type { FsBox } from "../remote-fs.js";
 import { checkoutRoot } from "../repo.js";
 import { NEW_FILE_MAX_BYTES, opinions, requestText } from "./second-opinion.js";
@@ -7556,10 +7564,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     try {
       const home = box.sshHost ? `${await homeAt(box)}/.claude` : this.claudeHome;
-      folded = await readTranscript(
-        box,
-        `${home}/projects/${projectDirName(proc.cwd)}/${id}.jsonl`,
-      );
+      const cwd = await farCwd(box, remoteCwdFor(box.sshHost ?? "", proc.cwd));
+      folded = await readTranscript(box, `${home}/projects/${projectDirName(cwd)}/${id}.jsonl`);
     } catch (error) {
       this.log("warn", `seed schedules ${id}: ${errorText(error)}`);
 
@@ -7650,7 +7656,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return undefined;
     }
 
-    const dir = projectDirName(remoteCwdFor(host, cwd));
+    const dir = projectDirName(await farCwd(box, remoteCwdFor(host, cwd)));
 
     return { box, path: `${home}/.claude/projects/${dir}/${id}.jsonl` };
   }

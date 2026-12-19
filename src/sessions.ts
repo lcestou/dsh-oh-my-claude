@@ -23,7 +23,8 @@ import {
   rm,
 } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { dirname, isAbsolute, join } from "node:path";
+import { isAbsolute } from "node:path";
+import { dirname, join } from "./host-path.js";
 import {
   assistantMessageText,
   CLI_ECHO,
@@ -57,6 +58,7 @@ import type { Reach } from "./reach.js";
 import { spawn } from "node:child_process";
 import {
   childPath,
+  farCwd,
   homeAt,
   isEnoent,
   listDirsAt,
@@ -2061,8 +2063,8 @@ export interface RouteCtx {
   steersFor: SessionRouteOptions["steersFor"];
   stopTask: SessionRouteOptions["stopTask"];
   targetOf: {
-    (url: URL, cwd: string): CwdTarget<string>;
-    (url: URL, cwd: string | null): CwdTarget<string | null>;
+    (url: URL, cwd: string): Promise<CwdTarget<string>>;
+    (url: URL, cwd: string | null): Promise<CwdTarget<string | null>>;
   };
   taskOutput: SessionRouteOptions["taskOutput"];
   spawnMode: SessionRouteOptions["spawnMode"];
@@ -3204,7 +3206,8 @@ export function registerSessionRoutes(
    * the turn runs whichever model is selected (adapter's `boxFor`). Reading them through the named
    * provider at the placeholder path answered about this PC and about a directory nothing uses: an
    * Instructions tab listing the owner's own `~/CLAUDE.md`, a Memory tab pointing at a project dir
-   * slugged from the placeholder. Any other cwd is this request's own mount at its own path.
+   * slugged from the placeholder. Any other cwd is this request's own mount, at the folder a turn
+   * there runs in (`farCwd`: a box without that folder runs it in its home).
    */
   const workspaceAt = (cwd: string | null): RemoteWorkspace | undefined =>
     cwd === null ? undefined : remoteWorkspaces.find((w) => w.path === cwd);
@@ -3258,7 +3261,7 @@ export function registerSessionRoutes(
     }
 
     const box = instanceForHost?.(ws.host) ?? { configDir, command: commandOf(), sshHost: ws.host };
-    const path = join(await projectDirAt(box, ws.remoteCwd), `${id}.jsonl`);
+    const path = join(await projectDirAt(box, await farCwd(box, ws.remoteCwd)), `${id}.jsonl`);
     const read = await readAt(box, path).catch(() => null);
 
     if (read === null) {
@@ -3272,18 +3275,20 @@ export function registerSessionRoutes(
   /** Decide which box and path a cwd-scoped read runs against: a remote workspace's real remote
    *  path, else the request's own mount. A string cwd answers a string one: a workspace is only
    *  ever found for a non-null cwd, and its remote cwd is a string. */
-  function targetOf(url: URL, cwd: string): CwdTarget<string>;
-  function targetOf(url: URL, cwd: string | null): CwdTarget<string | null>;
-  function targetOf(url: URL, cwd: string | null): CwdTarget<string | null> {
+  function targetOf(url: URL, cwd: string): Promise<CwdTarget<string>>;
+  function targetOf(url: URL, cwd: string | null): Promise<CwdTarget<string | null>>;
+  async function targetOf(url: URL, cwd: string | null): Promise<CwdTarget<string | null>> {
     const ws = workspaceAt(cwd);
 
     if (ws === undefined) {
-      return { box: boxOf(url), cwd };
+      const box = boxOf(url);
+
+      return { box, cwd: cwd === null ? null : await farCwd(box, cwd) };
     }
 
     const box = instanceForHost?.(ws.host) ?? { configDir, command: commandOf(), sshHost: ws.host };
 
-    return { box, cwd: ws.remoteCwd };
+    return { box, cwd: await farCwd(box, ws.remoteCwd) };
   }
 
   /**
@@ -3497,7 +3502,9 @@ export function registerSessionRoutes(
     // whichever model the session runs, so a local mount would happily run the verb here, against a
     // placeholder dir, and report success for a box that never changed.
     const notOnBox = (url: URL, what: string, cwd: string | null = null): string | undefined =>
-      targetOf(url, cwd).box.sshHost ? `${what} do not reach an SSH box yet` : undefined;
+      (workspaceAt(cwd)?.host ?? boxOf(url).sshHost)
+        ? `${what} do not reach an SSH box yet`
+        : undefined;
 
     // A reload the live process refused counts as not applied: the file is written, the next
     // spawn reads it, and the note says so rather than claiming it landed.

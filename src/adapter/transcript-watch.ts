@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import type { FSWatcher } from "node:fs";
 import { access } from "node:fs/promises";
-import { join } from "node:path";
+import { join } from "../host-path.js";
 import type { FsBox } from "../remote-fs.js";
 import type { WatchRecord } from "../state.js";
 import type { FoldedTurn } from "../transcript.js";
