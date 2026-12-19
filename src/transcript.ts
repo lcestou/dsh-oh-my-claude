@@ -8,7 +8,7 @@ import { open, readdir, stat } from "node:fs/promises";
 import type { Stats } from "node:fs";
 import { readAt } from "./remote-fs.js";
 import type { FsBox } from "./remote-fs.js";
-import { join, resolve } from "node:path";
+import { join, resolve } from "./host-path.js";
 import type { JsonValue } from "./dsh.js";
 import { nativeToolName } from "./adapter/cli.js";
 import { formatToolCall, formatToolResult } from "./translator.js";

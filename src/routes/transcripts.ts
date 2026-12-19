@@ -4,7 +4,7 @@ import { lateParts } from "./late-parts.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { hostname } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join } from "../host-path.js";
 import { UNHANDLED } from "./context.js";
 import type { RouteHandler } from "./context.js";
 import type { Opened, RouteCtx, SearchHit } from "../sessions.js";

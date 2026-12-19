@@ -4,7 +4,8 @@ import { stringOf } from "../decode.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { serverText } from "../locale.js";
+import { dirname, join } from "../host-path.js";
 import { UNHANDLED } from "./context.js";
 import type { RouteHandler } from "./context.js";
 import type { RouteCtx } from "../sessions.js";
@@ -47,6 +48,7 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
       targetOf,
       validId,
       validMemoryName,
+      workspaceAt,
       writeWithBackup,
     } = c;
 
@@ -186,6 +188,13 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
 
       const cwd = await knownCwd(body.cwd, sessionPersistence);
       const { box, cwd: at } = await targetOf(url, cwd);
+
+      // Outside a remote workspace a box session can run in the box's home, where a project skill
+      // would land among the user's own. Settings refuse a project write there for the same reason.
+      if (box.sshHost && scope === "project" && workspaceAt(cwd) === undefined) {
+        return json(res, 400, { error: serverText("projectSkillNotOnBox") });
+      }
+
       const target = skillTargetPath(scope, name, await claudeHomeOf(box), at ?? undefined);
 
       if (target === null) {

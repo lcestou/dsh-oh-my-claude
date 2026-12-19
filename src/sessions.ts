@@ -23,7 +23,8 @@ import {
   rm,
 } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { dirname, isAbsolute, join } from "node:path";
+import { isAbsolute } from "node:path";
+import { dirname, join } from "./host-path.js";
 import {
   assistantMessageText,
   CLI_ECHO,
@@ -3260,7 +3261,7 @@ export function registerSessionRoutes(
     }
 
     const box = instanceForHost?.(ws.host) ?? { configDir, command: commandOf(), sshHost: ws.host };
-    const path = join(await projectDirAt(box, ws.remoteCwd), `${id}.jsonl`);
+    const path = join(await projectDirAt(box, await farCwd(box, ws.remoteCwd)), `${id}.jsonl`);
     const read = await readAt(box, path).catch(() => null);
 
     if (read === null) {
@@ -3287,7 +3288,7 @@ export function registerSessionRoutes(
 
     const box = instanceForHost?.(ws.host) ?? { configDir, command: commandOf(), sshHost: ws.host };
 
-    return { box, cwd: ws.remoteCwd };
+    return { box, cwd: await farCwd(box, ws.remoteCwd) };
   }
 
   /**

@@ -40,6 +40,8 @@ export function InstructionsBody({ sessionId, ctx }: { sessionId: string; ctx: C
   useLocale();
   const cwd = ctx.sessions.list.getSnapshot()?.byId[sessionId]?.cwd;
   const [files, setFiles] = useState<Array<InstructionFile>>([]);
+  // A box can take seconds to answer; until it has, "none" would be a claim nobody checked.
+  const [loaded, setLoaded] = useState(false);
   const [file, setFile] = useState<InstructionFile | null>(null);
   const [text, setText] = useState("");
   const [saved, setSaved] = useState("");
@@ -74,7 +76,14 @@ export function InstructionsBody({ sessionId, ctx }: { sessionId: string; ctx: C
 
     fetch(`${ROUTE}/instructions?${q}`)
       .then((r) => readJson<{ files?: Array<InstructionFile> }>(r))
-      .then((b) => mounted.current && setFiles(b.files ?? []))
+      .then((b) => {
+        if (mounted.current) {
+          setFiles(b.files ?? []);
+          setLoaded(true);
+        }
+
+        return b;
+      })
       .catch((cause: unknown) => mounted.current && setError(errorText(cause)));
   }, [cwd, q]);
 
@@ -171,8 +180,10 @@ export function InstructionsBody({ sessionId, ctx }: { sessionId: string; ctx: C
 
   return (
     <div style={bodyFlow}>
-      {file === null && files.length === 0 && (
-        <span style={{ ...meta, padding: "4px 0" }}>{t("panel.instructions.none")}</span>
+      {file === null && files.length === 0 && !error && (
+        <span aria-live="polite" style={{ ...meta, padding: "4px 0" }}>
+          {t(loaded ? "panel.instructions.none" : "loading")}
+        </span>
       )}
       {file === null ? (
         files.map((f) => (

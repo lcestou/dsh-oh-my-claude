@@ -5,9 +5,9 @@ import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { access, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { existsSync, watch } from "node:fs";
-import { dirname } from "node:path";
+import { dirname } from "../host-path.js";
 import { hostname, tmpdir, totalmem } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join } from "../host-path.js";
 import type { FarEnv, Spawner, SubprocessHandle, CliModel, WaitingSteer } from "../process.js";
 import { acceptProgram, acceptProgramPath, runCli, withAcceptProgram } from "./accept-program.js";
 import type { AcceptReply } from "./accept-program.js";
@@ -7564,10 +7564,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     try {
       const home = box.sshHost ? `${await homeAt(box)}/.claude` : this.claudeHome;
-      folded = await readTranscript(
-        box,
-        `${home}/projects/${projectDirName(proc.cwd)}/${id}.jsonl`,
-      );
+      const cwd = await farCwd(box, remoteCwdFor(box.sshHost ?? "", proc.cwd));
+      folded = await readTranscript(box, `${home}/projects/${projectDirName(cwd)}/${id}.jsonl`);
     } catch (error) {
       this.log("warn", `seed schedules ${id}: ${errorText(error)}`);
 

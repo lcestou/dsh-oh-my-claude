@@ -2,7 +2,7 @@
 // beside the session's own (`<session>/subagents/agent-<id>.jsonl`). The CLI shows a subagent's
 // work while it runs and folds it away when it ends; the Tasks tab lists these so a finished run
 // can be opened later.
-import { join } from "node:path";
+import { join } from "./host-path.js";
 import z from "@deepseek-ai/schemastery";
 import { listNamesAt, readAt, sizeAt } from "./remote-fs.js";
 import type { FsBox } from "./remote-fs.js";

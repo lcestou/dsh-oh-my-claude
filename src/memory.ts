@@ -3,7 +3,7 @@
 //
 // Every read and write goes through `remote-fs`, so a session running on an SSH box lists and edits
 // that box's memories rather than this PC's. A box that is this PC still lands on `node:fs`.
-import { join } from "node:path";
+import { join } from "./host-path.js";
 import { listNamesAt, readAt, readTextAt, removeAt, writeAt } from "./remote-fs.js";
 import type { FsBox } from "./remote-fs.js";
 

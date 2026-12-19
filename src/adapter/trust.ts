@@ -20,7 +20,7 @@
 // are already gone. A project `.mcp.json` server named like the bridge (`dsh`) does not shadow it
 // either: the `--mcp-config` one is the only one that starts.
 import { realpath } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join } from "../host-path.js";
 import z from "@deepseek-ai/schemastery";
 import { parsedWith } from "../schema-fits.js";
 import { homeAt, listNamesAt, readTextAt } from "../remote-fs.js";
