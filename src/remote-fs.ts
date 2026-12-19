@@ -580,9 +580,16 @@ export function farCwd(box: FsBox, cwd: string, run: typeof ssh = ssh): Promise<
   }
 
   const key = `${host}\0${cwd}`;
+
+  for (const [old, { at }] of farCwds) {
+    if (Date.now() - at >= FAR_CWD_MS) {
+      farCwds.delete(old);
+    }
+  }
+
   const known = farCwds.get(key);
 
-  if (known !== undefined && Date.now() - known.at < FAR_CWD_MS) {
+  if (known !== undefined) {
     return known.cwd;
   }
 

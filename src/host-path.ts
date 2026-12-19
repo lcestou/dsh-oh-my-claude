@@ -22,4 +22,5 @@ export function hostPath(own: HostPath): HostPath {
   };
 }
 
+/** The four functions as this PC uses them: its own rules, or POSIX for a path on a box. */
 export const { join, dirname, basename, resolve } = hostPath(nodePath);

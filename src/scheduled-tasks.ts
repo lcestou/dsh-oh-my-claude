@@ -3,7 +3,7 @@
 // the only trace of them is the CronCreate call in the transcript. This is an I/O boundary: the
 // file and the folded transcript are decoded here, and every field is defaulted.
 import { isRec } from "./decode.js";
-import { join } from "node:path";
+import { join } from "./host-path.js";
 import { readTextAt } from "./remote-fs.js";
 import type { FsBox } from "./remote-fs.js";
 import type { FoldedTranscript } from "./transcript.js";
