@@ -1,6 +1,6 @@
 {
   "name": "dsh-oh-my-claude",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "type": "module",
   "description": "Claude Code for dsh (DeepSeek Harness): runs your logged-in Claude Code CLI as a model provider, with live models, session resume, approvals, rewind, memory and remote SSH workspaces",
   "icon": "icon.svg",
@@ -62,16 +62,16 @@
     "@deepseek-ai/dsh-brand": "0.2.3-alpha.4",
     "@deepseek-ai/dsh-client-ui-primitives": "^0.1.2-rc.1",
     "@deepseek-ai/dsh-llm": "0.2.3-alpha.4",
-    "@oxlint/plugins": "1.96.0",
+    "@oxlint/plugins": "1.98.0",
     "@types/node": "^26.6.12",
     "@types/react": "19",
-    "fallow": "^3.57.0",
-    "oxfmt": "^0.82.0",
-    "oxlint": "1.96.0",
+    "fallow": "^3.59.1",
+    "oxfmt": "^0.83.0",
+    "oxlint": "1.98.0",
     "react": "19",
     "react-dom": "19",
-    "tsrs": "7.1.0-rc.4",
-    "typescript": "^7.0.2"
+    "tsrs": "7.1.0",
+    "typescript": "^7.1.2"
   },
   "peerDependencies": {
     "@deepseek-ai/dsh-brand": ">=0.3.0-alpha.1 <0.4.0",

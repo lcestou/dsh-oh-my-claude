@@ -338,6 +338,7 @@ function LiveTasksSection({ sessionId }: { sessionId: string }) {
 
   // Stop all, the terminal's Ctrl+X Ctrl+K, only once there are two to stop: one row has its own.
   const live = shown.filter((task) => task.endedAt === undefined);
+  // oxlint-disable-next-line react/purity -- elapsed times are meant to move; the poll re-renders this every 3 s
   const now = Date.now();
 
   // "3 running · 51.7K tokens in background work"; each part only when it has something to say.
