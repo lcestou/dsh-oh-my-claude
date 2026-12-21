@@ -6939,6 +6939,7 @@ console.log("auto on full access ok");
 
   const bridged = ["llama", "mint", "verify"];
 
+  /** True once the background catalog save holds every name both frames bridged. */
   const saved = async () =>
     (await loadCommandCatalog(dir)).filter((n) => bridged.includes(n)).length === bridged.length;
 
