@@ -503,6 +503,13 @@ import { removeOnExit, tempDir } from "./test-tmp.js";
 import type { McpBridge } from "./mcp.js";
 import type { Decision, SessionOptions } from "./adapter/types.js";
 
+/** Poll `cond` every 5 ms for up to 2 s; a fixed sleep flakes under a loaded suite. */
+async function until(cond: () => boolean | Promise<boolean>): Promise<void> {
+  for (let i = 0; i < 400 && !(await cond()); i++) {
+    await sleep(5);
+  }
+}
+
 // The plugin hands a Claude Code it starts with a stated window these two variables, and that
 // Claude's shell passes them on, so a suite run from such a session saw a window the person had
 // set and the router-row window checks failed. The suite only ever sets them in settings files.
@@ -6929,10 +6936,16 @@ console.log("auto on full access ok");
   a.stateDir = dir;
   await a.bridgeCommands(["llama", "mint"], undefined);
   await a.bridgeCommands(["verify"], undefined);
-  await sleep(50);
+
+  const bridged = ["llama", "mint", "verify"];
+
+  const saved = async () =>
+    (await loadCommandCatalog(dir)).filter((n) => bridged.includes(n)).length === bridged.length;
+
+  await until(saved);
   assert.deepEqual(
-    (await loadCommandCatalog(dir)).filter((n) => ["llama", "mint", "verify"].includes(n)),
-    ["llama", "mint", "verify"],
+    (await loadCommandCatalog(dir)).filter((n) => bridged.includes(n)),
+    bridged,
     "every bridged name, not the last frame",
   );
   // And a second instance over the same state dir — dsh re-instantiates the plugin when settings
@@ -6940,7 +6953,7 @@ console.log("auto on full access ok");
   const b = new ClaudeCodeAdapter(fakePluginContext(base), Config({ commandBridge: true }));
   b.stateDir = dir;
   await b.bridgeCommands(["compact"], undefined);
-  await sleep(50);
+  await until(async () => (await loadCommandCatalog(dir)).includes("compact"));
   const after = await loadCommandCatalog(dir);
   assert.ok(
     after.includes("llama") && after.includes("mint"),

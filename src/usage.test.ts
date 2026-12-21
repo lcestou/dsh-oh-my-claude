@@ -20,6 +20,13 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fakePluginContext, objectOf, serveRoutes } from "./test-context.js";
 import type { RouteHandler } from "./test-context.js";
 
+/** Poll `cond` every 5 ms for up to 2 s; a fixed sleep flakes under a loaded suite. */
+async function until(cond: () => boolean | Promise<boolean>): Promise<void> {
+  for (let i = 0; i < 400 && !(await cond()); i++) {
+    await sleep(5);
+  }
+}
+
 // The endpoint names a slightly different instant on every read; both land on the same minute.
 assert.deepEqual(
   usageWindows({
@@ -519,7 +526,19 @@ console.log("breakdown-cache ok");
   };
 
   const reader = () => createUsageReader(file, fake, () => clock);
-  const flush = () => sleep(30);
+
+  /** The `limitedUntil` the background save last put on disk for `home`: undefined before the
+   *  first save lands, so a poll can wait for it. */
+  const onDisk = (): number | undefined => {
+    try {
+      const entry = objectOf(objectOf(JSON.parse(readFileSync(file, "utf8"))).entries)[home];
+      const until = objectOf(entry).limitedUntil;
+
+      return typeof until === "number" ? until : undefined;
+    } catch {
+      return undefined;
+    }
+  };
 
   const first = reader();
   // many tabs asking at once share one read; later asks inside the cache life read nothing
@@ -529,7 +548,7 @@ console.log("breakdown-cache ok");
   clock += 60_000;
   await first(home);
   assert.equal(calls, 1);
-  await flush();
+  await until(() => onDisk() !== undefined);
 
   // a restart (new reader, same file) with the endpoint limited: last good figures, not an error
   mode = "limited";
@@ -542,7 +561,7 @@ console.log("breakdown-cache ok");
   await second(home);
   await second(home);
   assert.equal(calls, 2);
-  await flush();
+  await until(() => (onDisk() ?? 0) > 0);
 
   // the backoff deadline survived a second restart too
   const third = reader();
@@ -556,8 +575,8 @@ console.log("breakdown-cache ok");
   const back = await third(home);
   assert.equal(calls, 3);
   assert.ok(back.ok && back.stale === undefined);
-  await flush();
-  assert.equal(JSON.parse(readFileSync(file, "utf8")).entries[home].limitedUntil, 0);
+  await until(() => onDisk() === 0);
+  assert.equal(onDisk(), 0);
 
   // any failure with a good reply known shows it, stale; another login's figures are never lent
   mode = "down";
