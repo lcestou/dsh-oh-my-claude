@@ -64,6 +64,37 @@ const built = (out: ReturnType<typeof buildAddServer>) => {
     { type: "stdio", command: "x", args: [] },
     "blank lines are not env",
   );
+
+  // A key named like the failure shape is still just a key.
+  assert.deepEqual(
+    built(
+      buildAddServer({
+        name: "x",
+        scope: "local",
+        transport: "stdio",
+        command: "x",
+        env: "error=1",
+      }),
+    ).json,
+    {
+      type: "stdio",
+      command: "x",
+      args: [],
+      env: { error: "1" },
+    },
+  );
+  assert.deepEqual(
+    built(
+      buildAddServer({
+        name: "x",
+        scope: "local",
+        transport: "http",
+        url: "https://h",
+        headers: "error: 1",
+      }),
+    ).json,
+    { type: "http", url: "https://h", headers: { error: "1" } },
+  );
 }
 
 // An http or sse server: an absolute http(s) URL and optional headers.

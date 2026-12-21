@@ -44,13 +44,14 @@ const lines = (text: JsonValue | undefined): Array<string> =>
 /**
  * `KEY=value` per line into an object, or the reason it is not one. The value keeps any `=` it
  * contains; an empty value is allowed, since an env var set to the empty string is a real setting.
+ * The reason comes back as a bare string, so a key named `error` is just a key.
  */
 const pairs = (
   text: JsonValue | undefined,
   split: string,
   label: string,
   key: RegExp,
-): Record<string, string> | { error: string } => {
+): Record<string, string> | string => {
   const out: Record<string, string> = {};
 
   for (const line of lines(text)) {
@@ -58,7 +59,7 @@ const pairs = (
     const name = at === -1 ? "" : line.slice(0, at).trim();
 
     if (!key.test(name)) {
-      return { error: `each ${label} line reads ${label === "env" ? "KEY=value" : "Name: value"}` };
+      return `each ${label} line reads ${label === "env" ? "KEY=value" : "Name: value"}`;
     }
 
     out[name] = line.slice(at + split.length).trim();
@@ -66,10 +67,6 @@ const pairs = (
 
   return out;
 };
-
-/** True for the shape `pairs` returns when a line does not parse. */
-const isError = (value: Record<string, string> | { error: string }): value is { error: string } =>
-  "error" in value;
 
 /** The form the browser posts. Every field arrives as text; nothing here is trusted. */
 export interface AddServerForm {
@@ -111,8 +108,8 @@ export function buildAddServer(
 
     const env = pairs(form.env, "=", "env", /^[A-Za-z_]\w*$/);
 
-    if (isError(env)) {
-      return env;
+    if (typeof env === "string") {
+      return { error: env };
     }
 
     const json: McpServerJson = { type: "stdio", command, args: lines(form.args) };
@@ -143,8 +140,8 @@ export function buildAddServer(
 
   const headers = pairs(form.headers, ":", "header", /^[\w-]+$/);
 
-  if (isError(headers)) {
-    return headers;
+  if (typeof headers === "string") {
+    return { error: headers };
   }
 
   const json: McpServerJson = { type: transport, url };
