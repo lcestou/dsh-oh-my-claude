@@ -7159,13 +7159,13 @@ console.log("command-catalog-live ok");
   assert.equal(run("status").text, serverText("ultracodeStatusOn"));
   a.processFor = () => proc;
   assert.equal(run("off").text, serverText("ultracodeOff"));
-  await sleep(30);
+  await until(() => run("status").text === serverText("ultracodeStatusOff"));
   assert.equal(run("status").text, serverText("ultracodeStatusOff"));
   assert.ok(await saved({ "ultracode-session": false }), "the session is saved as off");
   // A model that does not offer it: asked for, acknowledged, not in force.
   available = false;
   run("on");
-  await sleep(30);
+  await until(() => run("status").text === serverText("ultracodeStatusUnavailable"));
   assert.equal(run("status").text, serverText("ultracodeStatusUnavailable"));
   // A session nobody set is never sent anything.
   sent.length = 0;
