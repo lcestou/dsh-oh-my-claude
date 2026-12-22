@@ -6786,6 +6786,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         onExit: (p) => this.processExited(spec.sessionId, key2, p),
       });
 
+      proc.cutPromptHanded = info.prompted;
       proc.key = specKey(procSpec);
       proc.resuming = true;
       this.adoptedTrust(spec.sessionId, procSpec);

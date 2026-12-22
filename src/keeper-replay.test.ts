@@ -138,6 +138,32 @@ await wait(300);
 
 assert.deepEqual(seenByC, [], "a line a turn used is not replayed");
 
+// A prompt Claude has not answered yet is on record for the next dsh, which must not send it again
+// from its own log. Its result clears that, but only once a turn has used it.
+const prompted = () => readKeeperInfo(dir)?.prompted;
+
+assert.equal(prompted(), false, "nothing handed over yet");
+
+c.stdin.write('{"type":"user","text":"wait"}\n');
+
+await until(() => prompted() === true);
+
+assert.equal(prompted(), true, "a prompt is on record before Claude writes anything");
+
+c.stdin.write("go\n");
+
+await until(() => seenByC.length >= 5);
+
+assert.equal(prompted(), true, "a result nobody used clears nothing");
+
+for (let i = 0; i < 5; i++) {
+  c.ack?.(i);
+}
+
+await until(() => prompted() === false);
+
+assert.equal(prompted(), false, "its result, used, does");
+
 console.log("keeper-replay ok");
 
 c.terminate();

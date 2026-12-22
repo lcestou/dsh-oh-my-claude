@@ -17,7 +17,7 @@
  * `err.log`, `pid` (the session leader; its pgid, for the kill), `born` (its start time),
  * `exit` (the CLI's exit code).
  */
-import { isRec } from "./decode.js";
+import { isPromptLine, isRec, isResultLine } from "./decode.js";
 import { createHash, randomBytes } from "node:crypto";
 import { PassThrough, Writable } from "node:stream";
 import { createInterface } from "node:readline";
@@ -31,7 +31,6 @@ import {
   nodeSpawner,
   shq,
   sshArgs,
-  isResultLine,
   isStoredProcessSpec,
 } from "./process.js";
 import type { ClaudeProcessSpec, FarEnv, SubprocessHandle } from "./process.js";
@@ -106,13 +105,10 @@ export interface HoldMail {
   ending?: number;
 }
 
-/** Whether a stdin line is a message for Claude to answer, by how `userTurnLine` begins one. */
-const isPrompt = (line: string): boolean => line.startsWith('{"type":"user"');
-
 /** Whether the user message Claude was last given has no used result yet: it is Claude's already, or
  *  waits in `unsent`. The second is asked too, as a result of an older turn clears `prompted`. */
 export const promptHanded = (mail: HoldMail): boolean =>
-  mail.prompted || mail.unsent.some(({ line }) => isPrompt(line));
+  mail.prompted || mail.unsent.some(({ line }) => isPromptLine(line));
 
 /** How long an End is tried on a box that never answers before it is given up. */
 export const END_TRIES_MS = 7 * 24 * 60 * 60 * 1000;
@@ -478,7 +474,7 @@ export function holdHandle(
 
         const message = { client, n: ++lastSent, line };
         mail.unsent.push(message);
-        mail.prompted ||= isPrompt(line);
+        mail.prompted ||= isPromptLine(line);
 
         if (current && ready) {
           sendLine(current, message);
