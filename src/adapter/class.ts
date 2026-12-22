@@ -146,6 +146,7 @@ import {
   rememberStarted,
   CLAUDE_HOME,
   resolveClaudeHome,
+  loadCommandCatalog,
   saveCommandCatalog,
   savePermissionMode,
   saveTurnRecords,
@@ -3137,6 +3138,38 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   }
 
   /**
+   * Put the commands in dsh's menu at boot, where no init frame has come yet: the plugin's own
+   * three, then the catalog saved on disk. A box where Claude never ran has no catalog and still
+   * needs the three: `/temporary` typed before the first turn went to Claude as a message. The
+   * load answers `[]` on any failure; a failed bridge rejects.
+   */
+  async restoreCommands(): Promise<void> {
+    this.registerOwnCommands();
+    const names = await loadCommandCatalog(this.stateDir);
+
+    if (names.length > 0) {
+      await this.bridgeCommands(names, undefined, false);
+    }
+  }
+
+  /** Register the plugin's own three commands, each once, and answer dsh's command service;
+   *  undefined when the bridge is off, on a second mount, or before dsh mounts the service. */
+  registerOwnCommands(): PluginContext["commands"] {
+    // Optional service: cordis rejects `ctx.commands` unless it is in `inject`; `get` does not.
+    const commands = this.ctx?.get("commands");
+
+    if (!this.config.commandBridge || this.providerId !== "claude-code" || !commands) {
+      return undefined;
+    }
+
+    this.registerTemporaryCommand(commands);
+    this.registerAsideCommand(commands);
+    this.registerUltracodeCommand(commands);
+
+    return commands;
+  }
+
+  /**
    * Register Claude Code's slash commands (from the CLI's init frame) as dsh `/commands`. The
    * handler hands the line to Claude as the next prompt, where the CLI expands the skill or
    * custom command the way the terminal does; dsh keeps its own command of the same name.
@@ -3158,10 +3191,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     agent: Agent | undefined,
     fromFrame = true,
   ): Promise<void> {
-    // Optional service: cordis rejects `ctx.commands` unless it is in `inject`; `get` does not.
-    const commands = this.ctx?.get("commands");
+    // The plugin's own three first: three registrations cannot overrun the tab, and spaced behind
+    // a full catalog they would reach the menu seconds after a restart.
+    const commands = this.registerOwnCommands();
 
-    if (!this.config.commandBridge || this.providerId !== "claude-code" || !commands) {
+    if (!commands) {
       return;
     }
 
@@ -3169,11 +3203,6 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const g: typeof globalThis & { [COMMAND_CATALOG]?: Array<string> } = globalThis;
     g[COMMAND_CATALOG] = names;
     const failed: Array<string> = [];
-    // The plugin's own three first: three registrations cannot overrun the tab, and spaced behind
-    // a full catalog they would reach the menu seconds after a restart.
-    this.registerTemporaryCommand(commands);
-    this.registerAsideCommand(commands);
-    this.registerUltracodeCommand(commands);
 
     // globalThis carries the catalog across a hot reload; the file carries it across a restart,
     // which adopts the running Claude and so never sees a second init frame. It is written now,
