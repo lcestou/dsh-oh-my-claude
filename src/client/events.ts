@@ -492,6 +492,31 @@ export function subscribe<K extends keyof EventData>(kind: K, fn: Listener<K>): 
   };
 }
 
+/**
+ * What this tab last heard for each session, by session id, for a widget's first draw when a session
+ * is opened again. It can be out of date, so the widget still subscribes and seeds. Drawing blank
+ * and filling in a moment later made the browser lay out the whole conversation again for each late
+ * node, and dsh measures its composer row on any change in it: over 100 ms a time at phone speed
+ * (2026-12-22).
+ * shortcut: never trimmed, one entry per session opened in this tab; cap it if a tab ever walks
+ * through thousands.
+ */
+export const lastTurns = new Map<string, Array<TurnRecord>>();
+export const lastPermissionMode = new Map<string, PermissionModeState>();
+
+// An empty list is "no records to hand out right now" (see CostLine), so it replaces nothing.
+subscribe("turns", (session, data) => {
+  if (session !== null && data.turns && data.turns.length > 0) {
+    lastTurns.set(session, data.turns);
+  }
+});
+
+subscribe("permission-mode", (session, data) => {
+  if (session !== null) {
+    lastPermissionMode.set(session, data);
+  }
+});
+
 /** One of KINDS, or undefined for an event name the server never sends. */
 const kindOf = (name: string): keyof EventData | undefined => KINDS.find((k) => k === name);
 

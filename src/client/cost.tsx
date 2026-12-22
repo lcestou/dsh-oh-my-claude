@@ -19,7 +19,7 @@ import {
   useNarrow,
 } from "./shared.js";
 import type { ClientCtx } from "./shared.js";
-import { pollEvery, seed, subscribe } from "./events.js";
+import { lastTurns, pollEvery, seed, subscribe } from "./events.js";
 import type { TurnRecord, TurnsReply } from "./events.js";
 import { paintSpeed, touchesSpeed, tokensPerSecond } from "./speed.js";
 import { Spark, sparkNode } from "./spark.js";
@@ -299,7 +299,9 @@ export const isStatsRow = (el: StatsRowCandidate): boolean => {
 /** Cost readout in dsh's footer stats row: only when the open session is a Claude mount. */
 export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx }) {
   useLocale();
-  const [turns, setTurns] = useState<Array<TurnRecord>>([]);
+  // A session opened again starts from its last known records, so the pill goes up with the page and
+  // not a second later (see `lastTurns`).
+  const [turns, setTurns] = useState<Array<TurnRecord>>(() => lastTurns.get(sessionId) ?? []);
   // What the poll compares against without listing `turns` as a dependency of its effect.
   const turnsRef = useRef<Array<TurnRecord>>([]);
   const visibleRef = useRef(true);
@@ -569,8 +571,8 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
   // nodes now stay where they are and only their text is rewritten.
   // Same reason as `mineRef`: these feed nodes injected into dsh's own row, and `tryHook` writes
   // `textRef.current` straight onto the screen. Written in a layout effect, so what lands there
-  // comes from a render React committed. Layout effects run before the passive effect below, so
-  // the sync still sees the new text.
+  // comes from a render React committed. This effect is declared before the hook's below, so the
+  // sync still sees the new text.
   const textRef = useRef(text);
   const titleRef = useRef(title);
   const overRef = useRef(false);
@@ -586,7 +588,9 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
     syncRef.current();
     // The refs keep one identity for the component's life, so listing them reruns nothing.
   }, [text, title, open, over, textRef, titleRef, openRef, overRef]);
-  useEffect(() => {
+  // Before paint: on a session opened again the text is known from the first draw, and hooked any
+  // later the plain text below would stand on a line of its own for a frame.
+  useLayoutEffect(() => {
     let inline: HTMLSpanElement | undefined;
     let body: HTMLSpanElement | undefined;
     let trigger: HTMLButtonElement | undefined; // the pill itself, in the pill row only

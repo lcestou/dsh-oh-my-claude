@@ -4,7 +4,16 @@
 // in for the browser's, since the test runner has none.
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
-import { OPEN_GRACE_MS, openStream, seed, streamHas, streamOpening } from "./events.js";
+import {
+  dispatch,
+  lastPermissionMode,
+  lastTurns,
+  OPEN_GRACE_MS,
+  openStream,
+  seed,
+  streamHas,
+  streamOpening,
+} from "./events.js";
 
 /** A stand-in EventSource the test opens, answers and fails by hand. */
 class FakeSource {
@@ -241,6 +250,31 @@ const counter = () => {
   assert.equal(streamHas("trust-checked", "late"), false, "an undelivered one is not");
   assert.equal(streamHas("claude-update", "other"), false, "nor for another session");
   cancel();
+}
+
+// A session opened again draws from what the tab last heard, after the stream moved elsewhere. An
+// empty list says nothing, so it does not take the known records away.
+{
+  const total = {
+    costUsd: 1,
+    durationMs: 1,
+    input: 1,
+    output: 1,
+    cacheRead: 0,
+    cacheWrite: 0,
+    count: 1,
+  };
+
+  const record = { at: 1, apiMs: 1, turns: 1, ...total };
+  const mode = { mode: "plan", override: null, modes: [], accessMode: null, ceiling: "" };
+  openStream("again");
+  dispatch("turns", "again", { turns: [record], total });
+  dispatch("permission-mode", "again", mode);
+  openStream("elsewhere");
+  dispatch("turns", "again", { turns: [], total });
+  assert.deepEqual(lastTurns.get("again"), [record], "the records outlive the stream");
+  assert.equal(lastPermissionMode.get("again"), mode, "and so does the mode");
+  assert.equal(lastTurns.get("elsewhere"), undefined, "a session not heard of has none");
 }
 
 console.log("client events: seed ok");
