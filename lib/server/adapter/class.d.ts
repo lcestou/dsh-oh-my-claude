@@ -732,9 +732,10 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     readonly syncingCompactions: Set<string>;
     /** Sessions where a typed `/compact` is on its way to the CLI as the next turn. dsh's check before
      *  that turn's step is refused, or the CLI would compact twice, the second time a summary of its
-     *  own summary; the turn's `compact_boundary` feeds `syncCompaction` instead. Cleared when a new
-     *  Claude turn starts, not at a running turn's next step, where the `/compact` still waits; one
-     *  taken out of the queue is forgotten then too. */
+     *  own summary; the turn's `compact_boundary` feeds `syncCompaction` instead. Not refused with a
+     *  model switch pending: dsh gives up a switch whose compaction fails, so no turn would start and
+     *  the mark would stay. Cleared when a new Claude turn starts, not at a running turn's next step,
+     *  where the `/compact` still waits; one taken out of the queue is forgotten then too. */
     readonly compactQueued: Set<string>;
     /**
      * Shadow dsh's `/compact` for one Claude session with Claude Code's. dsh's global `/compact`
@@ -751,13 +752,15 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     mountCompactOverride(agent: Agent | undefined): void;
     /** Mount the override on those of `agents` whose session runs on this provider. Never throws: it
      *  runs while dsh creates an agent, which a throw would fail, and while this plugin loads. What
-     *  is missed here is mounted on the session's first turn. */
+     *  is missed here is mounted on the session's first turn. With `resume: false` there is no such
+     *  turn and no Claude session to compact, so dsh's own `/compact` stays. */
     private mountCompactEarly;
     /** Queue `/compact`, with any `instructions` for the summary, as the session's next prompt. The
      *  mark goes to the mount that turn runs on, where dsh's check before it asks, and is set first,
-     *  since an idle session's turn starts inside `followup`. Throws what `followup` throws, with the
-     *  mark taken back. Not remembered in `commandRows`: `compactQueued` already expects this row to
-     *  run as `/compact`, so an edit into plain text leaves it in the queue. */
+     *  since an idle session's turn starts inside `followup`. No mark with `resume: false`, whose
+     *  one-shots would never clear it. Throws what `followup` throws, with the mark taken back. Not
+     *  remembered in `commandRows`: `compactQueued` already expects this row to run as `/compact`, so
+     *  an edit into plain text leaves it in the queue. */
     private queueCompact;
     /** dsh's compaction service for an agent. dsh's web and desktop profiles mount it inside each
      *  agent preset and disable the root one, so the agent's own preset is asked first, the way dsh's

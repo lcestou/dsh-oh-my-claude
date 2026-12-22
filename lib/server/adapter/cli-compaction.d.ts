@@ -26,8 +26,9 @@ export type CompactionFacts = {
     ownProvider: string;
     /** An exchange held in a terminal is being shown in this session, or waits to be. */
     exchange: boolean;
-    /** A terminal wrote turns the live process never read. `revive` hands that process back as it is,
-     *  and a `/compact` there would fork the transcript without them. */
+    /** The live process is due to be replaced: a terminal wrote turns it never read, or its login or
+     *  program was refused. A prompt would replace it; `revive` hands it back as it is, and a
+     *  `/compact` there would run on the old context or login. */
     stale: boolean;
     /** A live process, or a turn since dsh started whose spec can start one, to run `/compact` on. */
     reachable: boolean;
@@ -54,7 +55,7 @@ export declare const cliMidTurn: (proc: {
     steerPending: boolean;
 }) => boolean;
 /** Pick the route; a pending CLI summary wins over the rest, since reusing it costs nothing and
- *  leaves the CLI alone. The two terminal checks come last: what they read stays set for the whole
- *  dsh turn an exchange lands in, so asked before `midTurn` they would run the one-shot summarizer
- *  ahead of every step of it, and that never lowers the figure dsh reads. */
+ *  leaves the CLI alone. `exchange` and `stale` come last: they stay set for the whole dsh
+ *  turn they arise in, so asked before `midTurn` they would run the one-shot summarizer ahead of
+ *  every step of it, and that never lowers the figure dsh reads. */
 export declare function compactionRoute(facts: CompactionFacts): CompactionRoute;
