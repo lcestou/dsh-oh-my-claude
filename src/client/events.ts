@@ -348,8 +348,11 @@ let source: EventSource | undefined;
 let openSession: string | null = null;
 let lastMessageAt = 0;
 
-/** When the current source was created; a CONNECTING source younger than the grace is opening. */
-let openedAt = 0;
+/** Whether the current source has had its OPEN_GRACE_MS; a CONNECTING source is opening until then. */
+let graceOver = true;
+
+/** Stops the current source's grace, when a newer source takes its place. */
+let cancelGrace: (() => void) | undefined;
 
 /** Whether the current stream said its late snapshot parts are all written (`snapshot-done`). */
 let lateDone = false;
@@ -361,6 +364,34 @@ let trusted = true;
 
 /** How long a widget's first read waits for an opening stream's snapshot before it goes out. */
 export const OPEN_GRACE_MS = 1500;
+
+/**
+ * Calls `fn` once the page has been free for about `ms`, and returns the cancel. A single timer
+ * counts the time the page was blocked too: opening a long session on a phone blocks it for two or
+ * three seconds, so the wait was over before the browser could hand over frames that had already
+ * arrived, and every widget sent its own read on top (2026-12-22). Here a block counts as one step
+ * however long it lasts, since each step is only set once the one before it has run.
+ */
+function afterFree(fn: () => void, ms: number): () => void {
+  let steps = 3;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Set the next step, or call `fn` after the last one. */
+  const step = () => {
+    if (steps === 0) {
+      fn();
+
+      return;
+    }
+
+    steps -= 1;
+    timer = setTimeout(step, ms / 3);
+  };
+
+  step();
+
+  return () => clearTimeout(timer);
+}
 
 /** The kinds the current stream has delivered, by `seenKey`. Cleared whenever it (re)opens. */
 const seen = new Set<string>();
@@ -503,15 +534,18 @@ export function openStream(session: string | null): void {
   openSession = session;
   seen.clear();
   lateDone = false;
-  openedAt = Date.now();
   const q = session ? `?session=${encodeURIComponent(session)}` : "";
   const s = new EventSource(`${ROUTE}/events${q}`);
   source = s;
   /** Whether this source has delivered a frame, which is what `trusted` is about. */
   let heard = false;
-  // A stream a proxy holds in CONNECTING never errors; untrust it too, so it costs one wait.
-  setTimeout(() => {
-    if (source === s && !heard && s.readyState === EventSource.CONNECTING) {
+  graceOver = false;
+  cancelGrace?.();
+  cancelGrace = afterFree(() => {
+    graceOver = true;
+
+    // A stream a proxy holds in CONNECTING never errors; untrust it too, so it costs one wait.
+    if (!heard && s.readyState === EventSource.CONNECTING) {
       trusted = false;
     }
   }, OPEN_GRACE_MS);
@@ -564,17 +598,17 @@ export function openStream(session: string | null): void {
 export const streamSession = (): string | null => openSession;
 
 /** Whether the stream is still connecting for `session` (null: the tab-wide kinds, which every
- *  stream carries) and younger than OPEN_GRACE_MS, so its snapshot is on the way: connecting, or
+ *  stream carries) and still within its OPEN_GRACE_MS, so its snapshot is on the way: connecting, or
  *  open with its late parts (the ones that need a read on the server) not yet all written, which
  *  `snapshot-done` says. Never while the last stream failed without a frame (`trusted`). */
-export function streamOpening(session: string | null, now = Date.now()): boolean {
+export function streamOpening(session: string | null): boolean {
   return (
     trusted &&
     source !== undefined &&
     (source.readyState === EventSource.CONNECTING ||
       (source.readyState === EventSource.OPEN && !lateDone)) &&
     (session === null || openSession === session) &&
-    now - openedAt < OPEN_GRACE_MS
+    !graceOver
   );
 }
 
@@ -607,25 +641,25 @@ export function seed(
   const key = seenKey(kind, session);
   const order = newestWins();
   const offPush = subscribe(kind, (s) => s === session && order.pushed());
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let cancelWait: (() => void) | undefined;
 
-  /** Send the read now, with its freshness check, and stop the grace timer if one is armed. */
+  /** Send the read now, with its freshness check, and stop the grace if one is running. */
   const run = () => {
-    clearTimeout(timer);
+    cancelWait?.();
     read(order.ask());
   };
 
   if (streamOpening(session) && !seen.has(key)) {
     const entry = { key, run };
     waiting.add(entry);
-    timer = setTimeout(() => {
+    cancelWait = afterFree(() => {
       if (waiting.delete(entry)) {
         run();
       }
     }, graceMs);
 
     return () => {
-      clearTimeout(timer);
+      cancelWait?.();
       waiting.delete(entry);
       offPush();
     };
@@ -634,7 +668,7 @@ export function seed(
   run();
 
   return () => {
-    clearTimeout(timer);
+    cancelWait?.();
     offPush();
   };
 }

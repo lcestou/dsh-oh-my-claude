@@ -166,6 +166,32 @@ const counter = () => {
   assert.equal(c.fresh(), false, "a newer push wins over the read's answer");
 }
 
+// Opening a long session blocks a phone's page for longer than the whole grace. The frames arrived
+// meanwhile and are waiting for the page, so the grace must not run out before it can take them.
+{
+  openStream("busy");
+  const { c, read } = counter();
+  const cancel = seed("idle", "busy", read, 30);
+  const until = Date.now() + 60;
+
+  while (Date.now() < until) {
+    // the page is blocked
+  }
+
+  await sleep(5);
+  FakeSource.last?.frame("idle", "busy");
+  await sleep(60);
+  assert.equal(c.runs, 0, "a block longer than the grace does not send the read");
+  cancel();
+
+  openStream("busy-mount");
+  const now = Date.now;
+  Date.now = () => now() + OPEN_GRACE_MS * 2;
+  assert.equal(streamOpening("busy-mount"), true, "a widget mounted after the block still waits");
+  Date.now = now;
+  FakeSource.last?.frame("idle", "busy-mount");
+}
+
 // The cancel stops a waiting read.
 {
   openStream("h");
