@@ -53,6 +53,7 @@ import type { McpBridge } from "../mcp.js";
 import { KEY_ENV } from "../mcp-config.js";
 import { ISOLATED_ENV, engineConfigFor, engineDigest } from "./isolate.js";
 import { engineOverlay, presetOfSession } from "./engine-mode.js";
+import { promptArgsFor } from "./prompt-file.js";
 import {
   ClaudeProcess,
   allowResult,
@@ -482,6 +483,9 @@ const notifier = new Notifier({
   dir: STATE_DIR,
   hints: () => readHints(join(STATE_DIR, "hints.json")),
 });
+
+/** Where a system prompt too long for a Windows command line waits for the CLI to read it. */
+const PROMPT_FILES = join(STATE_DIR, "system-prompts");
 
 /** Whether a request names its session; the persistent path needs one. */
 const hasSession = (options: GenerateOptions<string>): options is SessionOptions =>
@@ -7034,7 +7038,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     // Read per spawn, not once: a login made in the panel applies to the next session started.
     const local: Spawner = (command, args, cwd) =>
-      base(command, args, cwd, this.localEnvOverride(firstParty, window, routed, isolate));
+      base(
+        command,
+        promptArgsFor(args, PROMPT_FILES),
+        cwd,
+        this.localEnvOverride(firstParty, window, routed, isolate),
+      );
 
     // A remote-workspace cwd runs the far `claude` over SSH on its box, even when this provider is
     // local: otherwise the session sits in the empty local placeholder dir.

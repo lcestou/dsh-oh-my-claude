@@ -14,6 +14,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 - Adding an MCP server in the panel accepts an env var or header named `error`. It used to fail with only the value shown, and the server was not added.
 - The Instructions tab says "Loading…" until a slow SSH box answers. It used to say "No instructions for this workspace." while it was still asking, and also when the box failed to answer.
+- On Windows, a session with a long system prompt no longer fails to start with `spawn ENAMETOOLONG`; dsh 0.3's computer use instructions alone take about half of the limit. A prompt over 16 KB now goes to Claude Code in a file. An SSH box or remote workspace still gets the prompt on the command line.
 
 ## [1.8.1] - 2026-12-20
 
