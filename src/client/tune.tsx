@@ -333,7 +333,8 @@ const ARM_EASE = "color 150ms ease, border-color 150ms ease";
 
 /**
  * A destructive button that asks before it acts. The first click arms it and the label becomes
- * "Sure?"; the second click within five seconds runs `onAct`, and anything slower disarms it. No
+ * "Sure?"; a separate second click within five seconds runs `onAct`, a double click only arms it, and
+ * anything slower disarms it. No
  * dialog: these rows are dense and a modal over a list of plugins costs more than the mistake it
  * prevents. The point is only that Remove is never one stray click away from uninstalling.
  * Shared by every remove in the plugin's UI: plugins, marketplaces, MCP servers, boxes, remote
@@ -382,10 +383,15 @@ export function ConfirmButton({
       }
       disabled={disabled}
       aria-label={armed ? t("tune.confirm", { label: ariaLabel ?? label }) : (ariaLabel ?? label)}
-      onClick={() => {
+      onClick={(e) => {
         if (!armed) {
           setArmed(true);
 
+          return;
+        }
+
+        // The second half of a double click is not an answer to "Sure?".
+        if (e.detail > 1) {
           return;
         }
 
