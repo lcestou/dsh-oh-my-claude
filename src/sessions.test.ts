@@ -1,6 +1,5 @@
 // Offline self-check: node src/sessions.test.js. No CLI, no network.
 import assert from "node:assert/strict";
-import { setTimeout as sleep } from "node:timers/promises";
 import type { Row } from "./session-repair.js";
 import { execFileSync } from "node:child_process";
 import {
@@ -40,6 +39,7 @@ import {
   knownCwd,
   sessionCwd,
   SESSION_INDEX_MS,
+  addToSessionList,
   cachedSessionList,
   forgetSessionList,
   warmSessionLists,
@@ -3487,6 +3487,16 @@ console.log("sessions ok");
 
   assert.equal(slowLists, 2, "the next one was");
 
+  // A session announced while a list() runs may be missing from its answer, so that is not kept.
+  slowLists = 0;
+  forgetSessionList(slow);
+  const during = cachedSessionList(slow);
+  addToSessionList(slow, { id: "s9", cwd: "/work/s9" });
+  release();
+  await during;
+  await cachedSessionList(slow);
+  assert.equal(slowLists, 2, "read again after a session was announced mid-read");
+
   // Callers that arrive while a build started since the latest forget runs share it: 20 subagents
   // spawned at once used to run a `list()` for every request in between (2026-12-04). One that
   // arrives after a newer forget reads again, so it never misses the session that forget was for.
@@ -3591,8 +3601,8 @@ console.log("sessions ok");
   console.log("session index ok");
 }
 
-// dsh's `session/created` drops the kept session list, so a transcript a new dsh session owns is
-// listed with that session on the next Sessions request rather than once the list expires.
+// dsh's `session/created` adds the session to the kept list, so a transcript it owns is listed with
+// it on the next Sessions request, and a burst of new sessions does not read every stored one again.
 {
   const root = tempDir("omc-owned-");
   const cwd = "/work/owned";
@@ -3621,11 +3631,11 @@ console.log("sessions ok");
 
   const persisted = [{ id: "other", cwd }];
   const routes = fakeRouteHost({ persisted });
-  const created: Array<() => void> = [];
+  const created: Array<(session?: unknown) => void> = [];
 
   routes.ctx.on = (event, cb) => {
     if (event === "session/created") {
-      created.push(() => cb());
+      created.push((session) => cb(session));
     }
   };
 
@@ -3658,13 +3668,6 @@ console.log("sessions ok");
   assert.equal(await owner(), undefined, "the kept list answers until dsh says otherwise");
   assert.equal(created.length, 1, "registration listens for session/created");
 
-  created[0]?.();
-
-  assert.equal(await owner(), tid, "session/created drops the kept list");
-
-  // The later drop (in case dsh announced the session before its log was on disk) is one timer a
-  // burst pushes back, not one per session: a drop 2 s after the first of two sessions 1 s apart
-  // would make the next request read every session again while the second's is still to come.
   // The fake store's `list()` maps over `persisted` once per read.
   let reads = 0;
   const map = persisted.map.bind(persisted);
@@ -3677,18 +3680,21 @@ console.log("sessions ok");
     return map(fn);
   };
 
-  created[0]?.();
+  created[0]?.({ header: { id: tid, cwd } });
+  assert.equal(await owner(), tid, "the new session is in the kept list");
+
+  for (const n of [1, 2, 3]) {
+    created[0]?.({ header: { id: `child-${n}`, cwd } });
+    await owner();
+  }
+
+  created[0]?.({ header: { id: "other", cwd } });
   await owner();
-  await sleep(1000);
-  created[0]?.();
+  assert.equal(reads, 0, "no new or loaded session reads the stored ones again");
+
+  created[0]?.({});
   await owner();
-  assert.equal(reads, 2, "each new session drops the list at once");
-  await sleep(1300);
-  await owner();
-  assert.equal(reads, 2, "2.3 s after the first, 1.3 s after the second, the kept list answers");
-  await sleep(1500);
-  await owner();
-  assert.equal(reads, 3, "2 s after the last, it is read once more");
+  assert.equal(reads, 1, "an announcement that names no session drops the list instead");
   console.log("owned list follows session/created ok");
 }
 
