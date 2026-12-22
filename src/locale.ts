@@ -72,6 +72,17 @@ const EN = {
   projectSkillNotOnBox:
     "A project skill on an SSH box needs a workspace on that box. Add one from Add workspace, or make it a user skill.",
   absoluteDir: "The path must be an absolute directory.",
+  mcpName: "a name is letters, digits, dashes and underscores, and does not start with a dash",
+  mcpCommand: "a stdio server needs a command",
+  mcpEnvLine: "each env line reads KEY=value",
+  mcpHeaderLine: "each header line reads Name: value",
+  mcpUrl: "a url starts with http:// or https://",
+  scopeLocal: "local",
+  scopeProject: "project",
+  scopeNeedsDir: "{scope} scope needs a session open in a directory",
+  noSessionDir: "no session open in a directory",
+  mcpNotOnBox: "MCP server changes do not reach an SSH box yet",
+  pluginsNotOnBox: "plugin changes do not reach an SSH box yet",
   accountProfile:
     "{provider} is already set up in cordis.patch.yml. Use that row, or remove it there first.",
   accountDir: "{dir} is not a config dir. Start it with ~/ or /.",
@@ -291,6 +302,17 @@ const ZH = {
   projectSkillNotOnBox:
     "在 SSH 主机上创建项目技能需要该主机上的工作区。请通过添加工作区添加一个，或改为用户技能。",
   absoluteDir: "路径必须是绝对目录。",
+  mcpName: "名称只能包含字母、数字、短横线和下划线，且不能以短横线开头",
+  mcpCommand: "stdio 服务器需要一个命令",
+  mcpEnvLine: "每行环境变量的格式为 KEY=value",
+  mcpHeaderLine: "每行请求头的格式为 Name: value",
+  mcpUrl: "URL 须以 http:// 或 https:// 开头",
+  scopeLocal: "本地",
+  scopeProject: "项目",
+  scopeNeedsDir: "{scope}范围需要一个在目录中打开的会话",
+  noSessionDir: "没有在目录中打开的会话",
+  mcpNotOnBox: "暂时无法更改 SSH 主机上的 MCP 服务器",
+  pluginsNotOnBox: "暂时无法更改 SSH 主机上的插件",
   accountProfile: "{provider} 已在 cordis.patch.yml 中设置。请使用该条目，或先在那里移除。",
   accountDir: "{dir} 不是配置目录。请以 ~/ 或 / 开头。",
   accountDirHome: "{dir} 是整个主目录。请选其中的一个文件夹，例如 ~/.claude-work。",
@@ -538,3 +560,9 @@ export function serverText(key: ServerKey, params?: Record<string, string>): str
     ? text.replaceAll(/\{(\w+)\}/g, (whole, name: string) => params[name] ?? whole)
     : text;
 }
+
+/** Why a `local` or `project` write was refused with no session directory to put it in. */
+export const scopeNeedsDirText = (scope: "user" | "local" | "project"): string =>
+  serverText("scopeNeedsDir", {
+    scope: scope === "user" ? scope : serverText(scope === "local" ? "scopeLocal" : "scopeProject"),
+  });

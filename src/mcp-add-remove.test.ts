@@ -7,6 +7,7 @@ import {
   isRemovableName,
   scopeNeedsCwd,
 } from "./mcp-add-remove.js";
+import { setClientLocale } from "./locale.js";
 
 /** The built server of a form that was meant to be accepted; a refusal fails where it happened. */
 const built = (out: ReturnType<typeof buildAddServer>) => {
@@ -174,6 +175,29 @@ const built = (out: ReturnType<typeof buildAddServer>) => {
     { name: "a", scope: "user", transport: "http", url: "http://h", headers: "no colon here" },
     "a header line without a colon",
   );
+}
+
+// The form shows these refusals as they come, so each one a person can cause there is in the
+// language the page shows.
+{
+  const base = { name: "a", scope: "user", transport: "stdio", command: "x" };
+  setClientLocale("zh-CN");
+
+  try {
+    for (const form of [
+      { ...base, name: "a b" },
+      { ...base, command: "" },
+      { ...base, env: "no equals sign" },
+      { ...base, transport: "http", url: "example.com" },
+      { ...base, transport: "http", url: "ftp://h" },
+      { ...base, transport: "http", url: "http://h", headers: "no colon" },
+    ]) {
+      const out = buildAddServer(form);
+      assert.match("error" in out ? out.error : "", /\p{Script=Han}/u, JSON.stringify(form));
+    }
+  } finally {
+    setClientLocale(undefined);
+  }
 }
 
 console.log("mcp-add-remove ok");

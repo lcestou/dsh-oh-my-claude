@@ -2,6 +2,7 @@
 // `claude mcp add-json` takes, or into the reason it is refused. Pure, tested in
 // mcp-add-remove.test.ts.
 import type { JsonValue } from "./dsh.js";
+import { serverText } from "./locale.js";
 
 /**
  * Where the server lands. `user` is global; `local` is private to one project and `project` is
@@ -56,7 +57,7 @@ const lines = (text: JsonValue | undefined): Array<string> =>
 const pairs = (
   text: JsonValue | undefined,
   split: string,
-  label: string,
+  malformed: "mcpEnvLine" | "mcpHeaderLine",
   key: RegExp,
 ): Record<string, string> | string => {
   const out: Record<string, string> = {};
@@ -66,7 +67,7 @@ const pairs = (
     const name = at === -1 ? "" : line.slice(0, at).trim();
 
     if (!key.test(name)) {
-      return `each ${label} line reads ${label === "env" ? "KEY=value" : "Name: value"}`;
+      return serverText(malformed);
     }
 
     out[name] = line.slice(at + split.length).trim();
@@ -97,9 +98,7 @@ export function buildAddServer(
   const { name, scope, transport } = form;
 
   if (!isMcpName(name)) {
-    return {
-      error: "a name is letters, digits, dashes and underscores, and does not start with a dash",
-    };
+    return { error: serverText("mcpName") };
   }
 
   if (!isMcpScope(scope)) {
@@ -110,10 +109,10 @@ export function buildAddServer(
     const command = typeof form.command === "string" ? form.command.trim() : "";
 
     if (!command) {
-      return { error: "a stdio server needs a command" };
+      return { error: serverText("mcpCommand") };
     }
 
-    const env = pairs(form.env, "=", "env", /^[A-Za-z_]\w*$/);
+    const env = pairs(form.env, "=", "mcpEnvLine", /^[A-Za-z_]\w*$/);
 
     if (typeof env === "string") {
       return { error: env };
@@ -138,14 +137,14 @@ export function buildAddServer(
   try {
     parsed = new URL(url);
   } catch {
-    return { error: "a url starts with http:// or https://" };
+    return { error: serverText("mcpUrl") };
   }
 
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    return { error: "a url starts with http:// or https://" };
+    return { error: serverText("mcpUrl") };
   }
 
-  const headers = pairs(form.headers, ":", "header", /^[\w-]+$/);
+  const headers = pairs(form.headers, ":", "mcpHeaderLine", /^[\w-]+$/);
 
   if (typeof headers === "string") {
     return { error: headers };

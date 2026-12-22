@@ -25,7 +25,7 @@ import type { NewSessionDefault } from "../state.js";
 import { EFFORTS_ALL } from "../adapter/catalog.js";
 import type { CustomModel } from "../adapter/config.js";
 import { parseCustomModels } from "../adapter/custom-models.js";
-import { serverText } from "../locale.js";
+import { scopeNeedsDirText, serverText } from "../locale.js";
 import { stringOf } from "../decode.js";
 import { parseLocaleTag, saveClientLocale } from "../client-locale.js";
 import { typedPrompt } from "../transcript.js";
@@ -780,9 +780,7 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
       }
 
       if (scopeNeedsCwd(built.scope) && cwd === null) {
-        return json(res, 400, {
-          error: `${built.scope} scope needs a session open in a directory`,
-        });
+        return json(res, 400, { error: scopeNeedsDirText(built.scope) });
       }
 
       const { box } = await targetOf(url, cwd);
@@ -820,7 +818,7 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
       }
 
       if (cwd === null) {
-        return json(res, 400, { error: "no session open in a directory" });
+        return json(res, 400, { error: serverText("noSessionDir") });
       }
 
       const { box } = await targetOf(url, cwd);

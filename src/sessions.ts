@@ -93,7 +93,7 @@ import type { FallbackRecord, HookRun, LiveTask } from "./translator.js";
 import { errorText } from "./process.js";
 import type { SteerAttachment } from "./process.js";
 import { currentLogVersion, loadSessionCatalog } from "./rows-probe.js";
-import { serverText } from "./locale.js";
+import { scopeNeedsDirText, serverText } from "./locale.js";
 import { knownRefusal } from "./session-repair.js";
 import { healLog, probeLoad, rawLogPath, sweepRefusedLogs } from "./session-heal.js";
 import { pruneDeletedSessions } from "./state-prune.js";
@@ -2009,7 +2009,11 @@ export interface RouteCtx {
   modelsUpdated: SessionRouteOptions["modelsUpdated"];
   setCustomModels: SessionRouteOptions["setCustomModels"];
   mtimeOf: typeof mtimeOf;
-  notOnBox: (url: URL, what: string, cwd?: string | null) => string | undefined;
+  notOnBox: (
+    url: URL,
+    what: "plugin changes" | "MCP server changes",
+    cwd?: string | null,
+  ) => string | undefined;
   onLoginStatus: SessionRouteOptions["onLoginStatus"];
   openTranscript: typeof openTranscript;
   openTranscriptOnce: typeof openTranscriptOnce;
@@ -3486,7 +3490,7 @@ export function registerSessionRoutes(
       const cwd = await sessionCwd(session, sessionPersistence);
 
       if (pluginScopeNeedsCwd(scope) && cwd === null) {
-        return { error: `${scope} scope needs a session open in a directory` };
+        return { error: scopeNeedsDirText(scope) };
       }
 
       return { scope, cwd: cwd ?? undefined };
@@ -3501,9 +3505,9 @@ export function registerSessionRoutes(
     // The cwd matters as much as the named provider: a remote workspace's directory is on its box
     // whichever model the session runs, so a local mount would happily run the verb here, against a
     // placeholder dir, and report success for a box that never changed.
-    const notOnBox = (url: URL, what: string, cwd: string | null = null): string | undefined =>
+    const notOnBox: RouteCtx["notOnBox"] = (url, what, cwd = null) =>
       (workspaceAt(cwd)?.host ?? boxOf(url).sshHost)
-        ? `${what} do not reach an SSH box yet`
+        ? serverText(what === "plugin changes" ? "pluginsNotOnBox" : "mcpNotOnBox")
         : undefined;
 
     // A reload the live process refused counts as not applied: the file is written, the next
