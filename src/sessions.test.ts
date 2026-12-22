@@ -311,7 +311,7 @@ import type {
 
   // 404: unknown box url
   r = await respond("GET", "/dsh-oh-my-claude/boxes/settings?url=http://z");
-  assert.equal(r.error, "unknown box");
+  assert.match(String(r.error), /^This box is not in the list/);
 
   // Memory routes: list, read, write, delete under <project dir>/memory; names are bare .md files.
   const cwd = "/work/app";

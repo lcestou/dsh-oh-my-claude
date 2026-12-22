@@ -31,6 +31,7 @@ import {
   errorText,
   isJsonObject,
   parseJson,
+  shownError,
 } from "./shared.js";
 import type { ClientCtx, Json, JsonObject } from "./shared.js";
 
@@ -1361,7 +1362,8 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ url: target }),
     })
-      .then(() => refresh())
+      .then((r) => readJson<{ error?: string }>(r))
+      .then((b) => (b.error === undefined ? refresh() : setError(shownError(b.error))))
       .catch((cause: unknown) => setError(errorText(cause)))
       .finally(() => setBusy(false));
   };
@@ -1456,7 +1458,8 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ host }),
     })
-      .then(() => refresh())
+      .then((r) => readJson<{ error?: string }>(r))
+      .then((b) => (b.error === undefined ? refresh() : setError(shownError(b.error))))
       .catch((cause: unknown) => setError(errorText(cause)))
       .finally(() => setBusy(false));
   };
@@ -2287,6 +2290,14 @@ function BoxUpdateButton({
     let live = true;
     const startedAt = Date.now();
 
+    /** Ends the wait after 200 s, whether the box still says busy or stopped answering at all. */
+    const giveUpLate = () => {
+      if (live && Date.now() - startedAt > 200_000) {
+        setNote(t("main.update.noAnswer200"));
+        setPhase("failed");
+      }
+    };
+
     const tick = async () => {
       try {
         const s = await readJson<BoxUpdateState>(await fetch(url));
@@ -2296,10 +2307,7 @@ function BoxUpdateButton({
         }
 
         if (s.busy) {
-          if (Date.now() - startedAt > 200_000) {
-            setNote(t("main.update.noAnswer200"));
-            setPhase("failed");
-          }
+          giveUpLate();
 
           return;
         }
@@ -2313,7 +2321,8 @@ function BoxUpdateButton({
           onDone();
         }
       } catch {
-        // a missed poll is retried on the next tick
+        // a missed poll is retried on the next tick, up to the same limit
+        giveUpLate();
       }
     };
 
@@ -2336,10 +2345,12 @@ function BoxUpdateButton({
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ run: true }),
-    }).catch((cause: unknown) => {
-      setNote(errorText(cause));
-      setPhase("failed");
-    });
+    })
+      .then((r) => readJson<BoxUpdateState>(r))
+      .catch((cause: unknown) => {
+        setNote(errorText(cause));
+        setPhase("failed");
+      });
   };
 
   const text =

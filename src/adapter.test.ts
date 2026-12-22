@@ -8980,7 +8980,7 @@ console.log("interrupt-on-abort ok");
   // A success carrying neither a page nor a "nothing to do" flag is a refusal.
   assert.deepEqual(await adapter.mcpAuthenticate("ms", "empty"), {
     ok: false,
-    error: "the CLI answered without a sign-in page",
+    error: "Claude Code gave no sign-in page for this server",
   });
   // A session with no live process is a refusal.
   assert.deepEqual(await adapter.mcpAuthenticate("nope", "dsh"), {
@@ -11024,7 +11024,7 @@ const noticeHarness = () => {
     assert.deepEqual(await adapter.releaseHold("s1", "m1", { text: " " }), {
       ok: false,
       reason: "error",
-      error: "text must be non-empty",
+      error: "There is nothing left to send.",
     });
     assert.equal(adapter.steersFor("s1").held.length, 1, "a refused blank save keeps the hold");
     assert.deepEqual(steered, []);

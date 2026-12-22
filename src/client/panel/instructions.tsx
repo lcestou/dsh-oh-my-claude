@@ -139,7 +139,7 @@ export function InstructionsBody({ sessionId, ctx }: { sessionId: string; ctx: C
       setText(body.text);
       setSaved(body.text);
     } catch (error_) {
-      setError(error_ instanceof Error ? error_.message : String(error_));
+      setError(errorText(error_));
     }
   };
 
@@ -162,7 +162,7 @@ export function InstructionsBody({ sessionId, ctx }: { sessionId: string; ctx: C
       setSaved(text);
       refresh();
     } catch (error_) {
-      setError(error_ instanceof Error ? error_.message : String(error_));
+      setError(errorText(error_));
     } finally {
       setBusy(false);
     }

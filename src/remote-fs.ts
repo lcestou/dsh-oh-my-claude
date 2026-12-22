@@ -26,6 +26,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
+import { serverText } from "./locale.js";
 import { StringDecoder } from "node:string_decoder";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, relative, sep } from "node:path";
@@ -185,7 +186,7 @@ interface Ran {
 /** ssh could not run the script at all (bad key, unknown host, timeout) rather than the file missing. */
 const transportError = (host: string, r: Ran): Error =>
   new Error(
-    `${host}: ${r.err || (r.code === 0 ? "the script printed no answer" : `ssh exited ${r.code}`)}`,
+    `${host}: ${r.err || (r.code === 0 ? serverText("boxNoScriptAnswer") : serverText("boxSshExited", { code: String(r.code) }))}`,
   );
 
 /**

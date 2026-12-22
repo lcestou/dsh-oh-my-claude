@@ -148,8 +148,15 @@ assert.equal(!noHeader.ok && noHeader.retryAfterMs, 60_000);
   const reply = (status: number, json: () => Promise<object> = async () => ({})) =>
     readUsage(async () => ({ status, json }), home);
 
-  assert.deepEqual(await reply(401), { ok: false, error: "login expired: run claude auth login" });
-  assert.deepEqual(await reply(503), { ok: false, error: "HTTP 503" });
+  assert.deepEqual(await reply(401), {
+    ok: false,
+    loggedOut: true,
+    error: "login expired: run claude auth login",
+  });
+  assert.deepEqual(await reply(503), {
+    ok: false,
+    error: "Anthropic answered with an error (HTTP 503)",
+  });
 
   const html = await reply(200, async () => {
     throw new SyntaxError("Unexpected token <");
@@ -618,7 +625,7 @@ console.log("breakdown-cache ok");
   );
 
   const bare = await fresh(home);
-  assert.deepEqual(!bare.ok && bare.error, "usage endpoint rate limited");
+  assert.match(bare.ok ? "" : bare.error, /^Anthropic limits how often/);
 
   // repeated 429s back off longer, up to a ceiling; a long Retry-After wins
   assert.equal(backoffMs(undefined, 1), 60_000);

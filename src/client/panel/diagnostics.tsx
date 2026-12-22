@@ -22,6 +22,7 @@ import {
   resumeCommand,
   saveBlob,
   errorText,
+  shownError,
 } from "../shared.js";
 import type { ClientCtx } from "../shared.js";
 import { checkContract, contractMisses, contractSummary } from "../contract.js";
@@ -516,7 +517,10 @@ export function DiagnosticsBody({
       );
 
       if (!r.ok) {
-        setRefused({ name: serverName, why: r.error ?? t("panel.plugins.actionFailed") });
+        setRefused({
+          name: serverName,
+          why: shownError(r.error ?? t("panel.plugins.actionFailed")),
+        });
       }
 
       await loadMcp();
@@ -567,7 +571,7 @@ export function DiagnosticsBody({
         setDoctorOutput(r.out ?? "");
       }
     } catch (error) {
-      setDoctorError(error instanceof Error ? error.message : String(error));
+      setDoctorError(errorText(error));
     } finally {
       setDoctorBusy(false);
     }
@@ -593,7 +597,7 @@ export function DiagnosticsBody({
         `claude-${data.session.claudeId.slice(0, 8)}.md`,
       );
     } catch (error) {
-      setRowNote(error instanceof Error ? error.message : String(error));
+      setRowNote(errorText(error));
     }
   };
 
@@ -832,7 +836,7 @@ export function DiagnosticsBody({
           ) : mcp === null ? (
             <span style={stateText}>{t("loading")}</span>
           ) : !mcp.ok ? (
-            <span style={errText}>{mcp.error}</span>
+            <span style={errText}>{shownError(mcp.error)}</span>
           ) : mcp.servers.every((s) => s.status === "connected") ? (
             <span style={{ ...meta, padding: "2px 0", fontSize: 12 }}>
               {mcp.servers.length === 0 ? t("panel.mcp.none") : t("panel.diag.allConnected")}

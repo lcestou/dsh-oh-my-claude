@@ -15,6 +15,7 @@ import {
   claudeProviderOf,
   codeInline,
   errorText,
+  shownError,
   isJsonNumber,
   isJsonObject,
   isJsonString,
@@ -528,7 +529,7 @@ export function TuneBody({
 
       return undefined;
     } catch (error_) {
-      return error_ instanceof Error ? error_.message : String(error_);
+      return errorText(error_);
     } finally {
       setBusy(false);
     }
@@ -595,10 +596,10 @@ export function TuneBody({
       if (reply.ok) {
         setThinkBudget(reply.tokens);
       } else {
-        setThinkErr(reply.error ?? t("tune.errThinkBudget"));
+        setThinkErr(shownError(reply.error ?? t("tune.errThinkBudget")));
       }
     } catch (error_) {
-      setThinkErr(error_ instanceof Error ? error_.message : String(error_));
+      setThinkErr(errorText(error_));
     } finally {
       setThinkBusy(false);
     }
@@ -1184,7 +1185,14 @@ function PermissionsBlock({
 
   const change = async (action: "add" | "remove", ruleKind: PermissionKind, rule: string) => {
     setError("");
-    const failure = await apply((text) => setPermissionRule(text, ruleKind, rule, action));
+
+    const failure = await apply((text) => {
+      const out = setPermissionRule(text, ruleKind, rule, action);
+
+      return out.error === undefined
+        ? out
+        : { error: t(out.error === "rule" ? "tune.errRule" : "tune.errNotObject") };
+    });
 
     if (failure) {
       setError(failure);

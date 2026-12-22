@@ -15,6 +15,7 @@ import {
   ago,
   boxParam,
   errorText,
+  shownError,
 } from "../shared.js";
 import type { ClientCtx } from "../shared.js";
 // The cost readout's token format (`48K`, `1.3M`), so every count in the panel reads alike.
@@ -322,7 +323,7 @@ function LiveTasksSection({ sessionId }: { sessionId: string }) {
       } else {
         setNote((cur) => ({
           ...cur,
-          [task.id]: b.error ?? t("panel.tasks.refused"),
+          [task.id]: shownError(b.error ?? t("panel.tasks.refused")),
         }));
       }
     } catch (error_) {

@@ -14,6 +14,7 @@ import {
   activeClaudeSession,
   boxParam,
   errorText,
+  shownError,
 } from "../shared.js";
 import type { ClientCtx } from "../shared.js";
 import { t, useLocale } from "../i18n.js";
@@ -45,7 +46,7 @@ interface RewindReply {
  *  insertions and deletions. */
 const rewindSummary = (r: RewindReply) =>
   r.error
-    ? r.error
+    ? shownError(r.error)
     : t("panel.rewind.summary", {
         files: r.filesChanged?.length ?? 0,
         ins: r.insertions ?? 0,
@@ -147,7 +148,7 @@ export function RewindBody({
         onClose();
       }
     } catch (error_) {
-      setError(error_ instanceof Error ? error_.message : String(error_));
+      setError(errorText(error_));
     } finally {
       setBusy(false);
     }
