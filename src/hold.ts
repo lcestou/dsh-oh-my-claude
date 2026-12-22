@@ -18,8 +18,9 @@
  * `exit` (the CLI's exit code).
  */
 import { isRec } from "./decode.js";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { PassThrough, Writable } from "node:stream";
+import { createInterface } from "node:readline";
 import { StringDecoder } from "node:string_decoder";
 import {
   CHILD_ENV,
@@ -45,6 +46,10 @@ export const EXIT = "OMC-HOLD-EXIT ";
 
 /** A line of the CLI's stderr, replayed after the exit so the failure row has something to say. */
 export const ERR = "OMC-HOLD-ERR ";
+
+/** On an attach's stderr, where it cannot land inside a line of the CLI's: the number after it, and
+ *  every message before that one, is in the CLI's stdin. */
+export const GOT = "OMC-HOLD-GOT ";
 
 /** The attach script's exit status when the far dir is not there (a `rm` on the box, or never made). */
 export const GONE = 44;
@@ -150,17 +155,32 @@ export function holdStartScript(
 }
 
 /**
+ * Shell: messages from fd 3 into the FIFO, each confirmed on stderr. One comes as `<number> <bytes>`,
+ * the message with its newline, `end`; a message the connection cut short lacks its `end` and is dropped whole, since
+ * half a line in the FIFO would spoil the next one. `client` names the counter that drops a second
+ * copy, sent because the confirmation of the first was lost. The lock is for an old connection the
+ * box has not given up on, still writing what it had received; a box without `flock` goes unlocked.
+ * `dd` reads the exact size: `read` alone takes a byte at a time, and an image is megabytes.
+ */
+const takeMessages = (client: string): string =>
+  `exec 4>"$d"/in 5<"$d"/pid; while read -r i s <&3; do ` +
+  `x=$(dd bs="$s" count=1 iflag=fullblock <&3 2>/dev/null); read -r e <&3; ` +
+  `[ "$e" = end ] || exit 0; flock 5 2>/dev/null; g=$(cat "$d"/got.${client} 2>/dev/null); ` +
+  `if [ "$i" -gt "\${g:-0}" ]; then printf '%s\\n' "$x" >&4 && echo "$i" >"$d"/got.${client}; fi; ` +
+  `flock -u 5 2>/dev/null; echo "${GOT}$i" >&2; done`;
+
+/**
  * Attach: stdin into the FIFO, the log out from `offset`. `tail --pid` ends when the leader does,
- * after one last read, so the final `result` frame is never left in the file. The `cat` is killed
- * after, since a FIFO with no reader would hold it on open forever. The exit line carries the code
+ * after one last read, so the final `result` frame is never left in the file. The reader is killed
+ * after, since a FIFO nobody reads would hold it on open forever. The exit line carries the code
  * the inner `sh` wrote, or 255 when the leader died without writing one (a `kill -9`).
  */
-export function holdAttachScript(name: string, offset: number): string {
+export function holdAttachScript(name: string, offset: number, client: string): string {
   return (
     `d=${dirOf(name)}; [ -f "$d"/pid ] || exit ${GONE}; p=$(cat "$d"/pid); ` +
     // A background job in a non-interactive shell reads /dev/null unless its stdin is redirected
-    // explicitly (POSIX 2.9.3.1), so the ssh's stdin is duplicated to fd 3 and handed to the cat.
-    `printf '${READY}\\n'; exec 3<&0; cat <&3 >"$d"/in & c=$!; ` +
+    // explicitly (POSIX 2.9.3.1), so the ssh's stdin is duplicated to fd 3 and read from there.
+    `printf '${READY}\\n'; exec 3<&0; (${takeMessages(client)}) & c=$!; ` +
     // An exit file, or a leader that is not the one recorded, means the CLI is over whatever the pid
     // says: a rebooted box hands that number to a stranger, and `--pid` would follow it for good.
     `${BORN}if [ -f "$d"/exit ] || [ -n "$b" -a "$b" != "$n" ]; then tail -c +${offset + 1} "$d"/out.log; ` +
@@ -221,6 +241,16 @@ export const sshRunner =
   (script) =>
     nodeSpawner("ssh", sshArgs(host, script), ".");
 
+/** One message to Claude as an attach sends it: numbered, so the box can confirm it. */
+interface NumberedLine {
+  n: number;
+  line: string;
+}
+
+/** Put one message on a connection, in the frame `takeMessages` reads. The size counts the newline. */
+const sendLine = (ssh: SubprocessHandle, { n, line }: NumberedLine) =>
+  ssh.stdin.write(`${n} ${Buffer.byteLength(line, "utf8") + 1}\n${line}\nend\n`);
+
 /**
  * The handle `ClaudeProcess` talks to. Attaches now, reattaches after the last line it read whenever
  * the ssh ends without an exit line, and reports the CLI's exit only from that line or from a far
@@ -236,7 +266,11 @@ export function holdHandle(
 ): SubprocessHandle {
   const stdout = new PassThrough();
   const stderr = new PassThrough();
-  const pending: Array<string> = [];
+  /** Messages the box has not confirmed, oldest first. They go out again on each new connection:
+   *  a dying ssh takes them for up to a minute before it notices. */
+  const unsent: Array<NumberedLine> = [];
+  let lastSent = 0;
+  const client = randomBytes(6).toString("hex");
   let current: SubprocessHandle | undefined;
   let ready = false;
   let ended = false;
@@ -274,10 +308,17 @@ export function holdHandle(
     }
 
     ready = false;
-    const ssh = run(holdAttachScript(name, offset));
+    const ssh = run(holdAttachScript(name, offset, client));
     current = ssh;
     ssh.stdin.on("error", () => {});
-    ssh.stderr.on("data", () => {}); // ssh's own noise (a host key note, "Connection closed")
+    // Anything else here is ssh's own noise (a host key note, "Connection closed").
+    createInterface({ input: ssh.stderr }).on("line", (line) => {
+      const n = line.startsWith(GOT) ? Number.parseInt(line.slice(GOT.length), 10) : 0;
+
+      while (unsent[0] && unsent[0].n <= n) {
+        unsent.shift();
+      }
+    });
     // Split on newlines by hand rather than readline: a dropped ssh can end mid-line, and readline
     // would hand that fragment over as a line, which would be counted as one the file does not
     // hold and shown as an event the CLI never wrote. A fragment stays here, uncounted; the next
@@ -313,13 +354,9 @@ export function holdHandle(
         ready = true;
         attempt = 0;
 
-        // Written while no attach was ready: a far dir that turned out gone would have lost them,
-        // so they wait for the FIFO to be there.
-        for (const line of pending) {
-          ssh.stdin.write(line);
+        for (const message of unsent) {
+          sendLine(ssh, message);
         }
-
-        pending.length = 0;
 
         return;
       }
@@ -375,12 +412,17 @@ export function holdHandle(
 
   const stdin = new Writable({
     write(chunk, _enc, cb) {
-      const text = String(chunk);
+      for (const line of String(chunk).split("\n")) {
+        if (line === "") {
+          continue;
+        }
 
-      if (current && ready) {
-        current.stdin.write(text);
-      } else {
-        pending.push(text);
+        const message = { n: ++lastSent, line };
+        unsent.push(message);
+
+        if (current && ready) {
+          sendLine(current, message);
+        }
       }
 
       cb();

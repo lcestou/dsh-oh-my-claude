@@ -66,9 +66,9 @@ assert.equal(
 // The attach script: gone dir exits 44, READY first, stdin into the FIFO, tail from the offset
 // (1-based) bound to the leader's pid, stderr replayed, the exit line last.
 {
-  const s = holdAttachScript("abc-1", 120);
+  const s = holdAttachScript("abc-1", 120, "c1");
   assert.match(s, new RegExp(`\\[ -f "\\$d"/pid \\] \\|\\| exit ${GONE}; `));
-  assert.match(s, new RegExp(`printf '${READY}\\\\n'; exec 3<&0; cat <&3 >"\\$d"/in & c=\\$!; `));
+  assert.match(s, new RegExp(`printf '${READY}\\\\n'; exec 3<&0; \\(.*\\) & c=\\$!; `));
   assert.match(
     s,
     /if \[ -f "\$d"\/exit \] \|\| .*; then tail -c \+121 "\$d"\/out\.log; else tail -c \+121 -f --pid="\$p" "\$d"\/out\.log; fi; kill "\$c" 2>\/dev\/null; /,
@@ -80,7 +80,7 @@ assert.equal(
     new RegExp(`printf '${EXIT}%s\\\\n' "\\$\\(cat "\\$d"/exit 2>/dev/null \\|\\| echo 255\\)"$`),
   );
   assert.match(
-    holdAttachScript("abc-1", 0),
+    holdAttachScript("abc-1", 0, "c1"),
     /tail -c \+1 -f/,
     "offset 0 reads from the first byte",
   );
@@ -195,7 +195,11 @@ const tick = () => sleep(5);
   sshes[0]!.out.write("banner line\n");
   sshes[0]!.out.write(`${READY}\n`);
   await tick();
-  assert.deepEqual(sshes[0]!.written, ['{"type":"user"}\n'], "the queued prompt lands after READY");
+  assert.deepEqual(
+    sshes[0]!.written,
+    ['1 16\n{"type":"user"}\nend\n'],
+    "the queued prompt lands after READY",
+  );
   sshes[0]!.out.write('{"a":1}\n{"b":"é"}\n'); // 7 + 1 and 10 + 1 bytes in the file (é is two)
   await tick();
   assert.deepEqual(lines, ['{"a":1}\n', '{"b":"é"}\n']);
@@ -211,7 +215,8 @@ const tick = () => sleep(5);
   h.stdin.write("steer\n");
   sshes[1]!.out.write(`${READY}\n`);
   await tick();
-  assert.deepEqual(sshes[1]!.written, ["steer\n"]);
+  // The first was never confirmed on the connection that dropped, so it goes out again.
+  assert.deepEqual(sshes[1]!.written, ['1 16\n{"type":"user"}\nend\n', "2 6\nsteer\nend\n"]);
   sshes[1]!.out.write(`${ERR}last words\n${EXIT}7\n`);
   await tick();
   const outcome = await h.done;
