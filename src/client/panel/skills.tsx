@@ -401,6 +401,9 @@ export function SkillsBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
   const mounted = useRef(true);
   useEffect(() => () => void (mounted.current = false), []);
 
+  // The query the list on screen answers.
+  const listFor = useRef("");
+
   const refresh = useCallback(() => {
     if (!cwd) {
       return;
@@ -408,9 +411,27 @@ export function SkillsBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
 
     fetch(`${ROUTE}/skills?${q}`)
       .then((r) => readJson<{ skills?: Array<SkillRow> }>(r))
-      .then((b) => mounted.current && setSkills(b.skills ?? []))
-      // The list stays as it was: an empty one would say there are no skills, which nobody checked.
-      .catch((cause: unknown) => mounted.current && setErr(errorText(cause)));
+      .then((b) => {
+        if (mounted.current) {
+          listFor.current = q;
+          setSkills(b.skills ?? []);
+        }
+
+        return b;
+      })
+      .catch((cause: unknown) => {
+        if (!mounted.current) {
+          return;
+        }
+
+        // The list stays as it was: an empty one would say there are no skills, which nobody
+        // checked. One of another session goes, or its rows would pass for this one's.
+        if (listFor.current !== q) {
+          setSkills(null);
+        }
+
+        setErr(errorText(cause));
+      });
   }, [cwd, q]);
 
   useEffect(() => {

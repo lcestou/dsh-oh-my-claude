@@ -20,7 +20,8 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - The Instructions tab says "Loading…" until a slow SSH box answers. It used to say "No instructions for this workspace." while it was still asking, and also when the box failed to answer.
 - Sending a message right after Stop no longer shows the stopped reply again or fails the new turn, and Stop works while Claude is still starting or reconnecting.
 - An approval, question or plan review left open when dsh restarts is shown again. It used to be answered "deny". This covers Claude processes on this computer and on SSH boxes.
-- When dsh is killed while Claude works, the prompt is no longer sent a second time after the restart, and Claude's output appears in the order it was written.
+- When dsh is killed while Claude works, and Claude has written something since, the prompt is no longer sent a second time after the restart.
+- After a dsh restart, Claude's output appears in the order it was written.
 - A usage limit hit by a subagent no longer marks a turn that finished as stopped by the limit, and a limit that resets in more than 24 days is waited for in full.
 - A failed turn that came with no message names the kind of failure Claude Code reported.
 - A tab no longer misses an update that arrives while a large one is still being sent.
