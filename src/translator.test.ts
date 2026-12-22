@@ -12,7 +12,7 @@ import {
 import type { LiveTask, HookRun } from "./translator.js";
 import type { PluginLoadError } from "./plugins.js";
 import type { FallbackRecord } from "./translator.js";
-import type { ClaudeContentBlock, ClaudeStreamPartial } from "./process.js";
+import type { ClaudeContentBlock, ClaudeEvent, ClaudeStreamPartial } from "./process.js";
 import type { ContentBlock, StreamChunk } from "@deepseek-ai/dsh-llm";
 
 /** The block the last chunk closes, or undefined when the last chunk closes none. */
@@ -914,4 +914,33 @@ console.log("translator plugin-warnings ok");
 
   assert.equal(other.length, 0);
   console.log("translator test gate line ok");
+}
+
+// A Claude Code update that gives a field another type costs that frame and one log line, not the
+// turn; the frame that ends a turn is never skipped.
+{
+  const logged: Array<string> = [];
+  const t = new Translator({ log: (_level, msg) => logged.push(msg) });
+
+  const moved: ClaudeEvent = JSON.parse(
+    '{"type":"system","subtype":"informational","content":[{"type":"text","text":"new shape"}]}',
+  );
+
+  assert.deepEqual(t.translate(moved), []);
+  assert.deepEqual(t.translate(moved), []);
+  assert.equal(logged.length, 1, "logged once");
+  assert.match(logged[0] ?? "", /could not read .*"system informational"/);
+  assert.equal(
+    blockText(
+      lastBlock(
+        t.translate({
+          type: "assistant",
+          message: { content: [{ type: "text", text: "the answer" }] },
+        }),
+      ),
+    ),
+    "the answer",
+    "what follows is still shown",
+  );
+  console.log("translator odd frame ok");
 }
