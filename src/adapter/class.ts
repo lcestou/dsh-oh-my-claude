@@ -146,6 +146,7 @@ import {
   rememberStarted,
   CLAUDE_HOME,
   resolveClaudeHome,
+  loadCommandCatalog,
   saveCommandCatalog,
   savePermissionMode,
   saveTurnRecords,
@@ -168,10 +169,11 @@ import { readSshToken, THIS_BOX } from "../ssh-login.js";
 import { CHILD_ENV, SECURE_STORAGE_ENV, childEnv, errorText, windowEnvPairs } from "../process.js";
 import {
   KEEPER_OFF,
-  ORPHAN_FLOOR_MS,
+  TIMER_MAX_MS,
   configuredSpawn,
   flipOnly,
   keeperOwner,
+  orphanMsFor,
   ownsKeeper,
   spawnModeFor,
 } from "./spawn-mode.js";
@@ -3140,6 +3142,38 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   }
 
   /**
+   * Put the commands in dsh's menu at boot, where no init frame has come yet: the plugin's own
+   * three, then the catalog saved on disk. A box where Claude never ran has no catalog and still
+   * needs the three: `/temporary` typed before the first turn went to Claude as a message. The
+   * load answers `[]` on any failure; a failed bridge rejects.
+   */
+  async restoreCommands(): Promise<void> {
+    this.registerOwnCommands();
+    const names = await loadCommandCatalog(this.stateDir);
+
+    if (names.length > 0) {
+      await this.bridgeCommands(names, undefined, false);
+    }
+  }
+
+  /** Register the plugin's own three commands, each once, and answer dsh's command service;
+   *  undefined when the bridge is off, on a second mount, or before dsh mounts the service. */
+  registerOwnCommands(): PluginContext["commands"] {
+    // Optional service: cordis rejects `ctx.commands` unless it is in `inject`; `get` does not.
+    const commands = this.ctx?.get("commands");
+
+    if (!this.config.commandBridge || this.providerId !== "claude-code" || !commands) {
+      return undefined;
+    }
+
+    this.registerTemporaryCommand(commands);
+    this.registerAsideCommand(commands);
+    this.registerUltracodeCommand(commands);
+
+    return commands;
+  }
+
+  /**
    * Register Claude Code's slash commands (from the CLI's init frame) as dsh `/commands`. The
    * handler hands the line to Claude as the next prompt, where the CLI expands the skill or
    * custom command the way the terminal does; dsh keeps its own command of the same name.
@@ -3161,10 +3195,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     agent: Agent | undefined,
     fromFrame = true,
   ): Promise<void> {
-    // Optional service: cordis rejects `ctx.commands` unless it is in `inject`; `get` does not.
-    const commands = this.ctx?.get("commands");
+    // The plugin's own three first: three registrations cannot overrun the tab, and spaced behind
+    // a full catalog they would reach the menu seconds after a restart.
+    const commands = this.registerOwnCommands();
 
-    if (!this.config.commandBridge || this.providerId !== "claude-code" || !commands) {
+    if (!commands) {
       return;
     }
 
@@ -3172,11 +3207,6 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const g: typeof globalThis & { [COMMAND_CATALOG]?: Array<string> } = globalThis;
     g[COMMAND_CATALOG] = names;
     const failed: Array<string> = [];
-    // The plugin's own three first: three registrations cannot overrun the tab, and spaced behind
-    // a full catalog they would reach the menu seconds after a restart.
-    this.registerTemporaryCommand(commands);
-    this.registerAsideCommand(commands);
-    this.registerUltracodeCommand(commands);
 
     // globalThis carries the catalog across a hot reload; the file carries it across a restart,
     // which adopts the running Claude and so never sees a second init frame. It is written now,
@@ -5101,6 +5131,27 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     };
   }
 
+  /** The model the skill report's one-shot names: the live process's, else `titleModel`, else,
+   *  with that left empty, the one the session's log says it runs on here. Undefined leaves the
+   *  CLI's own default: a log that cannot be read, or that names no model of this provider. */
+  skillReportModel(sessionId: string): string | undefined {
+    const named =
+      this.processes.get(registryKey(this.providerId, sessionId))?.spec?.model ||
+      this.config.titleModel;
+
+    if (named) {
+      return named;
+    }
+
+    try {
+      const { picked, ran } = this.sessionRoutes(sessionId) ?? {};
+
+      return [picked, ran].find((route) => route?.provider === this.providerId)?.model;
+    } catch {
+      return undefined;
+    }
+  }
+
   /**
    * The CLI's own context breakdown (`/context` in the TUI) for a session with a live process;
    * answered between turns as well as inside one. 5 s: the CLI replies at once when it reads stdin.
@@ -5124,9 +5175,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const persist = supports(cli.flags, "--no-session-persistence");
     const runCwd = persist ? cwd : await auxCwd();
 
-    const model =
-      this.processes.get(registryKey(this.providerId, sessionId))?.spec?.model ??
-      this.config.titleModel;
+    const model = this.skillReportModel(sessionId);
 
     // buildArgs' session-title purpose returns exactly the arg list a probe confirmed returns the
     // report (-p, stream-json in/out, --verbose, --model, --tools "" --max-turns 1, and
@@ -5458,9 +5507,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
           return {
             kind: "success",
-            text: on
-              ? "Temporary: on. Claude keeps no transcript for this session from the next turn; after a dsh restart the session continues from dsh's own log."
-              : "Temporary: off. The next turn starts a Claude session that is kept again.",
+            text: serverText(on ? "temporaryOn" : "temporaryOff"),
           };
         },
       });
@@ -6302,7 +6349,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
             sessionId,
             procSpec: spec,
             owner: this.keeperOwner,
-            orphanMs: Math.max(this.config.processIdleMs, ORPHAN_FLOOR_MS),
+            orphanMs: orphanMsFor(this.config.processIdleMs),
           },
           (argv) => launchKeeper(argv, unit, slice),
         ),
@@ -8792,8 +8839,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * silence is the person's, and stepping away for an hour killed Claude along with the dialog. Shortly before the kill (60 s, or half the
    * timeout when it is under 120 s) a warning event is queued on the process so the turn loop draws
    * a countdown row; `warn: false` skips that for the aux stream, whose loop has no reasoning lane.
+   * A wait longer than a timer holds is cut to the longest one that fits.
    */
-  armIdle(key: string, proc: IdleTarget, warn = true, timeoutMs = this.config.idleTimeoutMs): void {
+  armIdle(key: string, proc: IdleTarget, warn = true, waitMs = this.config.idleTimeoutMs): void {
+    const timeoutMs = Math.min(waitMs, TIMER_MAX_MS);
     const warnMs = timeoutMs < 120_000 ? Math.round(timeoutMs / 2) : 60_000;
     this.clearIdle(key);
     const deadline = Date.now() + timeoutMs;

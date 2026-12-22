@@ -72,6 +72,17 @@ const EN = {
   projectSkillNotOnBox:
     "A project skill on an SSH box needs a workspace on that box. Add one from Add workspace, or make it a user skill.",
   absoluteDir: "The path must be an absolute directory.",
+  mcpName: "a name is letters, digits, dashes and underscores, and does not start with a dash",
+  mcpCommand: "a stdio server needs a command",
+  mcpEnvLine: "each env line reads KEY=value",
+  mcpHeaderLine: "each header line reads Name: value",
+  mcpUrl: "a url starts with http:// or https://",
+  scopeLocal: "local",
+  scopeProject: "project",
+  scopeNeedsDir: "{scope} scope needs a session open in a directory",
+  noSessionDir: "no session open in a directory",
+  mcpNotOnBox: "MCP server changes do not reach an SSH box yet",
+  pluginsNotOnBox: "plugin changes do not reach an SSH box yet",
   accountProfile:
     "{provider} is already set up in cordis.patch.yml. Use that row, or remove it there first.",
   accountDir: "{dir} is not a config dir. Start it with ~/ or /.",
@@ -84,6 +95,9 @@ const EN = {
   accountsUnreadable:
     "{path} cannot be read as a list of accounts, so nothing was saved. Fix or move the file, then try again.",
   temporaryCommand: "Oh My Claude: keep no Claude transcript for this session (toggle)",
+  temporaryOn:
+    "Temporary: on. Claude keeps no transcript for this session from the next turn. A dsh restart turns this off: type /temporary again after one.",
+  temporaryOff: "Temporary: off. The next turn starts a Claude session that is kept again.",
   btwCommand: "Oh My Claude: ask Claude a quick side question without interrupting the turn",
   btwHint: "<your question>",
   ultracodeCommand: "Oh My Claude: turn Claude Code's ultracode on or off for this session",
@@ -231,7 +245,7 @@ const EN = {
     "Claude Code already compacted this session. dsh's figure updates after the next request.",
   compactTyped: "The /compact you typed runs in Claude Code this turn.",
   memoryWaitTimeout:
-    "Claude Code was not started: the box has {free} MB of free memory, and starting it (counted at {child} MB) would leave less than the {reserve} MB reserve. That did not change in {min} min. Close other sessions or programs and send the message again, or lower the numbers under Settings → Oh My Claude → Memory.",
+    "Claude Code was not started: the box has {free} MB of free memory, and starting it (counted at {child} MB) would leave less than the {reserve} MB reserve. That did not change in {min} min. Close other sessions or programs and send the message again, or lower the numbers in Settings → Oh My Claude, under Wait for free memory before starting Claude.",
   testGateFixing: "Tests failed, Claude is fixing them ({attempt}/{tries})",
   claudeExited: "claude exited {code}: {detail}",
   noOutput: "no output",
@@ -291,6 +305,17 @@ const ZH = {
   projectSkillNotOnBox:
     "在 SSH 主机上创建项目技能需要该主机上的工作区。请通过添加工作区添加一个，或改为用户技能。",
   absoluteDir: "路径必须是绝对目录。",
+  mcpName: "名称只能包含字母、数字、短横线和下划线，且不能以短横线开头",
+  mcpCommand: "stdio 服务器需要一个命令",
+  mcpEnvLine: "每行环境变量的格式为 KEY=value",
+  mcpHeaderLine: "每行请求头的格式为 Name: value",
+  mcpUrl: "URL 须以 http:// 或 https:// 开头",
+  scopeLocal: "本地",
+  scopeProject: "项目",
+  scopeNeedsDir: "{scope}范围需要一个在目录中打开的会话",
+  noSessionDir: "没有在目录中打开的会话",
+  mcpNotOnBox: "暂时无法更改 SSH 主机上的 MCP 服务器",
+  pluginsNotOnBox: "暂时无法更改 SSH 主机上的插件",
   accountProfile: "{provider} 已在 cordis.patch.yml 中设置。请使用该条目，或先在那里移除。",
   accountDir: "{dir} 不是配置目录。请以 ~/ 或 / 开头。",
   accountDirHome: "{dir} 是整个主目录。请选其中的一个文件夹，例如 ~/.claude-work。",
@@ -301,6 +326,9 @@ const ZH = {
   accountLogoutFailed: "退出登录后 {name} 仍处于登录状态：{error}",
   accountsUnreadable: "{path} 无法读取为账号列表，因此没有保存任何内容。请修复或移走该文件后重试。",
   temporaryCommand: "Oh My Claude：此会话不保留 Claude 记录（开关）",
+  temporaryOn:
+    "临时：已开启。从下一轮起，Claude 不保留此会话的记录。dsh 重启后会失效：重启后请再次输入 /temporary。",
+  temporaryOff: "临时：已关闭。下一轮会启动一个重新保留记录的 Claude 会话。",
   btwCommand: "Oh My Claude：向 Claude 快速提一个旁问，不打断当前回合",
   btwHint: "<你的问题>",
   ultracodeCommand: "Oh My Claude：为此会话开启或关闭 Claude Code 的 ultracode",
@@ -435,7 +463,7 @@ const ZH = {
   compactAlreadyDone: "Claude Code 已经压缩过此会话。dsh 的用量会在下一次请求后更新。",
   compactTyped: "你输入的 /compact 会在这一轮由 Claude Code 执行。",
   memoryWaitTimeout:
-    "Claude Code 未启动：本机空闲内存为 {free} MB，启动它（按 {child} MB 计）后会低于 {reserve} MB 的预留值，{min} 分钟内也没有变化。请关闭其他会话或程序后重新发送消息，或在 设置 → Oh My Claude → 内存 中调低这些数值。",
+    "Claude Code 未启动：本机空闲内存为 {free} MB，启动它（按 {child} MB 计）后会低于 {reserve} MB 的预留值，{min} 分钟内也没有变化。请关闭其他会话或程序后重新发送消息，或在 设置 → Oh My Claude 的“启动 Claude 前等待空闲内存”下调低这些数值。",
   testGateFixing: "测试失败，Claude 正在修复（{attempt}/{tries}）",
   claudeExited: "claude 已退出（{code}）：{detail}",
   noOutput: "无输出",
@@ -538,3 +566,9 @@ export function serverText(key: ServerKey, params?: Record<string, string>): str
     ? text.replaceAll(/\{(\w+)\}/g, (whole, name: string) => params[name] ?? whole)
     : text;
 }
+
+/** Why a `local` or `project` write was refused with no session directory to put it in. */
+export const scopeNeedsDirText = (scope: "user" | "local" | "project"): string =>
+  serverText("scopeNeedsDir", {
+    scope: scope === "user" ? scope : serverText(scope === "local" ? "scopeLocal" : "scopeProject"),
+  });

@@ -7,7 +7,7 @@ import { registerUsageRoute } from "./usage.js";
 import { registerMcpBridge } from "./mcp.js";
 import type { PluginContext } from "./dsh.js";
 import { ADAPTER_CURRENT, COMMAND_CATALOG, RESUME_TIMER, WATCH_SWEEP } from "./dsh.js";
-import { CLAUDE_HOME, loadStarted, loadCommandCatalog, STATE_DIR, trace } from "./state.js";
+import { CLAUDE_HOME, loadStarted, STATE_DIR, trace } from "./state.js";
 import type { ToolMode } from "./rows-probe.js";
 import { errorText } from "./process.js";
 import { bindServerLocale } from "./locale.js";
@@ -282,21 +282,11 @@ export function apply(ctx: PluginContext, config: Schemastery.TypeT<typeof Confi
   // It waits on the commands service: at plugin load that service is not mounted yet, and
   // bridgeCommands answers nothing at all without it, which left the menu empty after a restart.
   else {
-    /** Re-bridge the catalog saved on disk; the load answers `[]` on any failure, and a bridge
-     *  failure rejects, which the caller logs. */
-    const bridgeSaved = async () => {
-      const names = await loadCommandCatalog(adapter.stateDir);
-
-      if (names.length > 0) {
-        await adapter.bridgeCommands(names, undefined, false);
-      }
-    };
-
     // Fire and forget: the inject callback is synchronous and nothing waits on the menu.
     ctx.inject?.(["commands"], () => {
-      void bridgeSaved().catch((cause: unknown) =>
-        adapter.log("warn", `command bridge: ${errorText(cause)}`),
-      );
+      void adapter
+        .restoreCommands()
+        .catch((cause: unknown) => adapter.log("warn", `command bridge: ${errorText(cause)}`));
     });
   }
 

@@ -457,6 +457,7 @@ import type {
       "plugin changes",
     ],
     ["/mcp-servers/remove", { session: "sid1", name: "srv" }, "MCP server changes"],
+    ["/mcp-servers/remove", { session: "sid1", name: "my.server" }, "MCP server changes"],
     [
       "/mcp-servers/add",
       { session: "sid1", name: "srv", scope: "user", transport: "stdio", command: "x" },
@@ -465,6 +466,11 @@ import type {
   ] as const) {
     r = await respond("POST", `/dsh-oh-my-claude${path}?${onBox}`, JSON.stringify(body));
     assert.equal(r.error, `${what} do not reach an SSH box yet`, `${path} refuses an ssh box`);
+
+    setClientLocale("zh");
+    r = await respond("POST", `/dsh-oh-my-claude${path}?${onBox}`, JSON.stringify(body));
+    setClientLocale(undefined);
+    assert.match(String(r.error), /SSH 主机/, `${path} refuses in the page's language`);
   }
 
   // A remote workspace's files are on its box under the real remote path, whichever model the

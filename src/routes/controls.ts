@@ -9,7 +9,7 @@ import { UNHANDLED } from "./context.js";
 import type { RouteHandler } from "./context.js";
 import type { RouteCtx } from "../sessions.js";
 import { livingModelId } from "../model-ids.js";
-import { buildAddServer, isMcpName, scopeNeedsCwd } from "../mcp-add-remove.js";
+import { buildAddServer, isRemovableName, scopeNeedsCwd } from "../mcp-add-remove.js";
 import { errorText } from "../process.js";
 import {
   PERMISSION_MODES,
@@ -25,7 +25,7 @@ import type { NewSessionDefault } from "../state.js";
 import { EFFORTS_ALL } from "../adapter/catalog.js";
 import type { CustomModel } from "../adapter/config.js";
 import { parseCustomModels } from "../adapter/custom-models.js";
-import { serverText } from "../locale.js";
+import { scopeNeedsDirText, serverText } from "../locale.js";
 import { stringOf } from "../decode.js";
 import { parseLocaleTag, saveClientLocale } from "../client-locale.js";
 import { typedPrompt } from "../transcript.js";
@@ -780,9 +780,7 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
       }
 
       if (scopeNeedsCwd(built.scope) && cwd === null) {
-        return json(res, 400, {
-          error: `${built.scope} scope needs a session open in a directory`,
-        });
+        return json(res, 400, { error: scopeNeedsDirText(built.scope) });
       }
 
       const { box } = await targetOf(url, cwd);
@@ -808,7 +806,7 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
     if (req.method === "POST" && url.pathname === `${ROUTE_PREFIX}/mcp-servers/remove`) {
       const body = await readBody(req);
 
-      if (!isMcpName(body.name)) {
+      if (!isRemovableName(body.name)) {
         return json(res, 400, { error: "name required" });
       }
 
@@ -820,7 +818,7 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
       }
 
       if (cwd === null) {
-        return json(res, 400, { error: "no session open in a directory" });
+        return json(res, 400, { error: serverText("noSessionDir") });
       }
 
       const { box } = await targetOf(url, cwd);
