@@ -7418,7 +7418,7 @@ assert.equal(scopeFailed(null, 40), false, "killed by a signal");
   assert.notEqual(a1, defaultAdapter.keeperDir("s2"));
   assert.notEqual(a1, workAdapter.keeperDir("s1"), "per provider id");
   assert.ok(a1.includes("/keepers/"));
-  assert.equal(defaultAdapter.keeperEnv().MCP_TOOL_TIMEOUT, "3600000");
+  assert.equal(defaultAdapter.keeperEnv().MCP_TOOL_TIMEOUT, "4200000");
   // The plugin's own entrypoint, so a terminal `claude --resume` lists these sessions instead of
   // hiding them as sdk-cli.
   assert.equal(defaultAdapter.keeperEnv().CLAUDE_CODE_ENTRYPOINT, "dsh-oh-my-claude");
@@ -7432,7 +7432,7 @@ assert.equal(scopeFailed(null, 40), false, "killed by a signal");
     EMPTY: undefined,
   });
 
-  assert.equal(composed.MCP_TOOL_TIMEOUT, "3600000", "plugin value wins over the inherited one");
+  assert.equal(composed.MCP_TOOL_TIMEOUT, "4200000", "plugin value wins over the inherited one");
   assert.ok(composed.PATH?.startsWith("/bin:"), "the inherited PATH is carried through, first");
   assert.equal(composed.PATH, withClaudeDirs("/bin"), "the installer folders follow it");
   assert.equal("EMPTY" in composed, false, "unset variables are dropped, not passed as undefined");

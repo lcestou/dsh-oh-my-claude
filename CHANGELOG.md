@@ -53,6 +53,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - Log out of a box says why it failed, and a Claude Code update stops spinning after 200 seconds when the box stops answering.
 - A Claude Code update that failed, for example with no network, is offered again with Retry. It used to disappear until the next release.
 - A box list or added-models list with an entry the plugin cannot read, or a settings file it may not open, is kept beside the new one. The next save used to overwrite it.
+- Waiting a full hour for a subagent no longer ends as a failed call. The plugin's limit for a dsh tool was the same hour, and is now 70 minutes.
 - A Claude Code notice in a shape the plugin does not know no longer costs the answer that follows it, and the log names any option an updated Claude Code no longer lists.
 - Diagnostics checks six more places where a dsh update could break a feature.
 - "Always update", "Send now", "Edit all" and "Send all now" can be pressed by voice control.

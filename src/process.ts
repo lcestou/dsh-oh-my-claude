@@ -76,7 +76,9 @@ function toolResultBlockText(b: unknown): string {
  *  given, only `cli` is rewritten to sdk-cli in print mode, and an unknown one counts as `other` in
  *  its telemetry and as the plain CLI everywhere else. */
 export const CHILD_ENV = {
-  MCP_TOOL_TIMEOUT: "3600000",
+  // Past the hour dsh lets `wait_agent` wait: at exactly that, a full wait ended as a failed call,
+  // and took the calls made beside it along.
+  MCP_TOOL_TIMEOUT: "4200000",
   CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING: "1",
   CLAUDE_CODE_ENTRYPOINT: "dsh-oh-my-claude",
   // The CLI stops suggesting the next prompt once any plan window passes its 75% warning (its
