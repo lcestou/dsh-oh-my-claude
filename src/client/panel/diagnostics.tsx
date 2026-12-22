@@ -22,6 +22,7 @@ import {
   resumeCommand,
   saveBlob,
   errorText,
+  shownError,
 } from "../shared.js";
 import type { ClientCtx } from "../shared.js";
 import { checkContract, contractMisses, contractSummary } from "../contract.js";
@@ -399,6 +400,7 @@ export function DiagnosticsBody({
   // A session nobody has prompted yet has no process to ask about its servers.
   const mcp = running && !hasRunTurn(ctx, sessionId) ? NOT_RUNNING : mcpReply;
   const [reconnecting, setReconnecting] = useState<string | null>(null);
+  const [reconnectNote, setReconnectNote] = useState("");
   const [audit, setAudit] = useState<Array<DeniedTurn> | null>(null);
   const [auditError, setAuditError] = useState("");
   const [permissions, setPermissions] = useState<PermissionsReply | null>(null);
@@ -501,14 +503,28 @@ export function DiagnosticsBody({
 
   const reconnect = async (serverName: string) => {
     setReconnecting(serverName);
+    setReconnectNote("");
+
+    /** Names the server beside the reason it did not reconnect. */
+    const refuse = (msg: string) =>
+      setReconnectNote(t("panel.mcp.nameMsg", { name: serverName, msg }));
 
     try {
-      await fetch(`${ROUTE}/mcp-servers/reconnect`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ session: sessionId, name: serverName }),
-      });
+      const r = await readJson<{ ok: boolean; error?: string }>(
+        await fetch(`${ROUTE}/mcp-servers/reconnect`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ session: sessionId, name: serverName }),
+        }),
+      );
+
+      if (!r.ok) {
+        refuse(shownError(r.error ?? t("panel.plugins.actionFailed")));
+      }
+
       await loadMcp();
+    } catch (error) {
+      refuse(errorText(error));
     } finally {
       setReconnecting(null);
     }
@@ -554,7 +570,7 @@ export function DiagnosticsBody({
         setDoctorOutput(r.out ?? "");
       }
     } catch (error) {
-      setDoctorError(error instanceof Error ? error.message : String(error));
+      setDoctorError(errorText(error));
     } finally {
       setDoctorBusy(false);
     }
@@ -580,7 +596,7 @@ export function DiagnosticsBody({
         `claude-${data.session.claudeId.slice(0, 8)}.md`,
       );
     } catch (error) {
-      setRowNote(error instanceof Error ? error.message : String(error));
+      setRowNote(errorText(error));
     }
   };
 
@@ -819,7 +835,7 @@ export function DiagnosticsBody({
           ) : mcp === null ? (
             <span style={stateText}>{t("loading")}</span>
           ) : !mcp.ok ? (
-            <span style={errText}>{mcp.error}</span>
+            <span style={errText}>{shownError(mcp.error)}</span>
           ) : mcp.servers.every((s) => s.status === "connected") ? (
             <span style={{ ...meta, padding: "2px 0", fontSize: 12 }}>
               {mcp.servers.length === 0 ? t("panel.mcp.none") : t("panel.diag.allConnected")}
@@ -855,6 +871,12 @@ export function DiagnosticsBody({
                   </button>
                 </div>
               ))
+          )}
+
+          {reconnectNote !== "" && (
+            <span role="alert" data-omc-reconnect-error="" style={errText}>
+              {reconnectNote}
+            </span>
           )}
 
           {/* Calls a permission rule refused. The frame names the call, never the rule. */}

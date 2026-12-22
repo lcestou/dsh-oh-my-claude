@@ -377,7 +377,7 @@ export function SteerCard({
       setFailed({
         id,
         text: t("main.steer.error", {
-          error: error instanceof Error ? error.message : String(error),
+          error: errorText(error),
         }),
       });
     } finally {
@@ -651,11 +651,14 @@ export function SteerCard({
 export function CompactCard({
   percent,
   tokens,
+  error,
   onCompact,
   onDismiss,
 }: {
   percent: number;
   tokens: number;
+  /** Why the last press sent nothing; "" when there is nothing to say. */
+  error: string;
   onCompact: () => void;
   onDismiss: () => void;
 }) {
@@ -719,6 +722,11 @@ export function CompactCard({
           </button>
         </span>
       </div>
+      {error !== "" && (
+        <div data-omc-compact-error="" style={{ color: T.err, fontSize: 12, marginTop: 4 }}>
+          {t("main.compact.failed", { error })}
+        </div>
+      )}
     </div>
   );
 }
@@ -1045,6 +1053,13 @@ export function ClaudeUpdateCard({
     let live = true;
     const startedAt = Date.now();
 
+    /** Ends the wait after 200 s, whether the box still says busy or stopped answering at all. */
+    const giveUpLate = () => {
+      if (live && Date.now() - startedAt > 200_000) {
+        fail(t("main.update.noAnswer200"));
+      }
+    };
+
     const tick = async () => {
       try {
         const s = await readJson<{ busy: boolean; log: Array<UpdateOutcome> }>(await fetch(url));
@@ -1054,9 +1069,7 @@ export function ClaudeUpdateCard({
         }
 
         if (s.busy) {
-          if (Date.now() - startedAt > 200_000) {
-            fail(t("main.update.noAnswer200"));
-          }
+          giveUpLate();
 
           return;
         }
@@ -1072,7 +1085,8 @@ export function ClaudeUpdateCard({
         setOutcome(last);
         setPhase(last.ok ? "done" : last.to !== null && last.note ? "declined" : "failed");
       } catch {
-        // a missed poll is retried on the next tick
+        // a missed poll is retried on the next tick, up to the same limit
+        giveUpLate();
       }
     };
 

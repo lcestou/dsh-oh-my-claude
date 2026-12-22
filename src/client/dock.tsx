@@ -13,6 +13,8 @@ import {
   isClaudeSession,
   claudeProviderOf,
   DOCK_CARD,
+  errorText,
+  shownError,
   readJson,
 } from "./shared.js";
 import type { ClientCtx } from "./shared.js";
@@ -530,6 +532,7 @@ export function AsideBubble({
   const compactAt = compactThreshold(compactAtHint);
   const [context, setContext] = useState<{ percentage: number; totalTokens: number } | null>(null);
   const [compactDismissed, setCompactDismissed] = useState(-1);
+  const [compactError, setCompactError] = useState("");
   useEffect(() => {
     let live = true;
     // Each compaction is pushed: a read sent before one answers with the figure it replaced.
@@ -683,7 +686,7 @@ export function AsideBubble({
   };
 
   const copy = (it: AsideItem) => {
-    const text = it.answer ?? it.error ?? it.question;
+    const text = it.answer ?? (it.error === undefined ? it.question : shownError(it.error));
     // A refused clipboard write shows no Copied mark and nothing else.
     void (async () => {
       try {
@@ -788,13 +791,33 @@ export function AsideBubble({
         <CompactCard
           percent={compactCard.percentage}
           tokens={compactCard.totalTokens}
+          error={compactError}
           onCompact={() => {
-            void fetch(`${ROUTE}/compact`, {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify({ session: sessionId }),
-            }).catch(() => {});
+            setCompactError("");
             setCompactDismissed(compactBucket);
+            // Gone at once, and back with the reason when dsh would not send it: the route answers
+            // 200 with `ok: false` for a session it cannot reach. Never rejects.
+            void (async () => {
+              try {
+                const b = await readJson<{ ok: boolean; error?: string }>(
+                  await fetch(`${ROUTE}/compact`, {
+                    method: "POST",
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify({ session: sessionId }),
+                  }),
+                );
+
+                if (b.ok) {
+                  return;
+                }
+
+                setCompactError(b.error ?? t("common.unknownError"));
+              } catch (error) {
+                setCompactError(errorText(error));
+              }
+
+              setCompactDismissed(-1);
+            })();
           }}
           onDismiss={() => setCompactDismissed(compactBucket)}
         />
@@ -916,7 +939,7 @@ export function AsideBubble({
                     {t("main.aside.thinking")}
                   </div>
                 ) : it.error ? (
-                  <div style={{ color: T.err, fontSize: 12 }}>{it.error}</div>
+                  <div style={{ color: T.err, fontSize: 12 }}>{shownError(it.error)}</div>
                 ) : (
                   <div style={{ color: T.text, fontSize: 13, whiteSpace: "pre-wrap" }}>
                     {it.answer}
