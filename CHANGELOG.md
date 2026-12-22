@@ -26,6 +26,8 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - A session on an SSH box that was rebooted no longer waits for good when another program has Claude's old process number, and Claude is not started on a box whose disk is full, where dsh could not find it again.
 - A very long line from an SSH box, such as a tool result with images, no longer freezes dsh for seconds.
 - A box with thousands of stored sessions no longer spends many seconds of CPU on the start-up check of their logs, and opening a session or starting subagents no longer makes the plugin read every stored session again.
+- Opening prompt history, pressing Up to recall a prompt, opening the Tasks or Rewind tab, or searching sessions no longer freezes every open session for seconds when a transcript is very long. A 308 MB one held dsh for 2.6 seconds and now holds it for about 0.2.
+- With terminal sync on, a turn interrupted with Esc in a terminal shows up in dsh, and no longer slows down every later update of that session.
 - `/btw`, `/temporary` and `/ultracode` work from the first message on a new install. They were unknown until Claude had answered once, so `/temporary` typed first went to Claude as a message.
 - `/temporary` says that a dsh restart turns it off, and answers in Chinese on a Chinese page.
 - Secrets in variables named without an underscore, such as `PGPASSWORD`, are masked too.
