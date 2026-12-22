@@ -194,9 +194,12 @@ export const T = {
   /** The shade dsh's composer buttons take under the pointer. */
   hoverSolid: "var(--dsw-alias-interactive-bg-hover-solid, rgba(128,128,128,.2))",
   brand: "var(--dsw-alias-brand-primary, #3b82f6)",
-  ok: "var(--dsw-alias-state-success-primary, #22a06b)",
-  warn: "var(--dsw-alias-state-warn-primary, #d9822b)",
-  err: "var(--dsw-alias-state-error-primary, #d33)",
+  /** The state colours carry words here, and dsh's own are fills: on white its green reads 2.3:1
+   *  and its amber 2.2:1, on a dark card its red 4.2:1. Each is mixed toward the primary label
+   *  just far enough for 4.5:1; green and amber are left alone in dark mode, where they pass. */
+  ok: "light-dark(color-mix(in srgb, var(--dsw-alias-state-success-primary, #22a06b) 58%, var(--dsw-alias-label-primary, currentColor)), var(--dsw-alias-state-success-primary, #22a06b))",
+  warn: "light-dark(color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d9822b) 58%, var(--dsw-alias-label-primary, currentColor)), var(--dsw-alias-state-warn-primary, #d9822b))",
+  err: "color-mix(in srgb, var(--dsw-alias-state-error-primary, #d33) 85%, var(--dsw-alias-label-primary, currentColor))",
   mono: "var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)",
   onBrand: "var(--dsw-alias-label-primary-inverted, #fff)",
 };
