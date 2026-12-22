@@ -14,6 +14,8 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 - Adding an MCP server in the panel accepts an env var or header named `error`. It used to fail with only the value shown, and the server was not added.
 - The Instructions tab says "Loading…" until a slow SSH box answers. It used to say "No instructions for this workspace." while it was still asking, and also when the box failed to answer.
+- On Windows, a session of a remote workspace you removed now says the workspace was removed, instead of ending with `claude exited -1: no output`.
+- On Windows, the folder trust card writes your home folder as `~` and lists what the folder ships relative to it, instead of showing whole paths.
 
 ## [1.8.1] - 2026-12-20
 
