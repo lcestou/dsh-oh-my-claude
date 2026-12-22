@@ -126,6 +126,7 @@ export const en = {
   "main.copyCommand.blocked": "Copy blocked",
   "main.boxes.logIn": "Log in",
   "main.boxes.logOut": "Log out",
+  "main.boxes.logOutFailed": "{name} is still logged in: {error}",
   "main.boxes.logOutThisAria":
     "Log out: log this box's Claude Code out and stop its running sessions",
   "main.boxes.thisBoxLower": "this box",
@@ -858,6 +859,7 @@ export const zh = {
   "main.copyCommand.blocked": "无法复制",
   "main.boxes.logIn": "登录",
   "main.boxes.logOut": "退出登录",
+  "main.boxes.logOutFailed": "{name} 仍处于登录状态：{error}",
   "main.boxes.logOutThisAria": "退出登录：让本机的 Claude Code 退出登录并停止其正在运行的会话",
   "main.boxes.thisBoxLower": "本机",
   "main.boxes.noClaude": "无 claude",

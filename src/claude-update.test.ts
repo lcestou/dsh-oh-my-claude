@@ -454,7 +454,11 @@ assert.equal(lastLine("x".repeat(300), undefined)?.length, 200);
   await u4.check();
   const cut = await u4.runUpdate("button");
   assert.equal(cut.failed, true);
-  assert.match(cut.note ?? "", /ENOTFOUND downloads\.claude\.ai/, "the note carries the reason");
+  assert.equal(
+    cut.note,
+    'Failed to install native update. getaddrinfo ENOTFOUND downloads.claude.ai. Try running "claude doctor" for diagnostics',
+    "the note carries the reason, a sentence per line",
+  );
   assert.equal(u4.state().skipped, undefined, "a failed run does not skip the release");
   assert.equal(cardFor(u4.state())?.latest, "2.1.275", "and the card offers it again");
   assert.equal(

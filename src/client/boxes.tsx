@@ -1355,16 +1355,20 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
   const { login, setLogin, startLogin, submitLogin } = useLoginFlow(refresh);
   const dsh = useLoginFlow(refresh, DSH_LOGIN);
 
-  const logoutDsh = (target: string) => {
+  /** Signs Claude Code out on one box. The error line sits above every row, so it names the box. */
+  const signOut = (path: string, body: { url: string } | { host: string }, name: string) => {
+    /** Says which box is still signed in, and why. */
+    const refuse = (why: string) => setError(t("main.boxes.logOutFailed", { name, error: why }));
+
     setBusy(true);
-    fetch(`${ROUTE}/boxes/login/logout`, {
+    fetch(`${ROUTE}/${path}/login/logout`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ url: target }),
+      body: JSON.stringify(body),
     })
       .then((r) => readJson<{ error?: string }>(r))
-      .then((b) => (b.error === undefined ? refresh() : setError(shownError(b.error))))
-      .catch((cause: unknown) => setError(errorText(cause)))
+      .then((b) => (b.error === undefined ? refresh() : refuse(shownError(b.error))))
+      .catch((cause: unknown) => refuse(errorText(cause)))
       .finally(() => setBusy(false));
   };
 
@@ -1450,19 +1454,6 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
   // Both saves catch their own failure into the error line, so nothing is left to await here.
   const removeDsh = (url: string) => void saveDsh(boxes.filter((b) => b.url !== url));
   const removeSsh = (host: string) => void saveSsh(ssh.filter((b) => b.host !== host));
-
-  const logout = (host: string) => {
-    setBusy(true);
-    fetch(`${ROUTE}/ssh-boxes/login/logout`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ host }),
-    })
-      .then((r) => readJson<{ error?: string }>(r))
-      .then((b) => (b.error === undefined ? refresh() : setError(shownError(b.error))))
-      .catch((cause: unknown) => setError(errorText(cause)))
-      .finally(() => setBusy(false));
-  };
 
   const removeRw = (path: string) => {
     setBusy(true);
@@ -1597,7 +1588,7 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
                   ariaLabel={t("main.boxes.logOutThisAria")}
                   style={btn}
                   disabled={busy}
-                  onAct={() => logout("")}
+                  onAct={() => signOut("ssh-boxes", { host: "" }, t("main.sessions.thisBox"))}
                 />
               )}
               {me.binary && (
@@ -1687,7 +1678,7 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
                     ariaLabel={t("main.boxes.logOutBoxAria", { name: b.name })}
                     style={btn}
                     disabled={busy}
-                    onAct={() => logout(b.host)}
+                    onAct={() => signOut("ssh-boxes", { host: b.host }, b.name)}
                   />
                 )}
                 {up && st.binary && (
@@ -1770,7 +1761,7 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
                     ariaLabel={t("main.boxes.logOutBoxAria", { name: b.name })}
                     style={btn}
                     disabled={busy}
-                    onAct={() => logoutDsh(b.url)}
+                    onAct={() => signOut("boxes", { url: b.url }, b.name)}
                   />
                 )}
                 <button

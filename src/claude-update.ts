@@ -542,7 +542,11 @@ export class ClaudeUpdater {
 
       // The CLI ends a failure with a hint to run `claude doctor`; the reason is in the lines before.
       const note = failed
-        ? r.error?.replaceAll(/\s+/g, " ").trim().slice(0, 200)
+        ? r.error
+            ?.trim()
+            .replace(/^Error:\s*/i, "")
+            .replaceAll(/\s*\n\s*/g, ". ")
+            .slice(0, 200)
         : lastLine(r.out, r.error);
 
       const entry: ClaudeUpdateEntry = { at: this.tick(), from, to, by, ok };
