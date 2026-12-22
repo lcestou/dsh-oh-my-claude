@@ -391,6 +391,7 @@ import {
   modeForAccess,
   permissionModeFor,
   defaultModesFor,
+  missingFlags,
   probeCli,
   renameTitle,
   rowsSupported,
@@ -2454,11 +2455,22 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       this.log("info", `claude ${cli.version}, stdin input ${usesStdin(cli.flags) ? "on" : "off"}`);
     }
 
-    // Which binary a turn was measured against, once per target. The plugin's logger goes to dsh's
+    // Which binary a turn was measured against, once per target and version. The plugin's logger goes to dsh's
     // console, which nothing on a box keeps; resume.log is the plugin's own file and is where a
     // "wrong flags for that box" report can be answered with evidence instead of a guess.
-    if (!this.probeTraced.has(targetHost ?? "")) {
-      this.probeTraced.add(targetHost ?? "");
+    const traced = `${targetHost ?? ""} ${cli.version}`;
+
+    if (!this.probeTraced.has(traced)) {
+      this.probeTraced.add(traced);
+      const missing = missingFlags(cli.flags);
+
+      if (missing.length > 0) {
+        this.log(
+          "warn",
+          `claude ${cli.version} on ${targetHost ?? hostname()} does not list ${missing.join(", ")}; sessions run without`,
+        );
+      }
+
       void trace(
         join(this.stateDir, "resume.log"),
         `probe ${targetHost ?? "local"}: claude ${cli.version}, ${cli.flags?.size ?? "unknown"} flags, cwd ${cwd}`,

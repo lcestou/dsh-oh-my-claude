@@ -92,7 +92,7 @@ import type { ExecLike, ToolResultMeta, TranslatorBlock, TurnRecord } from "./ad
 import { PERMISSION_MODES } from "./state.js";
 import { isJsonValue, isRec } from "./decode.js";
 import { isBlocks } from "./adapter/prompt.js";
-import { AUTO_UNCHECKED_REFUSAL } from "./adapter/cli.js";
+import { AUTO_UNCHECKED_REFUSAL, missingFlags } from "./adapter/cli.js";
 import {
   CHILD_ENV,
   childEnv,
@@ -2091,6 +2091,12 @@ assert.ok(!remoteProbe.flags.has("--forward-subagent-text"));
   const blind = (await probeCli(helpful(""), "claude", "rigel")).flags;
   assert.ok(!blind?.has("--effort"));
   assert.ok(blind?.has("--input-format") && blind?.has("--resume"));
+
+  // What an updated CLI stopped listing is named for the log; no answer from the probe names nothing.
+  const all = missingFlags(new Set());
+  assert.ok(all.includes("--effort") && !all.includes("--thinking-display"));
+  assert.deepEqual(missingFlags(new Set(all.filter((f) => f !== "--effort"))), ["--effort"]);
+  assert.deepEqual(missingFlags(null), []);
 }
 
 // A turn whose CLI died on a flag it does not have: the adapter takes the flag out of every later
