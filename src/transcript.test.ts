@@ -1827,3 +1827,52 @@ assert.equal(commandTitle("<local-command-stdout>Set model</local-command-stdout
   assert.equal(parses, 40);
   console.log("one parse per line ok");
 }
+
+// Esc in a terminal ends the exchange there: no reply with a stop reason ever follows, so waiting
+// for one kept the mirror's place at that prompt, and each later read took in everything since.
+{
+  const own = "dsh-oh-my-claude";
+
+  const row = (entrypoint: string, type: "user" | "assistant", id: string, content: unknown) =>
+    JSON.stringify({
+      type,
+      uuid: id,
+      entrypoint,
+      timestamp: "2026-12-22T08:00:00.000Z",
+      message:
+        type === "user"
+          ? { role: "user", content }
+          : { id, role: "assistant", content, stop_reason: "tool_use" },
+    });
+
+  const prompt = row("cli", "user", "u1", "build it");
+  const step = row("cli", "assistant", "a1", [{ type: "text", text: "Building." }]);
+  const text = (s: string) => [{ type: "text", text: s }];
+
+  for (const said of [
+    "[Request interrupted by user]",
+    "[Request interrupted by user for tool use]",
+  ]) {
+    const esc = row("cli", "user", "u2", text(said));
+    const later = row(own, "user", "u3", "asked in dsh");
+    const cut = [prompt, step, esc, later].join("\n") + "\n";
+    const found = foreignTurns(cut, own);
+
+    assert.equal(found.consumed, cut.length, "the place moves past an interrupted exchange");
+    assert.equal(found.firstEnd, [prompt, step, esc].join("\n").length + 1);
+    assert.equal(found.lastPromptAt, 0, "the exchange starts at its prompt, not at the Esc");
+    assert.equal(found.running, undefined);
+    assert.deepEqual(
+      found.turns.map((t) => t.content.map((c) => c.text)),
+      [["build it"]],
+      "what it answered so far is shown, the Esc is not a prompt",
+    );
+
+    // Stopped before any reply: nothing to show, and still nothing to wait for.
+    const bare = foreignTurns([prompt, esc, later].join("\n") + "\n", own);
+    assert.deepEqual(bare.turns, []);
+    assert.equal(bare.consumed, [prompt, esc, later].join("\n").length + 1);
+  }
+
+  console.log("terminal interrupt ok");
+}

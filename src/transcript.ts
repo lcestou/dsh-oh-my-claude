@@ -1472,7 +1472,8 @@ const SDK_STAMPS = new Set(["sdk-cli", "sdk-ts", "sdk-py"]);
  * and neither do SDK stamps: another program driving the CLI is not a person to echo, and a CLI
  * too old to keep the stamp it was given (a remote box's 2.1.123 writes sdk-cli for this plugin's own
  * child) would otherwise see its own dsh turns come back as terminal ones.
- * A prompt is running until an assistant row with a terminal `stop_reason` lands; it and what
+ * A prompt is running until an assistant row with a terminal `stop_reason` lands, or the row the CLI
+ * writes when the person interrupts it; it and what
  * follows wait for the next read, so a reply that writes a sentence, calls a tool, then writes the
  * rest is mirrored whole, not cut at the sentence.
  */
@@ -1506,9 +1507,14 @@ export function foreignTurns(text: string, own: string): ForeignTurns {
       stamps.add(e.entrypoint);
       const content = isRec(e.message) ? e.message.content : undefined;
 
+      // Esc in the terminal. The CLI writes this row and no closing reply, so the turn is over here.
+      if (e.type === "user" && CLI_ECHO.test(promptText(content))) {
+        pending = undefined;
+        firstEnd ??= offset + Buffer.byteLength(l) + 1;
+      }
       // A compaction summary sits inside the turn it interrupted: taken as a prompt, it cut the
       // batch there, and the fold, which opens no turn on it, then had no turn for the steps after.
-      if (
+      else if (
         e.type === "user" &&
         isPromptContent(content) &&
         !isSystemPrompt(e) &&
