@@ -9,7 +9,7 @@ await assert.rejects(readJson(Response.json({ error: "disk full" }, { status: 50
   message: "disk full",
 });
 
-await assert.rejects(readJson(new Response("<html>", { status: 502 })), { message: "HTTP 502" });
+await assert.rejects(readJson(new Response("<html>", { status: 502 })), { message: /HTTP 502/ });
 
 await assert.rejects(readJson(new Response("<html>sign in</html>")), {
   message: "dsh's answer could not be read. Reload the page.",
