@@ -1294,12 +1294,21 @@ export function saveSessionRepairs(dir: string, next: SessionRepairsFile): Promi
   return run;
 }
 
-/** Replace one session's entry: read, set, write, serialized so two heals cannot lose each
- *  other's verdict. */
+/** Replace one session's entry; see `recordRepairs`. */
 export function recordRepair(dir: string, id: string, record: SessionRepairRecord): Promise<void> {
+  return recordRepairs(dir, { [id]: record });
+}
+
+/** Replace the entries of `records`, keyed by session id: read, set, write, serialized so two heals
+ *  cannot lose each other's verdict. Each call reads and writes the whole record once, however many
+ *  entries it carries. */
+export function recordRepairs(
+  dir: string,
+  records: Record<string, SessionRepairRecord>,
+): Promise<void> {
   const run = repairsQueue(async () => {
     const file = await loadSessionRepairs(dir);
-    file.logs[id] = record;
+    Object.assign(file.logs, records);
     await writeJson(SESSION_REPAIRS_FILE(dir), file);
   });
 

@@ -2,9 +2,9 @@
 // refuses a log with an open tool call the way dsh 0.1.7 does, and a catalog whose restore does
 // the same; real files under DSH_OMC_STATE_DIR.
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { STATE_DIR, loadSessionRepairs } from "./state.js";
+import { STATE_DIR, SESSION_REPAIRS_FILE, loadSessionRepairs } from "./state.js";
 import { frame, readLog } from "./session-repair.js";
 import type { Catalog, Row } from "./session-repair.js";
 import {
@@ -304,6 +304,38 @@ assert.equal(rawLogPath("no path here"), undefined);
   const summary = repairsSummary(file, 0);
   assert.equal(summary.healed, 1);
   assert.equal(repairsSummary(file, Date.now() + 1).healed, 0, "seen entries do not count");
+}
+
+// A first sweep over a long history saves its verdicts in batches. Each save reads and writes the
+// whole record, so one save per log made the sweep's cost grow with the square of the sessions.
+{
+  const { host, logs } = hostFor();
+  const ids = Array.from({ length: 300 }, (_, i) => `many-${i}`);
+
+  for (const id of ids) {
+    writeFixture(join(dir, `${id}.zstd`), stoppedRows().slice(0, 3));
+  }
+
+  logs.push(...ids);
+
+  const versions = new Set<string>();
+  const { open } = host.persistence;
+
+  host.persistence.open = (id, access) => {
+    const st = statSync(SESSION_REPAIRS_FILE(dir), { throwIfNoEntry: false });
+    versions.add(`${st?.ino} ${st?.mtimeMs}`);
+
+    return open(id, access);
+  };
+
+  await sweepRefusedLogs(host);
+  assert.ok(versions.size <= 5, `the record was rewritten ${versions.size} times mid-sweep`);
+
+  const saved = await loadSessionRepairs(dir);
+  assert.ok(
+    ids.every((id) => saved.logs[id]?.verdict === "fine"),
+    "every log has its verdict",
+  );
 }
 
 console.log("session-heal: ok");
