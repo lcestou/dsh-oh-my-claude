@@ -158,15 +158,6 @@ export function OhMyClaudeControl({ sessionId, ctx }: RestoreButtonProps) {
     if (open) {
       ensurePanelStyle(); // hover, focus and active rules for everything inside; idempotent
     }
-
-    // One frame after mount, so the browser has a closed style to transition away from.
-    const frame = open ? requestAnimationFrame(() => setShown(true)) : undefined;
-
-    return () => {
-      if (frame !== undefined) {
-        cancelAnimationFrame(frame);
-      }
-    };
   }, [open]);
   // False when an outside click closed the panel: that click already moved focus where the person
   // wanted it, and pulling it back to the trigger lit up the trigger's tooltip.
@@ -182,7 +173,10 @@ export function OhMyClaudeControl({ sessionId, ctx }: RestoreButtonProps) {
   const openPanel = useCallback(() => {
     clearTimeout(closeTimer.current);
     setOpen(true);
-    setShown(false);
+    // One frame after mount, so the browser has a closed style to transition away from. Asked for
+    // here and not in an effect on `open`: a panel reopened while it is up or still fading out
+    // (the test gate's Rewind button) does not change `open`, and stayed on the page unseen.
+    requestAnimationFrame(() => setShown(true));
   }, []);
 
   useEffect(() => () => clearTimeout(closeTimer.current), []);
