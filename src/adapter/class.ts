@@ -5474,9 +5474,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
           return {
             kind: "success",
-            text: on
-              ? "Temporary: on. Claude keeps no transcript for this session from the next turn; after a dsh restart the session continues from dsh's own log."
-              : "Temporary: off. The next turn starts a Claude session that is kept again.",
+            text: serverText(on ? "temporaryOn" : "temporaryOff"),
           };
         },
       });

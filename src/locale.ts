@@ -95,6 +95,9 @@ const EN = {
   accountsUnreadable:
     "{path} cannot be read as a list of accounts, so nothing was saved. Fix or move the file, then try again.",
   temporaryCommand: "Oh My Claude: keep no Claude transcript for this session (toggle)",
+  temporaryOn:
+    "Temporary: on. Claude keeps no transcript for this session from the next turn. A dsh restart turns this off: type /temporary again after one.",
+  temporaryOff: "Temporary: off. The next turn starts a Claude session that is kept again.",
   btwCommand: "Oh My Claude: ask Claude a quick side question without interrupting the turn",
   btwHint: "<your question>",
   ultracodeCommand: "Oh My Claude: turn Claude Code's ultracode on or off for this session",
@@ -323,6 +326,9 @@ const ZH = {
   accountLogoutFailed: "退出登录后 {name} 仍处于登录状态：{error}",
   accountsUnreadable: "{path} 无法读取为账号列表，因此没有保存任何内容。请修复或移走该文件后重试。",
   temporaryCommand: "Oh My Claude：此会话不保留 Claude 记录（开关）",
+  temporaryOn:
+    "临时：已开启。从下一轮起，Claude 不保留此会话的记录。dsh 重启后会失效：重启后请再次输入 /temporary。",
+  temporaryOff: "临时：已关闭。下一轮会启动一个重新保留记录的 Claude 会话。",
   btwCommand: "Oh My Claude：向 Claude 快速提一个旁问，不打断当前回合",
   btwHint: "<你的问题>",
   ultracodeCommand: "Oh My Claude：为此会话开启或关闭 Claude Code 的 ultracode",
