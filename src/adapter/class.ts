@@ -204,6 +204,7 @@ import { NEW_FILE_MAX_BYTES, opinions, requestText } from "./second-opinion.js";
 import type { TurnDeps } from "./second-opinion.js";
 import {
   READY as READY_MARK,
+  UNREACHED,
   asHoldRecord,
   holdCleanScript,
   holdHandle,
@@ -6458,11 +6459,20 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         Object.assign(record, position);
         saveSoon();
       },
-      () => {
+      (signal) => {
         exited = true;
         clearTimeout(saveTimer);
         const key = record.ending ? record.name : record.sessionId;
         void dropHold(this.stateDir, key, record.name);
+
+        if (signal === UNREACHED) {
+          void trace(
+            join(this.stateDir, "resume.log"),
+            `gave up ending hold ${record.name} on ${record.host}: not reached for 7 days`,
+          );
+
+          return;
+        }
 
         // Our own dir on the box, after the exit line: the log of a live cli is never touched.
         const c = run(holdCleanScript(record.name));

@@ -258,6 +258,27 @@ await saveHold(stateDir, "s", record());
 }
 
 {
+  // An End nobody could deliver for a week is given up at the next start; a newer one is kept.
+  box.up = false;
+  const day = 24 * 60 * 60 * 1000;
+  const week = { ...record(), name: "h8", ending: Date.now() - 8 * day };
+  const recent = { ...record(), name: "h6", ending: Date.now() - 6 * day };
+  await saveHold(stateDir, "h8", week);
+  await saveHold(stateDir, "h6", recent);
+  await boot();
+
+  for (let i = 0; i < 2000 && (await loadHolds(stateDir)).h8; i++) {
+    await tick();
+  }
+
+  assert.deepEqual(Object.keys(await loadHolds(stateDir)).toSorted(), ["h6", "s"]);
+  const log = readFileSync(join(stateDir, "resume.log"), "utf8");
+  assert.equal(log.match(/gave up ending hold h8 on box/g)?.length, 1);
+  assert.doesNotMatch(log, /gave up ending hold h6/);
+  box.up = true;
+}
+
+{
   // Ended while the box is away: nothing goes to a Claude that is to end, and its text is not kept.
   box.stdin = [];
   const ended = await boot();

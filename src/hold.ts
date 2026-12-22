@@ -114,6 +114,12 @@ const isPrompt = (line: string): boolean => line.startsWith('{"type":"user"');
 export const promptHanded = (mail: HoldMail): boolean =>
   mail.prompted || mail.unsent.some(({ line }) => isPrompt(line));
 
+/** How long an End is tried on a box that never answers before it is given up. */
+export const END_TRIES_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** The signal a hold ends with when `END_TRIES_MS` ran out. */
+export const UNREACHED = "hold-unreached";
+
 /** What this box remembers about a hold, enough to reattach after a restart. One being ended is kept
  *  under its own name in holds.json, apart from the session's next Claude, so the dsh after a
  *  restart goes on ending it. */
@@ -283,14 +289,15 @@ const sendLine = (ssh: SubprocessHandle, { client, n, line }: SentLine) =>
  * dir that is gone. `onUsed` gets the position each time a line is acknowledged as used, which is
  * where a restart resumes; lines `from` already names as used are not handed over again. `mail` is
  * changed in place, and `onMail` says so: `true` for a message just handed over, which must be on
- * file at once, `false` for a change that can wait.
+ * file at once, `false` for a change that can wait. An End that no ssh could deliver for
+ * `END_TRIES_MS` ends the handle with `UNREACHED`.
  */
 export function holdHandle(
   run: RunOnBox,
   name: string,
   from: HoldPosition,
   onUsed: (position: HoldPosition) => void,
-  onExit?: () => void,
+  onExit?: (signal: string | null) => void,
   mail: HoldMail = { unsent: [], prompted: false },
   onMail: (added: boolean) => void = () => {},
 ): SubprocessHandle {
@@ -327,8 +334,17 @@ export function holdHandle(
     ended = true;
     stdout.end();
     stderr.end();
-    onExit?.();
+    onExit?.(signal);
     resolveDone?.({ exitCode: code, signal });
+  };
+
+  /** Try again after `ms`, unless this is an End that has been tried for long enough. */
+  const retry = (fn: () => void, ms: number) => {
+    if (mail.ending !== undefined && Date.now() - mail.ending > END_TRIES_MS) {
+      settle(-1, UNREACHED);
+    } else {
+      setTimeout(fn, ms).unref();
+    }
   };
 
   const attach = () => {
@@ -449,7 +465,7 @@ export function holdHandle(
       }
 
       // No exit line: the ssh went, not the CLI. Come back from where we were.
-      setTimeout(attach, reattachDelay(attempt++)).unref();
+      retry(attach, reattachDelay(attempt++));
     })();
   };
 
@@ -488,7 +504,7 @@ export function holdHandle(
       const { exitCode } = await k.done;
 
       if (!ended && exitCode !== 0) {
-        setTimeout(() => sendKill(tries + 1), reattachDelay(tries)).unref();
+        retry(() => sendKill(tries + 1), reattachDelay(tries));
       }
     })();
   };
