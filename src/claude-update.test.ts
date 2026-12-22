@@ -1,6 +1,6 @@
 // Offline checks for the Claude Code updater: the pointer read and its cache, the settings reads, the file, the two predicates, and the class with a fake exec.
 import assert from "node:assert/strict";
-import { unlink, writeFile } from "node:fs/promises";
+import { readdir, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   latestClaude,
@@ -204,6 +204,18 @@ assert.equal(lastLine("x".repeat(300), undefined)?.length, 200);
   await assert.rejects(writeUpdates(blocked, "this-box", { log: [e1] }));
   await writeUpdates(dir, "after", { log: [e1] });
   assert.deepEqual(await readUpdates(dir, "after"), { log: [e1] });
+  // Replaced whole, never written in place: a crash half way left a file that reads as empty, and
+  // the auto-update switch and the history with it. A file already broken is kept beside it.
+  const file = join(dir, "claude-updates.json");
+  const before = (await stat(file)).ino;
+  await writeUpdates(dir, "after", { log: [e1], auto: true });
+  assert.notEqual((await stat(file)).ino, before, "a new file is renamed over the old one");
+  await writeFile(file, '{"after":{"log":[');
+  await writeUpdates(dir, "after", { log: [e1] });
+  assert.ok(
+    (await readdir(dir)).some((name) => name.startsWith("claude-updates.json.corrupt-")),
+    "an unreadable file is set aside before it is replaced",
+  );
 }
 
 // G. newer / cardFor: baseline, undefined state, off knob, no latest, null installed, same version, skipped, auto.
