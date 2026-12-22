@@ -732,7 +732,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     readonly syncingCompactions: Set<string>;
     /** Sessions where a typed `/compact` is on its way to the CLI as the next turn. dsh's check before
      *  that turn's step is refused, or the CLI would compact twice, the second time a summary of its
-     *  own summary; the turn's `compact_boundary` feeds `syncCompaction` instead. Cleared at turn start. */
+     *  own summary; the turn's `compact_boundary` feeds `syncCompaction` instead. Cleared when a new
+     *  Claude turn starts, not at a running turn's next step, where the `/compact` still waits; one
+     *  taken out of the queue is forgotten then too. */
     readonly compactQueued: Set<string>;
     /**
      * Shadow dsh's `/compact` for one Claude session with Claude Code's. dsh's global `/compact`
@@ -742,10 +744,26 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * under the agent's context that registers `compact` there. On Claude the handler sends
      * `/compact` to the CLI, the way the context card's button does; on any other model, after a
      * switch, it runs dsh's own compaction, so the switch loses nothing. The registration unwinds
-     * with the agent. Mounted on the session's first turn and on each init frame, so a session
-     * reattached after a dsh restart carries it from its next prompt on, not before.
+     * with the agent. Mounted as dsh creates the agent of a session on this provider
+     * (`mountCompactEarly`), so one restored after a dsh restart has it before its first prompt, and
+     * on each turn's start and init frame, for a session switched to Claude later.
      */
     mountCompactOverride(agent: Agent | undefined): void;
+    /** Mount the override on those of `agents` whose session runs on this provider. Never throws: it
+     *  runs while dsh creates an agent, which a throw would fail, and while this plugin loads. What
+     *  is missed here is mounted on the session's first turn. */
+    private mountCompactEarly;
+    /** Queue `/compact`, with any `instructions` for the summary, as the session's next prompt. The
+     *  mark goes to the mount that turn runs on, where dsh's check before it asks, and is set first,
+     *  since an idle session's turn starts inside `followup`. Throws what `followup` throws, with the
+     *  mark taken back. Not remembered in `commandRows`: `compactQueued` already expects this row to
+     *  run as `/compact`, so an edit into plain text leaves it in the queue. */
+    private queueCompact;
+    /** dsh's compaction service for an agent. dsh's web and desktop profiles mount it inside each
+     *  agent preset and disable the root one, so the agent's own preset is asked first, the way dsh's
+     *  session controller reads a preset service; then `scope`, a context under the agent, and the
+     *  root seam (the ACP profile keeps it). */
+    private compactionService;
     /** The refusal a command this plugin owns answers with in a session on another provider. */
     notClaude(agent: Agent, command: string): {
         kind: "error";

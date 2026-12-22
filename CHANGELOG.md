@@ -9,9 +9,13 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 ### Added
 
 - `titleModel: ""` titles a session with the model it runs on. The request goes to a one-shot on that model instead of the live process's `generate_session_title`, which always answers with the CLI's own small model; Claude Code's own session list is then not renamed to dsh's title. The default, `haiku`, works as before. Thanks to @soffits (#428)
+- `/compact` takes instructions in a Claude session, such as `/compact keep the file paths`. Picking it from the slash menu with Tab leaves the cursor after `/compact ` for them, and Enter with nothing typed compacts as before. Typed during a turn, a line with instructions waits in the queue; it used to go to Claude as ordinary text. On another provider's model instructions are refused, since dsh's compaction takes none, and bare `/compact` runs dsh's compaction there.
 
 ### Fixed
 
+- With the Terminal mirror switch on, Claude sessions compact with Claude Code's own `/compact` again. The switch alone used to send every session's compaction to dsh's one-shot summarizer, which never lowers the figure Claude Code reports, so dsh asked again before nearly every step, summarized an already condensed span and turned the result down with `summary is not smaller than the shadowed content`. The one-shot summarizer now answers only for a session where a terminal exchange is being shown or waits to be shown, or whose live Claude process has not read turns a terminal wrote.
+- The plugin's `/compact` is there from the moment dsh opens a session. The first `/compact` after a dsh restart used to be dsh's own, until the session's first turn.
+- The context card's Compact button no longer lets dsh compact the session just before the `/compact` it sends.
 - Adding an MCP server in the panel accepts an env var or header named `error`. It used to fail with only the value shown, and the server was not added.
 - The Instructions tab says "Loading…" until a slow SSH box answers. It used to say "No instructions for this workspace." while it was still asking, and also when the box failed to answer.
 
