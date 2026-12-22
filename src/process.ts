@@ -17,7 +17,7 @@ import { delimiter, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PassThrough, Writable } from "node:stream";
 import type { Readable } from "node:stream";
-import { createInterface } from "node:readline";
+import { readLines } from "./read-lines.js";
 import type {
   AskUserQuestionItem,
   ImageAttachmentRef,
@@ -2340,7 +2340,7 @@ export function attachKeeper(dir: string, timeoutMs = 5000): Promise<SubprocessH
           resolveDone?.({ exitCode: code, signal });
         };
 
-        createInterface({ input: sock, crlfDelay: Infinity }).on("line", (raw) => {
+        readLines(sock, (raw) => {
           // The peer is this plugin's keeper.ts; each field is checked before use.
           let msg: Record<string, unknown>;
 
@@ -2915,9 +2915,8 @@ export class ClaudeProcess {
     this.child.stderr?.on("data", (d) => {
       this.stderr = (this.stderr + d).slice(-2000);
     });
-    const rl = createInterface({ input: this.child.stdout, crlfDelay: Infinity });
     let lineIndex = 0;
-    rl.on("line", (line) => {
+    readLines(this.child.stdout, (line) => {
       const index = lineIndex++;
       // The CLI's own mode changes (EnterPlanMode, an approved plan) reach the plugin only here;
       // the bridge's plan-mode gate reads liveMode. The frame still queues as before.

@@ -23,6 +23,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - A prompt is no longer sent to Claude a second time when dsh restarts before the answer is finished, also when Claude had only been thinking and you type before it answers.
 - A prompt you stopped before Claude wrote anything is no longer sent again with your next message, and the text of an answer you stopped no longer appears a second time above the next one.
 - After a dsh restart, Claude's output appears in the order it was written.
+- A connection that is cut between dsh and a running Claude Code process no longer raises an uncaught exception in dsh.
 - A usage limit hit by a subagent no longer marks a turn that finished as stopped by the limit, and a limit that resets in more than 24 days is waited for in full.
 - A failed turn that came with no message names the kind of failure Claude Code reported.
 - A tab no longer misses an update that arrives while a large one is still being sent.

@@ -20,7 +20,7 @@
 import { isPromptLine, isRec, isResultLine } from "./decode.js";
 import { createHash, randomBytes } from "node:crypto";
 import { PassThrough, Writable } from "node:stream";
-import { createInterface } from "node:readline";
+import { readLines } from "./read-lines.js";
 import { StringDecoder } from "node:string_decoder";
 import {
   CHILD_ENV,
@@ -353,7 +353,7 @@ export function holdHandle(
     current = ssh;
     ssh.stdin.on("error", () => {});
     // Anything else here is ssh's own noise (a host key note, "Connection closed").
-    createInterface({ input: ssh.stderr }).on("line", (line) => {
+    readLines(ssh.stderr, (line) => {
       if (!line.startsWith(GOT)) {
         return;
       }

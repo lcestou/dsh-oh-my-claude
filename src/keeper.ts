@@ -14,6 +14,7 @@
  * (automagik#62). A client without acks gets the old behavior: a line it was sent is gone.
  */
 import { isPromptLine, isRec, isResultLine } from "./decode.js";
+import { readLines } from "./read-lines.js";
 import { spawn } from "node:child_process";
 import {
   appendFileSync,
@@ -27,7 +28,6 @@ import {
 import { createServer } from "node:net";
 import type { Socket } from "node:net";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
 import { SOCKET_PATH_MAX } from "./keeper-socket.js";
 
 const BUFFER_LINES = 20_000; // ~ a long tool-heavy turn; older lines drop with a notice line
@@ -356,10 +356,8 @@ function main(dir: string) {
   log(`start pid=${process.pid} claudePid=${child.pid}`);
   writeInfo();
 
-  createInterface({ input: child.stdout, crlfDelay: Infinity }).on("line", sendOut);
-  createInterface({ input: child.stderr, crlfDelay: Infinity }).on("line", (line) =>
-    send({ t: "err", line }),
-  );
+  readLines(child.stdout, sendOut);
+  readLines(child.stderr, (line) => send({ t: "err", line }));
   // `close`, not `exit`: `exit` fires before stdout and stderr are drained, and the reader above
   // emits their remaining lines after it. dsh ends its stream on `t:"exit"`, so a turn whose final
   // `result` frame is still in the pipe would lose it and end as "claude exited 0: no output".
@@ -396,7 +394,7 @@ function main(dir: string) {
         armOrphan();
       }
     });
-    createInterface({ input: sock, crlfDelay: Infinity }).on("line", (raw) => {
+    readLines(sock, (raw) => {
       // The only client is this plugin's attachKeeper; fields are checked before use.
       let got: unknown;
 

@@ -154,6 +154,9 @@ await until(() => attaches() >= 1);
 const net = await import("node:net");
 const sock = new net.Socket();
 
+// The keeper may close first, with its hello still unread here: a reset, and not what is tested.
+sock.on("error", () => {});
+
 await new Promise<void>((resolve) => {
   sock.connect(join(logDir, "keeper.sock"), () => resolve());
 });

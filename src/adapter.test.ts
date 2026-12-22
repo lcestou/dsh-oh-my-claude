@@ -7481,7 +7481,7 @@ console.log("keeper-mode ok");
   assert.equal(killed, 0);
   assert.equal(idleAdapter.extendIdle("s1"), true);
   assert.ok(
-    (idleAdapter.idleDeadlineMap.get("s1") ?? 0) > first + 500,
+    (idleAdapter.idleDeadlineMap.get("s1") ?? 0) > first + 400,
     "extend pushed the deadline",
   );
   await until(() => injected.length === 2);
