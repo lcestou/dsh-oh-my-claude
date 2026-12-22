@@ -1393,7 +1393,11 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     holdOn(host: string, cwd: string, sessionId: string, spec: ClaudeProcessSpec, command: string, args: Array<string>): SubprocessHandle;
     /** What runs a hold's scripts on `host`: ssh. A field so a test can play the box. */
     runnerFor: (host: string) => RunOnBox;
-    /** Attach to a hold and keep its record's position current (saved at most once a second). */
+    /** Write a hold's record under `key`. A failure (a full disk here) is logged: unhandled, it would
+     *  end dsh, and all it costs is a line shown or sent again after a restart. */
+    private keepHold;
+    /** Attach to a hold and keep its record current: at once for a message to Claude, which a box out
+     *  of reach leaves nowhere else, and at most once a second for the rest. */
     attachHold(run: RunOnBox, record: HoldRecord): SubprocessHandle;
     /**
      * At boot, reattach to the holds this instance left on SSH boxes. A hold whose cli has ended
