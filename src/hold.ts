@@ -31,6 +31,7 @@ import {
   nodeSpawner,
   shq,
   sshArgs,
+  isResultLine,
   isStoredProcessSpec,
 } from "./process.js";
 import type { ClaudeProcessSpec, FarEnv, SubprocessHandle } from "./process.js";
@@ -85,8 +86,38 @@ export function markUsed(position: HoldPosition, from: number, to: number): Hold
   return { offset, ahead };
 }
 
-/** What this box remembers about a hold, enough to reattach after a restart. */
-export interface HoldRecord extends HoldPosition {
+/** One message to Claude as an attach sends it: numbered, so the box can confirm it. `client` names
+ *  the handle that numbered it, since the dsh after a restart counts from 1 again. */
+export interface SentLine {
+  client: string;
+  n: number;
+  line: string;
+}
+
+/** What went to Claude, as a restart has to know it. The handle changes it in place. */
+export interface HoldMail {
+  /** Messages the box has not confirmed, oldest first. They go out again on each new connection:
+   *  a dying ssh takes them for up to a minute before it notices. */
+  unsent: Array<SentLine>;
+  /** A user message was handed over and no result has been used since, so Claude has it or gets it
+   *  from `unsent`: dsh's own log must not send it a second time. */
+  prompted: boolean;
+  /** When it was asked to end, in ms, if it was. Nothing is sent to it any more. */
+  ending?: number;
+}
+
+/** Whether a stdin line is a message for Claude to answer, by how `userTurnLine` begins one. */
+const isPrompt = (line: string): boolean => line.startsWith('{"type":"user"');
+
+/** Whether the user message Claude was last given has no used result yet: it is Claude's already, or
+ *  waits in `unsent`. The second is asked too, as a result of an older turn clears `prompted`. */
+export const promptHanded = (mail: HoldMail): boolean =>
+  mail.prompted || mail.unsent.some(({ line }) => isPrompt(line));
+
+/** What this box remembers about a hold, enough to reattach after a restart. One being ended is kept
+ *  under its own name in holds.json, apart from the session's next Claude, so the dsh after a
+ *  restart goes on ending it. */
+export interface HoldRecord extends HoldPosition, HoldMail {
   sessionId: string;
   host: string;
   /** The far dir's basename under HOLD_ROOT. */
@@ -99,9 +130,6 @@ export interface HoldRecord extends HoldPosition {
   startedAt: number;
   /** The dsh that started it (spawn-mode.ts `keeperOwner`); another dsh on the box leaves it alone. */
   owner?: string;
-  /** Asked to end and not known to be gone yet: kept under its own name in holds.json, apart from
-   *  the session's next Claude, so the dsh after a restart goes on ending it. */
-  ending?: true;
 }
 
 /** One far dir per spawn, never reused: a respawn must not tail the log of the CLI it replaced. */
@@ -158,19 +186,20 @@ export function holdStartScript(
 }
 
 /**
- * Shell: messages from fd 3 into the FIFO, each confirmed on stderr. One comes as `<number> <bytes>`,
- * the message with its newline, `end`; a message the connection cut short lacks its `end` and is dropped whole, since
- * half a line in the FIFO would spoil the next one. `client` names the counter that drops a second
- * copy, sent because the confirmation of the first was lost. The lock is for an old connection the
- * box has not given up on, still writing what it had received; a box without `flock` goes unlocked.
- * `dd` reads the exact size: `read` alone takes a byte at a time, and an image is megabytes.
+ * Shell: messages from fd 3 into the FIFO, each confirmed on stderr. One comes as `<number> <bytes>
+ * <client>`, the message with its newline, `end`; a message the connection cut short lacks its `end`
+ * and is dropped whole, since half a line in the FIFO would spoil the next one. Each client has a
+ * counter that drops a second copy, sent because the confirmation of the first was lost. The lock is
+ * for an old connection the box has not given up on, still writing what it had received; a box
+ * without `flock` goes unlocked. `dd` reads the exact size: `read` alone takes a byte at a time, and
+ * an image is megabytes.
  */
-const takeMessages = (client: string): string =>
-  `exec 4>"$d"/in 5<"$d"/pid; while read -r i s <&3; do ` +
+const TAKE_MESSAGES =
+  `exec 4>"$d"/in 5<"$d"/pid; while read -r i s k <&3; do ` +
   `x=$(dd bs="$s" count=1 iflag=fullblock <&3 2>/dev/null); read -r e <&3; ` +
-  `[ "$e" = end ] || exit 0; flock 5 2>/dev/null; g=$(cat "$d"/got.${client} 2>/dev/null); ` +
-  `if [ "$i" -gt "\${g:-0}" ]; then printf '%s\\n' "$x" >&4 && echo "$i" >"$d"/got.${client}; fi; ` +
-  `flock -u 5 2>/dev/null; echo "${GOT}$i" >&2; done`;
+  `[ "$e" = end ] || exit 0; flock 5 2>/dev/null; g=$(cat "$d/got.$k" 2>/dev/null); ` +
+  `if [ "$i" -gt "\${g:-0}" ]; then printf '%s\\n' "$x" >&4 && echo "$i" >"$d/got.$k"; fi; ` +
+  `flock -u 5 2>/dev/null; echo "${GOT}$i $k" >&2; done`;
 
 /**
  * Attach: stdin into the FIFO, the log out from `offset`. `tail --pid` ends when the leader does,
@@ -178,12 +207,12 @@ const takeMessages = (client: string): string =>
  * after, since a FIFO nobody reads would hold it on open forever. The exit line carries the code
  * the inner `sh` wrote, or 255 when the leader died without writing one (a `kill -9`).
  */
-export function holdAttachScript(name: string, offset: number, client: string): string {
+export function holdAttachScript(name: string, offset: number): string {
   return (
     `d=${dirOf(name)}; [ -f "$d"/pid ] || exit ${GONE}; p=$(cat "$d"/pid); ` +
     // A background job in a non-interactive shell reads /dev/null unless its stdin is redirected
     // explicitly (POSIX 2.9.3.1), so the ssh's stdin is duplicated to fd 3 and read from there.
-    `printf '${READY}\\n'; exec 3<&0; (${takeMessages(client)}) & c=$!; ` +
+    `printf '${READY}\\n'; exec 3<&0; (${TAKE_MESSAGES}) & c=$!; ` +
     // An exit file, or a leader that is not the one recorded, means the CLI is over whatever the pid
     // says: a rebooted box hands that number to a stranger, and `--pid` would follow it for good.
     `${BORN}if [ -f "$d"/exit ] || [ -n "$b" -a "$b" != "$n" ]; then tail -c +${offset + 1} "$d"/out.log; ` +
@@ -244,21 +273,17 @@ export const sshRunner =
   (script) =>
     nodeSpawner("ssh", sshArgs(host, script), ".");
 
-/** One message to Claude as an attach sends it: numbered, so the box can confirm it. */
-interface NumberedLine {
-  n: number;
-  line: string;
-}
-
-/** Put one message on a connection, in the frame `takeMessages` reads. The size counts the newline. */
-const sendLine = (ssh: SubprocessHandle, { n, line }: NumberedLine) =>
-  ssh.stdin.write(`${n} ${Buffer.byteLength(line, "utf8") + 1}\n${line}\nend\n`);
+/** Put one message on a connection, in the frame `TAKE_MESSAGES` reads. The size counts the newline. */
+const sendLine = (ssh: SubprocessHandle, { client, n, line }: SentLine) =>
+  ssh.stdin.write(`${n} ${Buffer.byteLength(line, "utf8") + 1} ${client}\n${line}\nend\n`);
 
 /**
  * The handle `ClaudeProcess` talks to. Attaches now, reattaches after the last line it read whenever
  * the ssh ends without an exit line, and reports the CLI's exit only from that line or from a far
  * dir that is gone. `onUsed` gets the position each time a line is acknowledged as used, which is
- * where a restart resumes; lines `from` already names as used are not handed over again.
+ * where a restart resumes; lines `from` already names as used are not handed over again. `mail` is
+ * changed in place, and `onMail` says so: `true` for a message just handed over, which must be on
+ * file at once, `false` for a change that can wait.
  */
 export function holdHandle(
   run: RunOnBox,
@@ -266,12 +291,11 @@ export function holdHandle(
   from: HoldPosition,
   onUsed: (position: HoldPosition) => void,
   onExit?: () => void,
+  mail: HoldMail = { unsent: [], prompted: false },
+  onMail: (added: boolean) => void = () => {},
 ): SubprocessHandle {
   const stdout = new PassThrough();
   const stderr = new PassThrough();
-  /** Messages the box has not confirmed, oldest first. They go out again on each new connection:
-   *  a dying ssh takes them for up to a minute before it notices. */
-  const unsent: Array<NumberedLine> = [];
   let lastSent = 0;
   const client = randomBytes(6).toString("hex");
   let current: SubprocessHandle | undefined;
@@ -286,6 +310,8 @@ export function holdHandle(
   let offset = from.offset;
   /** Each line handed over and not used yet, by its index on this handle: its bytes in the log. */
   const unused = new Map<number, [number, number]>();
+  /** The indexes in `unused` that are a turn's `result`. */
+  const results = new Set<number>();
   let lineIndex = 0;
   let resolveDone: ((v: { exitCode: number | null; signal: string | null }) => void) | undefined;
 
@@ -311,15 +337,21 @@ export function holdHandle(
     }
 
     ready = false;
-    const ssh = run(holdAttachScript(name, offset, client));
+    const ssh = run(holdAttachScript(name, offset));
     current = ssh;
     ssh.stdin.on("error", () => {});
     // Anything else here is ssh's own noise (a host key note, "Connection closed").
     createInterface({ input: ssh.stderr }).on("line", (line) => {
-      const n = line.startsWith(GOT) ? Number.parseInt(line.slice(GOT.length), 10) : 0;
+      if (!line.startsWith(GOT)) {
+        return;
+      }
 
-      while (unsent[0] && unsent[0].n <= n) {
-        unsent.shift();
+      const [n, by] = line.slice(GOT.length).split(" ");
+      const left = mail.unsent.filter((m) => m.client !== by || m.n > Number(n));
+
+      if (left.length < mail.unsent.length) {
+        mail.unsent = left;
+        onMail(false);
       }
     });
     // Split on newlines by hand rather than readline: a dropped ssh can end mid-line, and readline
@@ -362,7 +394,7 @@ export function holdHandle(
         ready = true;
         attempt = 0;
 
-        for (const message of unsent) {
+        for (const message of killed ? [] : mail.unsent) {
           sendLine(ssh, message);
         }
 
@@ -377,6 +409,10 @@ export function holdHandle(
 
         if (usedBefore.some(([a, b]) => a <= start && offset <= b)) {
           return;
+        }
+
+        if (raw.includes('"type":"result"') && isResultLine(raw)) {
+          results.add(lineIndex);
         }
 
         unused.set(lineIndex++, [start, offset]);
@@ -413,24 +449,26 @@ export function holdHandle(
       }
 
       // No exit line: the ssh went, not the CLI. Come back from where we were.
-      const delay = reattachDelay(attempt++);
-      setTimeout(attach, delay).unref();
+      setTimeout(attach, reattachDelay(attempt++)).unref();
     })();
   };
 
   const stdin = new Writable({
     write(chunk, _enc, cb) {
       for (const line of String(chunk).split("\n")) {
-        if (line === "") {
+        if (line === "" || killed || ended) {
           continue;
         }
 
-        const message = { n: ++lastSent, line };
-        unsent.push(message);
+        const message = { client, n: ++lastSent, line };
+        mail.unsent.push(message);
+        mail.prompted ||= isPrompt(line);
 
         if (current && ready) {
           sendLine(current, message);
         }
+
+        onMail(true);
       }
 
       cb();
@@ -468,6 +506,11 @@ export function holdHandle(
       if (span && !ended) {
         unused.delete(index);
         used = markUsed(used, ...span);
+
+        if (results.delete(index)) {
+          mail.prompted = false;
+        }
+
         onUsed(used);
       }
     },
@@ -477,6 +520,8 @@ export function holdHandle(
       }
 
       killed = true;
+      mail.ending ??= Date.now();
+      mail.unsent = [];
       sendKill(0);
     },
   };
@@ -485,6 +530,10 @@ export function holdHandle(
 /** One `[from, to)` pair of `HoldPosition.ahead`, as holds.json gives it back. */
 const isStretch = (v: unknown): v is [number, number] =>
   Array.isArray(v) && v.length === 2 && v.every((n) => typeof n === "number");
+
+/** One message of `HoldMail.unsent`, as holds.json gives it back. */
+const isSentLine = (v: unknown): v is SentLine =>
+  isRec(v) && typeof v.client === "string" && typeof v.n === "number" && typeof v.line === "string";
 
 /** A holds.json value with every field a reattach needs, or nothing. */
 export function asHoldRecord(raw: unknown): HoldRecord | undefined {
@@ -521,12 +570,15 @@ export function asHoldRecord(raw: unknown): HoldRecord | undefined {
     offset: r.offset,
     // Absent in a record an older plugin wrote, whose offset is all it knew.
     ahead: Array.isArray(r.ahead) ? r.ahead.filter(isStretch) : [],
+    // As are these: whatever the old dsh had not delivered went with it.
+    unsent: Array.isArray(r.unsent) ? r.unsent.filter(isSentLine) : [],
+    prompted: r.prompted === true,
     startedAt: r.startedAt,
     owner: typeof r.owner === "string" ? r.owner : undefined,
   };
 
-  if (r.ending === true) {
-    record.ending = true;
+  if (typeof r.ending === "number") {
+    record.ending = r.ending;
   }
 
   return record;

@@ -34,6 +34,8 @@ const record = (name: string): HoldRecord => ({
   procSpec: fakeSpec(),
   offset: 0,
   ahead: [],
+  unsent: [],
+  prompted: false,
   startedAt: 1,
 });
 
