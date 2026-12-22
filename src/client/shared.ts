@@ -553,17 +553,28 @@ export const isJsonString = (value: Json | undefined): value is string => typeof
 export const isJsonNumber = (value: Json | undefined): value is number => typeof value === "number";
 
 /** A server message as a person reads it: the one refusal they can hit by acting before a turn
- *  starts gets dsh's language; every other message passes through as written. */
-const shownError = (message: string): string =>
+ *  starts gets dsh's language; every other message passes through as written. A reply's own `error`
+ *  field goes through here where it is drawn; a caught value goes through `errorText`. */
+export const shownError = (message: string): string =>
   message.startsWith("no live Claude process") ? t("main.error.noLiveProcess") : message;
 
-/** The text a caught value shows on screen: an `Error`'s message, dsh's host message when a
+/** What a browser calls a request that got no answer at all: Chromium, Firefox and Safari in turn. */
+const NO_ANSWER = /^(Failed to fetch|NetworkError when attempting|Load failed|network error)/i;
+
+/** The text a caught value shows on screen: a request nothing answered (dsh down or restarting) or
+ *  one cut by a timeout in dsh's language, since the browser words those in English, an `Error`'s message, dsh's host message when a
  *  directory call rejects with one, anything else stringified (a rejection is not always an
  *  `Error`, and reading `.message` off one that is not shows nothing). The server's "no live
  *  Claude process" refusal, which code elsewhere matches in English, is shown in dsh's language. */
 export const errorText = (cause: unknown): string => {
   if (cause instanceof Error) {
-    return shownError(cause.message);
+    if (cause.name === "AbortError" || cause.name === "TimeoutError") {
+      return t("main.error.timedOut");
+    }
+
+    return cause instanceof TypeError && NO_ANSWER.test(cause.message)
+      ? t("main.error.unreachable")
+      : shownError(cause.message);
   }
 
   // dsh's host business failures reject with `{ rpcError: { message } }` rather than an Error.
@@ -583,14 +594,19 @@ export const errorText = (cause: unknown): string => {
   return shownError(String(cause));
 };
 
-/** Decode a reply from this plugin's own routes; a non-2xx status throws its `error` text. */
+/** Decode a reply from this plugin's own routes; a non-2xx status throws its `error` text. One with
+ *  no such text did not come from a route (dsh's own 401 is the bare word "unauthorized", a proxy's
+ *  502 is a page), so it gets a sentence naming the status. */
 export const readJson = async <T>(r: Response): Promise<T> => {
   // SAFETY: the body comes from this plugin's own routes; the caller names the route's reply shape
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- replies come from this plugin's own routes, built from the same types, so one decode point is checked here instead of a decoder per route.
   const body = (await r.json().catch(() => ({}))) as T & { error?: string };
 
   if (!r.ok) {
-    throw new Error(body.error ?? `HTTP ${r.status}`);
+    throw new Error(
+      body.error ??
+        t(r.status === 401 ? "main.error.signedOut" : "main.error.status", { status: r.status }),
+    );
   }
 
   return body;

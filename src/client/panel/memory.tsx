@@ -114,7 +114,7 @@ export function MemoryBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
       setText(body.text);
       setSaved(body.text);
     } catch (error_) {
-      setError(error_ instanceof Error ? error_.message : String(error_));
+      setError(errorText(error_));
     }
   };
 
@@ -137,7 +137,7 @@ export function MemoryBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
       setSaved(text);
       refresh();
     } catch (error_) {
-      setError(error_ instanceof Error ? error_.message : String(error_));
+      setError(errorText(error_));
     } finally {
       setBusy(false);
     }
@@ -158,7 +158,7 @@ export function MemoryBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
       setFile(null);
       refresh();
     } catch (error_) {
-      setError(error_ instanceof Error ? error_.message : String(error_));
+      setError(errorText(error_));
     } finally {
       setBusy(false);
     }

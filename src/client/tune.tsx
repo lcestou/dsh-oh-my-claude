@@ -15,6 +15,7 @@ import {
   claudeProviderOf,
   codeInline,
   errorText,
+  shownError,
   isJsonNumber,
   isJsonObject,
   isJsonString,
@@ -521,7 +522,7 @@ export function TuneBody({
 
       return undefined;
     } catch (error_) {
-      return error_ instanceof Error ? error_.message : String(error_);
+      return errorText(error_);
     } finally {
       setBusy(false);
     }
@@ -588,10 +589,10 @@ export function TuneBody({
       if (reply.ok) {
         setThinkBudget(reply.tokens);
       } else {
-        setThinkErr(reply.error ?? t("tune.errThinkBudget"));
+        setThinkErr(shownError(reply.error ?? t("tune.errThinkBudget")));
       }
     } catch (error_) {
-      setThinkErr(error_ instanceof Error ? error_.message : String(error_));
+      setThinkErr(errorText(error_));
     } finally {
       setThinkBusy(false);
     }

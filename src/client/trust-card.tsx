@@ -3,7 +3,7 @@
 // folder to the plugin's list so the next turn loads them.
 import { useState } from "react";
 import { t, useLocale } from "./i18n.js";
-import { ROUTE, T, btn, readJson } from "./shared.js";
+import { ROUTE, T, btn, errorText, readJson } from "./shared.js";
 import type { UntrustedFolder } from "../adapter/trust.js";
 
 /** Names the folder and what was left out, with Trust and ×. Trust posts the session id only; the
@@ -36,7 +36,7 @@ export function TrustCard({
         }),
       );
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(errorText(cause));
     } finally {
       setBusy(false);
     }

@@ -15,6 +15,7 @@ import {
   ROUTE,
   ago,
   errorText,
+  shownError,
 } from "../shared.js";
 import { t, useLocale } from "../i18n.js";
 
@@ -99,7 +100,7 @@ export function AsidesBody({ sessionId }: { sessionId: string }) {
   // The same copy the composer card offers: the answer, or the error, or the question while the
   // answer is still pending. A dismissed card lives only here, so this is where it gets copied from.
   const copy = (it: AsideRow) => {
-    const text = it.answer ?? it.error ?? it.question;
+    const text = it.answer ?? (it.error === undefined ? it.question : shownError(it.error));
     // A refused clipboard write shows no Copied mark and nothing else.
     void (async () => {
       try {
@@ -199,7 +200,9 @@ export function AsidesBody({ sessionId }: { sessionId: string }) {
                 {it.quote}
               </blockquote>
             ) : null}
-            {it.pending ? t("panel.asides.waitingAnswer") : (it.answer ?? it.error ?? "")}
+            {it.pending
+              ? t("panel.asides.waitingAnswer")
+              : (it.answer ?? shownError(it.error ?? ""))}
           </div>
         </details>
       ))}
