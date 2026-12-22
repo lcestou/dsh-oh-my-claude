@@ -414,6 +414,7 @@ import {
   WAKE_THROUGH_PARENT_HOLD_MS,
   killAfterGrace,
   LIMIT_GRACE_MS,
+  TIMER_MAX_MS,
   LIMIT_TEXT,
   MIRROR_TURN_TIMEOUT_MS,
   NATIVE_RESULT_WAIT_MS,
@@ -10180,13 +10181,22 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       clearTimeout(old);
     }
 
-    const timer = setTimeout(() => {
-      this.limitTimers.delete(sessionId);
-      saveLimitWait(this.stateDir, sessionId, undefined).catch(() => {});
-      this.continueAfterLimit(sessionId).catch((cause: unknown) =>
-        trace(log, `limit wait ${sessionId}: ${errorText(cause)}`),
-      );
-    }, delay);
+    const timer = setTimeout(
+      () => {
+        if (delay > TIMER_MAX_MS) {
+          this.armLimitWait(sessionId, resetAt);
+
+          return;
+        }
+
+        this.limitTimers.delete(sessionId);
+        saveLimitWait(this.stateDir, sessionId, undefined).catch(() => {});
+        this.continueAfterLimit(sessionId).catch((cause: unknown) =>
+          trace(log, `limit wait ${sessionId}: ${errorText(cause)}`),
+        );
+      },
+      Math.min(delay, TIMER_MAX_MS),
+    );
 
     timer.unref?.();
     this.limitTimers.set(sessionId, timer);

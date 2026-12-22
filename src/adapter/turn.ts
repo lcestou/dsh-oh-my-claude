@@ -560,6 +560,9 @@ export const RESUME_DELAY_MS = 10_000;
 /** Slack after a usage limit's reset instant before the continue notice goes out. */
 export const LIMIT_GRACE_MS = 5000;
 
+/** The longest delay a timer holds, about 24.8 days. A longer one fires at once. */
+export const TIMER_MAX_MS = 2 ** 31 - 1;
+
 /** The source kind dsh gives a message one agent sent another (`subagents.sendMessage`); its content
  *  is a `Agent <id> sent a message: ` block followed by the sender's own blocks. */
 const AGENT_MESSAGE_KIND = "agent-message";
