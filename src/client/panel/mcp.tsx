@@ -326,7 +326,9 @@ export function McpBody({
         style={{
           display: "grid",
           gridTemplateRows: showAdd ? "1fr" : "0fr",
-          transition: `grid-template-rows ${easeMs()}ms ease`,
+          // Hidden once shut: at no height its eight controls still took a Tab stop each, unseen.
+          visibility: showAdd ? "visible" : "hidden",
+          transition: `grid-template-rows ${easeMs()}ms ease, visibility ${easeMs()}ms`,
         }}
       >
         <div style={{ overflow: "hidden", minHeight: 0 }}>

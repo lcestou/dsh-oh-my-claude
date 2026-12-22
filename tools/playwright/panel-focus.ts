@@ -9,9 +9,13 @@ import { dshUrl, launch } from "./pw.js";
 const [token, title = ""] = process.argv.slice(2);
 const b = await launch();
 const p = await b.newPage({ viewport: { width: 1400, height: 900 }, colorScheme: "dark" });
+
 await p.goto(dshUrl(token), { waitUntil: "load" });
+
 await p.waitForTimeout(2500);
+
 await p.getByText(title).first().click();
+
 await p.waitForTimeout(1200);
 
 const failures: Array<string> = [];
@@ -52,25 +56,43 @@ const ask = () =>
   });
 
 const trigger = p.locator("[data-omc-panel-trigger]").first();
+
 await trigger.click();
+
 await p.waitForTimeout(500);
+
 await ask();
+
 await p.waitForTimeout(500);
+
 expect("asked for while open", await seen(), "1");
+
 await p.keyboard.press("Escape");
+
 await ask();
+
 await p.waitForTimeout(500);
+
 expect("asked for while closing", await seen(), "1");
 
 await p.locator("#omc-tab-MCP").click();
+
 await p.waitForTimeout(800);
+
 const add = p.locator("#omc-tabpanel button").first();
+
 await add.evaluate((el) => el.focus());
+
 await p.keyboard.press("Tab");
+
 expect("Tab past the shut MCP form", await focused(), "omc-tab-MCP");
+
 await add.click();
+
 await p.waitForTimeout(300);
+
 await p.locator("#omc-tabpanel input").first().fill("a b");
+
 await p
   .locator("#omc-tabpanel button", { hasText: /^(Add|添加)$/ })
   .last()
@@ -78,19 +100,33 @@ await p
     el.dataset.omcCheck = "";
     el.focus();
   });
+
 await p.keyboard.press("Enter");
+
 await p.waitForTimeout(1500);
+
 expect("after a refused MCP server", await focused(), "data-omc-check");
 
 await p.locator("#omc-tab-Skills").click();
+
 await p.waitForTimeout(800);
+
 await p.locator("[data-omc-skill-new]").evaluate((el) => el.focus());
+
 await p.keyboard.press("Enter");
+
 await p.waitForTimeout(400);
+
 expect("New skill", await focused(), "data-omc-skill-name");
+
 await p.locator("[data-omc-skill-cancel]").evaluate((el) => el.focus());
+
 await p.keyboard.press("Enter");
+
 await p.waitForTimeout(400);
+
 expect("Cancel, which goes away", await focused(), "omc-tab-Skills");
+
 await b.close();
+
 assert.deepEqual(failures, []);

@@ -744,6 +744,8 @@ export function SkillsBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
           <input
             type="text"
             data-omc-skill-name=""
+            // oxlint-disable-next-line jsx-a11y/no-autofocus -- opened by the person's own click, and the button they pressed is gone
+            autoFocus
             aria-label={t("panel.skills.nameLabel")}
             placeholder={t("panel.skills.namePlaceholder")}
             value={newName}
