@@ -590,9 +590,24 @@ export function SkillsBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
   if (skills === null) {
     // Without a directory no list is asked for, so there is nothing to wait on either.
     return !cwd ? null : (
-      <span aria-live="polite" style={err === "" ? stateText : errText}>
-        {err === "" ? t("loading") : err}
-      </span>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <span aria-live="polite" style={err === "" ? stateText : errText}>
+          {err === "" ? t("loading") : err}
+        </span>
+        {err !== "" && (
+          <button
+            type="button"
+            style={SMALL_BTN}
+            data-omc-skill-retry=""
+            onClick={() => {
+              setErr("");
+              refresh();
+            }}
+          >
+            {t("main.update.retryShort")}
+          </button>
+        )}
+      </div>
     );
   }
 
