@@ -418,7 +418,6 @@ import {
   killAfterGrace,
   leftForNextBoot,
   LIMIT_GRACE_MS,
-  TIMER_MAX_MS,
   LIMIT_TEXT,
   MIRROR_TURN_TIMEOUT_MS,
   NATIVE_RESULT_WAIT_MS,

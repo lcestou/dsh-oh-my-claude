@@ -14,6 +14,22 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 - Adding an MCP server in the panel accepts an env var or header named `error`. It used to fail with only the value shown, and the server was not added.
 - The Instructions tab says "Loading…" until a slow SSH box answers. It used to say "No instructions for this workspace." while it was still asking, and also when the box failed to answer.
+- Sending a message right after Stop no longer shows the stopped reply again or fails the new turn, and Stop works while Claude is still starting or reconnecting.
+- An approval, question or plan review left open when dsh restarts is shown again. It used to be answered "deny". This covers Claude processes on this computer.
+- When dsh is killed while Claude works, the prompt is no longer sent a second time after the restart, and Claude's output appears in the order it was written.
+- A usage limit hit by a subagent no longer marks a turn that finished as stopped by the limit, and a limit that resets in more than 24 days is waited for in full.
+- A failed turn that came with no message names the kind of failure Claude Code reported.
+- A tab no longer misses an update that arrives while a large one is still being sent.
+- Ending a Claude Code process on an SSH box is repeated until the box has taken it.
+- A box with thousands of stored sessions no longer spends many seconds of CPU on the start-up check of their logs, and opening a session or starting subagents no longer makes the plugin read every stored session again.
+- `/btw`, `/temporary` and `/ultracode` work from the first message on a new install. They were unknown until Claude had answered once, so `/temporary` typed first went to Claude as a message.
+- `/temporary` says that a dsh restart turns it off, and answers in Chinese on a Chinese page.
+- Secrets in variables named without an underscore, such as `PGPASSWORD`, are masked too.
+- A very long `idleTimeoutMs` or `processIdleMs` no longer ends Claude at once.
+- The MCP tab accepts only server names Claude Code takes, can remove a server whose name holds a dot or a space, and shows its refusals in Chinese on a Chinese page.
+- With `titleModel` empty, the skill report runs on the session's own model.
+- The Claude Code auto-update choice and the skipped version survive a crash while they are being saved.
+- Settings texts for the proxy switch, the dsh system prompt and the free memory wait say what the plugin does.
 
 ## [1.8.1] - 2026-12-20
 

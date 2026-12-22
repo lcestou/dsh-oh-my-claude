@@ -375,7 +375,7 @@ export const en = {
     "Follows the dshTools setting in the plugin config, not this card.",
   "main.settingsUi.whatClaudeLoads": "What Claude Code loads on its own",
   "main.settingsUi.ctxClaudeMd": "Your CLAUDE.md files",
-  "main.settingsUi.whatDshWritesNeverSends": "What dsh writes down and keeps by default",
+  "main.settingsUi.whatDshWritesNeverSends": "What dsh writes down and does not send by default",
   "main.settingsUi.ctxSystem": "dsh system prompt",
   "main.settingsUi.ctxSystemWhy":
     "dsh records it on the session. It goes to Claude Code only with systemPrompt: dsh in the plugin config, or in a mode ticked under Claude as dsh's engine.",
