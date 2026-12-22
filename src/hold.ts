@@ -329,6 +329,24 @@ export function holdHandle(
     },
   });
 
+  /** Send the kill, and again until it reaches the box: the script itself always exits 0, so any
+   *  other end is the ssh's, and a kill lost with the network left Claude running there for good. */
+  const sendKill = (tries: number) => {
+    // A separate ssh: the attached one is busy tailing, and the exit line arrives through it.
+    const k = run(holdKillScript(name));
+    k.stdin.on("error", () => {});
+    k.stdin.end();
+    k.stdout.on("data", () => {});
+    k.stderr.on("data", () => {});
+    void (async () => {
+      const { exitCode } = await k.done;
+
+      if (!ended && exitCode !== 0) {
+        setTimeout(() => sendKill(tries + 1), reattachDelay(tries)).unref();
+      }
+    })();
+  };
+
   attach();
 
   return {
@@ -342,11 +360,7 @@ export function holdHandle(
       }
 
       killed = true;
-      // A separate ssh: the attached one is busy tailing, and the exit line arrives through it.
-      const k = run(holdKillScript(name));
-      k.stdin.end();
-      k.stdout.on("data", () => {});
-      k.stderr.on("data", () => {});
+      sendKill(0);
     },
   };
 }
