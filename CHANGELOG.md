@@ -10,6 +10,10 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 - `titleModel: ""` titles a session with the model it runs on. The request goes to a one-shot on that model instead of the live process's `generate_session_title`, which always answers with the CLI's own small model; Claude Code's own session list is then not renamed to dsh's title. The default, `haiku`, works as before. Thanks to @soffits (#428)
 
+### Changed
+
+- Green, amber and red words are dark enough to read in light mode, and red is light enough in dark mode. On white, amber read at 2.2:1 and green at 2.3:1; each is now at least 4.5:1.
+
 ### Fixed
 
 - Adding an MCP server in the panel accepts an env var or header named `error`. It used to fail with only the value shown, and the server was not added.
@@ -35,6 +39,15 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - The MCP tab accepts only server names Claude Code takes, can remove a server whose name holds a dot or a space, and shows its refusals in Chinese on a Chinese page.
 - With `titleModel` empty, the skill report runs on the session's own model.
 - The Claude Code auto-update choice and the skipped version survive a crash while they are being saved.
+- A proxy's sign-in page in place of dsh's answer shows an error. It used to take down the panel tab or the Settings page.
+- The Memory, Rewind and Skills tabs, the second opinion setting and the model list say Loading, or what went wrong. They used to say there was nothing.
+- The reason an action was refused scrolls into view in the panel, and a screen reader says it.
+- A double click no longer confirms Remove, ends a session that is working, or sends End and Stop twice.
+- The panel stays visible when something asks for it while it is already open, and keyboard focus stays in the panel and in Settings when a button goes off or away.
+- Escape that belongs to a Chinese or Japanese input method no longer closes the panel or drops the edit of a waiting message. That edit starts in its text box.
+- The Compact card comes back and says so when the compaction could not start, and Diagnostics says why an MCP server could not be reconnected.
+- Diagnostics no longer reports a missing dsh hook while a session waits for an answer.
+- "Always update", "Send now", "Edit all" and "Send all now" can be pressed by voice control.
 - Settings texts for the proxy switch, the dsh system prompt and the free memory wait say what the plugin does.
 
 ## [1.8.1] - 2026-12-20
