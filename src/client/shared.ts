@@ -194,9 +194,12 @@ export const T = {
   /** The shade dsh's composer buttons take under the pointer. */
   hoverSolid: "var(--dsw-alias-interactive-bg-hover-solid, rgba(128,128,128,.2))",
   brand: "var(--dsw-alias-brand-primary, #3b82f6)",
-  ok: "var(--dsw-alias-state-success-primary, #22a06b)",
-  warn: "var(--dsw-alias-state-warn-primary, #d9822b)",
-  err: "var(--dsw-alias-state-error-primary, #d33)",
+  /** The state colours carry words here, and dsh's own are fills: on white its green reads 2.3:1
+   *  and its amber 2.2:1, on a dark card its red 4.2:1. Each is mixed toward the primary label
+   *  just far enough for 4.5:1; green and amber are left alone in dark mode, where they pass. */
+  ok: "light-dark(color-mix(in srgb, var(--dsw-alias-state-success-primary, #22a06b) 58%, var(--dsw-alias-label-primary, currentColor)), var(--dsw-alias-state-success-primary, #22a06b))",
+  warn: "light-dark(color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d9822b) 58%, var(--dsw-alias-label-primary, currentColor)), var(--dsw-alias-state-warn-primary, #d9822b))",
+  err: "color-mix(in srgb, var(--dsw-alias-state-error-primary, #d33) 85%, var(--dsw-alias-label-primary, currentColor))",
   mono: "var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)",
   onBrand: "var(--dsw-alias-label-primary-inverted, #fff)",
 };
@@ -587,10 +590,16 @@ export const errorText = (cause: unknown): string => {
 export const readJson = async <T>(r: Response): Promise<T> => {
   // SAFETY: the body comes from this plugin's own routes; the caller names the route's reply shape
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- replies come from this plugin's own routes, built from the same types, so one decode point is checked here instead of a decoder per route.
-  const body = (await r.json().catch(() => ({}))) as T & { error?: string };
+  const body = (await r.json().catch(() => null)) as (T & { error?: string }) | null;
 
   if (!r.ok) {
-    throw new Error(body.error ?? `HTTP ${r.status}`);
+    throw new Error(body?.error ?? `HTTP ${r.status}`);
+  }
+
+  // A sign-in page a proxy put in front answers 200 with HTML. Passed on as an empty reply it took
+  // the whole panel or Settings page down, each reading a list that was not there.
+  if (body === null) {
+    throw new Error(t("common.badReply"));
   }
 
   return body;
@@ -1080,6 +1089,11 @@ export type { RestoreButtonProps };
 /** Body of one Oh My Claude tab: plain flow inside the host panel, which owns position and size. */
 export const bodyFlow: CSSProperties = { display: "flex", flexDirection: "column", gap: 4 };
 
+/** Whether a key belongs to an input method that is composing a word: that Enter picks a candidate
+ *  and that Escape drops one. Safari sends the last such key with `isComposing` false and keyCode 229. */
+export const composing = (e: { isComposing: boolean; keyCode: number }): boolean =>
+  e.isComposing || e.keyCode === 229;
+
 /** Close an open popover on an outside click or Escape, telling `close` which one it was: after a
  *  click the person has already put focus where they want it, after Escape nothing has. */
 export function useDismiss(
@@ -1095,7 +1109,7 @@ export function useDismiss(
     };
 
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !composing(e)) {
         close("key");
       }
     };

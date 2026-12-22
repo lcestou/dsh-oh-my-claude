@@ -17,6 +17,7 @@ import {
 } from "../shared.js";
 import type { ClientCtx } from "../shared.js";
 import { t, useLocale } from "../i18n.js";
+import { refusal } from "./shared.js";
 import { retentionNote, useFeatureSwitches } from "./restore.js";
 import { RewoundEvent } from "../edit-last.js";
 import { PLUGIN_NOTICE } from "../recall.js";
@@ -85,6 +86,8 @@ export function RewindBody({
   // Another session or workspace starts the walk clean, during the render that switches.
   const walkOf = cwd ? `${sessionId}\n${cwd}` : null;
   const [walkSeen, setWalkSeen] = useState<string | null>(null);
+  // The walk the list answers: until this one is answered, "none" would be a claim nobody checked.
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
 
   if (walkSeen !== walkOf) {
     setWalkSeen(walkOf);
@@ -106,7 +109,14 @@ export function RewindBody({
         `${ROUTE}/rewind?session=${encodeURIComponent(sessionId)}&cwd=${encodeURIComponent(cwd)}&full=1${boxParam(ctx, sessionId)}`,
       )
         .then((r) => readJson<{ prompts?: Array<RewindPrompt> }>(r))
-        .then((b) => live && setPrompts(b.prompts ?? []))
+        .then((b) => {
+          if (live) {
+            setPrompts(b.prompts ?? []);
+            setLoadedFor(`${sessionId}\n${cwd}`);
+          }
+
+          return b;
+        })
         .catch((cause: unknown) => live && setError(errorText(cause)));
     }
 
@@ -203,7 +213,11 @@ export function RewindBody({
       {noFiles && <span style={errText}>{t("panel.rewind.noCheckpoints")}</span>}
       {picked === null ? (
         prompts.length === 0 ? (
-          <span style={{ ...meta, padding: "2px 0" }}>{t("panel.rewind.noPrompts")}</span>
+          (loadedFor === walkOf || !error) && (
+            <span aria-live="polite" style={{ ...meta, padding: "2px 0" }}>
+              {t(loadedFor === walkOf ? "panel.rewind.noPrompts" : "loading")}
+            </span>
+          )
         ) : (
           prompts.map((p) => (
             <button
@@ -260,7 +274,11 @@ export function RewindBody({
           {retentionNote(switches)} {t("panel.rewind.retentionTail")}
         </span>
       )}
-      {error && <span style={errText}>{error}</span>}
+      {error && (
+        <span {...refusal} style={errText}>
+          {error}
+        </span>
+      )}
     </div>
   );
 }

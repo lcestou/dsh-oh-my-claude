@@ -399,6 +399,8 @@ export function DiagnosticsBody({
   // A session nobody has prompted yet has no process to ask about its servers.
   const mcp = running && !hasRunTurn(ctx, sessionId) ? NOT_RUNNING : mcpReply;
   const [reconnecting, setReconnecting] = useState<string | null>(null);
+  // The server whose Reconnect was refused, and why; no name while none was.
+  const [refused, setRefused] = useState({ name: "", why: "" });
   const [audit, setAudit] = useState<Array<DeniedTurn> | null>(null);
   const [auditError, setAuditError] = useState("");
   const [permissions, setPermissions] = useState<PermissionsReply | null>(null);
@@ -499,16 +501,27 @@ export function DiagnosticsBody({
     };
   }, [running, sessionId]);
 
+  /** Asks Claude to connect one server again. Never rejects: a refusal is the row's note. */
   const reconnect = async (serverName: string) => {
     setReconnecting(serverName);
+    setRefused({ name: "", why: "" });
 
     try {
-      await fetch(`${ROUTE}/mcp-servers/reconnect`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ session: sessionId, name: serverName }),
-      });
+      const r = await readJson<{ ok: boolean; error?: string }>(
+        await fetch(`${ROUTE}/mcp-servers/reconnect`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ session: sessionId, name: serverName }),
+        }),
+      );
+
+      if (!r.ok) {
+        setRefused({ name: serverName, why: r.error ?? t("panel.plugins.actionFailed") });
+      }
+
       await loadMcp();
+    } catch (error) {
+      setRefused({ name: serverName, why: errorText(error) });
     } finally {
       setReconnecting(null);
     }
@@ -843,6 +856,11 @@ export function DiagnosticsBody({
                     <span style={{ ...meta, marginLeft: 6 }}>{mcpStatusLabel(s.status)}</span>
                     {s.error && (
                       <div style={{ color: T.err, fontSize: 11, marginTop: 2 }}>{s.error}</div>
+                    )}
+                    {refused.name === s.name && refused.why !== s.error && (
+                      <div role="alert" style={{ color: T.err, fontSize: 11, marginTop: 2 }}>
+                        {refused.why}
+                      </div>
                     )}
                   </span>
                   <button

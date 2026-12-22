@@ -24,6 +24,7 @@ import {
   parseSkillCosts,
   sortSkillCosts,
   errorText,
+  stateText,
 } from "../shared.js";
 import type { ClientCtx, SkillState, UsageBreakdownReply } from "../shared.js";
 import { t, useLocale } from "../i18n.js";
@@ -31,7 +32,7 @@ import type { OmcKey } from "../i18n.js";
 import { ConfirmButton } from "../tune.js";
 import { SearchField } from "../search-field.js";
 import type { PluginRoster, PluginLoadError } from "../../plugins.js";
-import { FOLD_BODY, FOLD_HEAD } from "./shared.js";
+import { FOLD_BODY, FOLD_HEAD, refusal } from "./shared.js";
 
 /** The panel's small row button (a skill's or plugin's on/off, Remove), at least 24 px tall: the
  *  WCAG 2.2 target size (2.5.8). They were 17 px. */
@@ -276,7 +277,10 @@ export function PluginManagerBlock({
         {/* `meta` keeps a label on one line; these two are sentences, and on a phone the
             unwrapped one let the whole Instructions tab scroll 90 px sideways. */}
         {error !== "" && (
-          <span style={{ ...meta, display: "block", marginTop: 4, whiteSpace: "normal" }}>
+          <span
+            {...refusal}
+            style={{ ...meta, display: "block", marginTop: 4, whiteSpace: "normal" }}
+          >
             {error}
           </span>
         )}
@@ -405,7 +409,8 @@ export function SkillsBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
     fetch(`${ROUTE}/skills?${q}`)
       .then((r) => readJson<{ skills?: Array<SkillRow> }>(r))
       .then((b) => mounted.current && setSkills(b.skills ?? []))
-      .catch(() => mounted.current && setSkills([]));
+      // The list stays as it was: an empty one would say there are no skills, which nobody checked.
+      .catch((cause: unknown) => mounted.current && setErr(errorText(cause)));
   }, [cwd, q]);
 
   useEffect(() => {
@@ -583,7 +588,12 @@ export function SkillsBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
   };
 
   if (skills === null) {
-    return null;
+    // Without a directory no list is asked for, so there is nothing to wait on either.
+    return !cwd ? null : (
+      <span aria-live="polite" style={err === "" ? stateText : errText}>
+        {err === "" ? t("loading") : err}
+      </span>
+    );
   }
 
   const nameOk = /^[a-z0-9][a-z0-9-]{0,63}$/.test(newName);
@@ -701,7 +711,7 @@ export function SkillsBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
           </span>
         )}
         {err && (
-          <span data-omc-skill-error="" style={errText}>
+          <span {...refusal} data-omc-skill-error="" style={errText}>
             {err}
           </span>
         )}
@@ -744,6 +754,8 @@ export function SkillsBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
           <input
             type="text"
             data-omc-skill-name=""
+            // oxlint-disable-next-line jsx-a11y/no-autofocus -- opened by the person's own click, and the button they pressed is gone
+            autoFocus
             aria-label={t("panel.skills.nameLabel")}
             placeholder={t("panel.skills.namePlaceholder")}
             value={newName}
@@ -853,7 +865,7 @@ export function SkillsBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
         </span>
       )}
       {err && (
-        <span data-omc-skill-error="" style={errText}>
+        <span {...refusal} data-omc-skill-error="" style={errText}>
           {err}
         </span>
       )}
