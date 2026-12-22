@@ -1,7 +1,7 @@
 // dsh's compaction of a Claude session answered by Claude Code's own: the route, the `/compact`
 // run on the session's CLI, the reuse of a summary the CLI already made, and the sync after it.
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ClaudeCodeAdapter, Config, registryKey } from "../adapter.js";
 import { asSessionId } from "../dsh.js";
@@ -17,6 +17,7 @@ import {
 import type { PluginContextOverrides } from "../test-context.js";
 import { cliMidTurn, compactionRoute } from "./cli-compaction.js";
 import type { CompactionFacts } from "./cli-compaction.js";
+import { projectDirName } from "./transcript-watch.js";
 import { tempDir } from "../test-tmp.js";
 import type { FoldedTurn } from "../transcript.js";
 import { hub } from "../events.js";
@@ -103,7 +104,7 @@ assert.deepEqual(compactionRoute(facts({ exchange: true })), {
 
 assert.deepEqual(compactionRoute(facts({ stale: true })), {
   kind: "fallback",
-  why: "the live process has not read the terminal's turns",
+  why: "the live process is due to be replaced",
 });
 
 // Both outlast the dsh turn they land in, so mid-turn they must not bring the one-shot back.
@@ -809,6 +810,59 @@ for (const mode of ["relay", "steer", "prompt"] as const) {
   a.revive = async () => proc;
   assert.equal(await a.compactOnCli("s1"), undefined);
   assert.equal(wrote, 0, "nothing written behind the steer the CLI is about to run");
+}
+
+// A terminal's turn, or a dsh turn, can reach the process while it is revived and while the
+// transcript is looked up. `/compact` is not written then, and the process is left to its turn.
+{
+  const claudeHome = join(stateDir, "home");
+  const project = join(claudeHome, "projects", projectDirName("/work"));
+  await mkdir(project, { recursive: true });
+  await writeFile(join(project, "claude-1.jsonl"), "");
+
+  const arrivals: Array<(proc: ClaudeProcess) => void> = [
+    (proc) => {
+      proc.staleContext = true;
+    },
+    (proc) => {
+      proc.steerPending = true;
+    },
+    (proc) => {
+      proc.claimed = true;
+      proc.claimedAt = Date.now();
+    },
+  ];
+
+  for (const [i, arrive] of arrivals.entries()) {
+    for (const when of ["revive", "lookup"]) {
+      const a = adapterWith();
+      a.claudeHome = claudeHome;
+      a.compactSummary = async () => "unused";
+      const { proc, written, killed } = cliAnswering([boundary], { resuming: false });
+
+      a.revive = async () => {
+        if (when === "revive") {
+          arrive(proc);
+        }
+
+        return proc;
+      };
+
+      const running = a.compactOnCli("s1");
+
+      if (when === "lookup") {
+        // Two turns of the microtask queue settle `revive`; the lookup reads files, so it is
+        // still waiting.
+        await Promise.resolve();
+        await Promise.resolve();
+        arrive(proc);
+      }
+
+      assert.equal(await running, undefined, `${when} ${i}`);
+      assert.deepEqual(written, [], `${when} ${i}`);
+      assert.equal(killed(), false, `${when} ${i}`);
+    }
+  }
 }
 
 console.log("cli-compaction ok");

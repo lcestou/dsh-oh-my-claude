@@ -500,6 +500,18 @@ const restoreQuietly = (work: () => Promise<void>): void => {
 const steerUuidFor = (m: LooseMessage): string | undefined =>
   m.source?.kind === "user" ? typedSteerUuid() : undefined;
 
+/** Whether `/compact` must not be written to this process now. A turn the CLI started on its own (a
+ *  background task finished) leaves output queued with no dsh turn reading it; `/compact` would
+ *  queue behind it and `compactOnCli` would eat that turn. A process a dsh turn has just claimed (its
+ *  prompt not yet written) is that turn's too, and one due to be replaced is left for the next
+ *  prompt to replace. */
+const takenFromCompaction = (proc: ClaudeProcess): boolean =>
+  !proc.alive ||
+  proc.staleContext ||
+  cliMidTurn(proc) ||
+  proc.hasTurnOutput() ||
+  (proc.claimed && Date.now() - proc.claimedAt < CLAIM_HOLD_MS);
+
 /** The LlmAdapter that drives the logged-in Claude Code CLI: it owns the live `claude` processes, bridges dsh's commands and routes into them, and mirrors their transcript back into dsh. */
 export class ClaudeCodeAdapter extends LlmAdapter {
   /** The context `apply` mounted this instance with. Read it through `ctx`. */
@@ -3058,9 +3070,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   readonly syncingCompactions = new Set<string>();
   /** Sessions where a typed `/compact` is on its way to the CLI as the next turn. dsh's check before
    *  that turn's step is refused, or the CLI would compact twice, the second time a summary of its
-   *  own summary; the turn's `compact_boundary` feeds `syncCompaction` instead. Cleared when a new
-   *  Claude turn starts, not at a running turn's next step, where the `/compact` still waits; one
-   *  taken out of the queue is forgotten then too. */
+   *  own summary; the turn's `compact_boundary` feeds `syncCompaction` instead. Not refused with a
+   *  model switch pending: dsh gives up a switch whose compaction fails, so no turn would start and
+   *  the mark would stay. Cleared when a new Claude turn starts, not at a running turn's next step,
+   *  where the `/compact` still waits; one taken out of the queue is forgotten then too. */
   readonly compactQueued = new Set<string>();
 
   /**
@@ -3147,8 +3160,13 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
   /** Mount the override on those of `agents` whose session runs on this provider. Never throws: it
    *  runs while dsh creates an agent, which a throw would fail, and while this plugin loads. What
-   *  is missed here is mounted on the session's first turn. */
+   *  is missed here is mounted on the session's first turn. With `resume: false` there is no such
+   *  turn and no Claude session to compact, so dsh's own `/compact` stays. */
   private mountCompactEarly(agents: () => ReadonlyArray<Agent | undefined>): void {
+    if (!this.config.resume) {
+      return;
+    }
+
     try {
       for (const agent of agents()) {
         if (agent && this.sessionProvider(agent.id) === this.providerId) {
@@ -3162,13 +3180,17 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
   /** Queue `/compact`, with any `instructions` for the summary, as the session's next prompt. The
    *  mark goes to the mount that turn runs on, where dsh's check before it asks, and is set first,
-   *  since an idle session's turn starts inside `followup`. Throws what `followup` throws, with the
-   *  mark taken back. Not remembered in `commandRows`: `compactQueued` already expects this row to
-   *  run as `/compact`, so an edit into plain text leaves it in the queue. */
+   *  since an idle session's turn starts inside `followup`. No mark with `resume: false`, whose
+   *  one-shots would never clear it. Throws what `followup` throws, with the mark taken back. Not
+   *  remembered in `commandRows`: `compactQueued` already expects this row to run as `/compact`, so
+   *  an edit into plain text leaves it in the queue. */
   private queueCompact(agent: Agent, instructions = ""): void {
     const provider = this.sessionProvider(agent.id) ?? this.providerId;
-    const { compactQueued } = mountedInstance(provider) ?? this;
-    compactQueued.add(agent.id);
+    const { compactQueued, config } = mountedInstance(provider) ?? this;
+
+    if (config.resume) {
+      compactQueued.add(agent.id);
+    }
 
     try {
       agent.followup(
@@ -10408,6 +10430,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   async compactionFromCli(sessionId: string, signal?: AbortSignal): Promise<string | undefined> {
     const live = this.processFor(sessionId);
     const mirror = this.mirrors.get(sessionId);
+    const switchPending = this.modelSwitchPending(sessionId);
 
     const route = compactionRoute({
       enabled: this.config.cliCompaction,
@@ -10422,13 +10445,13 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       reachable: live?.alive === true || this.lastTurnOptions.has(sessionId),
       midTurn: live?.alive === true && cliMidTurn(live),
       justCompacted: this.compactedSinceRequest.has(sessionId),
-      switchPending: this.modelSwitchPending(sessionId),
+      switchPending,
     });
 
     const note = (line: string) =>
       trace(join(this.stateDir, "resume.log"), `compaction ${sessionId}: ${line}`);
 
-    if (this.compactQueued.has(sessionId)) {
+    if (this.compactQueued.has(sessionId) && !switchPending) {
       await note("refused: a typed /compact runs on the CLI in this turn");
       throw LlmError.fromFailure({ message: serverText("compactTyped"), code: "PROVIDER_ERROR" });
     }
@@ -10544,15 +10567,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const held = this.processFor(sessionId);
     const proc = await this.revive(sessionId, signal);
 
-    // A turn the CLI started on its own (a background task finished) leaves output queued with no
-    // dsh turn reading it; `/compact` would queue behind it and this loop would eat that turn. A
-    // process a dsh turn has just claimed (its prompt not yet written) is that turn's too.
-    if (
-      !proc?.alive ||
-      cliMidTurn(proc) ||
-      proc.hasTurnOutput() ||
-      (proc.claimed && Date.now() - proc.claimedAt < CLAIM_HOLD_MS)
-    ) {
+    if (!proc || takenFromCompaction(proc)) {
       return undefined;
     }
 
@@ -10570,6 +10585,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         proc.kill();
       }
 
+      return undefined;
+    }
+
+    // Asked again: a terminal's turn or a dsh turn can arrive while the transcript is looked up.
+    if (takenFromCompaction(proc)) {
       return undefined;
     }
 

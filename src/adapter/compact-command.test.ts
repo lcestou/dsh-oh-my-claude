@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { MessageId, ToolCallId } from "@deepseek-ai/dsh-llm";
 import { ADAPTER_CURRENT, asSessionId } from "../dsh.js";
-import type { Agent, CompactionService, OptionalServices } from "../dsh.js";
+import type { Agent, CompactionService, OptionalServices, SessionEvent } from "../dsh.js";
 import { serverText } from "../locale.js";
 import type { RelayEvent } from "../process.js";
 import {
@@ -411,6 +411,76 @@ for (const relays of [new Map<string, RelayEvent>(), new Map([["t1", waitingRela
   const { a } = adapterOn("claude-code", [s.agent]);
   assert.deepEqual(await a.compactNow("s1"), { ok: false, error: "agent disposed" });
   assert.equal(a.compactQueued.has("s1"), false);
+}
+
+// With `resume: false` every turn is a one-shot, which never clears the mark: dsh's own `/compact`
+// stays, and the button's line leaves nothing behind to refuse dsh's later compactions.
+{
+  const s = seat("s1");
+
+  const { a, created } = adapterOn(
+    "claude-code",
+    [s.agent],
+    { agents: { get: () => s.agent, list: () => [s.agent] } },
+    { resume: false },
+  );
+
+  created({ agent: s.agent, source: "resume" });
+  assert.deepEqual(s.commands, [], "dsh's own command stays");
+  assert.deepEqual(await a.compactNow("s1"), { ok: true });
+  assert.deepEqual(s.sent, ["/compact"]);
+  assert.equal(a.compactQueued.has("s1"), false, "no turn would clear it");
+  assert.equal(await a.compactionFromCli("s1"), undefined, "the one-shot answers");
+}
+
+// dsh compacts ahead of a model switch and gives up the switch when that fails, so a `/compact`
+// still queued does not refuse it: no Claude turn would start to clear the mark.
+for (const pick of [
+  { provider: "claude-code", model: "other" },
+  { provider: "deepseek", model: "m" },
+]) {
+  const s = seat("s1");
+  const events: Array<SessionEvent> = [{ type: "request/header", seq: 0, time: 0, data: {} }];
+
+  const { a } = adapterOn("claude-code", [s.agent], {
+    sessions: {
+      get: () =>
+        fakeSession({
+          snapshotEvents: () => events,
+          requestHeader: () => ({ version: 1, config: { provider: "claude-code", model: "m" } }),
+        }),
+    },
+  });
+
+  a.mountCompactOverride(s.agent);
+  await s.run("");
+  await assert.rejects(a.compactionFromCli("s1"), /\/compact you typed/, "no pick: refused");
+  events.push({ type: "model/selection", seq: 1, time: 0, data: pick });
+  assert.equal(await a.compactionFromCli("s1"), undefined, pick.provider);
+}
+
+// The registration outlives the instance that made it, so its handler asks the one mounted now:
+// here only that one sees the session on another provider, and has dsh's compaction to run.
+{
+  // SAFETY: the registry symbol is the plugin's own key on globalThis, filled here as apply does
+  const g = globalThis as typeof globalThis & {
+    [ADAPTER_CURRENT]?: Map<string, ClaudeCodeAdapter>;
+  };
+
+  const mounts = (g[ADAPTER_CURRENT] ??= new Map());
+  const root = backend();
+  const s = seat("s1");
+  adapterOn("claude-code", [s.agent]).a.mountCompactOverride(s.agent);
+  const live = adapterOn("deepseek", [s.agent], { services: { compaction: root.service } }).a;
+  mounts.set(live.providerId, live);
+
+  try {
+    assert.equal((await s.run("")).text, serverText("compactNothing"));
+    assert.deepEqual(root.runs, ["s1"]);
+    assert.deepEqual(s.sent, []);
+  } finally {
+    mounts.delete(live.providerId);
+  }
 }
 
 console.log("compact command ok");
