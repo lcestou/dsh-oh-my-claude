@@ -113,17 +113,24 @@ export async function trace(fileOrLine: string, maybeLine?: string): Promise<voi
   }
 }
 
-/** Set a file aside as `<file>.corrupt-<ms>` when it holds text that is not JSON. Every store here
- *  reads a file it cannot parse as empty and then writes its next state over it, so one typo from
- *  a hand edit wiped every row (all switches, every workspace's model, all cost records). The
- *  write still goes ahead; the old text survives beside it to be mended by hand. A missing or empty
- *  file is nothing to keep. */
-async function keepUnreadable(file: string): Promise<void> {
+/** Set a file aside as `<file>.corrupt-<ms>` when it holds text that is not JSON, or JSON that `fits`
+ *  refuses. Every store here reads a file it cannot take as empty and then writes its next state
+ *  over it, so one typo from a hand edit wiped every row (all switches, every workspace's model, all
+ *  cost records). The write still goes ahead; the old text survives beside it to be mended by hand.
+ *  A file that may not be read is moved instead of copied. A missing or empty file is nothing to
+ *  keep. */
+async function keepUnreadable(file: string, fits?: (stored: unknown) => boolean): Promise<void> {
+  const aside = `${file}.corrupt-${Date.now()}`;
   let text: string;
 
   try {
     text = await readFile(file, "utf8");
-  } catch {
+  } catch (error) {
+    // No file yet, or a directory in its place, which the write then reports.
+    if (!isRec(error) || (error.code !== "ENOENT" && error.code !== "EISDIR")) {
+      await rename(file, aside).catch(() => {});
+    }
+
     return;
   }
 
@@ -131,10 +138,17 @@ async function keepUnreadable(file: string): Promise<void> {
     return;
   }
 
+  let taken = false;
+
   try {
-    JSON.parse(text);
+    const stored: unknown = JSON.parse(text);
+    taken = fits?.(stored) ?? true;
   } catch {
-    await copyFile(file, `${file}.corrupt-${Date.now()}`).catch(() => {});
+    // Not JSON.
+  }
+
+  if (!taken) {
+    await copyFile(file, aside).catch(() => {});
   }
 }
 
@@ -151,14 +165,20 @@ async function keepUnreadable(file: string): Promise<void> {
 export async function writeJson(
   file: string,
   value: unknown,
-  opts: { pretty?: boolean; mode?: number; ours?: boolean } = {},
+  opts: {
+    pretty?: boolean;
+    mode?: number;
+    ours?: boolean;
+    /** False for stored JSON this store's reader takes as empty; see `keepUnreadable`. */
+    fits?: (stored: unknown) => boolean;
+  } = {},
 ): Promise<void> {
   await mkdir(dirname(file), { recursive: true });
 
   // `ours`: this process wrote the file last, so its text is the JSON it wrote; parsing it again
   // costs a full read on every write of a large file.
   if (!opts.ours) {
-    await keepUnreadable(file);
+    await keepUnreadable(file, opts.fits);
   }
 
   const tmp = `${file}.tmp-${randomUUID()}`;

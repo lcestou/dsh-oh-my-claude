@@ -3777,7 +3777,11 @@ export function registerSessionRoutes(
                 // and the default mode left it readable by every account on the machine, which
                 // is a login to the other box for any of them. `mode` applies on create only, so
                 // `chmod` follows for a file an older build already wrote as 0664.
-                await writeJson(boxesPath, v.boxes, { pretty: true, mode: 0o600 });
+                await writeJson(boxesPath, v.boxes, {
+                  pretty: true,
+                  mode: 0o600,
+                  fits: (stored) => validateBoxes(stored).error === undefined,
+                });
                 // Logged, not swallowed: if the chmod fails the token stays readable, and a
                 // hardening step that quietly does nothing is worse than one that says so.
                 await chmod(boxesPath, 0o600).catch((error: unknown) =>
@@ -3823,7 +3827,10 @@ export function registerSessionRoutes(
                 }
 
                 const before = await readSshBoxes(sshBoxesPath);
-                await writeJson(sshBoxesPath, v.boxes, { pretty: true });
+                await writeJson(sshBoxesPath, v.boxes, {
+                  pretty: true,
+                  fits: (stored) => validateSshBoxes(stored).error === undefined,
+                });
                 // A box takes its remote workspaces with it: their sessions ran over that box's
                 // ssh, and the sidebar rows would otherwise outlive the box they were pinned to.
                 // Same removal the card's own Remove does, one per row, so dsh's store tells every

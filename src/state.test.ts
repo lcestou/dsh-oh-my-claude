@@ -465,6 +465,33 @@ assert.equal(
   );
 }
 
+// So is one its reader could not take: JSON of another shape, or a file it may not read.
+{
+  const { chmod, readdir: rd, writeFile: wf, readFile: rf } = await import("node:fs/promises");
+  const isList = (v: unknown) => Array.isArray(v);
+  const other = join(wsDir, "shape.json");
+  await wf(other, '{"boxes": ["one"]}');
+  await writeJson(other, ["two"], { fits: isList });
+  const kept = (await rd(wsDir)).filter((f) => f.startsWith("shape.json.corrupt-"));
+  assert.equal(kept.length, 1, "a shape the reader refuses is set aside");
+  assert.equal(await rf(join(wsDir, kept[0]!), "utf8"), '{"boxes": ["one"]}');
+  await writeJson(other, ["three"], { fits: isList });
+  assert.equal((await rd(wsDir)).filter((f) => f.startsWith("shape.json.corrupt-")).length, 1);
+
+  // Root reads anything, and Windows has no such mode.
+  if (process.getuid && process.getuid() !== 0) {
+    const locked = join(wsDir, "locked.json");
+    await wf(locked, '{"a": 1}');
+    await chmod(locked, 0o000);
+    await writeJson(locked, { b: 2 });
+    const [aside] = (await rd(wsDir)).filter((f) => f.startsWith("locked.json.corrupt-"));
+    assert.ok(aside, "a file that cannot be read is set aside");
+    await chmod(join(wsDir, aside), 0o600);
+    assert.equal(await rf(join(wsDir, aside), "utf8"), '{"a": 1}');
+    assert.deepEqual(JSON.parse(await rf(locked, "utf8")), { b: 2 }, "and the write still lands");
+  }
+}
+
 console.log("workspace models ok");
 
 // Context sizes: per-workspace character cost of each dsh context block.
