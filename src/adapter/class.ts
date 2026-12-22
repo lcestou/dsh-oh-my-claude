@@ -218,6 +218,7 @@ import { forkTranscriptText } from "../transcript.js";
 import { buildMirror } from "../claude-home.js";
 import { anthropicStatus, degradedNote, peekStatus } from "../anthropic-status.js";
 import { Translator, HOOK_RUNS_KEPT, applyTaskPatch } from "../translator.js";
+import { stopSettled } from "./stop-settle.js";
 import { mergeStopped, stopLiveTasks } from "./stopped-tasks.js";
 import { addTrusted, folderTrust, shippedConfig, shortPath, tildePath } from "./trust.js";
 import { trustCheckOn } from "../trust-check.js";
@@ -8866,16 +8867,20 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   }
 
   /** Ask the CLI to stop what it is running; it answers with a result and stays alive. False when
-   *  the request could not be written. */
-  private interruptCli(proc: ClaudeProcess): boolean {
+   *  the request could not be written. With `over`, the CLI has already sent its turn's result: an
+   *  idle CLI answers an interrupt with no result at all (probed on 2.1.355), so none is owed, and
+   *  waiting for one swallowed the next background reply's wake. */
+  private interruptCli(proc: ClaudeProcess, over = false): boolean {
     noteInterrupt(proc);
 
     if (!proc.write(interruptLine(`interrupt-${randomUUID()}`))) {
       return false;
     }
 
-    proc.interruptOwed = true;
-    proc.interruptMark = proc.queue.lines.length;
+    if (!over) {
+      proc.interruptOwed = true;
+      proc.interruptMark = proc.queue.lines.length;
+    }
 
     return true;
   }
@@ -9035,6 +9040,13 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       yield* this.turn(options, true);
 
       return;
+    }
+
+    if (cont.mode === "prompt") {
+      await stopSettled(
+        this.processes.get(registryKey(this.providerId, options.sessionId)),
+        options.signal,
+      );
     }
 
     const { prep, proc } = cont.proc
@@ -9484,6 +9496,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       cont.mode === "prompt" &&
       wakeOnlyTurn(options.messages, { drops: prep.drops, copies: prep.copies });
 
+    // Whether the CLI has something of this step's to stop: a new prompt is not with it yet.
+    let opened = cont.mode !== "prompt" || wakeOnly;
+
     const onAbort = () => {
       // A dsh shutdown in keeper mode: leave Claude alone. It finishes the turn into the keeper's
       // buffer and the next boot drains it (2026-09-05: the interrupt here cancelled the reply that
@@ -9510,8 +9525,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       tr.aborting = true;
       // Any abort but dsh's own shutdown is a person's Stop; only a kill below makes it matter.
       const byPerson = kind !== "disposed";
+      // No turn of this step's is running: its prompt has not gone out, or its result was read, or
+      // that result is queued behind the ones the turn still has to skip.
+      const over = !opened || tr.finished || (proc.countStaleResults?.() ?? 0) > proc.staleResults;
 
-      if (!this.interruptCli(proc)) {
+      if (!this.interruptCli(proc, over)) {
         proc.stoppedByPerson = byPerson;
 
         return proc.kill();
@@ -9540,6 +9558,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     };
 
     options.signal?.addEventListener("abort", onAbort, { once: true });
+
+    // Stopped during the waits above, before there was a listener to hear it.
+    if (options.signal?.aborted && opened) {
+      onAbort();
+    }
+
     proc.busy = true;
     this.publishProcesses();
 
@@ -9900,6 +9924,21 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       if (cont.mode === "prompt" && !wakeOnly) {
         await this.reconnectIfStale(proc, options.sessionId);
       }
+
+      // Stopped before the prompt went out (the process was still starting or reconnecting). An
+      // abort that came before the listener above was added fires nothing, so the prompt used to be
+      // written all the same: Claude began a turn nobody wanted and the process was then killed.
+      // A dsh shutdown is not a Stop: its prompt still goes out for the next boot to pick up.
+      const stopped = options.signal?.aborted && abortKind(options.signal) !== "disposed";
+
+      if (stopped && cont.mode === "prompt" && !wakeOnly) {
+        outcome = "finished";
+        yield { type: "finish", reason: this.endReason(proc, options, false) };
+
+        return;
+      }
+
+      opened = true;
 
       if (!wakeOnly) {
         await this.openTurn(cont, proc, prep);
