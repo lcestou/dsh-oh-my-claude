@@ -328,15 +328,20 @@ export function holdHandle(
     // became U+FFFD, and the three bytes counted for it pushed `offset` past what the file holds.
     const decoder = new StringDecoder("utf8");
     ssh.stdout.on("data", (chunk: Buffer | string) => {
-      rest += typeof chunk === "string" ? chunk : decoder.write(chunk);
-      let nl = rest.indexOf("\n");
+      const text = typeof chunk === "string" ? chunk : decoder.write(chunk);
+      let at = 0;
+      // Only the new text is searched: `rest` has no newline, and can be megabytes of one line.
+      let nl = text.indexOf("\n");
 
       while (nl !== -1) {
-        const raw = rest.slice(0, nl);
-        rest = rest.slice(nl + 1);
+        const raw = rest + text.slice(at, nl);
+        rest = "";
         onLine(raw);
-        nl = rest.indexOf("\n");
+        at = nl + 1;
+        nl = text.indexOf("\n", at);
       }
+
+      rest += text.slice(at);
     });
 
     const onLine = (raw: string) => {
