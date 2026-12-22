@@ -216,8 +216,13 @@ export const Config = z.object({
     .number()
     .step(1)
     .min(1)
-    .description("--max-turns cap per request; unset = CLI default"),
-  maxBudgetUsd: z.number().min(0).description("--max-budget-usd per request; unset = no cap"),
+    .description("--max-turns: the most model turns one message may take; unset = CLI default"),
+  maxBudgetUsd: z
+    .number()
+    .min(0)
+    .description(
+      "--max-budget-usd: the most one Claude process may spend, added up over its messages; unset or 0 = no cap",
+    ),
   titleModel: z
     .string()
     .default("haiku")
@@ -351,7 +356,9 @@ export const Config = z.object({
     .step(1)
     .min(1)
     .default(4)
-    .description("Cap on live Claude Code processes; the longest-idle one is evicted first"),
+    .description(
+      "How many live Claude Code processes to keep; above it the longest-idle one is ended, never one in the middle of a turn",
+    ),
   configDir: z
     .string()
     .default("")
