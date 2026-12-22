@@ -149,6 +149,46 @@ const prep = fakePrep({ input: prompt });
   assert.equal(cli.proc.interruptOwed, false, "the answer settled the debt");
 }
 
+// The CLI's whole answer lands while the stopped step is still closing. Nobody reads it there, and
+// the next turn must not draw the stopped reply a second time.
+{
+  const cli = held("closing", [...opening("m1"), delta("a")]);
+  adapter.acquire = async () => ({ prep, proc: cli.proc });
+  const stop = new AbortController();
+
+  for await (const chunk of adapter.stream(userTurn("closing", "go", { signal: stop.signal }))) {
+    if (stop.signal.aborted) {
+      break;
+    }
+
+    if (chunk.type === "text-delta") {
+      stop.abort();
+      cli.say([delta("STOPPED"), ...interruptAnswer]);
+    }
+  }
+
+  const chunks: Array<object> = [];
+
+  const second = (async () => {
+    for await (const chunk of adapter.stream(userTurn("closing", "say PEAR"))) {
+      chunks.push(chunk);
+    }
+  })();
+
+  while (cli.prompts.length < 2) {
+    await tick();
+  }
+
+  cli.say([...opening("m2"), delta("PEAR"), ...ending("m2", "PEAR")]);
+  await second;
+
+  const text = chunks.flatMap((c) =>
+    "text" in c && "type" in c && c.type === "text-delta" ? [c.text] : [],
+  );
+
+  assert.deepEqual(text, ["PEAR"], "only the new prompt's reply is drawn");
+}
+
 // A Stop while the process was still being prepared: the prompt never goes out, and the process
 // is left as it was for the next one.
 {

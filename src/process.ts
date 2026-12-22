@@ -2788,6 +2788,8 @@ export class ClaudeProcess {
    *  init frame and an `assistant` frame saying "Compaction canceled."), which the next turn would
    *  otherwise read as its own and draw. */
   interruptMark?: number;
+  /** The interrupt's answer, when it landed with a turn still attached (`dropStoppedTail`). */
+  interruptAnswer?: string;
   /** A `/compact` dsh asked for (`compactOnCli`) is running. It holds `busy` like a turn, but no
    *  turn is reading: a line written to stdin now would start a turn of its own after it. */
   compacting: boolean = false;
@@ -3211,6 +3213,7 @@ export class ClaudeProcess {
       }
 
       this.interruptMark = undefined;
+      this.interruptAnswer = this.busy ? line : undefined;
 
       return;
     }
@@ -3341,6 +3344,20 @@ export class ClaudeProcess {
     }
 
     return open;
+  }
+
+  /** Called as a turn closes. The answer to its Stop can land in that same moment: `busy` still set,
+   *  so `noteIdleResult` left it to the turn, which reads no more. What is unread up to and with
+   *  that answer is the stopped turn's, and the next turn would draw it as its own. */
+  dropStoppedTail() {
+    const at = this.interruptAnswer ? this.queue.lines.lastIndexOf(this.interruptAnswer) : -1;
+    this.interruptAnswer = undefined;
+    // An injected line is an object and has no index of its own.
+    const texts = this.queue.lines.splice(0, at + 1).filter((l) => typeof l === "string");
+
+    for (const index of this.queuedIndexes.splice(0, texts.length)) {
+      this.used(index);
+    }
   }
 
   /** Count buffered `result` events with no turn reading them, so the loop can tell a real reply

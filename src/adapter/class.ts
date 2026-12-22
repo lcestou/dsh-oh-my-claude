@@ -10216,6 +10216,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       this.awaitingInput.delete(options.sessionId);
       this.publishAwaiting();
       proc.busy = false;
+      proc.dropStoppedTail?.();
       this.publishProcesses();
       proc.lastUsed = Date.now();
       void this.watchTranscript(options.sessionId, prep.cwd, prep.session?.id);
