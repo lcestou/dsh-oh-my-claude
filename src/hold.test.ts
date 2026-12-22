@@ -51,7 +51,7 @@ assert.equal(
   assert.match(s, /CLAUDE_CODE_MAX_CONTEXT_TOKENS=\S*128000/);
   assert.match(
     s,
-    /setsid sh -c '.*' "\$d" 1>>"\$d"\/out\.log 2>>"\$d"\/err\.log & echo \$! >"\$d"\/pid; /,
+    /setsid sh -c '.*' "\$d" 1>>"\$d"\/out\.log 2>>"\$d"\/err\.log & echo "\$!" >"\$d"\/pid; /,
   );
   assert.match(s, /exec 0<>"\$0"\/in; env /, "the inner sh opens the FIFO read-write for the cli");
   // The inner script is single-quoted once more for the far shell, so each of its own quotes
@@ -71,7 +71,7 @@ assert.equal(
   assert.match(s, new RegExp(`printf '${READY}\\\\n'; exec 3<&0; cat <&3 >"\\$d"/in & c=\\$!; `));
   assert.match(
     s,
-    /if \[ -f "\$d"\/exit \]; then tail -c \+121 "\$d"\/out\.log; else tail -c \+121 -f --pid="\$p" "\$d"\/out\.log; fi; kill "\$c" 2>\/dev\/null; /,
+    /if \[ -f "\$d"\/exit \] \|\| .*; then tail -c \+121 "\$d"\/out\.log; else tail -c \+121 -f --pid="\$p" "\$d"\/out\.log; fi; kill "\$c" 2>\/dev\/null; /,
     "an exit file ends the tail whatever the pid says",
   );
   assert.match(s, new RegExp(`sed 's/\\^/${ERR}/'`));

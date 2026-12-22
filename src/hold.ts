@@ -14,7 +14,8 @@
  * line, or a far dir that is gone, ends it.
  *
  * Layout under the far `$HOME/.local/state/dsh-oh-my-claude/hold/<name>/`: `in` (FIFO), `out.log`,
- * `err.log`, `pid` (the session leader; its pgid, for the kill), `exit` (the CLI's exit code).
+ * `err.log`, `pid` (the session leader; its pgid, for the kill), `born` (its start time),
+ * `exit` (the CLI's exit code).
  */
 import { isRec } from "./decode.js";
 import { createHash } from "node:crypto";
@@ -77,10 +78,18 @@ export function holdName(providerId: string, sessionId: string, stamp = Date.now
 const dirOf = (name: string) => `${HOLD_ROOT}/${shq(name)}`;
 
 /**
+ * Shell: `b` is the start time the leader was recorded with, `n` the one `$p` has now (both from
+ * /proc, field 22). They differ once a reboot handed the pid to somebody else. `b` is empty for a
+ * hold an older plugin started, `n` when no such process runs.
+ */
+const BORN = `b=$(cat "$d"/born 2>/dev/null); n=$(cut -d' ' -f22 "/proc/$p/stat" 2>/dev/null); `;
+
+/**
  * Start the CLI on the box and answer its pid. `setsid` puts it in a session of its own, so the
  * ssh's hangup never reaches it; backgrounded from a non-interactive shell it is not a group leader,
  * so `setsid` execs rather than forks and `$!` is the leader itself. The inner `sh` holds the FIFO
- * open read-write for the CLI and records the exit code after it.
+ * open read-write for the CLI and records the exit code after it. A pid that cannot be written (a
+ * full disk) refuses the start: the CLI would run on with nothing able to find it.
  */
 export function holdStartScript(
   name: string,
@@ -103,9 +112,11 @@ export function holdStartScript(
   return (
     token +
     `d=${dirOf(name)}; mkdir -p "$d" && mkfifo "$d"/in || exit 70; ` +
+    `echo 0 >"$d"/pid; [ -s "$d"/pid ] || ` +
+    `{ echo "cannot write to $d (disk full?)" >&2; rm -rf "$d"; exit 72; }; ` +
     `cd ${shq(cwd)} 2>/dev/null || cd "$HOME"; ` +
     `setsid sh -c ${shq(inner)} "$d" 1>>"$d"/out.log 2>>"$d"/err.log & ` +
-    `echo $! >"$d"/pid; printf '${READY} %s\\n' "$!"`
+    `echo "$!" >"$d"/pid; cut -d' ' -f22 "/proc/$!/stat" >"$d"/born 2>/dev/null; printf '${READY} %s\\n' "$!"`
   );
 }
 
@@ -121,9 +132,9 @@ export function holdAttachScript(name: string, offset: number): string {
     // A background job in a non-interactive shell reads /dev/null unless its stdin is redirected
     // explicitly (POSIX 2.9.3.1), so the ssh's stdin is duplicated to fd 3 and handed to the cat.
     `printf '${READY}\\n'; exec 3<&0; cat <&3 >"$d"/in & c=$!; ` +
-    // An exit file means the CLI is over whatever the pid says: a box that ran long enough could
-    // have handed that number to a stranger, and `--pid` would follow it instead of ending.
-    `if [ -f "$d"/exit ]; then tail -c +${offset + 1} "$d"/out.log; ` +
+    // An exit file, or a leader that is not the one recorded, means the CLI is over whatever the pid
+    // says: a rebooted box hands that number to a stranger, and `--pid` would follow it for good.
+    `${BORN}if [ -f "$d"/exit ] || [ -n "$b" -a "$b" != "$n" ]; then tail -c +${offset + 1} "$d"/out.log; ` +
     `else tail -c +${offset + 1} -f --pid="$p" "$d"/out.log; fi; kill "$c" 2>/dev/null; ` +
     `tail -n 20 "$d"/err.log 2>/dev/null | sed 's/^/${ERR}/'; ` +
     `printf '${EXIT}%s\\n' "$(cat "$d"/exit 2>/dev/null || echo 255)"`
@@ -134,6 +145,8 @@ export function holdAttachScript(name: string, offset: number): string {
  *  `-s`, since dash as the login shell refuses `kill -TERM -- -5` and Claude ran on. */
 export const holdKillScript = (name: string): string =>
   `d=${dirOf(name)}; p=$(cat "$d"/pid 2>/dev/null) || exit 0; ` +
+  // A dead leader's group can still hold the CLI, and its number is not given out while it does.
+  `${BORN}[ -n "$b" -a -n "$n" -a "$b" != "$n" ] && exit 0; ` +
   `kill -s TERM -- -"$p" 2>/dev/null; sleep 5; kill -s KILL -- -"$p" 2>/dev/null; true`;
 
 /** Remove the far dir: only after the exit line, so the log of a live CLI is never taken away. */
