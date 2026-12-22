@@ -107,6 +107,21 @@ await p.waitForTimeout(1500);
 
 expect("after a refused MCP server", await focused(), "data-omc-check");
 
+/** How much of the refusal line the panel's scroller shows, in whole percent. */
+const refusalShown = await p.evaluate(() => {
+  const body = document.getElementById("omc-tabpanel")?.getBoundingClientRect();
+
+  const line = [...document.querySelectorAll("#omc-tabpanel span")]
+    .findLast((el) => /a name is letters/.test(el.textContent))
+    ?.getBoundingClientRect();
+
+  return body && line
+    ? Math.round((100 * (Math.min(body.bottom, line.bottom) - line.top)) / line.height)
+    : 0;
+});
+
+expect("percent of the refusal in view", String(refusalShown), "100");
+
 await p.locator("#omc-tab-Skills").click();
 
 await p.waitForTimeout(800);

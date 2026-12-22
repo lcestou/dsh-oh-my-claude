@@ -19,7 +19,7 @@ import {
 } from "../shared.js";
 import type { ClientCtx } from "../shared.js";
 import { t, useLocale } from "../i18n.js";
-import { shortPath } from "./shared.js";
+import { refusal, shortPath } from "./shared.js";
 
 /** One of Claude's auto-memory files for the current workspace, as `GET /memory` lists it. */
 interface MemoryFile {
@@ -283,7 +283,9 @@ export function MemoryBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
         </>
       )}
       {error ? (
-        <span style={errText}>{error}</span>
+        <span {...refusal} style={errText}>
+          {error}
+        </span>
       ) : (
         listError && <span style={errText}>{listError}</span>
       )}

@@ -21,6 +21,7 @@ import {
   parseJson,
 } from "./shared.js";
 import type { ClientCtx, Json, JsonObject } from "./shared.js";
+import { refusal } from "./panel/shared.js";
 import { PERMISSION_KINDS, readPermissionRules, setPermissionRule } from "../permissions.js";
 import type { PermissionKind } from "../permissions.js";
 import { SCOPE_LABELS } from "./settings.js";
@@ -628,7 +629,11 @@ export function TuneBody({
   return (
     <div style={bodyFlow}>
       <span style={{ ...meta, padding: "2px 0", whiteSpace: "normal" }}>{t("tune.savedNote")}</span>
-      {error ? <span style={errText}>{error}</span> : null}
+      {error ? (
+        <span {...refusal} style={errText}>
+          {error}
+        </span>
+      ) : null}
 
       <div style={rowStyle}>
         <span style={labelStyle}>{t("tune.outputStyle")}</span>

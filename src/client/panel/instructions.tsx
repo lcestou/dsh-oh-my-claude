@@ -19,7 +19,7 @@ import {
 import type { ClientCtx } from "../shared.js";
 import { t, useLocale } from "../i18n.js";
 import type { PluginRoster, PluginLoadError } from "../../plugins.js";
-import { shortPath } from "./shared.js";
+import { refusal, shortPath } from "./shared.js";
 import { PluginManagerBlock } from "./skills.js";
 
 /** One instruction file from the CLAUDE.md hierarchy: `GET /instructions` lists them. */
@@ -275,7 +275,11 @@ export function InstructionsBody({ sessionId, ctx }: { sessionId: string; ctx: C
           onChanged={refreshRoster}
         />
       )}
-      {error && <span style={errText}>{error}</span>}
+      {error && (
+        <span {...refusal} style={errText}>
+          {error}
+        </span>
+      )}
     </div>
   );
 }

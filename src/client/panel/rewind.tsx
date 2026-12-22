@@ -17,6 +17,7 @@ import {
 } from "../shared.js";
 import type { ClientCtx } from "../shared.js";
 import { t, useLocale } from "../i18n.js";
+import { refusal } from "./shared.js";
 import { retentionNote, useFeatureSwitches } from "./restore.js";
 import { RewoundEvent } from "../edit-last.js";
 import { PLUGIN_NOTICE } from "../recall.js";
@@ -273,7 +274,11 @@ export function RewindBody({
           {retentionNote(switches)} {t("panel.rewind.retentionTail")}
         </span>
       )}
-      {error && <span style={errText}>{error}</span>}
+      {error && (
+        <span {...refusal} style={errText}>
+          {error}
+        </span>
+      )}
     </div>
   );
 }
