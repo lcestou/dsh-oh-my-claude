@@ -313,6 +313,11 @@ function run(prefix: string, keep: boolean): number {
     encoding: "utf8",
   });
 
+  // A checkout without its own `node_modules` (a git worktree) has no compiler to run.
+  if (tsc.error) {
+    throw new Error(`mirror-check: tsc did not run: ${tsc.error.message}`);
+  }
+
   const out = `${tsc.stdout}${tsc.stderr}`;
   const drifted = new Map<string, Array<string>>();
 

@@ -104,7 +104,7 @@ export interface SessionHeader {
   readonly cwd?: string;
   readonly parentSession?: SessionId;
   readonly isSeeded: boolean;
-  readonly origin?: "subagent" | "side";
+  readonly origin?: "subagent" | "side" | "rewind";
   readonly delegationDepth?: number;
   readonly agentPreset?: string;
 }
