@@ -102,6 +102,7 @@ import type { ClaudeEvent } from "../process.js";
 import type {
   Agent,
   ApprovalOutcome,
+  CompactionService,
   ImageAttachmentRef,
   JsonValue,
   PluginContext,
@@ -791,6 +792,22 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     this.turnBuffer = registry[TURN_RECORDS] ??= new Map<string, Array<TurnRecord>>();
     this.temporary = registry[TEMPORARY_SESSIONS] ??= new Set<string>();
     this.compactOwned = registry[COMPACT_OWNED] ??= new WeakSet<Agent>();
+
+    // A session dsh restores has its `/compact` before its first turn. dsh awaits this listener and
+    // reads a returned value as an answer, so it returns nothing.
+    ctx.on?.(
+      "agent/created",
+      (payload) => {
+        // dsh's agent/created carries { agent, source }; only the agent's id is read.
+        const id = isRec(payload) ? idOf(payload.agent) : undefined;
+
+        if (id !== undefined) {
+          this.mountCompactEarly(() => [this.ctx.agents.get(asSessionId(id))]);
+        }
+      },
+      { global: true },
+    );
+    this.mountCompactEarly(() => ctx.agents.list());
 
     // Adopted processes still point their idle-reply callback at the previous (now dead) adapter.
     for (const [key, proc] of this.processes) {
@@ -3052,8 +3069,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * under the agent's context that registers `compact` there. On Claude the handler sends
    * `/compact` to the CLI, the way the context card's button does; on any other model, after a
    * switch, it runs dsh's own compaction, so the switch loses nothing. The registration unwinds
-   * with the agent. Mounted on the session's first turn and on each init frame, so a session
-   * reattached after a dsh restart carries it from its next prompt on, not before.
+   * with the agent. Mounted as dsh creates the agent of a session on this provider
+   * (`mountCompactEarly`), so one restored after a dsh restart has it before its first prompt, and
+   * on each turn's start and init frame, for a session switched to Claude later.
    */
   mountCompactOverride(agent: Agent | undefined): void {
     if (agent?.ctx?.plugin === undefined || this.compactOwned.has(agent)) {
@@ -3072,28 +3090,19 @@ export class ClaudeCodeAdapter extends LlmAdapter {
               child.commands?.register({
                 name: "compact",
                 description: "Claude Code /compact",
+                // Without it dsh's composer runs the command as soon as it is completed, and sends
+                // `/compact <text>` as a plain prompt.
+                input: { hint: serverText("compactHint") },
                 handler: async ({ agent: target, rawInput, signal, commandId }) => {
-                  if (rawInput.trim() !== "") {
-                    return { kind: "error", text: serverText("compactNoArgs") };
-                  }
-
+                  const instructions = rawInput.trim();
                   // The registration outlives a hot reload of this plugin, so the instance that
-                  // made it may be a dead one: the queued mark must go where the next turn's check
-                  // reads it, on the instance mounted now.
+                  // made it may be a dead one.
                   const owner = mountedInstance(this.providerId) ?? this;
 
                   if (owner.notClaude(target, "compact") === undefined) {
-                    owner.compactQueued.add(target.id);
                     // Before the line is queued: an idle session's turn starts inside `followup`.
                     const status = target.status;
-                    // Not remembered in `commandRows`: `compactQueued` already expects this row
-                    // to run as `/compact`, so an edit into plain text leaves it in the queue.
-                    target.followup(
-                      createUserMessage({
-                        content: [{ type: "text", text: "/compact" }],
-                        source: { kind: "user" },
-                      }),
-                    );
+                    owner.queueCompact(target, instructions);
 
                     return {
                       kind: "success",
@@ -3101,7 +3110,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
                     };
                   }
 
-                  const compaction = child.get("compaction");
+                  if (instructions !== "") {
+                    return { kind: "error", text: serverText("compactNoArgs") };
+                  }
+
+                  const compaction = owner.compactionService(target, child);
 
                   if (!compaction) {
                     return { kind: "error", text: serverText("compactUnavailable") };
@@ -3128,6 +3141,59 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     } catch (error) {
       this.log("warn", `compact override: ${errorText(error)}`);
     }
+  }
+
+  /** Mount the override on those of `agents` whose session runs on this provider. Never throws: it
+   *  runs while dsh creates an agent, which a throw would fail, and while this plugin loads. What
+   *  is missed here is mounted on the session's first turn. */
+  private mountCompactEarly(agents: () => ReadonlyArray<Agent | undefined>): void {
+    try {
+      for (const agent of agents()) {
+        if (agent && this.sessionProvider(agent.id) === this.providerId) {
+          this.mountCompactOverride(agent);
+        }
+      }
+    } catch (error) {
+      this.log("warn", `compact override: ${errorText(error)}`);
+    }
+  }
+
+  /** Queue `/compact`, with any `instructions` for the summary, as the session's next prompt. The
+   *  mark goes to the mount that turn runs on, where dsh's check before it asks, and is set first,
+   *  since an idle session's turn starts inside `followup`. Throws what `followup` throws, with the
+   *  mark taken back. Not remembered in `commandRows`: `compactQueued` already expects this row to
+   *  run as `/compact`, so an edit into plain text leaves it in the queue. */
+  private queueCompact(agent: Agent, instructions = ""): void {
+    const provider = this.sessionProvider(agent.id) ?? this.providerId;
+    const { compactQueued } = mountedInstance(provider) ?? this;
+    compactQueued.add(agent.id);
+
+    try {
+      agent.followup(
+        createUserMessage({
+          content: [{ type: "text", text: instructions ? `/compact ${instructions}` : "/compact" }],
+          source: { kind: "user" },
+        }),
+      );
+    } catch (error) {
+      compactQueued.delete(agent.id);
+      throw error;
+    }
+  }
+
+  /** dsh's compaction service for an agent. dsh's web and desktop profiles mount it inside each
+   *  agent preset and disable the root one, so the agent's own preset is asked first, the way dsh's
+   *  session controller reads a preset service; then `scope`, a context under the agent, and the
+   *  root seam (the ACP profile keeps it). */
+  private compactionService(
+    agent: Agent | undefined,
+    scope?: PluginContext,
+  ): CompactionService | undefined {
+    return (
+      (agent && this.ctx?.get?.("agentPresets")?.serviceFor?.(agent, "compaction")) ??
+      scope?.get("compaction") ??
+      this.ctx?.get?.("compaction")
+    );
   }
 
   /** The refusal a command this plugin owns answers with in a session on another provider. */
@@ -5343,12 +5409,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     try {
-      found.agent.followup(
-        createUserMessage({
-          content: [{ type: "text", text: "/compact" }],
-          source: { kind: "user" },
-        }),
-      );
+      this.queueCompact(found.agent);
     } catch (error) {
       return { ok: false, error: errorText(error) };
     }
@@ -10415,13 +10476,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    *  waits on that; the child's next turn compacts at its start instead. */
   async syncCompaction(sessionId: string, retries = 1): Promise<void> {
     const agent = this.ctx?.agents?.get?.(asSessionId(sessionId));
-
-    // dsh's web and desktop profiles mount compaction inside each agent preset and disable the
-    // root one, so the agent's own preset is asked first, the way dsh's session controller reads
-    // a preset service; the root seam is the fallback (the ACP profile keeps it).
-    const compaction =
-      (agent && this.ctx?.get?.("agentPresets")?.serviceFor?.(agent, "compaction")) ??
-      this.ctx?.get?.("compaction");
+    const compaction = this.compactionService(agent);
 
     const note = (line: string) =>
       trace(join(this.stateDir, "resume.log"), `compaction ${sessionId}: sync ${line}`);

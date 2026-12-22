@@ -1,0 +1,324 @@
+// The plugin's `/compact` in one session: what it queues for Claude Code, what it does on another
+// provider, when it is mounted, and the context card's button, which queues the same line.
+import assert from "node:assert/strict";
+import { ADAPTER_CURRENT, asSessionId } from "../dsh.js";
+import type { Agent, CompactionService, OptionalServices } from "../dsh.js";
+import { serverText } from "../locale.js";
+import { fakeAgent, fakePluginContext, fakeSession, notFaked } from "../test-context.js";
+import type { PluginContextOverrides } from "../test-context.js";
+import { tempDir } from "../test-tmp.js";
+import { ClaudeCodeAdapter } from "./class.js";
+import { Config } from "./config.js";
+
+type Command = Parameters<OptionalServices["commands"]["register"]>[0];
+
+const stateDir = tempDir("omc-compact-command-");
+
+/** An agent and what the plugin did to it: the commands mounted under it and the lines queued.
+ *  `services` is what the child context the override runs in answers. */
+const seat = (
+  id: string,
+  over: Partial<Agent> = {},
+  services: PluginContextOverrides["services"] = {},
+) => {
+  const commands: Array<Command> = [];
+  const sent: Array<string> = [];
+
+  const child = fakePluginContext({
+    effect: (fn) => {
+      fn();
+    },
+    commands: {
+      register: (d) => {
+        commands.push(d);
+
+        return () => {};
+      },
+      find: notFaked("commands.find"),
+    },
+    services,
+  });
+
+  const agent = fakeAgent({
+    id: asSessionId(id),
+    followup: (m) => {
+      const first = m.content[0];
+
+      sent.push(first?.type === "text" ? first.text : "");
+    },
+    ctx: fakePluginContext({
+      plugin: (def) => {
+        def.apply(child);
+
+        return {};
+      },
+    }),
+    ...over,
+  });
+
+  /** Runs the mounted `/compact` the way dsh's executor does. */
+  const run = async (rawInput: string) => {
+    const command = commands[0];
+
+    assert.ok(command, "the override is mounted");
+
+    return command.handler({
+      agent,
+      rawInput,
+      attachments: [],
+      signal: new AbortController().signal,
+    });
+  };
+
+  return { agent, commands, sent, run };
+};
+
+/** An adapter in a dsh holding `agents`, whose every session last ran on `provider`. `created`
+ *  emits `agent/created` and answers what each listener returned. */
+const adapterOn = (
+  provider: string,
+  agents: Array<Agent> = [],
+  ctx: PluginContextOverrides = {},
+  config: Parameters<typeof Config>[0] = {},
+) => {
+  const listeners: Array<(payload: unknown) => void> = [];
+  const warned: Array<string> = [];
+
+  const a = new ClaudeCodeAdapter(
+    fakePluginContext({
+      on: (event, fn, options) => {
+        if (event === "agent/created") {
+          assert.equal(options?.global, true, "agents are created in their own scope");
+          listeners.push(fn);
+        }
+      },
+      logger: { info() {}, warn: (line) => warned.push(line) },
+      agents: { get: (id) => agents.find((x) => x.id === id) },
+      sessions: {
+        get: () =>
+          fakeSession({
+            snapshotEvents: () => [],
+            requestHeader: () => ({ version: 1, config: { provider, model: "m" } }),
+          }),
+      },
+      ...ctx,
+    }),
+    Config(config),
+  );
+
+  a.stateDir = stateDir;
+
+  return { a, warned, created: (payload: unknown) => listeners.map((fn) => fn(payload)) };
+};
+
+/** A compaction backend that counts its runs and finds nothing to compact. */
+const backend = () => {
+  const runs: Array<string> = [];
+
+  const service: CompactionService = {
+    compactNow: async (agent) => {
+      runs.push(agent.id);
+
+      return null;
+    },
+  };
+
+  return { runs, service };
+};
+
+// Instructions go to Claude Code with the command, once, and dsh's check before that turn is
+// refused, so the CLI does not compact twice.
+{
+  const s = seat("s1");
+  const { a } = adapterOn("claude-code", [s.agent]);
+  a.mountCompactOverride(s.agent);
+  const reply = await s.run(" keep the paths ");
+  assert.deepEqual(s.sent, ["/compact keep the paths"]);
+  assert.equal(a.compactQueued.has("s1"), true);
+  assert.deepEqual(reply, { kind: "success", text: serverText("compactSent") });
+  await assert.rejects(a.compactionFromCli("s1"), /\/compact you typed/);
+}
+
+// The composer completes a command that declares input instead of running it at once.
+{
+  const s = seat("s1");
+  adapterOn("claude-code").a.mountCompactOverride(s.agent);
+  assert.deepEqual(s.commands[0]?.input, { hint: "[instructions for the summary]" });
+}
+
+// Nothing but spaces is no instructions.
+{
+  const s = seat("s1");
+  const { a } = adapterOn("claude-code", [s.agent]);
+  a.mountCompactOverride(s.agent);
+  await s.run("   ");
+  assert.deepEqual(s.sent, ["/compact"]);
+  assert.equal(a.compactQueued.has("s1"), true);
+}
+
+// The mark is there before the line is queued, since an idle session's turn starts inside
+// `followup`, and it does not outlive a line that was never queued.
+{
+  let markedFirst = false;
+
+  const s = seat("s1", {
+    followup: () => {
+      markedFirst = a.compactQueued.has("s1");
+      throw new Error("agent disposed");
+    },
+  });
+
+  const { a } = adapterOn("claude-code", [s.agent]);
+  a.mountCompactOverride(s.agent);
+  await assert.rejects(s.run("keep X"), /agent disposed/);
+  assert.equal(markedFirst, true);
+  assert.equal(a.compactQueued.has("s1"), false);
+}
+
+// A session moved to another Claude account keeps the override its first mount made; the mark goes
+// to the mount its next turn runs on, which is the one dsh's check asks.
+{
+  // SAFETY: the registry symbol is the plugin's own key on globalThis, filled here as apply does
+  const g = globalThis as typeof globalThis & {
+    [ADAPTER_CURRENT]?: Map<string, ClaudeCodeAdapter>;
+  };
+
+  const mounts = (g[ADAPTER_CURRENT] ??= new Map());
+  const s = seat("s1");
+  const first = adapterOn("claude-code-work", [s.agent]).a;
+  const work = adapterOn("claude-code-work", [], {}, { providerId: "claude-code-work" }).a;
+  mounts.set(first.providerId, first);
+  mounts.set(work.providerId, work);
+
+  try {
+    first.mountCompactOverride(s.agent);
+    await s.run("");
+    assert.equal(work.compactQueued.has("s1"), true);
+    assert.equal(first.compactQueued.has("s1"), false);
+  } finally {
+    mounts.delete(first.providerId);
+    mounts.delete(work.providerId);
+  }
+}
+
+// On another provider dsh's own compaction runs, which takes no instructions.
+{
+  const root = backend();
+  const s = seat("s1", {}, { compaction: root.service });
+  adapterOn("deepseek", [s.agent]).a.mountCompactOverride(s.agent);
+  const refused = await s.run("keep X");
+  assert.equal(refused.kind, "error");
+  assert.match(refused.text ?? "", /instructions only on Claude models/);
+  assert.deepEqual(root.runs, [], "nothing is compacted");
+  assert.equal((await s.run("")).kind, "success");
+  assert.deepEqual(root.runs, ["s1"]);
+  assert.deepEqual(s.sent, [], "nothing is sent");
+}
+
+// dsh's web and desktop profiles mount compaction inside the agent's preset only.
+{
+  const preset = backend();
+  const s = seat("s1");
+
+  const { a } = adapterOn("deepseek", [s.agent], {
+    services: {
+      agentPresets: {
+        serviceFor: () => preset.service,
+        list: notFaked("agentPresets.list"),
+        presetForSession: notFaked("agentPresets.presetForSession"),
+      },
+    },
+  });
+
+  a.mountCompactOverride(s.agent);
+  assert.deepEqual(await s.run(""), { kind: "success", text: serverText("compactNothing") });
+  assert.deepEqual(preset.runs, ["s1"]);
+}
+
+// A session dsh restores carries the plugin's `/compact` before its first turn. dsh awaits this
+// listener and takes a returned value for an answer, so it returns nothing.
+{
+  const s = seat("s1");
+  const { created } = adapterOn("claude-code", [s.agent]);
+  assert.deepEqual(created({ agent: s.agent, source: "resume" }), [undefined]);
+  assert.deepEqual(
+    s.commands.map((c) => c.name),
+    ["compact"],
+  );
+
+  for (const provider of ["deepseek", "claude-code-work"]) {
+    const other = seat("s2");
+    adapterOn(provider, [other.agent]).created({ agent: other.agent, source: "resume" });
+    assert.deepEqual(other.commands, [], `${provider}: not this mount's session`);
+  }
+}
+
+// So do the agents already live when the plugin loads.
+{
+  const own = seat("s1");
+  adapterOn("claude-code", [], { agents: { list: () => [own.agent] } });
+  assert.equal(own.commands.length, 1);
+  const other = seat("s2");
+  adapterOn("deepseek", [], { agents: { list: () => [other.agent] } });
+  assert.deepEqual(other.commands, []);
+}
+
+// A throw in the listener would fail the agent's creation, so whatever breaks is only logged.
+{
+  const s = seat("s1");
+
+  // A session no request has run in yet is on dsh's default model, and reading that one throws.
+  const unreadable = adapterOn("claude-code", [s.agent], {
+    agents: {
+      get: () => s.agent,
+      list: () => {
+        throw new Error("registry gone");
+      },
+    },
+    sessions: {
+      get: () => fakeSession({ snapshotEvents: () => [], requestHeader: () => undefined }),
+    },
+    services: { agentDefaultModel: { currentSelection: notFaked("currentSelection") } },
+  });
+
+  assert.deepEqual(unreadable.created({ agent: s.agent }), [undefined]);
+  assert.deepEqual(s.commands, []);
+  assert.match(unreadable.warned.join("\n"), /registry gone/);
+  assert.match(unreadable.warned.join("\n"), /not faked: currentSelection/);
+
+  const broken = seat("s2", {
+    ctx: fakePluginContext({
+      plugin: () => {
+        throw new Error("scope disposed");
+      },
+    }),
+  });
+
+  const mount = adapterOn("claude-code", [broken.agent]);
+  assert.deepEqual(mount.created({ agent: broken.agent }), [undefined]);
+  assert.match(mount.warned.join("\n"), /compact override: scope disposed/);
+  assert.deepEqual(mount.created(undefined), [undefined], "nor does a payload without an agent");
+}
+
+// The context card's button queues the same line with the same mark.
+{
+  const s = seat("s1");
+  const { a } = adapterOn("claude-code", [s.agent]);
+  assert.deepEqual(await a.compactNow("s1"), { ok: true });
+  assert.deepEqual(s.sent, ["/compact"]);
+  assert.equal(a.compactQueued.has("s1"), true);
+}
+
+{
+  const s = seat("s1", {
+    followup: () => {
+      throw new Error("agent disposed");
+    },
+  });
+
+  const { a } = adapterOn("claude-code", [s.agent]);
+  assert.deepEqual(await a.compactNow("s1"), { ok: false, error: "agent disposed" });
+  assert.equal(a.compactQueued.has("s1"), false);
+}
+
+console.log("compact command ok");
