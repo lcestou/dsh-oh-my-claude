@@ -7,7 +7,7 @@ import { ClaudeCodeAdapter, Config } from "../adapter.js";
 import { asSessionId } from "../dsh.js";
 import { cleanTitle } from "./cli.js";
 import { tempDir } from "../test-tmp.js";
-import { fakePluginContext } from "../test-context.js";
+import { fakePluginContext, userTurn } from "../test-context.js";
 
 assert.equal(cleanTitle('{"title":"Mailchimp segment change"}'), "Mailchimp segment change");
 
@@ -102,6 +102,55 @@ assert.equal((await titleFrom(answer("Plain title"))).text, "Plain title");
 
   assert.equal(partial.text, "", "text that arrived before a failure is not sent");
   assert.deepEqual(partial.out, [failed]);
+}
+
+{
+  // titleModel "": the title is asked of the model the session runs on, not of the live process,
+  // whose generate_session_title always answers with the CLI's own small model.
+  const request = {
+    ...userTurn("s2", "hello", { model: "claude-session-model" }),
+    purpose: "session-title" as const,
+  };
+
+  const own = new ClaudeCodeAdapter(
+    fakePluginContext({ on() {}, logger: { info() {}, warn() {} } }),
+    Config({ titleModel: "" }),
+  );
+
+  own.stateDir = tempDir("omc-session-title-own-");
+  let asked = false;
+
+  own.titleFromCli = async () => {
+    asked = true;
+
+    return "From the live process";
+  };
+
+  own.oneShot = async function* () {
+    yield* answer("From the session model");
+  };
+
+  const text: Array<string> = [];
+
+  for await (const c of own.stream(request)) {
+    text.push(c.type === "text-delta" ? c.text : "");
+  }
+
+  assert.equal(asked, false, "the live process is not asked");
+  assert.equal(text.join(""), "From the session model");
+
+  /** The `--model` the adapter would hand the CLI for this title request. */
+  const modelOf = async (adapter: ClaudeCodeAdapter) => {
+    const { args } = await adapter.prepare(request);
+
+    return args[args.indexOf("--model") + 1];
+  };
+
+  assert.equal(await modelOf(own), "claude-session-model");
+
+  const fixed = new ClaudeCodeAdapter(fakePluginContext({ on() {} }), Config({}));
+  fixed.stateDir = tempDir("omc-session-title-fixed-");
+  assert.equal(await modelOf(fixed), "haiku", "a named titleModel still wins");
 }
 
 console.log("session-title ok");

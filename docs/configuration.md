@@ -22,7 +22,7 @@ Every key the plugin reads, with its default. All keys are optional; a fresh ins
 | `pluginUrls` | `[]` | Plugin `.zip` URLs fetched for this session only, as repeatable `--plugin-url`. Same session scope as `pluginDirs`. |
 | `maxTurns` | unset | `--max-turns` cap per request. |
 | `maxBudgetUsd` | unset | `--max-budget-usd` cap per request. |
-| `titleModel` | `haiku` | Model used for dsh's session-title requests. |
+| `titleModel` | `haiku` | Model for dsh's session-title requests that no live Claude process answers (a live one titles with the CLI's own small model). `""` titles every session with the model it runs on, at the price of one extra CLI start per title. |
 | `toolActivity` | `true` | Show Claude Code tool calls and results. |
 | `toolsInline` | unset | `true` renders tool activity as inline text, `false` as dsh's own `tool/call` rows. Unset: rows once the startup probe finds the running dsh loads them back, inline until then. The Settings switch "Native tool rows" overrides this once set. Rows are only written where they load back: a format-0 session log (dsh before 0.1.5), or a dsh whose loader takes a `tool/call` no assistant message advertised, which the plugin probes at startup (dsh 0.1.5-rc.1 does; its format migration did not). |
 | `hookRows` | `true` | Show Claude Code hook starts and results as reasoning lines (adds `--include-hook-events`). |
