@@ -245,6 +245,73 @@ export const DSH_CONTRACT: ReadonlyArray<ContractProbe> = [
     needs: "[data-session-panel-toggle][data-running]",
     detects: "exact",
   },
+  {
+    id: "send-button",
+    get breaks() {
+      return t("contract.sendButton");
+    },
+    scope: "always",
+    kind: "class",
+    selector: '[data-composer-card] button[class*="_primary"]',
+    needs: "[data-composer-input]",
+    detects: "exact",
+  },
+  {
+    id: "code-banner",
+    get breaks() {
+      return t("contract.codeBanner");
+    },
+    scope: "conversation",
+    kind: "data",
+    selector: ".md-code-block [data-code-block-banner]",
+    needs: '[class*="_markdown"] pre',
+    detects: "exact",
+  },
+  {
+    id: "chat-row-kind",
+    get breaks() {
+      return t("contract.chatRowKind");
+    },
+    scope: "conversation",
+    kind: "data",
+    selector: "[data-chat-flow-kind]",
+    needs: FINISHED_TURN,
+    detects: "exact",
+  },
+  {
+    id: "chat-row-key",
+    get breaks() {
+      return t("contract.chatRowKey");
+    },
+    scope: "conversation",
+    kind: "data",
+    selector: "[data-chat-flow-key]",
+    needs: FINISHED_TURN,
+    detects: "exact",
+  },
+  {
+    id: "turn-clock",
+    get breaks() {
+      return t("contract.turnClock");
+    },
+    scope: "conversation",
+    kind: "data",
+    selector: '[data-turn-tail] [data-clock="end"]',
+    needs: FINISHED_TURN,
+    detects: "exact",
+  },
+  {
+    id: "conversation-frame",
+    get breaks() {
+      return t("contract.conversationFrame");
+    },
+    scope: "conversation",
+    kind: "data",
+    // The three marks the selection buttons and the closing line find their own conversation by.
+    selector: "[data-conversation-session] [data-conversation-scroll]:has([data-composer-seat])",
+    needs: FINISHED_TURN,
+    detects: "exact",
+  },
 ] as const;
 
 export interface ContractResult {
