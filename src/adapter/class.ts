@@ -5097,6 +5097,27 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     };
   }
 
+  /** The model the skill report's one-shot names: the live process's, else `titleModel`, else,
+   *  with that left empty, the one the session's log says it runs on here. Undefined leaves the
+   *  CLI's own default: a log that cannot be read, or that names no model of this provider. */
+  skillReportModel(sessionId: string): string | undefined {
+    const named =
+      this.processes.get(registryKey(this.providerId, sessionId))?.spec?.model ||
+      this.config.titleModel;
+
+    if (named) {
+      return named;
+    }
+
+    try {
+      const { picked, ran } = this.sessionRoutes(sessionId) ?? {};
+
+      return [picked, ran].find((route) => route?.provider === this.providerId)?.model;
+    } catch {
+      return undefined;
+    }
+  }
+
   /**
    * The CLI's own context breakdown (`/context` in the TUI) for a session with a live process;
    * answered between turns as well as inside one. 5 s: the CLI replies at once when it reads stdin.
@@ -5120,9 +5141,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const persist = supports(cli.flags, "--no-session-persistence");
     const runCwd = persist ? cwd : await auxCwd();
 
-    const model =
-      this.processes.get(registryKey(this.providerId, sessionId))?.spec?.model ??
-      this.config.titleModel;
+    const model = this.skillReportModel(sessionId);
 
     // buildArgs' session-title purpose returns exactly the arg list a probe confirmed returns the
     // report (-p, stream-json in/out, --verbose, --model, --tools "" --max-turns 1, and
