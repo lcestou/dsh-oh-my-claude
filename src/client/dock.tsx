@@ -530,6 +530,7 @@ export function AsideBubble({
   const compactAt = compactThreshold(compactAtHint);
   const [context, setContext] = useState<{ percentage: number; totalTokens: number } | null>(null);
   const [compactDismissed, setCompactDismissed] = useState(-1);
+  const [compactRefused, setCompactRefused] = useState(false);
   useEffect(() => {
     let live = true;
     // Each compaction is pushed: a read sent before one answers with the figure it replaced.
@@ -672,6 +673,31 @@ export function AsideBubble({
     return null;
   }
 
+  /** Sends Compact and puts the card away; a refusal brings it back with a line. Never rejects. */
+  const compact = async () => {
+    setCompactRefused(false);
+    setCompactDismissed(compactBucket);
+
+    try {
+      const r = await readJson<{ ok: boolean }>(
+        await fetch(`${ROUTE}/compact`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ session: sessionId }),
+        }),
+      );
+
+      if (r.ok) {
+        return;
+      }
+    } catch {
+      // the line below says it
+    }
+
+    setCompactRefused(true);
+    setCompactDismissed(-1);
+  };
+
   const dismissAside = (id: string) => {
     // Hide now, but tell the server to drop it so the next poll (or a remount) does not bring it back.
     setDismissed((prev) => new Set(prev).add(id));
@@ -788,14 +814,8 @@ export function AsideBubble({
         <CompactCard
           percent={compactCard.percentage}
           tokens={compactCard.totalTokens}
-          onCompact={() => {
-            void fetch(`${ROUTE}/compact`, {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify({ session: sessionId }),
-            }).catch(() => {});
-            setCompactDismissed(compactBucket);
-          }}
+          refused={compactRefused}
+          onCompact={() => void compact()}
           onDismiss={() => setCompactDismissed(compactBucket)}
         />
       )}

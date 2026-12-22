@@ -651,11 +651,14 @@ export function SteerCard({
 export function CompactCard({
   percent,
   tokens,
+  refused,
   onCompact,
   onDismiss,
 }: {
   percent: number;
   tokens: number;
+  /** The last Compact did not reach the session: the card is back and says so. */
+  refused: boolean;
   onCompact: () => void;
   onDismiss: () => void;
 }) {
@@ -684,6 +687,11 @@ export function CompactCard({
         </span>
         <span style={{ flex: "1 1 14em", minWidth: 0 }}>
           {t("main.compact.full", { percent: Math.floor(percent), tokens: kTokens(tokens) })}
+          {refused && (
+            <span role="alert" style={{ display: "block", color: T.err }}>
+              {t("main.compact.failed")}
+            </span>
+          )}
         </span>
         <span style={{ display: "flex", alignItems: "center", gap: 8, marginLeft: "auto" }}>
           <button
@@ -1317,7 +1325,6 @@ export function ClaudeUpdateCard({
           {phase === "idle" && (
             <button
               type="button"
-              aria-label={t("main.update.alwaysAria")}
               title={t("main.update.alwaysTitle")}
               onClick={() => start({ run: true, auto: true })}
               style={{
