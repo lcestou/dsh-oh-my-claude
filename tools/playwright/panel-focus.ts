@@ -1,5 +1,6 @@
 // Dev-only check: the panel stays on screen when it is asked for while it is up or fading out, and
-// keyboard focus stays in it when the control that has it switches itself off or goes away. Reads
+// keyboard focus stays in it when the control that has it switches itself off or goes away, and an
+// Escape meant for an input method does not close it. Reads
 // the page only: the one form it sends is refused by the server for its name. Point PLAYWRIGHT_ROOT
 // at any project that has Playwright and DSH_ORIGIN at a dsh with one Claude session.
 // Usage: bun tools/playwright/panel-focus.ts <token> <session title>
@@ -133,6 +134,17 @@ await p.keyboard.press("Enter");
 await p.waitForTimeout(400);
 
 expect("New skill", await focused(), "data-omc-skill-name");
+
+// What an input method sends when Escape only drops the word being composed.
+await p.evaluate(() => {
+  document.activeElement?.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true }),
+  );
+});
+
+await p.waitForTimeout(500);
+
+expect("Escape while composing a word", await seen(), "1");
 
 await p.locator("[data-omc-skill-cancel]").evaluate((el) => el.focus());
 

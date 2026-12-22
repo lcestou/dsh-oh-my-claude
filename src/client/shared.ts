@@ -1089,6 +1089,11 @@ export type { RestoreButtonProps };
 /** Body of one Oh My Claude tab: plain flow inside the host panel, which owns position and size. */
 export const bodyFlow: CSSProperties = { display: "flex", flexDirection: "column", gap: 4 };
 
+/** Whether a key belongs to an input method that is composing a word: that Enter picks a candidate
+ *  and that Escape drops one. Safari sends the last such key with `isComposing` false and keyCode 229. */
+export const composing = (e: { isComposing: boolean; keyCode: number }): boolean =>
+  e.isComposing || e.keyCode === 229;
+
 /** Close an open popover on an outside click or Escape, telling `close` which one it was: after a
  *  click the person has already put focus where they want it, after Escape nothing has. */
 export function useDismiss(
@@ -1104,7 +1109,7 @@ export function useDismiss(
     };
 
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !composing(e)) {
         close("key");
       }
     };

@@ -8,6 +8,7 @@ import {
   useNarrow,
   T,
   btn,
+  composing,
   readJson,
   ACCENT,
   ACCENT_TEXT,
@@ -354,6 +355,10 @@ export function SteerCard({
       noteWithdrawn(body.ids);
     }
 
+    // The row an action ends takes its controls with it. Someone at the keyboard goes on in the
+    // composer; a tap does not, or a phone would open its keyboard.
+    const typing = document.activeElement?.matches(":focus-visible") === true;
+
     setBusy(id);
     setFailed(null);
 
@@ -372,6 +377,8 @@ export function SteerCard({
 
       if (!reply.ok) {
         setFailed({ id, text: steerFailureText(reply) });
+      } else if (typing && body.action !== "hold") {
+        document.querySelector<HTMLElement>("[data-composer-input]")?.focus();
       }
     } catch (error) {
       setFailed({
@@ -502,15 +509,21 @@ export function SteerCard({
               // oxlint-disable-next-line jsx-a11y/no-autofocus -- opened by the person's own click, so focus goes where they asked
               autoFocus
               value={value}
-              disabled={disabled}
+              // Not `disabled`: the hold's first draw comes while Edit is still out, and a disabled
+              // box cannot take the focus.
+              readOnly={disabled}
               rows={Math.min(8, Math.max(2, value.split("\n").length))}
               onChange={(e) => setDrafts((d) => ({ ...d, [h.id]: e.target.value }))}
               onKeyDown={(e) => {
+                if (disabled || composing(e.nativeEvent)) {
+                  return;
+                }
+
                 // dsh's QueueDock keys: Enter saves, Shift+Enter is a newline, Escape backs out.
                 if (e.key === "Escape") {
                   e.preventDefault();
                   void act(h.id, { action: "restore", holdId: h.id });
-                } else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                } else if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
                   save(h.id, h.text, hasFiles);
                 }
