@@ -34,6 +34,7 @@ import { StarterCard } from "./settings-card.js";
 import { holdTimer } from "./hold-timer.js";
 import type { HoldTimer } from "./hold-timer.js";
 import { isNode } from "./dom-guards.js";
+import { updateRunEnd } from "../update.js";
 
 /** Slot wrapper: reads the live draft through dsh's own input hook before handing the card its props.
  *  The hook comes in as a prop, so the read has to happen in a component dsh renders, not in the
@@ -978,6 +979,7 @@ interface UpdateOutcome {
   from: string | null;
   to: string | null;
   note?: string;
+  failed?: boolean;
 }
 
 /** The card above the composer when a newer Claude Code is out for the box this session runs on.
@@ -1070,7 +1072,7 @@ export function ClaudeUpdateCard({
         }
 
         setOutcome(last);
-        setPhase(last.ok ? "done" : last.to !== null && last.note ? "declined" : "failed");
+        setPhase(updateRunEnd(last));
       } catch {
         // a missed poll is retried on the next tick
       }
