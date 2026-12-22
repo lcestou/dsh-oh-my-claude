@@ -6439,6 +6439,14 @@ console.log("pending-notice ok");
 
 // buildRedactor masks secret-looking env values, longest first, and leaves short or unnamed ones.
 {
+  // A name with no underscore before the word is one too: libpq reads PGPASSWORD.
+  assert.equal(
+    buildRedactor({ PGPASSWORD: "hunter2hunter2", APIKEY: "abcdefgh12", SECRETARY: "Jane Doe Jr" })(
+      "hunter2hunter2 abcdefgh12 Jane Doe Jr",
+    ),
+    "[redacted:PGPASSWORD] [redacted:APIKEY] Jane Doe Jr",
+  );
+
   const redact = buildRedactor({
     MY_API_KEY: "your-key-0001",
     LONGER_TOKEN: "your-key-0001-xyz",

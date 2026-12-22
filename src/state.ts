@@ -1629,8 +1629,9 @@ export function saveContextSizes(
   return run;
 }
 
-/** Whole name segments only: `GH_TOKEN`, `DB_PASSWORD`, `API_KEY` match; `SECRETARY` does not. */
-const SECRET_NAME = /(^|_)(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?)(_|$)/i;
+/** The word has to end a name segment: `GH_TOKEN`, `API_KEY` and `PGPASSWORD` match; `SECRETARY`
+ *  does not. */
+const SECRET_NAME = /(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?)(_|$)/i;
 
 /**
  * A replacer that masks the values of secret-looking environment variables (`*KEY`, `*TOKEN`,
