@@ -204,11 +204,13 @@ import { NEW_FILE_MAX_BYTES, opinions, requestText } from "./second-opinion.js";
 import type { TurnDeps } from "./second-opinion.js";
 import {
   READY as READY_MARK,
+  UNREACHED,
   asHoldRecord,
   holdCleanScript,
   holdHandle,
   holdName,
   holdStartScript,
+  promptHanded,
   sshRunner,
 } from "../hold.js";
 import type { HoldRecord, RunOnBox } from "../hold.js";
@@ -6382,6 +6384,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       procSpec: spec,
       offset: 0,
       ahead: [],
+      unsent: [],
+      prompted: false,
       startedAt: Date.now(),
     };
 
@@ -6410,7 +6414,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
           return;
         }
 
-        void saveHold(this.stateDir, sessionId, record);
+        this.keepHold(sessionId, record);
         resolve(this.attachHold(run, record));
       })();
     });
@@ -6421,11 +6425,31 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** What runs a hold's scripts on `host`: ssh. A field so a test can play the box. */
   runnerFor: (host: string) => RunOnBox = sshRunner;
 
-  /** Attach to a hold and keep its record's position current (saved at most once a second). */
+  /** Write a hold's record under `key`. A failure (a full disk here) is logged: unhandled, it would
+   *  end dsh, and all it costs is a line shown or sent again after a restart. */
+  private keepHold(key: string, record: HoldRecord): void {
+    saveHold(this.stateDir, key, record).catch((cause: unknown) =>
+      this.log("warn", `holds.json: ${errorText(cause)}`),
+    );
+  }
+
+  /** Attach to a hold and keep its record current: at once for a message to Claude, which a box out
+   *  of reach leaves nowhere else, and at most once a second for the rest. */
   attachHold(run: RunOnBox, record: HoldRecord): SubprocessHandle {
     let saveTimer: ReturnType<typeof setTimeout> | undefined;
-
     let exited = false;
+
+    const saveSoon = () => {
+      if (saveTimer || record.ending || exited) {
+        return;
+      }
+
+      saveTimer = setTimeout(() => {
+        saveTimer = undefined;
+        this.keepHold(record.sessionId, record);
+      }, 1000);
+      saveTimer.unref();
+    };
 
     const hold = holdHandle(
       run,
@@ -6433,42 +6457,45 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       record,
       (position) => {
         Object.assign(record, position);
-
-        if (saveTimer || record.ending) {
-          return;
-        }
-
-        saveTimer = setTimeout(() => {
-          saveTimer = undefined;
-          void saveHold(this.stateDir, record.sessionId, record);
-        }, 1000);
-        saveTimer.unref();
+        saveSoon();
       },
-      () => {
+      (signal) => {
         exited = true;
         clearTimeout(saveTimer);
         const key = record.ending ? record.name : record.sessionId;
         void dropHold(this.stateDir, key, record.name);
+
+        if (signal === UNREACHED) {
+          void trace(
+            join(this.stateDir, "resume.log"),
+            `gave up ending hold ${record.name} on ${record.host}: not reached for 7 days`,
+          );
+
+          return;
+        }
+
         // Our own dir on the box, after the exit line: the log of a live cli is never touched.
         const c = run(holdCleanScript(record.name));
         c.stdin.end();
         c.stdout.on("data", () => {});
         c.stderr.on("data", () => {});
       },
+      record,
+      (added) => (added ? this.keepHold(record.sessionId, record) : saveSoon()),
     );
 
     return {
       ...hold,
       terminate: () => {
-        // On file before the kill goes out: it can wait hours for the network, and past a restart.
-        if (!record.ending && !exited) {
-          record.ending = true;
+        const first = !record.ending && !exited;
+        hold.terminate();
+
+        // On file as well: the kill can wait hours for the network, and past a restart.
+        if (first) {
           clearTimeout(saveTimer);
-          void saveHold(this.stateDir, record.name, record);
+          this.keepHold(record.name, record);
           void dropHold(this.stateDir, record.sessionId, record.name);
         }
-
-        hold.terminate();
       },
     };
   }
@@ -6523,6 +6550,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       } // a hot reload: the process is already ours
 
       const run = this.runnerFor(record.host);
+      const handed = promptHanded(record);
 
       const proc = new ClaudeProcess({
         args: record.args,
@@ -6533,6 +6561,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         onExit: (p) => this.processExited(sessionId, key2, p),
       });
 
+      proc.cutPromptHanded = handed;
       proc.key = specKey(record.procSpec);
       proc.resuming = true;
       this.adoptedTrust(sessionId, record.procSpec);
@@ -8521,12 +8550,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const held = this.processes.get(registryKey(this.providerId, options.sessionId));
     const live = held?.alive && !forceFresh ? held : undefined;
 
-    // Output since the last dsh went down proves that turn's messages arrived. Without any, the
-    // prompt may have been lost on the way and goes out again.
+    // Output since the last dsh went down proves that turn's messages arrived. Without any, and
+    // without a hold's record of handing them over, the prompt may have been lost and goes again.
     if (live?.cutTurn) {
       live.cutTurn = false;
 
-      if (live.hasTurnOutput()) {
+      if (live.cutPromptHanded || live.hasTurnOutput()) {
         const session = this.ctx?.sessions?.get?.(asSessionId(options.sessionId));
 
         for (const key of keysOfTurnBefore(session?.snapshotEvents() ?? [])) {

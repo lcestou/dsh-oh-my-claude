@@ -369,6 +369,7 @@ export function saveCommandCatalog(
  * Holds: the Claude processes this instance left running on SSH boxes, keyed by dsh session id (one
  * still being ended, by its own name), with how far turns have used each one's log. A restart reattaches from here (see `hold.ts`). The shape
  * is `hold.ts`'s `HoldRecord`; it is kept loose here so this module does not import the process one.
+ * A message the box has not confirmed is in there as typed, so only this user can read the file.
  */
 const HOLDS_FILE = (dir: string) => join(dir, "holds.json");
 const holdsQueue = serialQueue();
@@ -395,7 +396,7 @@ export function saveHold(dir: string, sessionId: string, record: unknown): Promi
   const run = holdsQueue(async () => {
     const all = await loadHolds(dir);
     all[sessionId] = record;
-    await writeJson(HOLDS_FILE(dir), all);
+    await writeJson(HOLDS_FILE(dir), all, { mode: 0o600 });
   });
 
   return run;
@@ -422,7 +423,7 @@ export function dropHold(dir: string, sessionId: string, name?: string): Promise
     }
 
     delete all[sessionId];
-    await writeJson(HOLDS_FILE(dir), all);
+    await writeJson(HOLDS_FILE(dir), all, { mode: 0o600 });
   });
 
   return run;

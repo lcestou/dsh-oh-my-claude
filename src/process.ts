@@ -2820,6 +2820,9 @@ export class ClaudeProcess {
   /** Reattached with the last dsh's turn cut short: that turn's messages are in dsh's log without a
    *  reply, so dsh sends them again. Cleared by the next turn, which marks them as sent. */
   cutTurn: boolean = false;
+  /** With `cutTurn`: that turn's prompt is known to be Claude's, or on its way to the box again, so
+   *  no output is needed as proof. Only a hold's record can say so. */
+  cutPromptHanded: boolean = false;
   /** Set by the idle watchdog when it kills the process. */
   idleKilled: boolean = false;
   /** The silence it was allowed before that kill: longer while a tool call is out. */

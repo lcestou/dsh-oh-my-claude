@@ -5,7 +5,7 @@ import { holdAttachScript, holdKillScript, holdStartScript } from "./hold.js";
 
 const start = holdStartScript("n", "/srv", "claude", []);
 
-const attach = holdAttachScript("n", 0, "c1");
+const attach = holdAttachScript("n", 0);
 
 const kill = holdKillScript("n");
 
