@@ -45,8 +45,15 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - A double click no longer confirms Remove, ends a session that is working, or sends End and Stop twice.
 - The panel stays visible when something asks for it while it is already open, and keyboard focus stays in the panel and in Settings when a button goes off or away.
 - Escape that belongs to a Chinese or Japanese input method no longer closes the panel or drops the edit of a waiting message. That edit starts in its text box.
-- The Compact card comes back and says so when the compaction could not start, and Diagnostics says why an MCP server could not be reconnected.
+- The Compact card comes back and says why when the compaction could not start, and Diagnostics says why an MCP server could not be reconnected.
 - Diagnostics no longer reports a missing dsh hook while a session waits for an answer.
+- When dsh does not answer, or no longer accepts the browser, the panel and Settings say so in plain words. They used to show `Failed to fetch` or `HTTP 401`.
+- Errors about boxes, remote workspaces, transcripts, tasks, skill reports and usage come in the page's language and say what to do, in place of texts like `unknown box` or `connect ECONNREFUSED`.
+- Log out of a box says why it failed, and a Claude Code update stops spinning after 200 seconds when the box stops answering.
+- A Claude Code update that failed, for example with no network, is offered again with Retry. It used to disappear until the next release.
+- A box list or added-models list with an entry the plugin cannot read, or a settings file it may not open, is kept beside the new one. The next save used to overwrite it.
+- A Claude Code notice in a shape the plugin does not know no longer costs the answer that follows it, and the log names any option an updated Claude Code no longer lists.
+- Diagnostics checks six more places where a dsh update could break a feature.
 - "Always update", "Send now", "Edit all" and "Send all now" can be pressed by voice control.
 - Settings texts for the proxy switch, the dsh system prompt and the free memory wait say what the plugin does.
 
