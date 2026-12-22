@@ -222,7 +222,9 @@ export function PluginManagerBlock({
           </div>
         )}
         {plugins.length === 0 && marketplaces.length === 0 && (
-          <span style={{ ...meta, fontSize: 12 }}>{t("panel.plugins.empty")}</span>
+          <span style={{ ...meta, fontSize: 12, whiteSpace: "normal" }}>
+            {t("panel.plugins.empty")}
+          </span>
         )}
         {plugins.map((p) => (
           <div key={p.key} style={{ display: "flex", gap: 8, alignItems: "center" }}>

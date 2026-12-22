@@ -20,13 +20,14 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - The Instructions tab says "Loading…" until a slow SSH box answers. It used to say "No instructions for this workspace." while it was still asking, and also when the box failed to answer.
 - Sending a message right after Stop no longer shows the stopped reply again or fails the new turn, and Stop works while Claude is still starting or reconnecting.
 - An approval, question or plan review left open when dsh restarts is shown again. It used to be answered "deny". This covers Claude processes on this computer and on SSH boxes.
-- When dsh is killed while Claude works, and Claude has written something since, the prompt is no longer sent a second time after the restart.
+- A prompt is no longer sent to Claude a second time when dsh restarts before the answer is finished, also when Claude had only been thinking and you type before it answers.
+- A prompt you stopped before Claude wrote anything is no longer sent again with your next message, and the text of an answer you stopped no longer appears a second time above the next one.
 - After a dsh restart, Claude's output appears in the order it was written.
 - A usage limit hit by a subagent no longer marks a turn that finished as stopped by the limit, and a limit that resets in more than 24 days is waited for in full.
 - A failed turn that came with no message names the kind of failure Claude Code reported.
 - A tab no longer misses an update that arrives while a large one is still being sent.
 - A message or an approval answer sent while an SSH box is out of reach arrives once the box is back, also when dsh restarts in between. It used to be lost while the chat showed it as sent.
-- A reply that Claude finished on an SSH box while dsh was restarting is shown after the restart.
+- A reply that Claude finished on an SSH box or under a saved account while dsh was restarting appears by itself after the restart, without typing a message first.
 - Ending a Claude Code process on an SSH box is repeated until the box has taken it, also after a dsh restart, and works when the box's login shell is dash. It is given up after 7 days without reaching the box.
 - A session on an SSH box that was rebooted no longer waits for good when another program has Claude's old process number, and Claude is not started on a box whose disk is full, where dsh could not find it again.
 - A very long line from an SSH box, such as a tool result with images, no longer freezes dsh for seconds.
