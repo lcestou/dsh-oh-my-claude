@@ -35,10 +35,6 @@ export declare const GREP_UNFOLDABLE: Set<string>;
 export declare function grepNeedle(words: ReadonlyArray<string>, utf8?: boolean): string;
 /** One searchable record of a transcript: what `recordText` reads off a line. */
 export type SearchRecord = NonNullable<ReturnType<typeof recordText>>;
-/** Every searchable record of a transcript's whole text, in order. A transcript's searchable text
- *  is about 1% of its bytes (5.8 M characters in 780 MB on the owner's box, 2026-12-03), so these
- *  are what a search keeps between queries. */
-export declare function searchRecords(text: string): Array<SearchRecord>;
 /** Search one transcript's whole text, line by line. Every word must appear in the same record,
  *  case-insensitive. Returns one hit for the session, not one per record: `count` is how many
  *  records matched, and the snippet comes from the first. */

@@ -238,9 +238,12 @@ export declare const SESSION_REPAIRS_FILE: (d: string) => string;
 export declare function loadSessionRepairs(dir: string): Promise<SessionRepairsFile>;
 /** Write the whole record; serialized behind the same chain as `recordRepair`. */
 export declare function saveSessionRepairs(dir: string, next: SessionRepairsFile): Promise<void>;
-/** Replace one session's entry: read, set, write, serialized so two heals cannot lose each
- *  other's verdict. */
+/** Replace one session's entry; see `recordRepairs`. */
 export declare function recordRepair(dir: string, id: string, record: SessionRepairRecord): Promise<void>;
+/** Replace the entries of `records`, keyed by session id: read, set, write, serialized so two heals
+ *  cannot lose each other's verdict. Each call reads and writes the whole record once, however many
+ *  entries it carries. */
+export declare function recordRepairs(dir: string, records: Record<string, SessionRepairRecord>): Promise<void>;
 /** Load the saved openers. A non-string or blank value is skipped, so a hand-edited file cannot put a
  *  card on screen with nothing in it. */
 export declare function loadStarters(dir: string): Promise<Map<string, string>>;
