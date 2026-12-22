@@ -58,6 +58,7 @@ import type { Reach } from "./reach.js";
 import { spawn } from "node:child_process";
 import {
   childPath,
+  eachLineAt,
   farCwd,
   homeAt,
   isEnoent,
@@ -208,18 +209,23 @@ const SEARCH_LIMIT = 100;
  * The files among `files` that mention `word`, case-insensitively: what `grep -ilF` answers, for
  * a box that has no grep (a Windows host). A file that cannot be read is left out.
  *
- * ponytail: reads every listed transcript whole, one at a time, and the scan after it reads the
- * matches a second time. Fine for the hundreds of files a box holds; stream them if a Windows box
- * with thousands of transcripts makes search slow.
+ * shortcut: reads every listed transcript to its end, one at a time, and the scan after it reads
+ * the matches a second time. Fine for the hundreds of files a box holds; stop at the first match
+ * if a Windows box with thousands of transcripts makes search slow.
  */
 async function filesMentioning(files: ReadonlyArray<string>, word: string): Promise<Array<string>> {
   const needle = word.toLowerCase();
   const found: Array<string> = [];
 
   for (const file of files) {
-    const text = await readFile(file, "utf8").catch(() => "");
+    let mentions = false;
 
-    if (text.toLowerCase().includes(needle)) {
+    // By lines, so a long transcript does not hold the event loop while it is read.
+    await eachLineAt({}, file, (line) => {
+      mentions ||= line.toLowerCase().includes(needle);
+    }).catch(() => {});
+
+    if (mentions) {
       found.push(file);
     }
   }

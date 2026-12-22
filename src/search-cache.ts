@@ -12,7 +12,8 @@ import { join } from "node:path";
 import z from "@deepseek-ai/schemastery";
 import { parsedWith } from "./schema-fits.js";
 import { StampedLru, stringBytes } from "./prompt-fold-cache.js";
-import { searchRecords } from "./search.js";
+import { eachLineAt } from "./remote-fs.js";
+import { recordText } from "./search.js";
 import type { SearchRecord } from "./search.js";
 import { STATE_DIR, writeJson } from "./state.js";
 
@@ -195,6 +196,23 @@ export function markAbsent(path: string, stamp: string, word: string): void {
   }
 }
 
+/** Every searchable record of a transcript on this PC, in order, read a piece at a time so the event loop runs
+ *  between pieces: one of 308 MB read whole held it for 0.8 s (2026-12-22). Undefined when the
+ *  file is gone or cannot be read, so a caller does not keep it as one with nothing to find. */
+export async function searchRecordsAt(path: string): Promise<Array<SearchRecord> | undefined> {
+  const out: Array<SearchRecord> = [];
+
+  const found = await eachLineAt({}, path, (line) => {
+    const record = recordText(line);
+
+    if (record) {
+      out.push(record);
+    }
+  }).catch(() => false);
+
+  return found ? out : undefined;
+}
+
 /** The background read of matches a search left unread, if one is running. */
 let filling: Promise<void> | undefined;
 
@@ -222,10 +240,9 @@ export function fillSearchCache(files: Array<{ path: string; stamp: string }>): 
 async function readRest(files: Array<{ path: string; stamp: string }>): Promise<void> {
   for (const { path, stamp } of files) {
     if (searchCache.get(path, stamp) === undefined) {
-      const text = await readFile(path, "utf8").catch(() => "");
+      const records = await searchRecordsAt(path);
 
-      if (text) {
-        const records = searchRecords(text);
+      if (records) {
         searchCache.set(path, stamp, records, stringBytes(records.map((r) => r.text)));
       }
     }

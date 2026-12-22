@@ -8,6 +8,7 @@ import {
   resetSearchCacheLoad,
   saveSearchCache,
   searchCache,
+  searchRecordsAt,
   searchSavePending,
 } from "./search-cache.js";
 import { tempDir } from "./test-tmp.js";
@@ -142,5 +143,53 @@ await writeFile(pathB, "");
 searchCache.clear();
 
 resetSearchCacheLoad();
+
+// A long transcript is read for its records in pieces, with the event loop running between them:
+// read whole, one held every open session for as long as it took.
+{
+  const path = join(dir, "long.jsonl");
+  const pad = "x".repeat(20_000);
+
+  const rows = Array.from({ length: 200 }, (_, n) =>
+    JSON.stringify({ type: "user", message: { role: "user", content: `ask ${n} ${pad}` } }),
+  );
+
+  await writeFile(path, rows.join("\n"));
+
+  const { parse } = JSON;
+  const perPass = new Map<number, number>();
+  let pass = 0;
+  let running = true;
+
+  /** Counts the event loop's passes while the file is read. */
+  const count = () => {
+    pass += 1;
+
+    if (running) {
+      setImmediate(count);
+    }
+  };
+
+  Object.defineProperty(JSON, "parse", {
+    configurable: true,
+    get() {
+      perPass.set(pass, (perPass.get(pass) ?? 0) + 1);
+
+      return parse;
+    },
+  });
+
+  setImmediate(count);
+
+  try {
+    assert.equal((await searchRecordsAt(path))?.length, rows.length);
+  } finally {
+    running = false;
+    Object.defineProperty(JSON, "parse", { configurable: true, writable: true, value: parse });
+  }
+
+  assert.ok(Math.max(...perPass.values()) < rows.length / 2, "no pass of the loop reads it whole");
+  assert.equal(await searchRecordsAt(join(dir, "gone.jsonl")), undefined);
+}
 
 console.log("search-cache ok");

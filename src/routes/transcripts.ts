@@ -2,7 +2,7 @@
 // The blocks are the chain's own, in its order; the dispatch in sessions.ts calls this group first.
 import { lateParts } from "./late-parts.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import { hostname } from "node:os";
 import { basename, join } from "../host-path.js";
 import { UNHANDLED } from "./context.js";
@@ -12,7 +12,7 @@ import { serverText } from "../locale.js";
 import { errorText } from "../process.js";
 import { readAt } from "../remote-fs.js";
 import { grepUtf8Env } from "../grep-locale.js";
-import { grepNeedle, queryWords, searchInRecords, searchRecords } from "../search.js";
+import { grepNeedle, queryWords, searchInRecords } from "../search.js";
 import type { SearchRecord } from "../search.js";
 import { listTranscripts, readTranscript, toMarkdown } from "../transcript.js";
 import { sessionPromptTurns, stringBytes, transcriptPromptTurns } from "../prompt-fold-cache.js";
@@ -23,6 +23,7 @@ import {
   markAbsent,
   saveSearchCacheSoon,
   searchCache,
+  searchRecordsAt,
 } from "../search-cache.js";
 import type { PromptTurn } from "../prompt-fold-cache.js";
 import { HISTORY_MAX_FILES, HISTORY_MAX_PROMPTS, foldHistory } from "../history.js";
@@ -648,13 +649,11 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
 
         for (const file of files.slice(0, SEARCH_MAX_FILES)) {
           const item = meta.get(file);
-          const text = await readFile(file, "utf8").catch(() => "");
+          const records = await searchRecordsAt(file);
 
-          if (!text || item === undefined) {
+          if (records === undefined || item === undefined) {
             continue;
           }
-
-          const records = searchRecords(text);
 
           searchCache.set(
             file,
