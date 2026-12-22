@@ -170,12 +170,11 @@ export interface ResultFrame {
   subtype?: string;
 }
 
-/** The result's own words, for the error text and the login match. */
+/** The result's own words, for the error text and the login match: its text, else its errors, else
+ *  its subtype. Never empty: dsh refuses a failure without a message and shows that refusal. */
 export const resultMessage = (result: ResultFrame): string => {
   const errors = Array.isArray(result.errors) ? result.errors.join("; ") : "";
-
-  // `errors` is a string, so neither `subtype` nor the fallback is ever reached past it.
-  const said = result.result ?? errors;
+  const said = result.result || errors || result.subtype || serverText("noOutput");
 
   return stringOf(said) ?? JSON.stringify(said);
 };
