@@ -21,8 +21,11 @@ export type CompactionFacts = {
    *  away from Claude, and the model it moves to reads dsh's copy, so that copy needs a summary. */
   provider: string | undefined;
   ownProvider: string;
-  /** The terminal mirror is on: the session belongs to a terminal, not to this adapter. */
-  mirrored: boolean;
+  /** An exchange held in a terminal is being shown in this session, or waits to be. */
+  exchange: boolean;
+  /** A terminal wrote turns the live process never read. `revive` hands that process back as it is,
+   *  and a `/compact` there would fork the transcript without them. */
+  stale: boolean;
   /** A live process, or a turn since dsh started whose spec can start one, to run `/compact` on. */
   reachable: boolean;
   /** Claude Code is inside a turn: running, held on relayed tool calls or a steer, or about to run
@@ -48,7 +51,9 @@ export const cliMidTurn = (proc: {
 }): boolean => proc.busy || proc.relays.size > 0 || proc.parked !== undefined || proc.steerPending;
 
 /** Pick the route; a pending CLI summary wins over the rest, since reusing it costs nothing and
- *  leaves the CLI alone. */
+ *  leaves the CLI alone. The two terminal checks come last: what they read stays set for the whole
+ *  dsh turn an exchange lands in, so asked before `midTurn` they would run the one-shot summarizer
+ *  ahead of every step of it, and that never lowers the figure dsh reads. */
 export function compactionRoute(facts: CompactionFacts): CompactionRoute {
   if (!facts.enabled) {
     return { kind: "fallback", why: "cliCompaction off" };
@@ -60,10 +65,6 @@ export function compactionRoute(facts: CompactionFacts): CompactionRoute {
 
   if (facts.provider !== undefined && facts.provider !== facts.ownProvider) {
     return { kind: "fallback", why: `switching to ${facts.provider}` };
-  }
-
-  if (facts.mirrored) {
-    return { kind: "fallback", why: "terminal mirror on" };
   }
 
   if (!facts.reachable) {
@@ -90,6 +91,14 @@ export function compactionRoute(facts: CompactionFacts): CompactionRoute {
       say: "compactAfterTurn",
       owe: true,
     };
+  }
+
+  if (facts.exchange) {
+    return { kind: "fallback", why: "a terminal exchange is on its way into dsh" };
+  }
+
+  if (facts.stale) {
+    return { kind: "fallback", why: "the live process has not read the terminal's turns" };
   }
 
   return { kind: "cli" };

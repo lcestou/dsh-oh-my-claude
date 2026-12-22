@@ -18,6 +18,7 @@ import type { PluginContextOverrides } from "../test-context.js";
 import { cliMidTurn, compactionRoute } from "./cli-compaction.js";
 import type { CompactionFacts } from "./cli-compaction.js";
 import { tempDir } from "../test-tmp.js";
+import type { FoldedTurn } from "../transcript.js";
 import { hub } from "../events.js";
 import { setClientLocale } from "../locale.js";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -27,7 +28,8 @@ const facts = (o: Partial<CompactionFacts> = {}): CompactionFacts => ({
   pending: undefined,
   provider: "claude-code",
   ownProvider: "claude-code",
-  mirrored: false,
+  exchange: false,
+  stale: false,
   reachable: true,
   midTurn: false,
   justCompacted: false,
@@ -50,7 +52,8 @@ assert.deepEqual(
     facts({
       pending: "S",
       provider: "deepseek",
-      mirrored: true,
+      exchange: true,
+      stale: true,
       reachable: false,
       midTurn: true,
       justCompacted: true,
@@ -93,7 +96,21 @@ assert.deepEqual(
   "an unreadable provider is not a switch",
 );
 
-assert.equal(compactionRoute(facts({ mirrored: true })).kind, "fallback");
+assert.deepEqual(compactionRoute(facts({ exchange: true })), {
+  kind: "fallback",
+  why: "a terminal exchange is on its way into dsh",
+});
+
+assert.deepEqual(compactionRoute(facts({ stale: true })), {
+  kind: "fallback",
+  why: "the live process has not read the terminal's turns",
+});
+
+// Both outlast the dsh turn they land in, so mid-turn they must not bring the one-shot back.
+for (const terminal of [{ exchange: true }, { stale: true }]) {
+  assert.equal(refusal({ ...terminal, midTurn: true })?.owe, true, "refused and owed");
+  assert.equal(refusal({ ...terminal, justCompacted: true })?.say, "compactAlreadyDone");
+}
 
 assert.equal(compactionRoute(facts({ reachable: false })).kind, "fallback");
 
@@ -203,6 +220,72 @@ const boundary: ClaudeEvent = {
   subtype: "compact_boundary",
   compact_metadata: { pre_tokens: 1234 },
 };
+
+const exchange: FoldedTurn = { id: "t1", time: 0, content: [], steps: [] };
+
+/** What the terminal mirror leaves on a session: an exchange shown or waiting, or a process that
+ *  has not read one. */
+const terminalStates: Array<{
+  name: string;
+  proc?: Partial<ClaudeProcess>;
+  put?: (a: ClaudeCodeAdapter) => void;
+}> = [
+  { name: "queued", put: (a) => a.mirrors.set("s1", { queue: [exchange] }) },
+  {
+    name: "in flight",
+    put: (a) =>
+      a.mirrors.set("s1", { queue: [], inFlight: { id: "m1", turn: exchange, at: Date.now() } }),
+  },
+  {
+    name: "streaming",
+    put: (a) =>
+      a.streaming.set("s1", {
+        id: "m1",
+        path: "/t.jsonl",
+        box: {},
+        start: 0,
+        shown: 0,
+        done: false,
+        startedAt: Date.now(),
+      }),
+  },
+  { name: "stale", proc: { staleContext: true } },
+];
+
+// The mirror switch is for the whole box: on, with nothing from a terminal in this session (one
+// already shown leaves its empty queue behind), the CLI compacts.
+{
+  const a = adapterWith();
+  const { proc, written } = cliAnswering([boundary]);
+  a.terminalSync = true;
+  a.mirrors.set("s1", { queue: [] });
+  a.processes.set(registryKey(a.providerId, "s1"), proc);
+  a.compactSummary = async () => "fresh summary";
+  assert.equal(await a.compactionFromCli("s1"), "fresh summary");
+  assert.match(written[0] ?? "", /"\/compact"/);
+}
+
+for (const { name, proc: state, put } of terminalStates) {
+  // Idle: `/compact` would fork the transcript, so the one-shot answers and stdin stays quiet.
+  const idle = adapterWith();
+  const quiet = cliAnswering([boundary], state);
+  idle.terminalSync = true;
+  put?.(idle);
+  idle.processes.set(registryKey(idle.providerId, "s1"), quiet.proc);
+  idle.compactSummary = async () => "unused";
+  assert.equal(await idle.compactionFromCli("s1"), undefined, name);
+  assert.deepEqual(quiet.written, [], name);
+
+  // Mid-turn: refused and owed, or dsh would run the one-shot before every step.
+  const running = adapterWith();
+  const busy = cliAnswering([boundary], { ...state, busy: true });
+  running.terminalSync = true;
+  put?.(running);
+  running.processes.set(registryKey(running.providerId, "s1"), busy.proc);
+  await assert.rejects(running.compactionFromCli("s1"), /mid-turn/, name);
+  assert.equal(running.owedCompactions.has("s1"), true, name);
+  assert.deepEqual(busy.written, [], name);
+}
 
 // A pending summary is handed over and taken; the CLI is not touched.
 {

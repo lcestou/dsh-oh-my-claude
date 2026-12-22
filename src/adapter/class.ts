@@ -10344,13 +10344,18 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    *  one-shot summarizer; a refusal throws, which dsh logs before it carries on with the step. */
   async compactionFromCli(sessionId: string, signal?: AbortSignal): Promise<string | undefined> {
     const live = this.processFor(sessionId);
+    const mirror = this.mirrors.get(sessionId);
 
     const route = compactionRoute({
       enabled: this.config.cliCompaction,
       pending: this.pendingCompactions.get(sessionId),
       provider: this.sessionProvider(sessionId),
       ownProvider: this.providerId,
-      mirrored: this.terminalSync,
+      exchange:
+        this.streaming.has(sessionId) ||
+        mirror?.inFlight !== undefined ||
+        (mirror?.queue.length ?? 0) > 0,
+      stale: live?.alive === true && live.staleContext,
       reachable: live?.alive === true || this.lastTurnOptions.has(sessionId),
       midTurn: live?.alive === true && cliMidTurn(live),
       justCompacted: this.compactedSinceRequest.has(sessionId),
