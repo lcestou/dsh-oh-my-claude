@@ -565,7 +565,9 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
   // ponytail: the row is found by its shape, not by a slot dsh offers; swap for a slot the day
   // dsh's stats line grows one.
   const anchorRef = useRef<HTMLSpanElement>(null);
-  const [hooked, setHooked] = useState(false);
+  // On a session opened again the text is known from the first draw, a frame before the hook: starting
+  // as hooked keeps the plain text below off the page until `tryHook` finds no row for it.
+  const [hooked, setHooked] = useState(text !== "");
   // What the injected nodes say, held in a ref: a new cost arriving mid-hover used to tear the
   // whole hook down and build it again, which is the blink the row was reported to have. The
   // nodes now stay where they are and only their text is rewritten.
@@ -588,8 +590,7 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
     syncRef.current();
     // The refs keep one identity for the component's life, so listing them reruns nothing.
   }, [text, title, open, over, textRef, titleRef, openRef, overRef]);
-  // Before paint: on a session opened again the text is known from the first draw, and hooked any
-  // later the plain text below would stand on a line of its own for a frame.
+  // A layout effect, so the frame it asks for is the one that first paints the session.
   useLayoutEffect(() => {
     let inline: HTMLSpanElement | undefined;
     let body: HTMLSpanElement | undefined;
@@ -733,6 +734,7 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
 
       if (!statsRow) {
         debug("no stats row on screen");
+        setHooked(false);
 
         return;
       }
@@ -873,7 +875,9 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
       syncRef.current();
     });
 
-    sync();
+    // On the frame and not now: dsh is still measuring the page it just drew, and a node added in
+    // between makes the browser lay the whole conversation out once more for it.
+    syncRef.current();
 
     // Fallback for a change no mutation reports at all (a row moved by CSS, a bubble reused), and
     // for a new speed while dsh's figure stays put.
