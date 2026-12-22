@@ -7,6 +7,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate as tick } from "node:timers/promises";
+import { MessageId } from "@deepseek-ai/dsh-llm";
+import { asSessionId } from "../dsh.js";
 import {
   fakeClaudeProcess,
   fakePluginContext,
@@ -234,6 +236,68 @@ const prep = fakePrep({ input: prompt });
   }
 
   assert.equal(woken, 1, "the background reply wakes the session");
+}
+
+// A Stop while Claude thinks: no reply, so dsh sends the stopped prompt along with the next one.
+// Claude has it already; one held back by the Stop it does not have.
+{
+  /** Stop session `id`'s turn as `when` says, then list what the next request would hand over. */
+  const next = async (id: string, when: "written" | "held back", ids: ReadonlyArray<string>) => {
+    const cli = held(id);
+    const stop = new AbortController();
+    adapter.acquire = async () => ({ prep, proc: cli.proc });
+
+    adapter.reconnectIfStale = async () => {
+      if (when === "held back") {
+        stop.abort();
+      }
+    };
+
+    const turn = (async () => {
+      for await (const _ of adapter.stream(userTurn(id, "go", { signal: stop.signal }))) {
+        // only the end matters
+      }
+    })();
+
+    if (when === "written") {
+      while (cli.prompts.length === 0) {
+        await tick();
+      }
+
+      stop.abort();
+      cli.say([{ type: "result", subtype: "error_during_execution", is_error: true }]);
+    }
+
+    await turn;
+    adapter.reconnectIfStale = async () => {};
+
+    const messages = ids.map((key) => ({
+      id: MessageId(key),
+      role: "user" as const,
+      content: [{ type: "text" as const, text: "go" }],
+      source: { kind: "user" as const },
+    }));
+
+    const cont = adapter.continuationFor({ ...userTurn(id), sessionId: asSessionId(id), messages });
+
+    return [cont.mode, ...(cont.options.messages ?? []).map((m) => m.id)];
+  };
+
+  assert.deepEqual(
+    await next("t1", "written", ["u-t1", "new"]),
+    ["prompt", "new"],
+    "the stopped prompt is not sent twice",
+  );
+  assert.deepEqual(
+    await next("t2", "held back", ["u-t2", "new"]),
+    ["prompt", "u-t2", "new"],
+    "one that never went out goes with the next",
+  );
+  assert.deepEqual(
+    await next("t3", "written", ["u-t3"]),
+    ["prompt", "u-t3"],
+    "the same turn run again is sent, not waited for",
+  );
 }
 
 rmSync(adapter.stateDir, { recursive: true, force: true });

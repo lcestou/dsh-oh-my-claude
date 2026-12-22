@@ -8579,6 +8579,19 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       }
     }
 
+    // The prompt a Stop cut before any reply is Claude's already. With nothing beside it, dsh is
+    // running that same turn again, and it goes out.
+    if (live?.stoppedPrompt) {
+      const filter = { sent: live.stoppedPrompt };
+      live.stoppedPrompt = undefined;
+
+      if (hasPendingInput(options.messages, filter) || wakeOnlyTurn(options.messages, filter)) {
+        for (const key of filter.sent) {
+          live.sent.add(key);
+        }
+      }
+    }
+
     const fresh = afterLastAssistant(options.messages);
 
     const onlySent =
@@ -9676,6 +9689,13 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         proc.stoppedByPerson = byPerson;
 
         return proc.kill();
+      }
+
+      // From the write on, the prompt is Claude's; one held back by this Stop goes out next time.
+      if (cont.mode === "prompt" && opened && !wakeOnly) {
+        proc.stoppedPrompt = new Set(
+          afterLastAssistant(options.messages).flatMap((m) => steerKey(m) ?? []),
+        );
       }
 
       // A process that ignores the interrupt is killed after a grace period, except under a keeper:

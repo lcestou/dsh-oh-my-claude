@@ -2816,6 +2816,10 @@ export class ClaudeProcess {
   /** With `cutTurn`: that turn's prompt is known to be Claude's, or on its way to the box again, so
    *  no output is needed as proof. A hold's record says so, and a keeper's. */
   cutPromptHanded: boolean = false;
+  /** The messages (`steerKey`) of a turn that a person stopped after they were written. dsh sends
+   *  them again when the turn drew no reply, but the CLI keeps a stopped prompt, in its memory and
+   *  in its transcript (probed on 2.1.356). Cleared by the next turn. */
+  stoppedPrompt: ReadonlySet<string> | undefined = undefined;
   /** Set by the idle watchdog when it kills the process. */
   idleKilled: boolean = false;
   /** The silence it was allowed before that kill: longer while a tool call is out. */
