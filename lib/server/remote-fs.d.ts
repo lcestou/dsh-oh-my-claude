@@ -96,6 +96,13 @@ declare const ssh: (host: string, script: string, timeout?: number, input?: stri
 export declare function splitRead(out: string): FileRead;
 /** The file with its mtime, or null when it does not exist. Throws when the box cannot be reached. */
 export declare function readAt(box: FsBox, path: string): Promise<FileRead | null>;
+/**
+ * Hands `onLine` every line of the file in order, a last one without a newline included, and
+ * answers false when there is no file. A local file is never held whole, and the event loop runs
+ * between its pieces, so the size of the file is not the length of a freeze. One on a box arrives
+ * whole over ssh and is small (`ssh`'s buffer cap). Throws when the box cannot be reached.
+ */
+export declare function eachLineAt(box: FsBox, path: string, onLine: (line: string) => void): Promise<boolean>;
 /** The file's size, or null when it does not exist. Throws when the box cannot be reached. */
 export declare function sizeAt(box: FsBox, path: string): Promise<number | null>;
 /** A file's size when it is a plain file whose real location is under `root`; `"symlink"` for a

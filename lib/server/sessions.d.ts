@@ -51,9 +51,9 @@ declare const SEARCH_LIMIT = 100;
  * The files among `files` that mention `word`, case-insensitively: what `grep -ilF` answers, for
  * a box that has no grep (a Windows host). A file that cannot be read is left out.
  *
- * ponytail: reads every listed transcript whole, one at a time, and the scan after it reads the
- * matches a second time. Fine for the hundreds of files a box holds; stream them if a Windows box
- * with thousands of transcripts makes search slow.
+ * shortcut: reads every listed transcript to its end, one at a time, and the scan after it reads
+ * the matches a second time. Fine for the hundreds of files a box holds; stop at the first match
+ * if a Windows box with thousands of transcripts makes search slow.
  */
 declare function filesMentioning(files: ReadonlyArray<string>, word: string): Promise<Array<string>>;
 /** Answer an HTTP request as JSON with a no-store cache header. Every route in this file replies
@@ -609,7 +609,7 @@ export interface RouteCtx {
     knownCwd: typeof knownCwd;
     listAllTranscripts: typeof listAllTranscripts;
     /** dsh's sessions from the kept index (`cachedSessionList`). */
-    sessionList: () => ReturnType<SessionPersistence["list"]>;
+    sessionList: () => ReturnType<typeof cachedSessionList>;
     liveCount: SessionRouteOptions["liveCount"];
     liveTasks: SessionRouteOptions["liveTasks"];
     taskTokens: SessionRouteOptions["taskTokens"];
@@ -626,7 +626,7 @@ export interface RouteCtx {
     modelsUpdated: SessionRouteOptions["modelsUpdated"];
     setCustomModels: SessionRouteOptions["setCustomModels"];
     mtimeOf: typeof mtimeOf;
-    notOnBox: (url: URL, what: string, cwd?: string | null) => string | undefined;
+    notOnBox: (url: URL, what: "plugin changes" | "MCP server changes", cwd?: string | null) => string | undefined;
     onLoginStatus: SessionRouteOptions["onLoginStatus"];
     openTranscript: typeof openTranscript;
     openTranscriptOnce: typeof openTranscriptOnce;
@@ -1176,7 +1176,9 @@ export declare function knownCwd(cwd: JsonValue | undefined | null, sessions: Se
 export declare function sessionCwd(session: JsonValue | undefined, sessions: SessionPersistence): Promise<string | null>;
 /** One `list()` of dsh's sessions as it answered, with the cwds they are in and each one's cwd. */
 interface SessionIndex {
-    entries: Awaited<ReturnType<SessionPersistence["list"]>>;
+    entries: ReadonlyArray<StoredHeader | {
+        header: StoredHeader;
+    }>;
     cwds: Set<string>;
     byId: Map<string, string>;
     /** When the `list()` behind it was asked for. */
@@ -1191,6 +1193,13 @@ export declare const SESSION_INDEX_MS = 30000;
 export declare function warmSessionLists(projectsDirs: Array<string>, importedDir: string | undefined, sessions: SessionPersistence): Promise<void>;
 /** dsh's `list()` answer from the kept index; see `sessionIndex`. Rejects when `list()` does. */
 export declare function cachedSessionList(sessions: SessionPersistence): Promise<SessionIndex["entries"]>;
+/** Puts a session dsh just announced into the kept index. Dropping the index instead made the next
+ *  lookup read every stored session: about 0.7 s of dsh's main thread for 4,800 sessions, after
+ *  every burst of subagents (2026-12-22). A `list()` in flight may lack the session, so its answer
+ *  is not kept. */
+export declare function addToSessionList(sessions: SessionPersistence, header: StoredHeader & {
+    cwd: string;
+}): void;
 /** Drops the kept index, so the next lookup reads dsh's sessions again: a session was made. */
 export declare function forgetSessionList(sessions: SessionPersistence): void;
 export {};

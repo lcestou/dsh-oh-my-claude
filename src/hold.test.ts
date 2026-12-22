@@ -66,7 +66,7 @@ assert.equal(
 // The attach script: gone dir exits 44, READY first, stdin into the FIFO, tail from the offset
 // (1-based) bound to the leader's pid, stderr replayed, the exit line last.
 {
-  const s = holdAttachScript("abc-1", 120, "c1");
+  const s = holdAttachScript("abc-1", 120);
   assert.match(s, new RegExp(`\\[ -f "\\$d"/pid \\] \\|\\| exit ${GONE}; `));
   assert.match(s, new RegExp(`printf '${READY}\\\\n'; exec 3<&0; \\(.*\\) & c=\\$!; `));
   assert.match(
@@ -80,7 +80,7 @@ assert.equal(
     new RegExp(`printf '${EXIT}%s\\\\n' "\\$\\(cat "\\$d"/exit 2>/dev/null \\|\\| echo 255\\)"$`),
   );
   assert.match(
-    holdAttachScript("abc-1", 0, "c1"),
+    holdAttachScript("abc-1", 0),
     /tail -c \+1 -f/,
     "offset 0 reads from the first byte",
   );
@@ -159,6 +159,10 @@ const fakeRunner = (): { run: RunOnBox; sshes: Array<FakeSsh> } => {
   return { run, sshes };
 };
 
+/** What was written to an attach, without the name each handle gives itself. */
+const frames = (written: Array<string>) =>
+  written.map((frame) => frame.replace(/^(\d+ \d+) [0-9a-f]{12}\n/, "$1 client\n"));
+
 /** A hold nobody has read yet. */
 const START: HoldPosition = { offset: 0, ahead: [] };
 
@@ -203,8 +207,8 @@ const until = async (cond: () => boolean) => {
   sshes[0]!.out.write(`${READY}\n`);
   await tick();
   assert.deepEqual(
-    sshes[0]!.written,
-    ['1 16\n{"type":"user"}\nend\n'],
+    frames(sshes[0]!.written),
+    ['1 16 client\n{"type":"user"}\nend\n'],
     "the queued prompt lands after READY",
   );
   sshes[0]!.out.write('{"a":1}\n{"b":"é"}\n'); // 7 + 1 and 10 + 1 bytes in the file (é is two)
@@ -223,7 +227,10 @@ const until = async (cond: () => boolean) => {
   sshes[1]!.out.write(`${READY}\n`);
   await tick();
   // The first was never confirmed on the connection that dropped, so it goes out again.
-  assert.deepEqual(sshes[1]!.written, ['1 16\n{"type":"user"}\nend\n', "2 6\nsteer\nend\n"]);
+  assert.deepEqual(frames(sshes[1]!.written), [
+    '1 16 client\n{"type":"user"}\nend\n',
+    "2 6 client\nsteer\nend\n",
+  ]);
   sshes[1]!.out.write(`${ERR}last words\n${EXIT}7\n`);
   await tick();
   const outcome = await h.done;

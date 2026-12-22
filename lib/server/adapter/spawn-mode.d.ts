@@ -16,6 +16,12 @@ export declare const KEEPER_OFF = "keeperOff";
  *  `processIdleMs` lowered toward its 10 s floor would otherwise end an idle keeper during an
  *  ordinary restart: the owner's box was detached 4 to 5 s between dispose and the new adoption. */
 export declare const ORPHAN_FLOOR_MS: number;
+/** The longest wait `setTimeout` holds, about 24.8 days. Past it Node fires after 1 ms, so a limit
+ *  set very high to mean "never" would act at once. */
+export declare const TIMER_MAX_MS: number;
+/** How long a keeper waits, alone and silent, before it ends Claude: `processIdleMs`, held between
+ *  `ORPHAN_FLOOR_MS` and what a timer can hold. */
+export declare const orphanMsFor: (processIdleMs: number) => number;
 /** The `spawn` key as the switch reads it: `node` and `dsh` win, while `keeper` (the default the
  *  README once told people to paste) and unset both leave the switch in charge. */
 export declare function configuredSpawn(configured: SpawnSetting | undefined): "node" | "dsh" | null;

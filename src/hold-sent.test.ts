@@ -65,14 +65,17 @@ hold.stdin.write('{"n":2}\n');
 
 await settle();
 
+/** The name the handle numbers its messages under. */
+const client = /^1 11 ([0-9a-f]{12})\n/.exec(links[0]?.written[0] ?? "")?.[1] ?? "none";
+
 assert.equal(
   links[0]?.written.join(""),
-  '1 11\n{"n":"é"}\nend\n2 8\n{"n":2}\nend\n',
+  `1 11 ${client}\n{"n":"é"}\nend\n2 8 ${client}\n{"n":2}\nend\n`,
   "each message goes out numbered, with its size in bytes",
 );
 
 // The box confirms the first, between lines of ssh's own; the second went into a dead connection.
-links[0]?.err.write(`Warning: something\n${GOT}1\n`);
+links[0]?.err.write(`Warning: something\n${GOT}1 ${client}\n`);
 
 await settle();
 
@@ -90,19 +93,12 @@ await settle();
 
 assert.equal(
   links[1]?.written.join(""),
-  '2 8\n{"n":2}\nend\n3 8\n{"n":3}\nend\n',
-  "what the box never confirmed goes out again, in order and under its own number",
+  `2 8 ${client}\n{"n":2}\nend\n3 8 ${client}\n{"n":3}\nend\n`,
+  "what the box never confirmed goes out again, in order and under its own number, so that the box " +
+    "can drop a copy when only the confirmation was lost",
 );
 
-// A confirmation lost with the connection makes the box see a number twice: it keeps the last one it
-// took, by the same name on every connection of this handle, and drops the copy.
-const counter = /\/got\.([0-9a-f]+)/;
-
-assert.ok(counter.test(links[0]?.script ?? ""));
-
-assert.equal(counter.exec(links[0]?.script ?? "")?.[1], counter.exec(links[1]?.script ?? "")?.[1]);
-
-links[1]?.err.write(`${GOT}3\n`);
+links[1]?.err.write(`${GOT}3 ${client}\n`);
 
 await settle();
 

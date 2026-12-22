@@ -37,6 +37,17 @@ declare const EN: {
     readonly accountTaken: "{name} is already the name of a box or an account.";
     readonly projectSkillNotOnBox: "A project skill on an SSH box needs a workspace on that box. Add one from Add workspace, or make it a user skill.";
     readonly absoluteDir: "The path must be an absolute directory.";
+    readonly mcpName: "a name is letters, digits, dashes and underscores, and does not start with a dash";
+    readonly mcpCommand: "a stdio server needs a command";
+    readonly mcpEnvLine: "each env line reads KEY=value";
+    readonly mcpHeaderLine: "each header line reads Name: value";
+    readonly mcpUrl: "a url starts with http:// or https://";
+    readonly scopeLocal: "local";
+    readonly scopeProject: "project";
+    readonly scopeNeedsDir: "{scope} scope needs a session open in a directory";
+    readonly noSessionDir: "no session open in a directory";
+    readonly mcpNotOnBox: "MCP server changes do not reach an SSH box yet";
+    readonly pluginsNotOnBox: "plugin changes do not reach an SSH box yet";
     readonly accountProfile: "{provider} is already set up in cordis.patch.yml. Use that row, or remove it there first.";
     readonly accountDir: "{dir} is not a config dir. Start it with ~/ or /.";
     readonly accountDirHome: "{dir} is a whole home folder. Pick a folder inside it, such as ~/.claude-work.";
@@ -47,6 +58,8 @@ declare const EN: {
     readonly accountLogoutFailed: "{name} is still logged in after Log out: {error}";
     readonly accountsUnreadable: "{path} cannot be read as a list of accounts, so nothing was saved. Fix or move the file, then try again.";
     readonly temporaryCommand: "Oh My Claude: keep no Claude transcript for this session (toggle)";
+    readonly temporaryOn: "Temporary: on. Claude keeps no transcript for this session from the next turn. A dsh restart turns this off: type /temporary again after one.";
+    readonly temporaryOff: "Temporary: off. The next turn starts a Claude session that is kept again.";
     readonly btwCommand: "Oh My Claude: ask Claude a quick side question without interrupting the turn";
     readonly btwHint: "<your question>";
     readonly ultracodeCommand: "Oh My Claude: turn Claude Code's ultracode on or off for this session";
@@ -168,7 +181,7 @@ declare const EN: {
     readonly compactAfterTurn: "Claude Code is mid-turn. It compacts this session with its own /compact as soon as the turn ends.";
     readonly compactAlreadyDone: "Claude Code already compacted this session. dsh's figure updates after the next request.";
     readonly compactTyped: "The /compact you typed runs in Claude Code this turn.";
-    readonly memoryWaitTimeout: "Claude Code was not started: the box has {free} MB of free memory, and starting it (counted at {child} MB) would leave less than the {reserve} MB reserve. That did not change in {min} min. Close other sessions or programs and send the message again, or lower the numbers under Settings → Oh My Claude → Memory.";
+    readonly memoryWaitTimeout: "Claude Code was not started: the box has {free} MB of free memory, and starting it (counted at {child} MB) would leave less than the {reserve} MB reserve. That did not change in {min} min. Close other sessions or programs and send the message again, or lower the numbers in Settings → Oh My Claude, under Wait for free memory before starting Claude.";
     readonly testGateFixing: "Tests failed, Claude is fixing them ({attempt}/{tries})";
     readonly claudeExited: "claude exited {code}: {detail}";
     readonly noOutput: "no output";
@@ -207,4 +220,6 @@ export declare function bindServerLocale(settings: LocaleSettingsReader | undefi
 export declare function serverIsChinese(read?: LocaleSettingsReader | undefined, client?: string | undefined): boolean;
 /** The server string for `key` in the language `serverIsChinese` picks, `{name}` placeholders filled. */
 export declare function serverText(key: ServerKey, params?: Record<string, string>): string;
+/** Why a `local` or `project` write was refused with no session directory to put it in. */
+export declare const scopeNeedsDirText: (scope: "user" | "local" | "project") => string;
 export {};
