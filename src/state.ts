@@ -366,8 +366,8 @@ export function saveCommandCatalog(
 }
 
 /**
- * Holds: the Claude processes this instance left running on SSH boxes, keyed by dsh session id,
- * with the log offset each was read to. A restart reattaches from here (see `hold.ts`). The shape
+ * Holds: the Claude processes this instance left running on SSH boxes, keyed by dsh session id (one
+ * still being ended, by its own name), with how far turns have used each one's log. A restart reattaches from here (see `hold.ts`). The shape
  * is `hold.ts`'s `HoldRecord`; it is kept loose here so this module does not import the process one.
  */
 const HOLDS_FILE = (dir: string) => join(dir, "holds.json");

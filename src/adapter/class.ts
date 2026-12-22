@@ -211,7 +211,7 @@ import {
   holdStartScript,
   sshRunner,
 } from "../hold.js";
-import type { HoldRecord } from "../hold.js";
+import type { HoldRecord, RunOnBox } from "../hold.js";
 import { dropHold, isCliHome, loadHolds, saveHold, secureStorageDir } from "../state.js";
 import { knownRefusal } from "../session-repair.js";
 import { healLog, rawLogPath } from "../session-heal.js";
@@ -6370,7 +6370,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     args: Array<string>,
   ): SubprocessHandle {
     const holdId = holdName(this.providerId, sessionId);
-    const run = sshRunner(host);
+    const run = this.runnerFor(host);
 
     const record: HoldRecord = {
       sessionId,
@@ -6418,18 +6418,23 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     return lazyHandle(started);
   }
 
+  /** What runs a hold's scripts on `host`: ssh. A field so a test can play the box. */
+  runnerFor: (host: string) => RunOnBox = sshRunner;
+
   /** Attach to a hold and keep its record's position current (saved at most once a second). */
-  attachHold(run: ReturnType<typeof sshRunner>, record: HoldRecord): SubprocessHandle {
+  attachHold(run: RunOnBox, record: HoldRecord): SubprocessHandle {
     let saveTimer: ReturnType<typeof setTimeout> | undefined;
 
-    return holdHandle(
+    let exited = false;
+
+    const hold = holdHandle(
       run,
       record.name,
       record,
       (position) => {
         Object.assign(record, position);
 
-        if (saveTimer) {
+        if (saveTimer || record.ending) {
           return;
         }
 
@@ -6440,11 +6445,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         saveTimer.unref();
       },
       () => {
-        if (saveTimer) {
-          clearTimeout(saveTimer);
-        }
-
-        void dropHold(this.stateDir, record.sessionId, record.name);
+        exited = true;
+        clearTimeout(saveTimer);
+        const key = record.ending ? record.name : record.sessionId;
+        void dropHold(this.stateDir, key, record.name);
         // Our own dir on the box, after the exit line: the log of a live cli is never touched.
         const c = run(holdCleanScript(record.name));
         c.stdin.end();
@@ -6452,6 +6456,21 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         c.stderr.on("data", () => {});
       },
     );
+
+    return {
+      ...hold,
+      terminate: () => {
+        // On file before the kill goes out: it can wait hours for the network, and past a restart.
+        if (!record.ending && !exited) {
+          record.ending = true;
+          clearTimeout(saveTimer);
+          void saveHold(this.stateDir, record.name, record);
+          void dropHold(this.stateDir, record.sessionId, record.name);
+        }
+
+        hold.terminate();
+      },
+    };
   }
 
   /**
@@ -6468,7 +6487,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     for (const [sessionId, raw] of Object.entries(all)) {
       const record = asHoldRecord(raw);
 
-      if (!record || record.sessionId !== sessionId) {
+      if (!record || (record.ending ? record.name : record.sessionId) !== sessionId) {
         await trace(join(this.stateDir, "resume.log"), `dropping unreadable hold for ${sessionId}`);
         void dropHold(this.stateDir, sessionId);
         continue;
@@ -6476,7 +6495,19 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
       // The other dsh on this box holds it, and its boot nudge is that dsh's to send.
       if (!ownsKeeper(this.keeperOwner, record.owner)) {
-        this.foreignSessions.add(sessionId);
+        this.foreignSessions.add(record.sessionId);
+        continue;
+      }
+
+      if (record.ending) {
+        await trace(
+          join(this.stateDir, "resume.log"),
+          `still ending hold ${record.name} for ${record.sessionId} on ${record.host}`,
+        );
+        const ending = this.attachHold(this.runnerFor(record.host), record);
+        ending.stdout.resume();
+        ending.stderr.resume();
+        ending.terminate();
         continue;
       }
 
@@ -6491,7 +6522,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         continue;
       } // a hot reload: the process is already ours
 
-      const run = sshRunner(record.host);
+      const run = this.runnerFor(record.host);
 
       const proc = new ClaudeProcess({
         args: record.args,

@@ -99,6 +99,9 @@ export interface HoldRecord extends HoldPosition {
   startedAt: number;
   /** The dsh that started it (spawn-mode.ts `keeperOwner`); another dsh on the box leaves it alone. */
   owner?: string;
+  /** Asked to end and not known to be gone yet: kept under its own name in holds.json, apart from
+   *  the session's next Claude, so the dsh after a restart goes on ending it. */
+  ending?: true;
 }
 
 /** One far dir per spawn, never reused: a respawn must not tail the log of the CLI it replaced. */
@@ -506,7 +509,7 @@ export function asHoldRecord(raw: unknown): HoldRecord | undefined {
     return undefined;
   }
 
-  return {
+  const record: HoldRecord = {
     sessionId: r.sessionId,
     host: r.host,
     name: r.name,
@@ -521,4 +524,10 @@ export function asHoldRecord(raw: unknown): HoldRecord | undefined {
     startedAt: r.startedAt,
     owner: typeof r.owner === "string" ? r.owner : undefined,
   };
+
+  if (r.ending === true) {
+    record.ending = true;
+  }
+
+  return record;
 }
