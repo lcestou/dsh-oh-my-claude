@@ -28,7 +28,7 @@ import type { ContextSizes, ContextSource } from "./context-sources.js";
 import { STATE_DIR } from "./state.js";
 import { SOCKET_PATH_MAX, keeperSocketPath } from "./keeper-socket.js";
 import { isWebUrl } from "./web-url.js";
-import { isJsonValue, isRec, stringOf } from "./decode.js";
+import { isJsonValue, isRec, isResultLine, stringOf } from "./decode.js";
 import { SLICE_NAME } from "./subagent-hints.js";
 import { ScheduleHolds } from "./schedule-hold.js";
 
@@ -1715,17 +1715,6 @@ export function elicitationResult(
   return Object.keys(content).length > 0 ? { action: "accept", content } : { action: "cancel" };
 }
 
-/** True for a `result` frame of any outcome; anything unparsable or of another type is false. */
-export function isResultLine(line: string): boolean {
-  try {
-    const parsed: unknown = JSON.parse(line);
-
-    return isRec(parsed) && parsed.type === "result";
-  } catch {
-    return false;
-  }
-}
-
 /** True for the CLI's `background_tasks_changed` frame, the snapshot of its live background tasks;
  *  a tool's text that merely mentions the name is another frame type and is false. */
 export function isBackgroundTasksFrame(line: string): boolean {
@@ -2135,6 +2124,9 @@ export interface KeeperInfo {
   /** Who ended Claude: a kill message from dsh, Claude itself, the keeper crashing, or the keeper's
    *  orphan timer (nobody attached for orphanMs); null while it runs. */
   endedBy: "client" | "child" | "keeper-crash" | "orphan" | null;
+  /** Claude was given a prompt whose result no turn has used. False from a keeper that an older
+   *  plugin started, which does not say. */
+  prompted: boolean;
 }
 
 /** The keeper record in a spawn directory, or undefined when it is missing or damaged. */
@@ -2166,6 +2158,7 @@ export function readKeeperInfo(dir: string): KeeperInfo | undefined {
         p.endedBy === "orphan"
           ? p.endedBy
           : null,
+      prompted: p.prompted === true,
     };
   } catch {
     return undefined;
@@ -2797,6 +2790,8 @@ export class ClaudeProcess {
    *  init frame and an `assistant` frame saying "Compaction canceled."), which the next turn would
    *  otherwise read as its own and draw. */
   interruptMark?: number;
+  /** The interrupt's answer, when it landed with a turn still attached (`dropStoppedTail`). */
+  interruptAnswer?: string;
   /** A `/compact` dsh asked for (`compactOnCli`) is running. It holds `busy` like a turn, but no
    *  turn is reading: a line written to stdin now would start a turn of its own after it. */
   compacting: boolean = false;
@@ -2823,8 +2818,12 @@ export class ClaudeProcess {
    *  reply, so dsh sends them again. Cleared by the next turn, which marks them as sent. */
   cutTurn: boolean = false;
   /** With `cutTurn`: that turn's prompt is known to be Claude's, or on its way to the box again, so
-   *  no output is needed as proof. Only a hold's record can say so. */
+   *  no output is needed as proof. A hold's record says so, and a keeper's. */
   cutPromptHanded: boolean = false;
+  /** The messages (`steerKey`) of a turn that a person stopped after they were written. dsh sends
+   *  them again when the turn drew no reply, but the CLI keeps a stopped prompt, in its memory and
+   *  in its transcript (probed on 2.1.356). Cleared by the next turn. */
+  stoppedPrompt: ReadonlySet<string> | undefined = undefined;
   /** Set by the idle watchdog when it kills the process. */
   idleKilled: boolean = false;
   /** The silence it was allowed before that kill: longer while a tool call is out. */
@@ -3216,6 +3215,7 @@ export class ClaudeProcess {
       }
 
       this.interruptMark = undefined;
+      this.interruptAnswer = this.busy ? line : undefined;
 
       return;
     }
@@ -3346,6 +3346,20 @@ export class ClaudeProcess {
     }
 
     return open;
+  }
+
+  /** Called as a turn closes. The answer to its Stop can land in that same moment: `busy` still set,
+   *  so `noteIdleResult` left it to the turn, which reads no more. What is unread up to and with
+   *  that answer is the stopped turn's, and the next turn would draw it as its own. */
+  dropStoppedTail() {
+    const at = this.interruptAnswer ? this.queue.lines.lastIndexOf(this.interruptAnswer) : -1;
+    this.interruptAnswer = undefined;
+    // An injected line is an object and has no index of its own.
+    const texts = this.queue.lines.splice(0, at + 1).filter((l) => typeof l === "string");
+
+    for (const index of this.queuedIndexes.splice(0, texts.length)) {
+      this.used(index);
+    }
   }
 
   /** Count buffered `result` events with no turn reading them, so the loop can tell a real reply
