@@ -139,6 +139,7 @@ assert.equal((await titleFrom(answer("Plain title"))).text, "Plain title");
   assert.equal(asked, false, "the live process is not asked");
   assert.equal(text.join(""), "From the session model");
 
+  /** The `--model` the adapter would hand the CLI for this title request. */
   const modelOf = async (adapter: ClaudeCodeAdapter) => {
     const { args } = await adapter.prepare(request);
 
