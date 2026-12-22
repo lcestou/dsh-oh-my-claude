@@ -21,11 +21,18 @@ export function isMcpScope(value: JsonValue | undefined): value is McpScope {
 }
 
 /**
- * The CLI's own name rule: `mcp remove` and `mcp add-json` take the name as one argv word, so a
- * name starting with a dash would be read as a flag and anything with a space would be two words.
+ * A name for a new server, by the rule `claude mcp add-json` applies (2.1.355): letters, numbers,
+ * hyphens and underscores. One that starts with a dash would be read as a flag.
  */
 export const isMcpName = (name: JsonValue | undefined): name is string =>
-  typeof name === "string" && /^[@\w][\w@/-]*$/.test(name);
+  typeof name === "string" && /^\w[\w-]*$/.test(name);
+
+/**
+ * A name `claude mcp remove` can be handed. Wider than `isMcpName`: a server written by hand into
+ * `.mcp.json` may be called `my.server`, and the CLI removes it by that name.
+ */
+export const isRemovableName = (name: JsonValue | undefined): name is string =>
+  typeof name === "string" && name !== "" && !name.startsWith("-");
 
 /** One server as the CLI stores it. `env` and `headers` are left out when they are empty. */
 export type McpServerJson =
@@ -91,7 +98,7 @@ export function buildAddServer(
 
   if (!isMcpName(name)) {
     return {
-      error: "a name is letters, digits, dash, underscore, slash or @, and starts with one",
+      error: "a name is letters, digits, dashes and underscores, and does not start with a dash",
     };
   }
 

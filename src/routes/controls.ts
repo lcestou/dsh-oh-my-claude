@@ -9,7 +9,7 @@ import { UNHANDLED } from "./context.js";
 import type { RouteHandler } from "./context.js";
 import type { RouteCtx } from "../sessions.js";
 import { livingModelId } from "../model-ids.js";
-import { buildAddServer, isMcpName, scopeNeedsCwd } from "../mcp-add-remove.js";
+import { buildAddServer, isRemovableName, scopeNeedsCwd } from "../mcp-add-remove.js";
 import { errorText } from "../process.js";
 import {
   PERMISSION_MODES,
@@ -808,7 +808,7 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
     if (req.method === "POST" && url.pathname === `${ROUTE_PREFIX}/mcp-servers/remove`) {
       const body = await readBody(req);
 
-      if (!isMcpName(body.name)) {
+      if (!isRemovableName(body.name)) {
         return json(res, 400, { error: "name required" });
       }
 

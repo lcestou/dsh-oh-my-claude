@@ -457,6 +457,7 @@ import type {
       "plugin changes",
     ],
     ["/mcp-servers/remove", { session: "sid1", name: "srv" }, "MCP server changes"],
+    ["/mcp-servers/remove", { session: "sid1", name: "my.server" }, "MCP server changes"],
     [
       "/mcp-servers/add",
       { session: "sid1", name: "srv", scope: "user", transport: "stdio", command: "x" },
