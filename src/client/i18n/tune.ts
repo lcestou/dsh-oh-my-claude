@@ -9,6 +9,7 @@ export const en = {
   "tune.errOutput": "output limit must be a whole number between {min} and {max}",
   "tune.errNotJson": "settings.json is not valid JSON",
   "tune.errNotObject": "settings.json must be a JSON object",
+  "tune.errRule": "a rule is a tool name, optionally with a specifier: Bash(npm run:*)",
   "tune.errChangedOnDisk":
     "settings.json changed on disk; the tab now shows the new values, try again",
   "tune.errFableUnread":
@@ -121,6 +122,7 @@ export const zh = {
   "tune.errOutput": "输出上限必须是 {min} 到 {max} 之间的整数",
   "tune.errNotJson": "settings.json 不是有效的 JSON",
   "tune.errNotObject": "settings.json 必须是 JSON 对象",
+  "tune.errRule": "规则是一个工具名称，可以附带限定条件：Bash(npm run:*)",
   "tune.errChangedOnDisk": "settings.json 已在磁盘上更改；标签页现在显示新值，请重试",
   "tune.errFableUnread": "无法设置 Fable 顾问：无法读取用量额度状态（{error}）。",
   "tune.errFableCredits": "Fable 顾问会消耗用量额度。请先在终端运行 /model fable 启用。",

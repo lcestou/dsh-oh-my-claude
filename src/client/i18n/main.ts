@@ -703,6 +703,9 @@ export const en = {
   "main.selection.noProcess":
     "Claude isn't running for this session. Send a message first, then ask again.",
   "main.error.noLiveProcess": "Claude isn't running for this session. Send a message first.",
+  "main.error.noReply": "Claude Code did not answer within {n} seconds",
+  "main.error.notListening":
+    "Claude Code did not take the request, its process is closing. Try again in a moment",
   "main.error.unreachable": "dsh did not answer. Check that it is running, then try again.",
   "main.error.signedOut":
     "dsh no longer accepts this browser (HTTP 401). Open dsh again with its sign-in link.",
@@ -1397,6 +1400,8 @@ export const zh = {
   "main.selection.asking": "正在提问…",
   "main.selection.noProcess": "此会话的 Claude 未在运行。请先发送一条消息，再提问。",
   "main.error.noLiveProcess": "此会话的 Claude 未在运行。请先发送一条消息。",
+  "main.error.noReply": "Claude Code 在 {n} 秒内没有响应",
+  "main.error.notListening": "Claude Code 没有接收请求，它的进程正在关闭。请稍后重试",
   "main.error.unreachable": "dsh 没有响应。请确认它正在运行，然后重试。",
   "main.error.signedOut": "dsh 不再接受此浏览器（HTTP 401）。请用 dsh 的登录链接重新打开。",
   "main.error.status": "dsh 未能完成此操作（HTTP {status}）。请重试。",

@@ -1174,7 +1174,14 @@ function PermissionsBlock({
 
   const change = async (action: "add" | "remove", ruleKind: PermissionKind, rule: string) => {
     setError("");
-    const failure = await apply((text) => setPermissionRule(text, ruleKind, rule, action));
+
+    const failure = await apply((text) => {
+      const out = setPermissionRule(text, ruleKind, rule, action);
+
+      return out.error === undefined
+        ? out
+        : { error: t(out.error === "rule" ? "tune.errRule" : "tune.errNotObject") };
+    });
 
     if (failure) {
       setError(failure);

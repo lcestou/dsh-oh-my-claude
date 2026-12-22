@@ -3897,7 +3897,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     );
 
     if (how !== "restore" && how !== "drop" && how.text.trim() === "" && kept.length === 0) {
-      return { ok: false, reason: "error", error: "text must be non-empty" };
+      return { ok: false, reason: "error", error: serverText("steerBlank") };
     }
 
     clearTimeout(hold.timer);
@@ -3921,7 +3921,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       back.set(holdId, { ...hold, timer: this.holdTimer(sessionId, holdId) });
       this.publishAsides(sessionId);
 
-      return { ok: false, reason: "error", error: "session not reachable" };
+      return { ok: false, reason: "error", error: serverText("sessionUnreachable") };
     }
 
     const first = hold.messages[0];
@@ -4052,7 +4052,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     if (!agent?.cancel || !agent.whenIdle) {
       await this.releaseHold(sessionId, held.holdId, "restore");
 
-      return { ok: false, reason: "error", error: "this dsh cannot cut a turn short" };
+      return { ok: false, reason: "error", error: serverText("steerNoCut") };
     }
 
     agent.cancel({ kind: "user" }, { keepInbox: true });
@@ -4105,7 +4105,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     });
 
     if (!conv.ok) {
-      return { ...reply, ok: false, error: `files rewound, conversation not: ${conv.error}` };
+      return { ...reply, ok: false, error: serverText("rewindHalf", { error: conv.error }) };
     }
 
     return reply;
@@ -4416,7 +4416,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return { ok: true };
     }
 
-    return { ok: false, error: "the CLI answered without a sign-in page" };
+    return { ok: false, error: serverText("mcpNoAuthPage") };
   }
 
   /** Pin one MCP server's tools back to asking, or clear the pin
@@ -5166,7 +5166,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const cli = await probeCli(execFile, this.commandFor(host), host);
 
     if (!cli.flags) {
-      return { ok: false, error: "skill report failed to start: no claude binary on this box" };
+      return { ok: false, error: serverText("skillReportNoCli") };
     }
 
     // Without --no-session-persistence a one-shot leaves a transcript under the workspace's project
@@ -5231,14 +5231,16 @@ export class ClaudeCodeAdapter extends LlmAdapter {
               return skillDoctorReply(
                 event && event.type === "result" ? event : null,
                 !persist,
-                `skill report failed to start: ${(proc.stderr || proc.stray).trim() || `claude exited ${proc.exitCode}`}`,
+                serverText("skillReportNotStarted", {
+                  error: (proc.stderr || proc.stray).trim() || `claude exited ${proc.exitCode}`,
+                }),
               );
             }
           }
         })(),
         new Promise<SkillDoctorReply>((resolve) => {
           timer = setTimeout(
-            () => resolve({ ok: false, error: "the skill report timed out" }),
+            () => resolve({ ok: false, error: serverText("skillReportTimeout") }),
             20_000,
           );
         }),
@@ -5391,7 +5393,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const found = await this.agentFor(sessionId);
 
     if (!found) {
-      return { ok: false, error: "session not reachable" };
+      return { ok: false, error: serverText("sessionUnreachable") };
     }
 
     try {

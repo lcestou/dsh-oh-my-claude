@@ -556,7 +556,7 @@ export function validateBoxes(input: unknown): ValidatedBoxes {
   }
 
   if (input.length > MAX_BOXES) {
-    return { error: `at most ${MAX_BOXES} boxes` };
+    return { error: serverText("boxesMax", { n: String(MAX_BOXES) }) };
   }
 
   const boxes: Array<Box> = [];
@@ -571,7 +571,7 @@ export function validateBoxes(input: unknown): ValidatedBoxes {
     const token = (stringOf(b.token) ?? "").trim();
 
     if (!name || name.length > 40) {
-      return { error: "each box needs a name (1-40 chars)" };
+      return { error: serverText("boxNameLength") };
     }
 
     let parsed: URL;
@@ -579,19 +579,19 @@ export function validateBoxes(input: unknown): ValidatedBoxes {
     try {
       parsed = new URL(url);
     } catch {
-      return { error: `"${name}": url must be absolute http(s)` };
+      return { error: serverText("boxAddress", { name }) };
     }
 
     if (!/^https?:$/.test(parsed.protocol)) {
-      return { error: `"${name}": url must be http(s)` };
+      return { error: serverText("boxAddress", { name }) };
     }
 
     if (token.length > 200) {
-      return { error: `"${name}": token too long` };
+      return { error: serverText("boxTokenLong", { name }) };
     }
 
     if (seen.has(url)) {
-      return { error: `"${name}": duplicate url` };
+      return { error: serverText("boxAddressTwice", { name }) };
     }
 
     seen.add(url);
@@ -648,7 +648,7 @@ export function validateSshBoxes(input: unknown): ValidatedSshBoxes {
   }
 
   if (input.length > MAX_BOXES) {
-    return { error: `at most ${MAX_BOXES} SSH boxes` };
+    return { error: serverText("sshBoxesMax", { n: String(MAX_BOXES) }) };
   }
 
   const boxes: Array<SshBox> = [];
@@ -661,7 +661,7 @@ export function validateSshBoxes(input: unknown): ValidatedSshBoxes {
     const host = (stringOf(b.host) ?? "").trim();
 
     if (!name || name.length > 40) {
-      return { error: "each SSH box needs a name (1-40 chars)" };
+      return { error: serverText("sshBoxNameLength") };
     }
 
     // The name has to slug to a non-empty, unique provider id, else two boxes would collide on one
@@ -669,23 +669,23 @@ export function validateSshBoxes(input: unknown): ValidatedSshBoxes {
     const id = sshBoxProviderId(name);
 
     if (id === "claude-code-") {
-      return { error: `"${name}": name needs a letter or digit` };
+      return { error: serverText("boxNameLetters", { name }) };
     }
 
     if (ids.has(id)) {
-      return { error: `"${name}": another box already uses that name` };
+      return { error: serverText("boxNameTwice", { name }) };
     }
 
     if (!host || host.length > 200) {
-      return { error: `"${name}": host is required (1-200 chars)` };
+      return { error: serverText("boxHostLength", { name }) };
     }
 
     if (!/^[A-Za-z0-9][A-Za-z0-9._@:%+-]*$/.test(host)) {
-      return { error: `"${name}": host has invalid characters` };
+      return { error: serverText("boxHostChars", { name }) };
     }
 
     if (hosts.has(host)) {
-      return { error: `"${name}": duplicate host ${host}` };
+      return { error: serverText("boxHostTwice", { name, host }) };
     }
 
     ids.add(id);
@@ -761,25 +761,25 @@ export function validateRemoteWorkspaceInput(input: unknown): ValidatedRemoteWor
   const remoteCwd = (stringOf(b.remoteCwd) ?? "").trim();
 
   if (!name || name.length > 40) {
-    return { error: "name is required (1-40 chars)" };
+    return { error: serverText("remoteName") };
   }
 
   if (!host || host.length > 200 || !/^[A-Za-z0-9][A-Za-z0-9._@:%+-]*$/.test(host)) {
-    return { error: "a valid ssh host is required" };
+    return { error: serverText("remoteHost") };
   }
 
   // remoteCwd is single-quoted into a remote `cd`, so a newline or NUL is the only break-out risk;
   // require an absolute path since a quoted `~` does not expand.
   if (!remoteCwd || remoteCwd.length > 4096) {
-    return { error: "remote path is required" };
+    return { error: serverText("remotePath") };
   }
 
   if (/[\n\r\0]/.test(remoteCwd)) {
-    return { error: "remote path has invalid characters" };
+    return { error: serverText("remotePathChars") };
   }
 
   if (!remoteCwd.startsWith("/")) {
-    return { error: "remote path must be absolute (start with /)" };
+    return { error: serverText("remotePathAbsolute") };
   }
 
   return { value: { name, host, remoteCwd } };
@@ -940,7 +940,7 @@ export async function cappedText(
   r: { text(): Promise<string>; body?: ReadableStream<Uint8Array> | null },
   max = PROBE_REPLY_MAX,
 ): Promise<string> {
-  const tooBig = () => new Error(`reply larger than ${max / 1_048_576} MB, not read`);
+  const tooBig = () => new Error(serverText("boxReplyBig", { mb: String(max / 1_048_576) }));
 
   if (!r.body) {
     const text = await r.text();
@@ -1067,15 +1067,15 @@ export async function probeBox(
     }
 
     if (r.status === 401 || r.status === 403) {
-      return { ok: false, error: "login required: add this box's dsh token" };
+      return { ok: false, error: serverText("boxNeedsToken") };
     }
 
     if (r.status === 404) {
-      return { ok: false, error: "dsh-oh-my-claude missing or too old on this box" };
+      return { ok: false, error: serverText("boxNeedsPlugin") };
     }
 
     if (!r.ok) {
-      return { ok: false, error: `HTTP ${r.status}` };
+      return { ok: false, error: serverText("boxStatus", { status: String(r.status) }) };
     }
 
     // The body is another instance of this plugin answering the same route with a JSON object;
@@ -1084,12 +1084,25 @@ export async function probeBox(
 
     return isJsonObject(answer)
       ? { ok: true, status: answer }
-      : { ok: false, error: "the box answered with something other than a JSON object" };
+      : { ok: false, error: serverText("boxNotPlugin") };
   } catch (error) {
+    // A page where the plugin's JSON should be: another program answers at that address.
+    if (error instanceof SyntaxError) {
+      return { ok: false, error: serverText("boxNotPlugin") };
+    }
+
     const cause =
       error instanceof Error && error.cause instanceof Error ? error.cause.message : undefined;
 
-    return { ok: false, error: (cause ?? errorText(error)).slice(0, 200) };
+    const timedOut = error instanceof Error && error.name === "TimeoutError";
+    const text = (cause ?? errorText(error)).slice(0, 200);
+
+    // `fetch` hangs the socket's own words (ECONNREFUSED, a DNS miss) on `cause`; bare, they do not
+    // say it is the box that is silent.
+    return {
+      ok: false,
+      error: cause !== undefined || timedOut ? serverText("boxNoAnswer", { detail: text }) : text,
+    };
   }
 }
 
@@ -1448,14 +1461,14 @@ async function sshTranscripts(
     const parsed: unknown = JSON.parse(r.out);
 
     if (!Array.isArray(parsed)) {
-      return { ok: false, error: "unexpected remote output" };
+      return { ok: false, error: serverText("boxSessionsUnread") };
     }
 
     // Our own lister prints TranscriptListItem[]; a row without an id is dropped, and the client
     // re-reads each other field defensively.
     return { ok: true, sessions: parsed.filter(isListItem) };
   } catch {
-    return { ok: false, error: "unparseable remote output" };
+    return { ok: false, error: serverText("boxSessionsUnread") };
   }
 }
 
@@ -1810,7 +1823,7 @@ async function writeWithBackup(
     const now = (await readAt(box, path))?.mtimeMs ?? 0;
 
     if (now !== expect) {
-      throw new Error(`${path} changed since it was opened; reopen it and redo the edit`);
+      throw new Error(serverText("fileChanged", { path }));
     }
   }
 
@@ -2467,11 +2480,11 @@ export async function openTranscriptOnce(
   const folded = await firstTranscript(dirs, reseedFrom ?? id);
 
   if (folded === undefined) {
-    throw new Error("transcript not found");
+    throw new Error(serverText("transcriptNotFound"));
   }
 
   if (folded.turns.length === 0) {
-    throw new Error("transcript has no completed turn");
+    throw new Error(serverText("transcriptNoTurn"));
   }
 
   // The version this dsh writes decides both the header below and the shape of every tool result.
@@ -4010,14 +4023,11 @@ export function registerSessionRoutes(
                 child.stderr?.on("data", look);
                 child.on("close", () =>
                   resolve({
-                    error: text.trim().split(/\r?\n/).at(-1) ?? "tailscale login ended",
+                    error: text.trim().split(/\r?\n/).at(-1) || serverText("tailscaleEnded"),
                   }),
                 );
                 child.on("error", (e) => resolve({ error: e.message }));
-                setTimeout(
-                  () => resolve({ error: "no approval link within 15 s" }),
-                  15_000,
-                ).unref();
+                setTimeout(() => resolve({ error: serverText("tailscaleNoLink") }), 15_000).unref();
               });
 
               if (typeof link === "string") {
@@ -4025,7 +4035,9 @@ export function registerSessionRoutes(
               }
 
               return json(res, 200, {
-                error: `${link.error}. Run \`sudo tailscale login\` in a terminal${boxHost ? ` on ${boxHost}` : ""}.`,
+                error: boxHost
+                  ? serverText("tailscaleRunOn", { error: link.error, host: boxHost })
+                  : serverText("tailscaleRun", { error: link.error }),
               });
             }
 
@@ -4101,7 +4113,7 @@ export function registerSessionRoutes(
                 dirsHost !== "" &&
                 !(await readSshBoxes(sshBoxesPath)).some((b) => b.host === dirsHost)
               ) {
-                return json(res, 400, { error: `unknown box ${dirsHost}` });
+                return json(res, 400, { error: serverText("boxGone") });
               }
 
               const box: FsBox = { sshHost: dirsHost };
@@ -4134,7 +4146,10 @@ export function registerSessionRoutes(
 
                 if (level === null) {
                   return json(res, 404, {
-                    error: `${dir || "~"}: no such directory${dirsHost ? ` on ${dirsHost}` : ""}`,
+                    error: serverText(dirsHost ? "noFolderOn" : "noFolder", {
+                      dir: dir || "~",
+                      host: dirsHost,
+                    }),
                   });
                 }
 
@@ -4176,7 +4191,7 @@ export function registerSessionRoutes(
                     .some((ch) => ch === "/" || (backslash && ch === "\\") || ch < " ");
 
                 if (!segment) {
-                  return json(res, 400, { error: `"${name}" is not a folder name` });
+                  return json(res, 400, { error: serverText("folderName", { name }) });
                 }
 
                 const dir = child(parent, name);
@@ -4208,7 +4223,7 @@ export function registerSessionRoutes(
 
                 if (!reg) {
                   return json(res, 501, {
-                    error: "workspaceRegistry is not available on this host",
+                    error: serverText("workspacesUnavailable"),
                   });
                 }
 
@@ -4228,7 +4243,9 @@ export function registerSessionRoutes(
                 try {
                   ws = await reg.create(dir, `${name} · ${boxHost}`);
                 } catch (error) {
-                  return json(res, 500, { error: `create workspace: ${errorText(error)}` });
+                  return json(res, 500, {
+                    error: serverText("workspaceNotCreated", { error: errorText(error) }),
+                  });
                 }
 
                 const rwPath = remoteWorkspacesPath;
@@ -4277,7 +4294,7 @@ export function registerSessionRoutes(
 
                 if (out.stuck) {
                   return json(res, 502, {
-                    error: `dsh refused to delete ${out.stuck}, so it is still in the sidebar. Try again.`,
+                    error: serverText("workspaceStuck", { name: out.stuck }),
                     workspaces: out.workspaces,
                   });
                 }
@@ -4332,7 +4349,7 @@ export function registerSessionRoutes(
               const loginBoxes = await readSshBoxes(sshBoxesPath);
 
               if (loginHost !== THIS_BOX && !loginBoxes.some((b) => b.host === loginHost)) {
-                return json(res, 400, { error: "unknown box" });
+                return json(res, 400, { error: serverText("boxGone") });
               }
 
               // The box runs its own claude by the configured name; this box's resolved absolute
@@ -4359,7 +4376,7 @@ export function registerSessionRoutes(
               const loginBoxes = await readSshBoxes(sshBoxesPath);
 
               if (loginHost !== THIS_BOX && !loginBoxes.some((b) => b.host === loginHost)) {
-                return json(res, 400, { error: "unknown box" });
+                return json(res, 400, { error: serverText("boxGone") });
               }
 
               const submit = await submitSshLoginCode(
@@ -4382,7 +4399,7 @@ export function registerSessionRoutes(
               const loginBoxes = await readSshBoxes(sshBoxesPath);
 
               if (loginHost !== THIS_BOX && !loginBoxes.some((b) => b.host === loginHost)) {
-                return json(res, 400, { error: "unknown box" });
+                return json(res, 400, { error: serverText("boxGone") });
               }
 
               const poll = await pollSshLogin(loginHost, verifyLogin(loginHost));
@@ -4405,7 +4422,7 @@ export function registerSessionRoutes(
               const logoutBoxes = await readSshBoxes(sshBoxesPath);
 
               if (logoutHost !== THIS_BOX && !logoutBoxes.some((b) => b.host === logoutHost)) {
-                return json(res, 400, { error: "unknown box" });
+                return json(res, 400, { error: serverText("boxGone") });
               }
 
               deleteSshToken(dirname(sshBoxesPath), logoutHost);
@@ -4463,7 +4480,7 @@ export function registerSessionRoutes(
                       host: b.host,
                       provider,
                       ok: false,
-                      error: r?.error ?? "no reply",
+                      error: r?.error ?? serverText("boxSessionsUnread"),
                     };
                   }
 
@@ -4540,7 +4557,7 @@ export function registerSessionRoutes(
               const box = (await readBoxes(boxesPath)).find((b) => b.url === target);
 
               if (!box) {
-                return json(res, 400, { error: "unknown box" });
+                return json(res, 400, { error: serverText("boxGone") });
               }
 
               const p = await probeBox(box, fetch, `ssh-boxes/login/${loginProxy[1]}`, {
@@ -4562,7 +4579,7 @@ export function registerSessionRoutes(
               const box = boxes.find((b) => b.url === urlParam);
 
               if (!box) {
-                return json(res, 404, { error: "unknown box" });
+                return json(res, 404, { error: serverText("boxGone") });
               }
 
               if (req.method === "GET") {

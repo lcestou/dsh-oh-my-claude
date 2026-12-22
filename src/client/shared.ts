@@ -552,11 +552,18 @@ export const isJsonString = (value: Json | undefined): value is string => typeof
 /** True for a JSON number; a numeric string is not one. */
 export const isJsonNumber = (value: Json | undefined): value is number => typeof value === "number";
 
-/** A server message as a person reads it: the one refusal they can hit by acting before a turn
- *  starts gets dsh's language; every other message passes through as written. A reply's own `error`
+/** A server message as a person reads it. The texts a control request to Claude Code fails with stay
+ *  English on the server, which logs them too, and get dsh's language here, also inside a longer
+ *  message; every other message passes through as written. A reply's own `error`
  *  field goes through here where it is drawn; a caught value goes through `errorText`. */
 export const shownError = (message: string): string =>
-  message.startsWith("no live Claude process") ? t("main.error.noLiveProcess") : message;
+  message.startsWith("no live Claude process")
+    ? t("main.error.noLiveProcess")
+    : message
+        .replace(/no reply from claude within (\d+)s/, (_all, n: string) =>
+          t("main.error.noReply", { n }),
+        )
+        .replace("claude process is not accepting input", () => t("main.error.notListening"));
 
 /** What a browser calls a request that got no answer at all: Chromium, Firefox and Safari in turn. */
 const NO_ANSWER = /^(Failed to fetch|NetworkError when attempting|Load failed|network error)/i;

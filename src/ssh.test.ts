@@ -127,7 +127,7 @@ import { sshBoxProviderId, validateRemoteWorkspaceInput, validateSshBoxes } from
       { name: "one", host: "h" },
       { name: "two", host: "h" },
     ]).error ?? "",
-    /duplicate host/,
+    /another box already uses the host h/,
   );
 }
 

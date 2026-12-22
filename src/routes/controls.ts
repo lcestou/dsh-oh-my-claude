@@ -206,7 +206,7 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
           : undefined;
 
       if (hostParam && !saved) {
-        return json(res, 404, { error: "no such box" });
+        return json(res, 404, { error: serverText("boxGone") });
       }
 
       if (hostParam === null && !sid) {
@@ -429,7 +429,7 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
       const text = body.text ?? "";
 
       if (text.length > 20_000) {
-        return json(res, 400, { error: "text too long" });
+        return json(res, 400, { error: serverText("starterLong", { max: "20,000" }) });
       }
 
       setStarter?.(sid, text);
@@ -663,7 +663,7 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
       } catch (error) {
         return json(res, 200, {
           ok: false,
-          error: `skill report failed: ${errorText(error)}`,
+          error: serverText("skillReportFailed", { error: errorText(error) }),
         });
       }
     }
