@@ -21,6 +21,13 @@ import { tempDir } from "./test-tmp.js";
 /** A whole token from the earlier setup-token flow: the ~100-char shape the store insists on. */
 const FULL = `sk-ant-oat01-${"A_b9".repeat(20)}`;
 
+/** Polls `cond` every 5 ms for up to five seconds. */
+const until = async (cond: () => boolean) => {
+  for (let i = 0; i < 1000 && !cond(); i++) {
+    await sleep(5);
+  }
+};
+
 /** One spawned stand-in: the real `ChildProcess` the login drives, its stdout to emit on, what
  *  was typed at its stdin, and whether it was killed. */
 interface FakeChild {
@@ -196,7 +203,7 @@ const no = async () => false;
   };
 
   const submit = submitSshLoginCode("nova", "  thecode123  ", verify, 2000);
-  await sleep(650);
+  await until(() => child().written.includes("\r"));
   assert.ok(child().written.includes("thecode123"));
   // The carriage-return submit lands after the type (the Ink prompt ignores a bare newline).
   assert.ok(child().written.includes("\r"));
@@ -225,7 +232,7 @@ const no = async () => false;
   // The start resolves on its 250ms poll, so the time to live has to outlast that first.
   await startSshLogin("box-ttl", spawnFn, 2000, "claude", 700);
   assert.equal(child().killed, false);
-  await sleep(700);
+  await until(() => child().killed);
   assert.equal(child().killed, true, "killed once the time to live passed");
 }
 

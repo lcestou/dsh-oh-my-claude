@@ -92,7 +92,7 @@ import type { ExecLike, ToolResultMeta, TranslatorBlock, TurnRecord } from "./ad
 import { PERMISSION_MODES } from "./state.js";
 import { isJsonValue, isRec } from "./decode.js";
 import { isBlocks } from "./adapter/prompt.js";
-import { AUTO_UNCHECKED_REFUSAL } from "./adapter/cli.js";
+import { AUTO_UNCHECKED_REFUSAL, missingFlags } from "./adapter/cli.js";
 import {
   CHILD_ENV,
   childEnv,
@@ -492,7 +492,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { tmpdir } from "node:os";
 import { firstPartyOf, forgetFirstParty } from "./first-party.js";
-import { unwatchSettings } from "./adapter/routing.js";
+import { unwatchSettings, watchSettingsIn } from "./adapter/routing.js";
 import { homedir } from "node:os";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { serverText } from "./locale.js";
@@ -2091,6 +2091,12 @@ assert.ok(!remoteProbe.flags.has("--forward-subagent-text"));
   const blind = (await probeCli(helpful(""), "claude", "rigel")).flags;
   assert.ok(!blind?.has("--effort"));
   assert.ok(blind?.has("--input-format") && blind?.has("--resume"));
+
+  // What an updated CLI stopped listing is named for the log; no answer from the probe names nothing.
+  const all = missingFlags(new Set());
+  assert.ok(all.includes("--effort") && !all.includes("--thinking-display"));
+  assert.deepEqual(missingFlags(new Set(all.filter((f) => f !== "--effort"))), ["--effort"]);
+  assert.deepEqual(missingFlags(null), []);
 }
 
 // A turn whose CLI died on a flag it does not have: the adapter takes the flag out of every later
@@ -5869,13 +5875,13 @@ console.log("schema-guard ok");
   stdin.on("data", (d) => (written += d));
   assert.equal(proc.write("hello\n"), true);
   stdout.write('{"type":"system","subtype":"init"}\n');
-  await sleep(20);
+  await until(() => written !== "" && proc.queue.lines.length > 0);
   assert.equal(written, "hello\n");
   assert.equal(proc.queue.lines.length, 1, "stdout line reached the queue");
   assert.equal(proc.alive, true);
   assert.equal(proc.steers.size, 0, "a fresh process starts with no pending steers");
   proc.kill();
-  await sleep(20);
+  await until(() => !proc.alive);
   assert.equal(terminated, 1);
   assert.equal(proc.alive, false);
   assert.equal(proc.exitCode, 143);
@@ -5910,7 +5916,7 @@ console.log("schema-guard ok");
   stdout.write('{"type":"system","subtype":"session_title_changed","title":"Fix the build"}\n');
   stdout.write('{"type":"assistant"}\n');
   stdout.write('{"type":"result","subtype":"success","result":"done"}\n');
-  await sleep(20);
+  await until(() => proc.queue.lines.length === 3);
   assert.deepEqual(acked, [1], "the title frame is used on arrival; queued lines wait for a turn");
   assert.equal((await proc.nextEvent())?.type, "system");
   assert.equal((await proc.nextEvent())?.type, "assistant");
@@ -5957,7 +5963,7 @@ console.log("schema-guard ok");
   stdout.write(
     `${JSON.stringify({ type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "b1" }] })}\n`,
   );
-  await sleep(20);
+  await until(() => acked.length === 2);
   assert.deepEqual(acked, [0, 2], "both snapshots are used on arrival");
   assert.equal(proc.queue.lines.length, 1, "only the tool result waits for a turn");
   assert.equal((await proc.nextEvent())?.type, "user");
@@ -6782,7 +6788,7 @@ console.log("auto on full access ok");
     ["temporary", "btw", "ultracode"],
     "the plugin's own three register at once; the catalog waits",
   );
-  await sleep(35);
+  await until(() => registered.length > 3);
   assert.deepEqual(registered.slice(3), ["mint"], "then one catalog name per wait");
   const second = a.bridgeCommands(["mint", "llama", "wish"], undefined);
   await Promise.all([first, second]);
@@ -6806,7 +6812,7 @@ console.log("auto on full access ok");
   const base = { on() {}, logger: { info() {}, warn() {} }, services: { commands }, fiber };
   const a = new ClaudeCodeAdapter(fakePluginContext(base), Config({ commandBridge: true }));
   const run = a.bridgeCommands(["mint", "llama", "wish"], undefined);
-  await sleep(35);
+  await until(() => registered.length > 3);
   fiber.uid = null;
   await run;
   assert.deepEqual(registered.slice(3), ["mint"], "nothing registers after the scope is gone");
@@ -6961,11 +6967,11 @@ console.log("auto on full access ok");
   // apply at boot — adds to the file rather than replacing it with its own short catalog.
   const b = new ClaudeCodeAdapter(fakePluginContext(base), Config({ commandBridge: true }));
   b.stateDir = dir;
-  await b.bridgeCommands(["compact"], undefined);
-  await until(async () => (await loadCommandCatalog(dir)).includes("compact"));
+  await b.bridgeCommands(["review", "btw"], undefined);
+  await until(async () => (await loadCommandCatalog(dir)).includes("review"));
   const after = await loadCommandCatalog(dir);
   assert.ok(
-    after.includes("llama") && after.includes("mint"),
+    after.includes("review") && after.includes("llama") && after.includes("mint"),
     `kept the earlier names: ${after.join(",")}`,
   );
   assert.ok(
@@ -7457,6 +7463,7 @@ console.log("keeper-mode ok");
     },
   };
 
+  /** Only for showing that nothing happens; anything awaited uses `until`. */
   const wait = (ms: number) => sleep(ms);
 
   // Thirty days is more than a timer holds, and a timer handed too much fires after 1 ms.
@@ -7469,7 +7476,7 @@ console.log("keeper-mode ok");
   idleAdapter.armIdle("s1", proc);
   const first = idleAdapter.idleDeadlineMap.get("s1") ?? 0;
   assert.ok(first > Date.now() + 900, "deadline is one timeout out");
-  await wait(600);
+  await until(() => injected.length === 1);
   assert.deepEqual(injected, ["idle_warning"], "warning queued at half the timeout");
   assert.equal(killed, 0);
   assert.equal(idleAdapter.extendIdle("s1"), true);
@@ -7477,19 +7484,19 @@ console.log("keeper-mode ok");
     (idleAdapter.idleDeadlineMap.get("s1") ?? 0) > first + 500,
     "extend pushed the deadline",
   );
-  await wait(600);
+  await until(() => injected.length === 2);
   assert.equal(killed, 0, "extend postponed the kill");
   assert.equal(injected.length, 2, "a second warning after the extend");
-  await wait(600);
+  await until(() => killed === 1);
   assert.equal(killed, 1, "killed at the new deadline");
   assert.equal(proc.idleKilled, true);
   assert.equal(idleAdapter.idleDeadlineMap.get("s1"), null);
   assert.equal(idleAdapter.extendIdle("s1"), false, "nothing armed: extend is a no-op");
 
   // Aux streams never warn; clearIdle stops the kill.
-  idleAdapter.armIdle("aux", proc, false);
+  idleAdapter.armIdle("aux", proc, false, 200);
   idleAdapter.clearIdle("aux");
-  await wait(1100);
+  await wait(300);
   assert.equal(killed, 1, "cleared watchdog does not kill");
   assert.equal(injected.length, 2, "aux stream queued no warning");
 
@@ -7506,7 +7513,7 @@ console.log("keeper-mode ok");
   );
   idleAdapter.clearIdle("s2");
   idleAdapter.armIdle("s3", proc, false, 200);
-  await wait(400);
+  await until(() => killed === 2);
   assert.equal(killed, 2, "the longer deadline still kills");
   assert.equal(proc.idleKilledAfterMs, 200, "the kill records the deadline it used");
   // An approval, a question or a plan review left open: the silence is the person's, not the
@@ -7521,7 +7528,7 @@ console.log("keeper-mode ok");
   assert.ok((idleAdapter.idleDeadlineMap.get("s4") ?? 0) > Date.now(), "the watchdog stays armed");
   assert.equal(idleAdapter.idleReply("s4").deadline, null, "but the tab is shown no countdown");
   idleAdapter.awaitingInput.delete("s4");
-  await wait(400);
+  await until(() => killed === 3);
   assert.equal(killed, 3, "answered, a silent process is killed as before");
   console.log("idle-watchdog ok");
 }
@@ -8477,6 +8484,11 @@ console.log("interrupt-on-abort ok");
     return true;
   };
 
+  // The real two-second look, at 1 ms.
+  const drain = adapter.drainAdopted.bind(adapter);
+  adapter.drainAdopted = (proc, id, _everyMs, _tries, text, ready) =>
+    drain(proc, id, 1, 2000, text, ready);
+
   const procs: Array<any> = [];
 
   const queued = (...lines: Array<object>) => {
@@ -8498,7 +8510,8 @@ console.log("interrupt-on-abort ok");
   adapter.reattachWake(queued(notice), "stopped", new Set(["running"]));
   adapter.reattachWake(queued(notice), "running", new Set(["running"]));
   adapter.reattachWake(queued(notice, reply), "answered", new Set(["running"]));
-  await sleep(2500);
+  // "stopped" was handed over first, so it has been looked at by the time both others are woken.
+  await until(() => sent.length >= 2);
 
   for (const proc of procs) {
     proc.alive = false;
@@ -8663,6 +8676,7 @@ console.log("interrupt-on-abort ok");
   const adapter = new ClaudeCodeAdapter(bareCtx(), Config({}));
   adapter.mcp = fakeBridge();
   let agentLive = false;
+  let answered = false;
   const written: Array<string> = [];
 
   const proc = fakeProc({
@@ -8682,6 +8696,7 @@ console.log("interrupt-on-abort ok");
             ? { subtype: "success", request_id: r.request_id, response: {} }
             : { subtype: "error", request_id: r.request_id, error: "no live agent" },
         });
+        answered = true;
       }, 0);
 
       return true;
@@ -8689,7 +8704,7 @@ console.log("interrupt-on-abort ok");
   });
 
   const background = adapter.reconnectBridge(proc, "s", 30, 100);
-  await sleep(5);
+  await until(() => answered);
   assert.equal(written.length, 1, "the first background try failed");
   assert.equal(proc.bridgeStale, true, "a reconnect still retrying is owed");
   agentLive = true;
@@ -9671,7 +9686,11 @@ console.log("interrupt-on-abort ok");
         env: { ANTHROPIC_BASE_URL: routerUrl, ANTHROPIC_DEFAULT_SONNET_MODEL_NAME: "Local Qwen" },
       }),
     );
-    await sleep(700);
+    // Told after the adapter is (listeners run in the order they were added), once per burst of
+    // writes: past it, the adapter has seen every write so far.
+    let bursts = 0;
+    watchSettingsIn(home, "test", () => bursts++);
+    await until(() => bursts > 0);
 
     // A router switched while Settings is open: the file changes, and the CLI is asked for its
     // lineup again, since the one in hand was answered under the old file.
@@ -9686,8 +9705,10 @@ console.log("interrupt-on-abort ok");
     // A write that leaves the routing variables alone asks nothing.
     await sleep(100);
     const settled = routedCli.spawned.length;
+    const seen = bursts;
     await writeFile(settings, JSON.stringify({ env: {}, theme: "dark" }));
-    await sleep(900);
+    await until(() => bursts > seen);
+    await sleep(100);
     assert.equal(routedCli.spawned.length, settled, "an unrelated settings write asks nothing");
     assert.equal(
       (await routed.prepare(turn)).spec.route,
@@ -11263,8 +11284,6 @@ const noticeHarness = () => {
   /** The content blocks of the nth stdin line, and its uuid. */
   const lineOf = (n: number) => stdinLine(writes[n]);
 
-  const settle = () => sleep(10);
-
   /** Waits up to two seconds for the nth stdin line: an image steer saves a copy to disk first,
    *  which a loaded machine (the gate runs eight test files at once) can take past a fixed 10 ms. */
   const written = async (n: number) => {
@@ -11368,7 +11387,7 @@ const noticeHarness = () => {
       },
     },
   );
-  await settle();
+  await until(() => oldProc.steers.size > 0);
   assert.equal(oldProc.sent.size, 0, "no fileRequestText: not marked sent");
   assert.equal(oldProc.steers.get("m4")?.boundary, true, "listed as waiting for the boundary");
 
@@ -11422,7 +11441,7 @@ const noticeHarness = () => {
       },
     },
   );
-  await settle();
+  await until(() => throwProc.steerPending && !throwProc.sent.has("r-m5"));
   assert.equal(throwProc.sent.has("r-m5"), false, "a failed load is not left marked sent");
   assert.equal(throwProc.steerPending, true, "and the park still delivers it");
   console.log("live attachment steers ok");
@@ -13764,8 +13783,8 @@ for (const [outcome, behavior, message] of [
     chunks.push(c);
   }
 
-  // Let a decision that settled as the stream closed write its answer.
-  await sleep(20);
+  // A decision that settled as the stream closed still has its answer to write.
+  await until(() => controlAnswers(written).length > 0);
 
   // The prompt itself goes down the same pipe and is not always JSON.
   const answers = controlAnswers(written);
@@ -13889,9 +13908,10 @@ console.log("approval beside relay ok");
       let item = queue.shift();
 
       while (typeof item === "function") {
+        const before = controlAnswers(written).length;
         item();
-        // Let the decision settle and write its answer before the next frame is read.
-        await sleep(5);
+        // The decision writes its answer before the next frame is read.
+        await until(() => controlAnswers(written).length > before);
         item = queue.shift();
       }
 
@@ -13927,7 +13947,7 @@ console.log("approval beside relay ok");
     chunks.push(c);
   }
 
-  await sleep(20);
+  await until(() => controlAnswers(written).length === 2);
 
   const answers = controlAnswers(written).map((r) => [
     pathIn(r, "behavior"),
@@ -14079,7 +14099,7 @@ console.log("approval beside relay ok");
     chunks.push(c);
   }
 
-  await sleep(20);
+  await until(() => controlAnswers(written).length > 0);
 
   const answers = controlAnswers(written).map((r) => [
     pathIn(r, "behavior"),
@@ -14674,3 +14694,6 @@ console.log("approval beside relay ok");
   new ClaudeCodeAdapter(bareCtx(), Config({})).modelsUpdated();
   console.log("models updated ok");
 }
+
+// Fake processes above never answer `list_models`, and its 10 s timers would hold the run open.
+process.exit(0);

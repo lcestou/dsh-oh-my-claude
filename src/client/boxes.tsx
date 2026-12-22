@@ -1,6 +1,6 @@
 // The boxes panel from the browser's side: the box rows, the login steps, the per-box settings editor,
 // and the JSON helpers the panel reads through.
-import { isNewer } from "../update.js";
+import { isNewer, updateRunEnd } from "../update.js";
 import { t, useLocale, activeLocale } from "./i18n.js";
 import { BOXES_EVENT, canBrowseDirs, OPEN_EVENT, RW_EVENT, SETTINGS_EVENT } from "./picker.js";
 import { SCOPE_LABELS, SETTINGS_SCOPES, isSettingsScope, overrideNote } from "./settings.js";
@@ -2251,7 +2251,7 @@ interface BoxUpdateState {
   installed: string | null;
   latest?: string;
   busy: boolean;
-  log: Array<{ ok: boolean; to: string | null; note?: string }>;
+  log: Array<{ ok: boolean; to: string | null; note?: string; failed?: boolean }>;
 }
 
 /** The Update button on a Boxes row, beside Log out, for a box the server sees behind: the same
@@ -2315,7 +2315,7 @@ function BoxUpdateButton({
         const last = s.log.at(-1);
         setState(s);
         setNote(last?.note ?? "");
-        setPhase(!last ? "failed" : last.ok ? "done" : last.to !== null ? "declined" : "failed");
+        setPhase(updateRunEnd(last));
 
         if (last?.ok) {
           onDone();

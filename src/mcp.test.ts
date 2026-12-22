@@ -660,7 +660,14 @@ console.log("mcp ok");
   assert.equal(held.openCalls("gone"), 0, "a refused call leaves nothing counted open");
   const started = Date.now();
   const pending = call("held", 2);
+
+  // At least this long, which the elapsed check below reads.
   await sleep(50);
+
+  for (let i = 0; i < 400 && held.openCalls("held") === 0; i++) {
+    await sleep(5);
+  }
+
   assert.equal(held.openCalls("held"), 1, "a held call counts as open");
   live = agent;
 

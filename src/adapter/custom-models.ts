@@ -160,6 +160,11 @@ export function saveCustomModels(
       delete all[provider];
     }
 
-    await writeJson(CUSTOM_MODELS_FILE(dir), all, { pretty: true });
+    await writeJson(CUSTOM_MODELS_FILE(dir), all, {
+      pretty: true,
+      fits: (raw) =>
+        fits(StoredLists, raw) &&
+        Object.values(StoredLists(raw)).every((list) => Array.isArray(checkCustomModels(list))),
+    });
   });
 }

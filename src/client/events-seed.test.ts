@@ -112,7 +112,11 @@ const counter = () => {
   openStream("c");
   const { c, read } = counter();
   seed("turns", "c", read, 30);
-  await sleep(60);
+
+  for (let i = 0; i < 400 && c.runs === 0; i++) {
+    await sleep(5);
+  }
+
   assert.equal(c.runs, 1, "no frame within the grace sends the read");
 }
 

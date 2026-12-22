@@ -130,7 +130,11 @@ const scoped = (uid: number): { ctx: PluginContext; fiber: { uid: number | null 
     1,
   );
   hub.coalesce("live-turn:s", () => ({ kind: "live-turn", session: "s", data: { n: 1 } }), 5);
-  await sleep(30);
+
+  for (let i = 0; i < 400 && !written.some((t) => t.startsWith("event: live-turn")); i++) {
+    await sleep(5);
+  }
+
   assert.ok(
     written.some((t) => t.startsWith("event: live-turn")),
     "the throw stayed in its timer and the next event went out",

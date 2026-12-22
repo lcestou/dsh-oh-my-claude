@@ -2,7 +2,7 @@
 // lists, such as an alias a local router sends to another model. They ride the same path as
 // settings.json's `modelPicker.options` rows, with a window and effort levels of their own.
 import { strict as assert } from "node:assert";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { KNOWN_MODELS, mergeCatalog, resolveModelInfo, withCustomModels } from "./catalog.js";
@@ -281,6 +281,17 @@ try {
     writeFileSync(CUSTOM_MODELS_FILE(dir), text);
     assert.deepEqual(await loadCustomModels(dir), {}, `file ${text}`);
   }
+
+  // A list read as nothing is not written over: the next save keeps the text it could not take.
+  const kept = JSON.stringify({ a: [{ model: "two words" }] });
+  writeFileSync(CUSTOM_MODELS_FILE(dir), kept);
+  await saveCustomModels(dir, "b", [{ model: "fine" }]);
+
+  const aside = readdirSync(dir).filter((name) => name.includes(".corrupt-"));
+  assert.ok(
+    aside.some((name) => readFileSync(join(dir, name), "utf8") === kept),
+    "a refused list is set aside",
+  );
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

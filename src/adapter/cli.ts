@@ -169,6 +169,14 @@ const GUARDED_FLAGS = [
   "--strict-mcp-config",
 ];
 
+/** The flags of `GUARDED_FLAGS` that `--help` stopped listing: a Claude Code update dropped or hid
+ *  them, so sessions run without what they did. Empty when the probe gave no answer.
+ *  `--thinking-display` has never been listed. */
+export const missingFlags = (flags: Set<string> | null): Array<string> =>
+  flags === null
+    ? []
+    : GUARDED_FLAGS.filter((flag) => flag !== "--thinking-display" && !flags.has(flag));
+
 /** The flag in `error: unknown option '--x'`, however the CLI wrapped the line. */
 export function unknownFlagIn(text: string): string | undefined {
   return /unknown option '(--[a-zA-Z][\w-]*)'/.exec(text)?.[1];

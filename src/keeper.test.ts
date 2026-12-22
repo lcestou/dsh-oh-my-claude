@@ -337,7 +337,7 @@ const hm = await spawnKeeper(
 const errMissing = lines(hm.stderr);
 const exitMissing = await hm.done;
 
-await wait(50);
+await until(() => errMissing.length > 0);
 
 assert.equal(exitMissing.exitCode, -1, "a spawn failure reads as exit -1");
 

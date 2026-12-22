@@ -251,3 +251,5 @@ mounts.set("claude-code-second", second);
 mounts.delete("claude-code-second");
 
 mounts.delete("claude-code");
+
+process.exit(0); // the fake never answers `list_models`, whose 10 s timer would hold the run open
