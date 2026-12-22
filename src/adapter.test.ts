@@ -6998,7 +6998,7 @@ console.log("command-catalog-live ok");
   a.stateDir = restored;
   await a.bridgeCommands(["from-disk"], undefined, false);
   await a.bridgeCommands(["from-frame"], undefined);
-  await sleep(50);
+  await until(async () => (await loadCommandCatalog(restored)).length > 0);
   assert.deepEqual(await loadCommandCatalog(restored), ["from-frame"], "only a frame stamps");
 
   // A restart restores from the file without a frame, so the load itself leaves out a name no
