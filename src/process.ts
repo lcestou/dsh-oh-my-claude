@@ -2817,6 +2817,9 @@ export class ClaudeProcess {
    *  no live agent for the session. The next turn, which implies one, reconnects before its prompt
    *  goes out. */
   bridgeStale: boolean = false;
+  /** Reattached with the last dsh's turn cut short: that turn's messages are in dsh's log without a
+   *  reply, so dsh sends them again. Cleared by the next turn, which marks them as sent. */
+  cutTurn: boolean = false;
   /** Set by the idle watchdog when it kills the process. */
   idleKilled: boolean = false;
   /** The silence it was allowed before that kill: longer while a tool call is out. */

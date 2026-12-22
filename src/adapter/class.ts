@@ -218,6 +218,7 @@ import { forkTranscriptText } from "../transcript.js";
 import { buildMirror } from "../claude-home.js";
 import { anthropicStatus, degradedNote, peekStatus } from "../anthropic-status.js";
 import { Translator, HOOK_RUNS_KEPT, applyTaskPatch } from "../translator.js";
+import { keysOfTurnBefore } from "./cut-turn.js";
 import { stopSettled } from "./stop-settle.js";
 import { mergeStopped, stopLiveTasks } from "./stopped-tasks.js";
 import { addTrusted, folderTrust, shippedConfig, shortPath, tildePath } from "./trust.js";
@@ -6740,6 +6741,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    *  queued is read by the next turn. `interrupted` is read before the boot resume clears the file. */
   reattachWake(proc: ClaudeProcess, sessionId: string, interrupted: ReadonlySet<string>): void {
     if (interrupted.has(sessionId)) {
+      proc.cutTurn = true;
       void this.drainAdopted(proc, sessionId);
 
       return;
@@ -8440,6 +8442,21 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   continuationFor(options: SessionOptions, forceFresh?: boolean): Continuation {
     const held = this.processes.get(registryKey(this.providerId, options.sessionId));
     const live = held?.alive && !forceFresh ? held : undefined;
+
+    // Output since the last dsh went down proves that turn's messages arrived. Without any, the
+    // prompt may have been lost on the way and goes out again.
+    if (live?.cutTurn) {
+      live.cutTurn = false;
+
+      if (live.hasTurnOutput()) {
+        const session = this.ctx?.sessions?.get?.(asSessionId(options.sessionId));
+
+        for (const key of keysOfTurnBefore(session?.snapshotEvents() ?? [])) {
+          live.sent.add(key);
+        }
+      }
+    }
+
     const fresh = afterLastAssistant(options.messages);
 
     const onlySent =
