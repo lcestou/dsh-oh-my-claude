@@ -16,6 +16,7 @@ import {
   childPath,
   copyScript,
   dirsScript,
+  eachLineAt,
   listDirsAt,
   listNamesAt,
   listScript,
@@ -396,6 +397,37 @@ import { tempDir } from "./test-tmp.js";
     "is asked again",
   );
   console.log("far cwd ok");
+}
+
+// A file read by its lines gives the lines a whole read gives, wherever a piece of it ends.
+{
+  const dir = tempDir("omc-lines-");
+  const path = join(dir, "rows.jsonl");
+
+  const cases = [
+    "",
+    "one",
+    "one\n",
+    "one\n\ntwo\r\nthree",
+    // Three-byte characters, so pieces of a power of two end inside one, over many short lines.
+    Array.from({ length: 90_000 }, (_, n) => `会话${n}`).join("\n"),
+    // A line longer than several pieces, between two short ones.
+    `a\n${"设".repeat(400_000)}\nb`,
+  ];
+
+  for (const text of cases) {
+    await writeFile(path, text);
+    const lines: Array<string> = [];
+    assert.equal(await eachLineAt({}, path, (line) => void lines.push(line)), true);
+    assert.deepEqual(lines, text.split("\n"));
+  }
+
+  assert.equal(await eachLineAt({}, join(dir, "gone.jsonl"), assert.fail), false, "no file");
+  await assert.rejects(
+    eachLineAt({}, dir, assert.fail),
+    "a directory is a fault, not an absent file",
+  );
+  console.log("lines ok");
 }
 
 console.log("remote-fs ok");

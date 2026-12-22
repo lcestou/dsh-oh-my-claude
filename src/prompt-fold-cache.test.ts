@@ -250,4 +250,49 @@ const box = {};
   assert.equal(bare.reads, 2);
 }
 
+// 5. A long transcript is parsed once per row and in pieces, with the event loop running between
+// them: parsed whole, and three times over, a long one froze every open session.
+{
+  clearTranscriptCache();
+  const path = join(tempDir("omc-fold-pieces-"), "long.jsonl");
+  const pad = "x".repeat(20_000);
+
+  const rows = Array.from({ length: 100 }, (_, n) => turn(1000 + n, `prompt ${n} ${pad}`)).join(
+    "\n",
+  );
+
+  await writeFile(path, rows);
+
+  const { parse } = JSON;
+  let total = 0;
+  // Parses in a row with nothing else let in. Not counted per pass of the event loop: a busy
+  // computer has Bun finish several reads in one.
+  let run = 0;
+  let longest = 0;
+
+  Object.defineProperty(JSON, "parse", {
+    configurable: true,
+    get() {
+      total += 1;
+      run += 1;
+      longest = Math.max(longest, run);
+      queueMicrotask(() => {
+        run = 0;
+      });
+
+      return parse;
+    },
+  });
+
+  try {
+    assert.equal((await transcriptPromptTurns({}, path))?.length, 100);
+  } finally {
+    Object.defineProperty(JSON, "parse", { configurable: true, writable: true, value: parse });
+  }
+
+  const lines = rows.split("\n").length;
+  assert.ok(total <= lines, `${total} parses for ${lines} lines`);
+  assert.ok(longest < lines / 2, `${longest} of ${lines} lines parsed in one go`);
+}
+
 console.log("prompt-fold-cache: ok");
