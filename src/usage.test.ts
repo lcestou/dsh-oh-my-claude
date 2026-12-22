@@ -632,11 +632,13 @@ console.log("breakdown-cache ok");
     writeFileSync(join(second, ".credentials.json"), readFileSync(join(home, ".credentials.json")));
     let disk = "";
     let writes = 0;
+    let landed = 0;
 
     const slowFirst = async (_file: string, value: unknown) => {
       const text = JSON.stringify(value);
       await sleep(writes++ === 0 ? 50 : 0);
       disk = text;
+      landed++;
     };
 
     const ok = async () => ({
@@ -646,7 +648,9 @@ console.log("breakdown-cache ok");
 
     const both = createUsageReader(join(dir, "order.json"), ok, () => clock, slowFirst);
     await Promise.all([both(home), both(second)]);
-    await sleep(120);
+
+    await until(() => landed > 1);
+
     assert.equal(writes, 2);
     // every login's reply, not just the slow first write's snapshot (which predates the second reply)
     const onDisk: Record<string, UsageMemo> = JSON.parse(disk).entries;

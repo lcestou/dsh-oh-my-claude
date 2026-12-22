@@ -331,3 +331,5 @@ assert.equal(disposed.length, 2);
 }
 
 console.log("account mounts ok");
+
+process.exit(0); // the fake never answers `list_models`, whose 10 s timer would hold the run open

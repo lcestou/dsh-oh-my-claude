@@ -10,6 +10,10 @@ import { UNHANDLED } from "./context.js";
 import { fakePluginContext } from "../test-context.js";
 
 let answer: { status: number; value: unknown } = { status: 0, value: null };
+
+/** Whether dsh also lists a provider that never answers; each list then takes the route's full wait. */
+let hung = true;
+
 let body: { [key: string]: JsonValue } = {};
 
 const route = secondOpinionRoutes({
@@ -24,7 +28,7 @@ const route = secondOpinionRoutes({
       listProviders: () => [
         { id: "claude-code" },
         { id: "local", name: "Local" },
-        { id: "hung", name: "Hung" },
+        ...(hung ? [{ id: "hung", name: "Hung" }] : []),
       ],
       // Claude's mount lists a model too, so only the provider filter keeps it out. `hung` never
       // answers, and the row must still come back without it.
@@ -73,6 +77,8 @@ assert.deepEqual(answer.value, {
   choices: [{ provider: "local", name: "Local", models: [{ id: "m1", name: "Model 1" }] }],
 });
 
+hung = false;
+
 // A model dsh does not list is refused; a listed one is saved; no model turns it off.
 await hit("POST", "/dsh-oh-my-claude/second-opinion/setting", { provider: "local", model: "nope" });
 
@@ -98,3 +104,5 @@ assert.equal(opinions.current(), undefined);
 assert.equal(await hit("GET", "/dsh-oh-my-claude/other"), UNHANDLED);
 
 console.log("second-opinion routes ok");
+
+process.exit(0); // the wait each list races against would hold the run open
