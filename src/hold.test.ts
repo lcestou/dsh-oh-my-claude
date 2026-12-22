@@ -88,7 +88,7 @@ assert.equal(
 
 assert.match(
   holdKillScript("n"),
-  /kill -TERM -- -"\$p" 2>\/dev\/null; sleep 5; kill -KILL -- -"\$p"/,
+  /kill -s TERM -- -"\$p" 2>\/dev\/null; sleep 5; kill -s KILL -- -"\$p"/,
 );
 
 // Line sorting: nothing counts before READY (a login banner), then output, stderr and the exit.
@@ -281,7 +281,7 @@ const tick = () => sleep(5);
   await tick();
   h.terminate();
   assert.equal(sshes.length, 2);
-  assert.match(sshes[1]!.script, /kill -TERM -- -"\$p"/);
+  assert.match(sshes[1]!.script, /kill -s TERM -- -"\$p"/);
   h.terminate();
   assert.equal(sshes.length, 2, "a second terminate does not run a second kill");
   sshes[0]!.out.write(`${EXIT}143\n`);

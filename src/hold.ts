@@ -130,10 +130,11 @@ export function holdAttachScript(name: string, offset: number): string {
   );
 }
 
-/** SIGTERM the whole session (the pgid is the leader's pid), SIGKILL what is left five seconds on. */
+/** SIGTERM the whole session (the pgid is the leader's pid), SIGKILL what is left five seconds on.
+ *  `-s`, since dash as the login shell refuses `kill -TERM -- -5` and Claude ran on. */
 export const holdKillScript = (name: string): string =>
   `d=${dirOf(name)}; p=$(cat "$d"/pid 2>/dev/null) || exit 0; ` +
-  `kill -TERM -- -"$p" 2>/dev/null; sleep 5; kill -KILL -- -"$p" 2>/dev/null; true`;
+  `kill -s TERM -- -"$p" 2>/dev/null; sleep 5; kill -s KILL -- -"$p" 2>/dev/null; true`;
 
 /** Remove the far dir: only after the exit line, so the log of a live CLI is never taken away. */
 export const holdCleanScript = (name: string): string => `rm -rf ${dirOf(name)}`;

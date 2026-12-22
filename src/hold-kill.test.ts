@@ -17,7 +17,7 @@ let kills = 0;
 const run = (script: string): SubprocessHandle => {
   const handle = fakeSubprocessHandle();
 
-  if (!script.includes("kill -TERM")) {
+  if (!script.includes("kill -s TERM")) {
     return handle;
   }
 
