@@ -36,6 +36,7 @@ declare const EN: {
     readonly accountName: "Give the account a name of up to 40 characters, with a letter or digit in it.";
     readonly accountTaken: "{name} is already the name of a box or an account.";
     readonly projectSkillNotOnBox: "A project skill on an SSH box needs a workspace on that box. Add one from Add workspace, or make it a user skill.";
+    readonly workspaceFolderMissing: "{folder} is not on {host}. Project files cannot be saved until that folder is there.";
     readonly absoluteDir: "The path must be an absolute directory.";
     readonly accountProfile: "{provider} is already set up in cordis.patch.yml. Use that row, or remove it there first.";
     readonly accountDir: "{dir} is not a config dir. Start it with ~/ or /.";

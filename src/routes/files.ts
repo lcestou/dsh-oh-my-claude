@@ -191,11 +191,23 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
       // Outside a remote workspace a box session can run in the box's home, where a project skill
       // would land among the user's own. Settings refuse a project write there for the same reason.
 
-      if (boxOf(url).sshHost && scope === "project" && workspaceAt(cwd) === undefined) {
+      const workspace = workspaceAt(cwd);
+
+      if (boxOf(url).sshHost && scope === "project" && workspace === undefined) {
         return json(res, 400, { error: serverText("projectSkillNotOnBox") });
       }
 
       const { box, cwd: at } = await targetOf(url, cwd);
+
+      if (scope === "project" && workspace !== undefined && at !== workspace.remoteCwd) {
+        return json(res, 400, {
+          error: serverText("workspaceFolderMissing", {
+            folder: workspace.remoteCwd,
+            host: workspace.host,
+          }),
+        });
+      }
+
       const target = skillTargetPath(scope, name, await claudeHomeOf(box), at ?? undefined);
 
       if (target === null) {

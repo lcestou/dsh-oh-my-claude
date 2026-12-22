@@ -14,6 +14,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 - Adding an MCP server in the panel accepts an env var or header named `error`. It used to fail with only the value shown, and the server was not added.
 - The Instructions tab says "Loading…" until a slow SSH box answers. It used to say "No instructions for this workspace." while it was still asking, and also when the box failed to answer.
+- Saving project or local settings, or creating a project skill, in a remote workspace whose folder is not on the box now says so and writes nothing. The files used to land in your own `~/.claude` on that box.
 
 ## [1.8.1] - 2026-12-20
 

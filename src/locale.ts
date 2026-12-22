@@ -71,6 +71,8 @@ const EN = {
   accountTaken: "{name} is already the name of a box or an account.",
   projectSkillNotOnBox:
     "A project skill on an SSH box needs a workspace on that box. Add one from Add workspace, or make it a user skill.",
+  workspaceFolderMissing:
+    "{folder} is not on {host}. Project files cannot be saved until that folder is there.",
   absoluteDir: "The path must be an absolute directory.",
   accountProfile:
     "{provider} is already set up in cordis.patch.yml. Use that row, or remove it there first.",
@@ -290,6 +292,7 @@ const ZH = {
   accountTaken: "{name} 已被某个主机或账号使用。",
   projectSkillNotOnBox:
     "在 SSH 主机上创建项目技能需要该主机上的工作区。请通过添加工作区添加一个，或改为用户技能。",
+  workspaceFolderMissing: "{host} 上没有 {folder}。该文件夹出现之前，无法保存项目文件。",
   absoluteDir: "路径必须是绝对目录。",
   accountProfile: "{provider} 已在 cordis.patch.yml 中设置。请使用该条目，或先在那里移除。",
   accountDir: "{dir} 不是配置目录。请以 ~/ 或 / 开头。",
