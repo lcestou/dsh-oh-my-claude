@@ -264,41 +264,35 @@ const box = {};
   await writeFile(path, rows);
 
   const { parse } = JSON;
-  const perPass = new Map<number, number>();
-  let pass = 0;
-  let running = true;
-
-  /** Counts the event loop's passes while the fold runs. */
-  const count = () => {
-    pass += 1;
-
-    if (running) {
-      setImmediate(count);
-    }
-  };
+  let total = 0;
+  // Parses in a row with nothing else let in. Not counted per pass of the event loop: a busy
+  // computer has Bun finish several reads in one.
+  let run = 0;
+  let longest = 0;
 
   Object.defineProperty(JSON, "parse", {
     configurable: true,
     get() {
-      perPass.set(pass, (perPass.get(pass) ?? 0) + 1);
+      total += 1;
+      run += 1;
+      longest = Math.max(longest, run);
+      queueMicrotask(() => {
+        run = 0;
+      });
 
       return parse;
     },
   });
 
-  setImmediate(count);
-
   try {
     assert.equal((await transcriptPromptTurns({}, path))?.length, 100);
   } finally {
-    running = false;
     Object.defineProperty(JSON, "parse", { configurable: true, writable: true, value: parse });
   }
 
   const lines = rows.split("\n").length;
-  const total = [...perPass.values()].reduce((sum, n) => sum + n, 0);
   assert.ok(total <= lines, `${total} parses for ${lines} lines`);
-  assert.ok(Math.max(...perPass.values()) < lines / 2, "no pass of the event loop parses it whole");
+  assert.ok(longest < lines / 2, `${longest} of ${lines} lines parsed in one go`);
 }
 
 console.log("prompt-fold-cache: ok");

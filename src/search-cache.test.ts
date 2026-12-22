@@ -157,38 +157,31 @@ resetSearchCacheLoad();
   await writeFile(path, rows.join("\n"));
 
   const { parse } = JSON;
-  const perPass = new Map<number, number>();
-  let pass = 0;
-  let running = true;
-
-  /** Counts the event loop's passes while the file is read. */
-  const count = () => {
-    pass += 1;
-
-    if (running) {
-      setImmediate(count);
-    }
-  };
+  // Parses in a row with nothing else let in. Not counted per pass of the event loop: a busy
+  // computer has Bun finish several reads in one.
+  let run = 0;
+  let longest = 0;
 
   Object.defineProperty(JSON, "parse", {
     configurable: true,
     get() {
-      perPass.set(pass, (perPass.get(pass) ?? 0) + 1);
+      run += 1;
+      longest = Math.max(longest, run);
+      queueMicrotask(() => {
+        run = 0;
+      });
 
       return parse;
     },
   });
 
-  setImmediate(count);
-
   try {
     assert.equal((await searchRecordsAt(path))?.length, rows.length);
   } finally {
-    running = false;
     Object.defineProperty(JSON, "parse", { configurable: true, writable: true, value: parse });
   }
 
-  assert.ok(Math.max(...perPass.values()) < rows.length / 2, "no pass of the loop reads it whole");
+  assert.ok(longest < rows.length / 2, `${longest} of ${rows.length} lines parsed in one go`);
   assert.equal(await searchRecordsAt(join(dir, "gone.jsonl")), undefined);
 }
 

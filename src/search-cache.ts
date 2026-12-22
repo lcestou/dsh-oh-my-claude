@@ -8,8 +8,8 @@
 // has changed since is a miss, as in memory. The file holds a copy of transcript text, so it is
 // written for this user only.
 import { access, readFile } from "node:fs/promises";
-import { join } from "node:path";
 import z from "@deepseek-ai/schemastery";
+import { join } from "./host-path.js";
 import { parsedWith } from "./schema-fits.js";
 import { StampedLru, stringBytes } from "./prompt-fold-cache.js";
 import { eachLineAt } from "./remote-fs.js";
