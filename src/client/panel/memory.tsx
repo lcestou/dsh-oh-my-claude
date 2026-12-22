@@ -42,6 +42,8 @@ export function MemoryBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
   const cwd = ctx.sessions.list.getSnapshot()?.byId[sessionId]?.cwd;
   const [files, setFiles] = useState<Array<MemoryFile>>([]);
   const [dir, setDir] = useState("");
+  // The query the list answers: until this one is answered, "none" would be a claim nobody checked.
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const [file, setFile] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [saved, setSaved] = useState("");
@@ -72,6 +74,7 @@ export function MemoryBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
       const show = (b: { dir?: string; files?: Array<MemoryFile> }) => {
         setFiles(b.files ?? []);
         setDir(b.dir ?? "");
+        setLoadedFor(q);
         setListError("");
       };
 
@@ -173,6 +176,10 @@ export function MemoryBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
       <div style={bodyFlow} data-omc-memory-empty="">
         {listError ? (
           <span style={errText}>{listError}</span>
+        ) : loadedFor !== q ? (
+          <span aria-live="polite" style={stateText}>
+            {t("loading")}
+          </span>
         ) : (
           <>
             <span style={stateText}>{t("panel.memory.empty")}</span>
@@ -275,7 +282,11 @@ export function MemoryBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
           />
         </>
       )}
-      {(error || listError) && <span style={errText}>{error || listError}</span>}
+      {error ? (
+        <span style={errText}>{error}</span>
+      ) : (
+        listError && <span style={errText}>{listError}</span>
+      )}
     </div>
   );
 }
