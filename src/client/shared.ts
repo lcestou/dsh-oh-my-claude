@@ -587,10 +587,16 @@ export const errorText = (cause: unknown): string => {
 export const readJson = async <T>(r: Response): Promise<T> => {
   // SAFETY: the body comes from this plugin's own routes; the caller names the route's reply shape
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- replies come from this plugin's own routes, built from the same types, so one decode point is checked here instead of a decoder per route.
-  const body = (await r.json().catch(() => ({}))) as T & { error?: string };
+  const body = (await r.json().catch(() => null)) as (T & { error?: string }) | null;
 
   if (!r.ok) {
-    throw new Error(body.error ?? `HTTP ${r.status}`);
+    throw new Error(body?.error ?? `HTTP ${r.status}`);
+  }
+
+  // A sign-in page a proxy put in front answers 200 with HTML. Passed on as an empty reply it took
+  // the whole panel or Settings page down, each reading a list that was not there.
+  if (body === null) {
+    throw new Error(t("common.badReply"));
   }
 
   return body;
