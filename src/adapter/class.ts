@@ -2614,7 +2614,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       prompt = `${prompt}\n\n${notes}`;
     }
 
-    const model = options.purpose === "session-title" ? this.config.titleModel : options.model;
+    const model =
+      options.purpose === "session-title" ? this.config.titleModel || options.model : options.model;
+
     const accessMode = accessModeOf(options.messages);
 
     if (options.sessionId) {
@@ -7117,7 +7119,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
   /** The stream entry point: answer a session-title request directly, run a one-shot when there is no resume path, otherwise delegate to the persistent turn loop. */
   async *stream(options: GenerateOptions<string>): AsyncGenerator<StreamChunk> {
-    if (options.purpose === "session-title" && options.sessionId) {
+    if (options.purpose === "session-title" && options.sessionId && this.config.titleModel) {
       const title = await this.titleFromCli(options.sessionId, titleInput(options.messages));
 
       if (title) {
