@@ -5,7 +5,7 @@
  * Nothing runs on the far side but the CLI (the owner's ruling for SSH boxes). The CLI is started
  * under `setsid` with a FIFO as stdin, opened read-write so it never sees EOF between our
  * connections, and a file as stdout. Attaching is one ssh that pumps its stdin into the FIFO and
- * tails the file from the byte offset this box last read; output written while nobody was attached
+ * tails the file from the first byte no turn here has used; output written while nobody was attached
  * sits in the file, which is the keeper's buffer without the keeper. Liveness is the pid; the exit
  * code lands in a file when the CLI ends, and the tail ends with it (`--pid`).
  *
@@ -49,8 +49,39 @@ export const ERR = "OMC-HOLD-ERR ";
 /** The attach script's exit status when the far dir is not there (a `rm` on the box, or never made). */
 export const GONE = 44;
 
+/** How far a hold's `out.log` has been used by turns here, in bytes. A line read but not used is
+ *  still the next dsh's to read: this one may be closing, or gone before anybody answered it. */
+export interface HoldPosition {
+  /** Everything before this was used: the attach after a restart tails from here. */
+  offset: number;
+  /** Used stretches after `offset`, `[from, to)`, in order: what follows an open approval. The next
+   *  dsh reads past them. */
+  ahead: Array<[number, number]>;
+}
+
+/** `position` with the line at `[from, to)` used as well; stretches that touch become one. */
+export function markUsed(position: HoldPosition, from: number, to: number): HoldPosition {
+  let { offset } = position;
+  const ahead: Array<[number, number]> = [];
+  const all: HoldPosition["ahead"] = [...position.ahead, [from, to]];
+
+  for (const [start, end] of all.toSorted((a, b) => a[0] - b[0])) {
+    const last = ahead.at(-1);
+
+    if (start <= offset) {
+      offset = Math.max(offset, end);
+    } else if (last && start <= last[1]) {
+      last[1] = Math.max(last[1], end);
+    } else {
+      ahead.push([start, end]);
+    }
+  }
+
+  return { offset, ahead };
+}
+
 /** What this box remembers about a hold, enough to reattach after a restart. */
-export interface HoldRecord {
+export interface HoldRecord extends HoldPosition {
   sessionId: string;
   host: string;
   /** The far dir's basename under HOLD_ROOT. */
@@ -60,8 +91,6 @@ export interface HoldRecord {
   /** The far cwd the CLI was started in. */
   cwd: string;
   procSpec: ClaudeProcessSpec;
-  /** Bytes of `out.log` this box has read: the next attach tails from here. */
-  offset: number;
   startedAt: number;
   /** The dsh that started it (spawn-mode.ts `keeperOwner`); another dsh on the box leaves it alone. */
   owner?: string;
@@ -193,16 +222,16 @@ export const sshRunner =
     nodeSpawner("ssh", sshArgs(host, script), ".");
 
 /**
- * The handle `ClaudeProcess` talks to. Attaches now, reattaches from the current offset whenever
+ * The handle `ClaudeProcess` talks to. Attaches now, reattaches after the last line it read whenever
  * the ssh ends without an exit line, and reports the CLI's exit only from that line or from a far
- * dir that is gone. `onOffset` is called as the offset moves, so a restart resumes from the last
- * line this box read rather than replaying the whole log.
+ * dir that is gone. `onUsed` gets the position each time a line is acknowledged as used, which is
+ * where a restart resumes; lines `from` already names as used are not handed over again.
  */
 export function holdHandle(
   run: RunOnBox,
   name: string,
-  offset: number,
-  onOffset: (offset: number) => void,
+  from: HoldPosition,
+  onUsed: (position: HoldPosition) => void,
   onExit?: () => void,
 ): SubprocessHandle {
   const stdout = new PassThrough();
@@ -213,6 +242,14 @@ export function holdHandle(
   let ended = false;
   let killed = false;
   let attempt = 0;
+  let used: HoldPosition = { offset: from.offset, ahead: from.ahead };
+  // Kept apart from `used`, which can pass a stretch before its lines arrive here.
+  const usedBefore = from.ahead;
+  /** Where the next attach of this handle starts: after the last line read, used or not. */
+  let offset = from.offset;
+  /** Each line handed over and not used yet, by its index on this handle: its bytes in the log. */
+  const unused = new Map<number, [number, number]>();
+  let lineIndex = 0;
   let resolveDone: ((v: { exitCode: number | null; signal: string | null }) => void) | undefined;
 
   const done = new Promise<{ exitCode: number | null; signal: string | null }>((r) => {
@@ -290,9 +327,16 @@ export function holdHandle(
       if (parsed.kind === "out") {
         // The file holds each line plus its newline; count what the file holds, not what the
         // terminal showed, so the next attach starts on a line boundary.
+        const start = offset;
         offset += Buffer.byteLength(raw, "utf8") + 1;
-        onOffset(offset);
-        stdout.write(`${raw}\n`);
+
+        if (usedBefore.some(([a, b]) => a <= start && offset <= b)) {
+          return;
+        }
+
+        unused.set(lineIndex++, [start, offset]);
+        // The reader breaks lines at a bare CR too, and the indexes it acknowledges would shift.
+        stdout.write(`${raw.replaceAll("\r", " ")}\n`);
 
         return;
       }
@@ -368,6 +412,15 @@ export function holdHandle(
     stdout,
     stderr,
     done,
+    ack: (index) => {
+      const span = unused.get(index);
+
+      if (span && !ended) {
+        unused.delete(index);
+        used = markUsed(used, ...span);
+        onUsed(used);
+      }
+    },
     terminate: () => {
       if (killed || ended) {
         return;
@@ -378,6 +431,10 @@ export function holdHandle(
     },
   };
 }
+
+/** One `[from, to)` pair of `HoldPosition.ahead`, as holds.json gives it back. */
+const isStretch = (v: unknown): v is [number, number] =>
+  Array.isArray(v) && v.length === 2 && v.every((n) => typeof n === "number");
 
 /** A holds.json value with every field a reattach needs, or nothing. */
 export function asHoldRecord(raw: unknown): HoldRecord | undefined {
@@ -412,6 +469,8 @@ export function asHoldRecord(raw: unknown): HoldRecord | undefined {
     // Written by holdOn from a ClaudeProcessSpec; a stale shape only mis-keys a respawn.
     procSpec: r.procSpec,
     offset: r.offset,
+    // Absent in a record an older plugin wrote, whose offset is all it knew.
+    ahead: Array.isArray(r.ahead) ? r.ahead.filter(isStretch) : [],
     startedAt: r.startedAt,
     owner: typeof r.owner === "string" ? r.owner : undefined,
   };

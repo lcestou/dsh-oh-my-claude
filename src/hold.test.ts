@@ -16,7 +16,7 @@ import {
   asHoldRecord,
   reattachDelay,
 } from "./hold.js";
-import type { RunOnBox } from "./hold.js";
+import type { HoldPosition, RunOnBox } from "./hold.js";
 import type { SubprocessHandle } from "./process.js";
 import { tempDir } from "./test-tmp.js";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -159,6 +159,9 @@ const fakeRunner = (): { run: RunOnBox; sshes: Array<FakeSsh> } => {
   return { run, sshes };
 };
 
+/** A hold nobody has read yet. */
+const START: HoldPosition = { offset: 0, ahead: [] };
+
 // Polls stop at the first answer; the budget (1000 ticks, 5 s) is for a box under load, where the
 // fake cli took more than half a second to answer and the suite failed for no fault of the code.
 const tick = () => sleep(5);
@@ -177,8 +180,8 @@ const tick = () => sleep(5);
   const h = holdHandle(
     run,
     "abc-1",
-    10,
-    (o) => offsets.push(o),
+    { offset: 10, ahead: [] },
+    (p) => offsets.push(p.offset),
     () => exited++,
   );
 
@@ -196,6 +199,8 @@ const tick = () => sleep(5);
   sshes[0]!.out.write('{"a":1}\n{"b":"é"}\n'); // 7 + 1 and 10 + 1 bytes in the file (é is two)
   await tick();
   assert.deepEqual(lines, ['{"a":1}\n', '{"b":"é"}\n']);
+  h.ack?.(0);
+  h.ack?.(1);
   assert.deepEqual(offsets, [18, 29]);
   // The ssh drops with no exit line: the CLI is still there, come back from byte 29.
   sshes[0]!.end(255);
@@ -224,11 +229,12 @@ const tick = () => sleep(5);
   const { run, sshes } = fakeRunner();
   const offsets: Array<number> = [];
   const lines: Array<string> = [];
-  const h = holdHandle(run, "frag-1", 0, (o) => offsets.push(o));
+  const h = holdHandle(run, "frag-1", START, (p) => offsets.push(p.offset));
   h.stdout.on("data", (d) => lines.push(String(d)));
   sshes[0]!.out.write(`${READY}\n{"a":1}\n{"par`);
   await tick();
   assert.deepEqual(lines, ['{"a":1}\n'], "the fragment is not a line");
+  h.ack?.(0);
   assert.deepEqual(offsets, [8]);
   sshes[0]!.end(255);
   await sleep(2100);
@@ -245,7 +251,7 @@ const tick = () => sleep(5);
   const { run, sshes } = fakeRunner();
   const offsets: Array<number> = [];
   const lines: Array<string> = [];
-  const h = holdHandle(run, "utf8-1", 0, (o) => offsets.push(o));
+  const h = holdHandle(run, "utf8-1", START, (p) => offsets.push(p.offset));
   h.stdout.on("data", (d) => lines.push(String(d)));
   sshes[0]!.out.write(`${READY}\n`);
   const line = '{"text":"café ✓"}';
@@ -255,6 +261,7 @@ const tick = () => sleep(5);
   sshes[0]!.out.write(bytes.subarray(cut));
   await tick();
   assert.deepEqual(lines, [`${line}\n`], "the line reaches dsh as the CLI wrote it");
+  h.ack?.(0);
   assert.deepEqual(offsets, [bytes.length]);
   h.terminate();
 }
@@ -262,7 +269,7 @@ const tick = () => sleep(5);
 // A far dir that is gone ends the handle at once, as a failure, with no reattach loop.
 {
   const { run, sshes } = fakeRunner();
-  const h = holdHandle(run, "gone-1", 0, () => {});
+  const h = holdHandle(run, "gone-1", START, () => {});
   const errs: Array<string> = [];
   h.stderr.on("data", (d) => errs.push(String(d)));
   sshes[0]!.end(GONE);
@@ -276,7 +283,7 @@ const tick = () => sleep(5);
 // terminate() runs the kill script on a second ssh; the exit still arrives through the attached one.
 {
   const { run, sshes } = fakeRunner();
-  const h = holdHandle(run, "k-1", 0, () => {});
+  const h = holdHandle(run, "k-1", START, () => {});
   sshes[0]!.out.write(`${READY}\n`);
   await tick();
   h.terminate();
@@ -336,7 +343,7 @@ const tick = () => sleep(5);
     // First attach: write, read, drop the ssh; second attach from the offset sees only what is new.
     const offsets: Array<number> = [];
     const seen: Array<string> = [];
-    const h1 = holdHandle(sh, name, 0, (o) => offsets.push(o));
+    const h1 = holdHandle(sh, name, START, (p) => offsets.push(p.offset));
     h1.stdout.on("data", (d) => seen.push(String(d)));
     h1.stdin.write("1\n");
 
@@ -345,6 +352,7 @@ const tick = () => sleep(5);
     }
 
     assert.deepEqual(seen, ['{"got":1}\n'], "the fake cli answered through the FIFO and the log");
+    h1.ack?.(0);
     const off = offsets.at(-1)!;
     assert.equal(
       off,
@@ -352,7 +360,7 @@ const tick = () => sleep(5);
       "offset is the file's byte length",
     );
     // Ending the attach's shell is the ssh dropping; the cli keeps its FIFO and its log.
-    const h2 = holdHandle(sh, name, off, () => {});
+    const h2 = holdHandle(sh, name, { offset: off, ahead: [] }, () => {});
     const seen2: Array<string> = [];
     h2.stdout.on("data", (d) => seen2.push(String(d)));
     h2.stdin.write("2\n");

@@ -6381,6 +6381,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       cwd,
       procSpec: spec,
       offset: 0,
+      ahead: [],
       startedAt: Date.now(),
     };
 
@@ -6417,16 +6418,16 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     return lazyHandle(started);
   }
 
-  /** Attach to a hold and keep its record's offset current (at most once a second). */
+  /** Attach to a hold and keep its record's position current (saved at most once a second). */
   attachHold(run: ReturnType<typeof sshRunner>, record: HoldRecord): SubprocessHandle {
     let saveTimer: ReturnType<typeof setTimeout> | undefined;
 
     return holdHandle(
       run,
       record.name,
-      record.offset,
-      (offset) => {
-        record.offset = offset;
+      record,
+      (position) => {
+        Object.assign(record, position);
 
         if (saveTimer) {
           return;

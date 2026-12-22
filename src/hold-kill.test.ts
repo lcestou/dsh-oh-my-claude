@@ -40,7 +40,7 @@ Object.defineProperty(globalThis, "setTimeout", {
   },
 });
 
-const hold = holdHandle(run, "h", 0, () => {});
+const hold = holdHandle(run, "h", { offset: 0, ahead: [] }, () => {});
 
 hold.terminate();
 
