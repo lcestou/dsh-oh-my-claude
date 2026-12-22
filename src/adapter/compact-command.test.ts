@@ -1,14 +1,24 @@
 // The plugin's `/compact` in one session: what it queues for Claude Code, what it does on another
 // provider, when it is mounted, and the context card's button, which queues the same line.
 import assert from "node:assert/strict";
+import { MessageId, ToolCallId } from "@deepseek-ai/dsh-llm";
 import { ADAPTER_CURRENT, asSessionId } from "../dsh.js";
 import type { Agent, CompactionService, OptionalServices } from "../dsh.js";
 import { serverText } from "../locale.js";
-import { fakeAgent, fakePluginContext, fakeSession, notFaked } from "../test-context.js";
+import type { RelayEvent } from "../process.js";
+import {
+  fakeAgent,
+  fakeClaudeProcess,
+  fakePluginContext,
+  fakeSession,
+  notFaked,
+  userTurn,
+} from "../test-context.js";
 import type { PluginContextOverrides } from "../test-context.js";
 import { tempDir } from "../test-tmp.js";
 import { ClaudeCodeAdapter } from "./class.js";
 import { Config } from "./config.js";
+import { registryKey } from "./types.js";
 
 type Command = Parameters<OptionalServices["commands"]["register"]>[0];
 
@@ -126,6 +136,32 @@ const backend = () => {
   return { runs, service };
 };
 
+const prompt = { ...userTurn("s1"), sessionId: asSessionId("s1") };
+
+/** The same request with dsh's result for the relayed call `t1`. */
+const answered: typeof prompt = {
+  ...prompt,
+  messages: [
+    ...prompt.messages,
+    {
+      id: MessageId("r-t1"),
+      role: "tool",
+      toolCallId: ToolCallId("t1"),
+      source: { kind: "tool", callId: ToolCallId("t1") },
+      content: [{ type: "text", text: "ok" }],
+    },
+  ],
+};
+
+const waitingRelay: RelayEvent = {
+  type: "dsh_relay",
+  id: "t1",
+  name: "bash",
+  args: {},
+  resolve: () => {},
+  reject: () => {},
+};
+
 // Instructions go to Claude Code with the command, once, and dsh's check before that turn is
 // refused, so the CLI does not compact twice.
 {
@@ -137,6 +173,62 @@ const backend = () => {
   assert.equal(a.compactQueued.has("s1"), true);
   assert.deepEqual(reply, { kind: "success", text: serverText("compactSent") });
   await assert.rejects(a.compactionFromCli("s1"), /\/compact you typed/);
+}
+
+// Queued while a turn runs, the mark outlives that turn's later steps, so dsh's check before the
+// `/compact` turn is refused; that turn's start clears it.
+for (const step of ["relay", "steer"] as const) {
+  const s = seat("s1", { status: "running" });
+  const { a } = adapterOn("claude-code", [s.agent]);
+  a.mountCompactOverride(s.agent);
+  a.acquire = async () => {
+    throw new Error("a new turn");
+  };
+
+  const proc = fakeClaudeProcess(
+    step === "relay" ? { relays: new Map([["t1", waitingRelay]]) } : { parked: "steer" },
+  );
+
+  a.processes.set(registryKey(a.providerId, "s1"), proc);
+
+  try {
+    await s.run("keep X");
+    // The stand-in process has no turn state, which is where a continued step stops.
+    await assert.rejects(
+      a.turn(step === "relay" ? answered : prompt).next(),
+      /lost its turn state/,
+    );
+    assert.equal(a.compactQueued.has("s1"), true, `${step}: still queued`);
+    await assert.rejects(a.compactionFromCli("s1"), /\/compact you typed/, step);
+
+    proc.relays.clear();
+    proc.parked = undefined;
+    await assert.rejects(a.turn(prompt).next(), /a new turn/);
+    assert.equal(a.compactQueued.has("s1"), false, `${step}: cleared by the next turn`);
+  } finally {
+    a.processes.delete(registryKey(a.providerId, "s1"));
+  }
+}
+
+// A `/compact` taken out of the queue blocks no longer than the next prompt, whether that finds
+// Claude Code idle or drops a turn parked on a tool call dsh never answered.
+for (const relays of [new Map<string, RelayEvent>(), new Map([["t1", waitingRelay]])]) {
+  const s = seat("s1");
+  const { a } = adapterOn("claude-code", [s.agent]);
+  a.mountCompactOverride(s.agent);
+  a.acquire = async () => {
+    throw new Error("a new turn");
+  };
+
+  a.processes.set(registryKey(a.providerId, "s1"), fakeClaudeProcess({ relays, kill() {} }));
+
+  try {
+    await s.run("");
+    await assert.rejects(a.turn(prompt).next(), /a new turn/);
+    assert.equal(a.compactQueued.has("s1"), false);
+  } finally {
+    a.processes.delete(registryKey(a.providerId, "s1"));
+  }
 }
 
 // The composer completes a command that declares input instead of running it at once.

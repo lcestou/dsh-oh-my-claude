@@ -3058,7 +3058,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   readonly syncingCompactions = new Set<string>();
   /** Sessions where a typed `/compact` is on its way to the CLI as the next turn. dsh's check before
    *  that turn's step is refused, or the CLI would compact twice, the second time a summary of its
-   *  own summary; the turn's `compact_boundary` feeds `syncCompaction` instead. Cleared at turn start. */
+   *  own summary; the turn's `compact_boundary` feeds `syncCompaction` instead. Cleared when a new
+   *  Claude turn starts, not at a running turn's next step, where the `/compact` still waits; one
+   *  taken out of the queue is forgotten then too. */
   readonly compactQueued = new Set<string>();
 
   /**
@@ -8980,8 +8982,6 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** The persistent turn loop: drive one session's turn end to end. Stream the chunks, relay
    * tool calls, honor interrupts and usage limits, and yield the finish. */
   async *turn(options: SessionOptions, forceFresh?: boolean): AsyncGenerator<StreamChunk> {
-    this.compactQueued.delete(options.sessionId);
-
     const asides = sideQuestionsIn(options.messages).filter(
       (a) => a.message.source?.rpcId === undefined || !this.asked.has(a.message.source.rpcId),
     );
@@ -9078,8 +9078,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     this.compactedSinceRequest.delete(options.sessionId);
 
     // A new Claude turn: a pending summary covers none of it, and dsh's check at its start has
-    // already settled what was owed (`compactionFromCli`).
+    // already settled what was owed (`compactionFromCli`). An abandoned turn comes back through here
+    // as a prompt.
     if (cont.mode === "prompt") {
+      this.compactQueued.delete(options.sessionId);
       this.pendingCompactions.delete(options.sessionId);
       this.owedCompactions.delete(options.sessionId);
     }
