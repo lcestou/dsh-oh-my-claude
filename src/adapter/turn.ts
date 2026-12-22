@@ -335,6 +335,14 @@ export function interruptOnAbort(kind: string | undefined, spawn: string): boole
   return !(kind === "disposed" && spawn === "keeper");
 }
 
+/** Whether a request Claude waits on is left open because dsh is going down: its keeper hands the
+ *  request to the next dsh, which asks again. Only a process that keeps unanswered lines can do
+ *  that; on any other the closing dialog still answers, or Claude would wait for good. */
+export const leftForNextBoot = (
+  signal: AbortSignal | undefined,
+  proc: { child?: { ack?: unknown } },
+): boolean => abortKind(signal) === "disposed" && proc.child?.ack !== undefined;
+
 /** The `kind` in an abort signal's `{ kind }` reason, which is disposed, aborted or cancelled, or
  * undefined for a plain abort, so a caller can tell a dispose from a user cancel. */
 export function abortKind(signal: AbortSignal | undefined): string | undefined {

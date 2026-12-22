@@ -413,6 +413,7 @@ import {
   isStaleResume,
   WAKE_THROUGH_PARENT_HOLD_MS,
   killAfterGrace,
+  leftForNextBoot,
   LIMIT_GRACE_MS,
   TIMER_MAX_MS,
   LIMIT_TEXT,
@@ -11088,6 +11089,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     // Decide asynchronously so the stream keeps flowing while the user thinks; the CLI waits on stdin.
     const reply = (line: string) => {
+      if (leftForNextBoot(options.signal, proc)) {
+        return;
+      }
+
       if (!proc.write(line)) {
         this.log("warn", `control response for ${toolName} dropped: claude process already exited`);
       }
@@ -11132,6 +11137,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const who = request.display_name ?? request.mcp_server_name ?? "MCP server";
 
     const reply = (line: string) => {
+      if (leftForNextBoot(options.signal, proc)) {
+        return;
+      }
+
       if (!proc.write(line)) {
         this.log("warn", `elicitation response for ${who} dropped: claude process already exited`);
       }

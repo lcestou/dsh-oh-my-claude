@@ -28,7 +28,7 @@ import type { ContextSizes, ContextSource } from "./context-sources.js";
 import { STATE_DIR } from "./state.js";
 import { SOCKET_PATH_MAX, keeperSocketPath } from "./keeper-socket.js";
 import { isWebUrl } from "./web-url.js";
-import { isJsonValue, isRec } from "./decode.js";
+import { isJsonValue, isRec, stringOf } from "./decode.js";
 import { SLICE_NAME } from "./subagent-hints.js";
 import { ScheduleHolds } from "./schedule-hold.js";
 
@@ -3036,7 +3036,32 @@ export class ClaudeProcess {
 
     this.child.stdin.write(line);
 
+    if (line.includes('"control_response"')) {
+      this.answered(line);
+    }
+
     return true;
+  }
+
+  /** The stdout index of each request of the CLI's that has no answer yet, by request id. */
+  private readonly asked = new Map<string, number>();
+
+  /** An answer went out: the request it names counts as used now. Until then the keeper keeps it,
+   *  so a dsh that goes down with the dialog open leaves it for the next one to show. */
+  private answered(line: string): void {
+    const parsed: unknown = JSON.parse(line);
+    const id = isRec(parsed) && isRec(parsed.response) ? stringOf(parsed.response.request_id) : "";
+    this.release(id ?? "");
+  }
+
+  /** Mark one held request as used, if it is held: answered, or withdrawn by the CLI. */
+  private release(requestId: string): void {
+    const index = this.asked.get(requestId);
+
+    if (index !== undefined) {
+      this.asked.delete(requestId);
+      this.used(index);
+    }
   }
 
   /** Terminate the child while it is alive, so killing an already-dead process is a no-op. */
@@ -3457,19 +3482,33 @@ export class ClaudeProcess {
 
       const index = this.queuedIndexes.shift();
 
-      if (index !== undefined) {
-        this.used(index);
-      }
-
       try {
         const parsed: unknown = JSON.parse(line);
 
         if (isClaudeEvent(parsed)) {
+          if (parsed.type === "control_request" && index !== undefined) {
+            this.asked.set(parsed.request_id, index);
+          } else if (index !== undefined) {
+            this.used(index);
+          }
+
+          if (parsed.type === "control_cancel_request") {
+            this.release(parsed.request_id);
+          }
+
           return parsed;
+        }
+
+        if (index !== undefined) {
+          this.used(index);
         }
 
         this.stray = (this.stray + line + "\n").slice(-2000);
       } catch {
+        if (index !== undefined) {
+          this.used(index);
+        }
+
         this.stray = (this.stray + line + "\n").slice(-2000);
       }
     }
