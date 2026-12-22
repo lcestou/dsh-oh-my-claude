@@ -7451,6 +7451,13 @@ console.log("keeper-mode ok");
 
   const wait = (ms: number) => sleep(ms);
 
+  // Thirty days is more than a timer holds, and a timer handed too much fires after 1 ms.
+  idleAdapter.armIdle("s0", proc, true, 30 * 86_400_000);
+  await wait(100);
+  assert.equal(killed, 0, "a timeout past a timer's range does not kill at once");
+  assert.deepEqual(injected, [], "nor warn at once");
+  idleAdapter.clearIdle("s0");
+
   idleAdapter.armIdle("s1", proc);
   const first = idleAdapter.idleDeadlineMap.get("s1") ?? 0;
   assert.ok(first > Date.now() + 900, "deadline is one timeout out");

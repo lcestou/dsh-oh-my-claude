@@ -168,10 +168,11 @@ import { readSshToken, THIS_BOX } from "../ssh-login.js";
 import { CHILD_ENV, SECURE_STORAGE_ENV, childEnv, errorText, windowEnvPairs } from "../process.js";
 import {
   KEEPER_OFF,
-  ORPHAN_FLOOR_MS,
+  TIMER_MAX_MS,
   configuredSpawn,
   flipOnly,
   keeperOwner,
+  orphanMsFor,
   ownsKeeper,
   spawnModeFor,
 } from "./spawn-mode.js";
@@ -6317,7 +6318,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
             sessionId,
             procSpec: spec,
             owner: this.keeperOwner,
-            orphanMs: Math.max(this.config.processIdleMs, ORPHAN_FLOOR_MS),
+            orphanMs: orphanMsFor(this.config.processIdleMs),
           },
           (argv) => launchKeeper(argv, unit, slice),
         ),
@@ -8791,8 +8792,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * silence is the person's, and stepping away for an hour killed Claude along with the dialog. Shortly before the kill (60 s, or half the
    * timeout when it is under 120 s) a warning event is queued on the process so the turn loop draws
    * a countdown row; `warn: false` skips that for the aux stream, whose loop has no reasoning lane.
+   * A wait longer than a timer holds is cut to the longest one that fits.
    */
-  armIdle(key: string, proc: IdleTarget, warn = true, timeoutMs = this.config.idleTimeoutMs): void {
+  armIdle(key: string, proc: IdleTarget, warn = true, waitMs = this.config.idleTimeoutMs): void {
+    const timeoutMs = Math.min(waitMs, TIMER_MAX_MS);
     const warnMs = timeoutMs < 120_000 ? Math.round(timeoutMs / 2) : 60_000;
     this.clearIdle(key);
     const deadline = Date.now() + timeoutMs;
