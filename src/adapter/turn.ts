@@ -170,12 +170,11 @@ export interface ResultFrame {
   subtype?: string;
 }
 
-/** The result's own words, for the error text and the login match. */
+/** The result's own words, for the error text and the login match: its text, else its errors, else
+ *  its subtype. Never empty: dsh refuses a failure without a message and shows that refusal. */
 export const resultMessage = (result: ResultFrame): string => {
   const errors = Array.isArray(result.errors) ? result.errors.join("; ") : "";
-
-  // `errors` is a string, so neither `subtype` nor the fallback is ever reached past it.
-  const said = result.result ?? errors;
+  const said = result.result || errors || result.subtype || serverText("noOutput");
 
   return stringOf(said) ?? JSON.stringify(said);
 };
@@ -335,6 +334,14 @@ export function forgetSteers(proc: { steers?: Map<string, unknown>; forwarded?: 
 export function interruptOnAbort(kind: string | undefined, spawn: string): boolean {
   return !(kind === "disposed" && spawn === "keeper");
 }
+
+/** Whether a request Claude waits on is left open because dsh is going down: its keeper hands the
+ *  request to the next dsh, which asks again. Only a process that keeps unanswered lines can do
+ *  that; on any other the closing dialog still answers, or Claude would wait for good. */
+export const leftForNextBoot = (
+  signal: AbortSignal | undefined,
+  proc: { child?: { ack?: unknown } },
+): boolean => abortKind(signal) === "disposed" && proc.child?.ack !== undefined;
 
 /** The `kind` in an abort signal's `{ kind }` reason, which is disposed, aborted or cancelled, or
  * undefined for a plain abort, so a caller can tell a dispose from a user cancel. */
@@ -559,6 +566,9 @@ export const RESUME_DELAY_MS = 10_000;
 
 /** Slack after a usage limit's reset instant before the continue notice goes out. */
 export const LIMIT_GRACE_MS = 5000;
+
+/** The longest delay a timer holds, about 24.8 days. A longer one fires at once. */
+export const TIMER_MAX_MS = 2 ** 31 - 1;
 
 /** The source kind dsh gives a message one agent sent another (`subagents.sendMessage`); its content
  *  is a `Agent <id> sent a message: ` block followed by the sender's own blocks. */

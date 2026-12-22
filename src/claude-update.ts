@@ -6,10 +6,10 @@
 // under `claude-updates.json` in the plugin's state dir keeps the two choices and the history.
 
 import { isRec } from "./decode.js";
-import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isNewer, parse } from "./update.js";
-import { serialQueue } from "./state.js";
+import { serialQueue, writeJson } from "./state.js";
 
 /** The CLI's three release channels; `latest` is its default for an absent key. */
 export type Channel = "latest" | "stable" | "rc";
@@ -352,8 +352,7 @@ export function writeUpdates(dir: string, key: string, data: ClaudeUpdates): Pro
     }
 
     file[key] = rec;
-    await mkdir(dir, { recursive: true });
-    await writeFile(join(dir, "claude-updates.json"), JSON.stringify(file, null, 2) + "\n");
+    await writeJson(join(dir, "claude-updates.json"), file, { pretty: true });
   });
 }
 

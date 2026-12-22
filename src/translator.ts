@@ -2057,6 +2057,11 @@ export class Translator {
           this.calls.clear();
           this.dshBlocks.clear(); // block indexes restart per message; a nested one keeps the line's
           this.streaming = true;
+          // The API is answering this turn, so a limit seen before was not the turn's: a subagent on
+          // another model hit it, or a retry got through. Kept, it failed a turn that finished and
+          // armed a wait for a session with nothing to continue.
+          this.limitFailure = undefined;
+          this.limitResetAt = undefined;
         }
 
         // One whitespace token at the step's first message_start, the response's first byte. dsh
