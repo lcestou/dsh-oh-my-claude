@@ -8,10 +8,12 @@ import {
   attachSubagents,
   commandTitle,
   foldTranscript,
+  foreignTurns,
   lastModelOf,
   listTranscripts,
   listedFileCount,
   settingsEvents,
+  transcriptRows,
   subagentText,
   subagentsDir,
   toMarkdown,
@@ -779,10 +781,10 @@ assert.ok(validateBoxes("nope").error);
   ].join("\n");
 
   // The subagent's tool calls stay out: the live row folds its text only.
-  assert.equal(subagentText(agentFile), "read the file\nfound it");
-  assert.equal(subagentText(agentFile, 4), "read");
+  assert.equal(subagentText(transcriptRows(agentFile)), "read the file\nfound it");
+  assert.equal(subagentText(transcriptRows(agentFile), 4), "read");
 
-  attachSubagents(folded, new Map([["toolu_1", agentFile]]));
+  attachSubagents(folded, new Map([["toolu_1", subagentText(transcriptRows(agentFile))]]));
   const step = folded.turns[0]?.steps[0];
   assert.ok(step);
   assert.deepEqual(
@@ -1779,4 +1781,49 @@ assert.equal(commandTitle("<local-command-stdout>Set model</local-command-stdout
     [[["run it", "\n\nand hurry"], 1]],
   );
   console.log("typed steers in the fold ok");
+}
+
+// A stretch of transcript is parsed once per line, though its rows are looked at several times: the
+// mirror reads up to 4 MB of it each time a terminal writes.
+{
+  const T = "2026-12-22T08:00:00.000Z";
+
+  const text = Array.from({ length: 20 }, (_, n) =>
+    [
+      { type: "user", uuid: `u${n}`, message: { role: "user", content: `ask ${n}` } },
+      {
+        type: "assistant",
+        uuid: `a${n}`,
+        message: {
+          id: `m${n}`,
+          role: "assistant",
+          content: [{ type: "text", text: "ok" }],
+          stop_reason: "end_turn",
+        },
+      },
+    ]
+      .map((row) => JSON.stringify({ ...row, entrypoint: "cli", timestamp: T }))
+      .join("\n"),
+  ).join("\n");
+
+  const { parse } = JSON;
+  let parses = 0;
+
+  Object.defineProperty(JSON, "parse", {
+    configurable: true,
+    get() {
+      parses += 1;
+
+      return parse;
+    },
+  });
+
+  try {
+    assert.equal(foreignTurns(text, "dsh-oh-my-claude").turns.length, 20);
+  } finally {
+    Object.defineProperty(JSON, "parse", { configurable: true, writable: true, value: parse });
+  }
+
+  assert.equal(parses, 40);
+  console.log("one parse per line ok");
 }

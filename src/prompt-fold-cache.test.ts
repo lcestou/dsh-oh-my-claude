@@ -250,4 +250,55 @@ const box = {};
   assert.equal(bare.reads, 2);
 }
 
+// 5. A long transcript is parsed once per row and in pieces, with the event loop running between
+// them: parsed whole, and three times over, a long one froze every open session.
+{
+  clearTranscriptCache();
+  const path = join(tempDir("omc-fold-pieces-"), "long.jsonl");
+  const pad = "x".repeat(20_000);
+
+  const rows = Array.from({ length: 100 }, (_, n) => turn(1000 + n, `prompt ${n} ${pad}`)).join(
+    "\n",
+  );
+
+  await writeFile(path, rows);
+
+  const { parse } = JSON;
+  const perPass = new Map<number, number>();
+  let pass = 0;
+  let running = true;
+
+  /** Counts the event loop's passes while the fold runs. */
+  const count = () => {
+    pass += 1;
+
+    if (running) {
+      setImmediate(count);
+    }
+  };
+
+  Object.defineProperty(JSON, "parse", {
+    configurable: true,
+    get() {
+      perPass.set(pass, (perPass.get(pass) ?? 0) + 1);
+
+      return parse;
+    },
+  });
+
+  setImmediate(count);
+
+  try {
+    assert.equal((await transcriptPromptTurns({}, path))?.length, 100);
+  } finally {
+    running = false;
+    Object.defineProperty(JSON, "parse", { configurable: true, writable: true, value: parse });
+  }
+
+  const lines = rows.split("\n").length;
+  const total = [...perPass.values()].reduce((sum, n) => sum + n, 0);
+  assert.ok(total <= lines, `${total} parses for ${lines} lines`);
+  assert.ok(Math.max(...perPass.values()) < lines / 2, "no pass of the event loop parses it whole");
+}
+
 console.log("prompt-fold-cache: ok");

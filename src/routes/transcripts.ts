@@ -437,18 +437,14 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
           );
 
           // The file alone: a subagent's own transcript holds no typed prompt, so the fan-out
-          // `readTranscript` does for them is skipped here.
-          const folds = await Promise.all(
-            newest.map(async (f) => {
-              const turns = await transcriptPromptTurns(box, f.path);
+          // `readTranscript` does for them is skipped here. One file at a time: the parsing is one
+          // thread's work either way, and 30 at once held every file's rows in memory together
+          // (1.3 GB against 0.8 for a workspace of 944 MB, 2026-12-22).
+          for (const f of newest) {
+            const turns = await transcriptPromptTurns(box, f.path);
 
-              return turns === undefined ? undefined : promptsOf(basename(f.path, ".jsonl"), turns);
-            }),
-          );
-
-          for (const entries of folds) {
-            if (entries !== undefined) {
-              prompts.push(...entries);
+            if (turns !== undefined) {
+              prompts.push(...(await promptsOf(basename(f.path, ".jsonl"), turns)));
               files += 1;
             }
           }

@@ -26,6 +26,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
+import { StringDecoder } from "node:string_decoder";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, relative, sep } from "node:path";
 import nodePath from "node:path";
@@ -284,6 +285,72 @@ export async function readAt(box: FsBox, path: string): Promise<FileRead | null>
   }
 
   return splitRead(r.out);
+}
+
+/** How much of a local file `eachLineAt` takes at a time: a few milliseconds of parsing. */
+const LINES_CHUNK_BYTES = 256 * 1024;
+
+/**
+ * Hands `onLine` every line of the file in order, a last one without a newline included, and
+ * answers false when there is no file. A local file is never held whole, and the event loop runs
+ * between its pieces, so the size of the file is not the length of a freeze. One on a box arrives
+ * whole over ssh and is small (`ssh`'s buffer cap). Throws when the box cannot be reached.
+ */
+export async function eachLineAt(
+  box: FsBox,
+  path: string,
+  onLine: (line: string) => void,
+): Promise<boolean> {
+  if (box.sshHost) {
+    const file = await readAt(box, path);
+    file?.text.split("\n").forEach((line) => onLine(line));
+
+    return file !== null;
+  }
+
+  const file = await open(path).catch((error: unknown) => {
+    if (!isEnoent(error)) {
+      throw error;
+    }
+
+    return null;
+  });
+
+  if (file === null) {
+    return false;
+  }
+
+  try {
+    const chunk = Buffer.allocUnsafe(LINES_CHUNK_BYTES);
+    const decoder = new StringDecoder("utf8"); // a character can be cut in two by a piece's end
+    let rest = "";
+
+    for (;;) {
+      const { bytesRead } = await file.read(chunk, 0, chunk.length, null);
+
+      if (bytesRead === 0) {
+        break;
+      }
+
+      const piece = decoder.write(chunk.subarray(0, bytesRead));
+      const cut = piece.lastIndexOf("\n");
+
+      // Only appended while a line runs on: splitting it again per piece would copy it each time.
+      if (cut === -1) {
+        rest += piece;
+        continue;
+      }
+
+      (rest + piece.slice(0, cut)).split("\n").forEach((line) => onLine(line));
+      rest = piece.slice(cut + 1);
+    }
+
+    onLine(rest + decoder.end());
+  } finally {
+    await file.close();
+  }
+
+  return true;
 }
 
 /** The file's size, or null when it does not exist. Throws when the box cannot be reached. */
