@@ -242,7 +242,7 @@ const EN = {
     "Claude Code already compacted this session. dsh's figure updates after the next request.",
   compactTyped: "The /compact you typed runs in Claude Code this turn.",
   memoryWaitTimeout:
-    "Claude Code was not started: the box has {free} MB of free memory, and starting it (counted at {child} MB) would leave less than the {reserve} MB reserve. That did not change in {min} min. Close other sessions or programs and send the message again, or lower the numbers under Settings → Oh My Claude → Memory.",
+    "Claude Code was not started: the box has {free} MB of free memory, and starting it (counted at {child} MB) would leave less than the {reserve} MB reserve. That did not change in {min} min. Close other sessions or programs and send the message again, or lower the numbers in Settings → Oh My Claude, under Wait for free memory before starting Claude.",
   testGateFixing: "Tests failed, Claude is fixing them ({attempt}/{tries})",
   claudeExited: "claude exited {code}: {detail}",
   noOutput: "no output",
@@ -457,7 +457,7 @@ const ZH = {
   compactAlreadyDone: "Claude Code 已经压缩过此会话。dsh 的用量会在下一次请求后更新。",
   compactTyped: "你输入的 /compact 会在这一轮由 Claude Code 执行。",
   memoryWaitTimeout:
-    "Claude Code 未启动：本机空闲内存为 {free} MB，启动它（按 {child} MB 计）后会低于 {reserve} MB 的预留值，{min} 分钟内也没有变化。请关闭其他会话或程序后重新发送消息，或在 设置 → Oh My Claude → 内存 中调低这些数值。",
+    "Claude Code 未启动：本机空闲内存为 {free} MB，启动它（按 {child} MB 计）后会低于 {reserve} MB 的预留值，{min} 分钟内也没有变化。请关闭其他会话或程序后重新发送消息，或在 设置 → Oh My Claude 的“启动 Claude 前等待空闲内存”下调低这些数值。",
   testGateFixing: "测试失败，Claude 正在修复（{attempt}/{tries}）",
   claudeExited: "claude 已退出（{code}）：{detail}",
   noOutput: "无输出",
