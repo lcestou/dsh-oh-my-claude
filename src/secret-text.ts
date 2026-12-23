@@ -12,7 +12,8 @@ const PRIVATE_KEY = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/;
  *  follow a letter or digit (`risk-ant-review2024` passes), but `_` or `=` before one is fine. Each needs enough characters after the prefix that a word
  *  like `sk-learn` passes. Another `sk-` key holds a digit and an upper-case letter, as a random key
  *  does and a kebab-case name such as `sk-tokenizer-v2` does not, or is 32+ lower-case hex
- *  (DeepSeek's shape). Lookaheads stop at 200 characters, so a long run stays linear. */
+ *  (DeepSeek's shape). Lookaheads stop at 200 characters and a JWT's first part at 2,000, so a long run
+ *  stays linear. */
 const TOKENS: ReadonlyArray<RegExp> = [
   /sk-ant-[a-z]{3,6}\d{2}-[A-Za-z0-9_-]{8,}/g,
   /(?<![A-Za-z0-9])sk-ant-[A-Za-z0-9_-]{8,}/g,
@@ -27,7 +28,7 @@ const TOKENS: ReadonlyArray<RegExp> = [
   /(?<![A-Za-z0-9])[sr]k_(?:live|test)_[A-Za-z0-9]{16,}/g,
   /(?<![A-Za-z0-9])hf_[A-Za-z0-9]{30,}/g,
   /(?<![A-Za-z0-9])tskey-[a-z]+-[A-Za-z0-9-]{10,}/g,
-  /(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
+  /(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{8,2000}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
 ];
 
 /** Whether `text` holds a private key block, whatever the file is called. */

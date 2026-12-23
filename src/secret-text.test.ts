@@ -137,4 +137,12 @@ assert.equal(
   "<private key>\nplugin: 1.7.5\nos: linux",
 );
 
+// The same for a run of JWT openings: each one used to read on to the end of the text, 2 to 3 s here.
+{
+  const started = performance.now();
+  maskSecretText("-eyJaaaaaaaaaa".repeat(20_000));
+  const took = performance.now() - started;
+  assert.ok(took < 1000, `took ${Math.round(took)} ms`);
+}
+
 console.log("secret-text: ok");

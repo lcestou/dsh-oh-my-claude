@@ -331,6 +331,16 @@ const req = (id: string, event: NotifyRequest["event"]): NotifyRequest => ({
   const gh = `ghp_${"a".repeat(36)}`;
   assert.ok(!noteFor("finished", "s", "T", undefined, undefined, `/w/${gh}`).title.includes(gh));
 
+  // Only the start of a long reply is masked, since 200 characters of it are shown. A secret that
+  // straddles that point goes whole, also when a masked key before it moves it into the 200.
+  const key = `-----BEGIN PRIVATE KEY-----${"A".repeat(3950)}-----END PRIVATE KEY-----`;
+  const jwt = `eyJ${"a".repeat(60)}.eyJ${"b".repeat(60)}.${"c".repeat(60)}`;
+  assert.equal(
+    noteFor("question", "s", "T", undefined, `${key} then ${jwt} end`).detail,
+    "<private key> then",
+  );
+  assert.equal(noteFor("question", "s", "T", undefined, "。".repeat(9000)).detail?.length, 200);
+
   // Cuts fall between code points, never inside a surrogate pair.
   const emoji = "😀".repeat(300);
   assert.ok(

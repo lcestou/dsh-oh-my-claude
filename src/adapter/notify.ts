@@ -59,6 +59,10 @@ const TITLE_MAX = 120;
 /** The longest detail line a notice carries; with the title it keeps the push body far under 4 KB. */
 const DETAIL_MAX = 200;
 
+/** How much of a detail line is masked: a reply can end in a line of any length, and all but the
+ *  first DETAIL_MAX characters are thrown away. */
+const DETAIL_SCAN = 4096;
+
 /** The longest workspace folder name the title carries, so the session title keeps most of it. */
 const FOLDER_MAX = 40;
 
@@ -81,6 +85,23 @@ const cut = (text: string, max: number): string =>
     .slice(0, max)
     .map((g) => g.segment)
     .join("");
+
+/** The start of a long line, ended before the word that crosses DETAIL_SCAN: half a token no longer
+ *  looks like one, so it would go out unmasked. Only plain ASCII makes up a token, so text in a
+ *  script without spaces is not thrown away with it. */
+const headOf = (line: string): string => {
+  if (line.length <= DETAIL_SCAN) {
+    return line;
+  }
+
+  let end = DETAIL_SCAN;
+
+  while (end > 0 && /[!-~]/.test(line.charAt(end - 1))) {
+    end--;
+  }
+
+  return line.slice(0, end);
+};
 
 /** The notice for `event`, in the server's stored language. The tool name is a code token and is
  *  never translated. What leaves the box is the session title (dsh often writes it from the
@@ -109,7 +130,7 @@ export function noteFor(
               ? serverText("notifyPlan")
               : serverText("notifyTest");
 
-  // Token shapes are masked before any cut, so a token split at the limit cannot slip past, and
+  // Token shapes are masked before the cut, so a token split at the limit cannot slip past, and
   // whatever `redactSecrets` says: a token Claude read from a file is no env value the box knows.
   const named =
     maskSecretText(title?.trim() ?? "") ||
@@ -135,7 +156,10 @@ export function noteFor(
     note.tool = tool;
   }
 
-  const line = cut(maskSecretText(detail?.replaceAll(/\s+/g, " ").trim() ?? ""), DETAIL_MAX);
+  const line = cut(
+    maskSecretText(headOf(detail?.replaceAll(/\s+/g, " ").trim() ?? "")).trim(),
+    DETAIL_MAX,
+  );
 
   if (line) {
     note.detail = line;
