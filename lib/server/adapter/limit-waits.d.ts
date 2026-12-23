@@ -30,10 +30,12 @@ interface Wait {
     /** `resetAt` is a guess: the refusal named no time. */
     blind: boolean;
     tries: number;
+    /** Its lead already heard that it goes on. */
+    named: boolean;
 }
 type ArmOptions = {
     atLeastMs?: number;
-} & Partial<Pick<Wait, "seen" | "blind" | "tries">>;
+} & Partial<Pick<Wait, "seen" | "blind" | "tries" | "named">>;
 /** `ids` family by family, a lead after its subagents: its notice then names the ones that already
  *  go on, and it does not start their work again. Families keep the order of their first member. */
 export declare function familyOrder(ids: ReadonlyArray<string>, parents: ReadonlyMap<string, string>): Array<string>;
@@ -64,6 +66,10 @@ export declare class LimitWaits {
     clear(sessionId: string): number | undefined;
     /** The subagents of `leadId` that are in line to go on. */
     childrenInLine(leadId: string): Array<string>;
+    /** The lead of this subagent in line has been told that it goes on. */
+    name(sessionId: string): void;
+    /** Whether its lead was told already, so that the lead's next notice leaves this subagent out. */
+    isNamed(sessionId: string): boolean;
     /** The session's turn was answered: the next refusal without a time starts from the first try. */
     answered(sessionId: string): void;
     /** The session is due: put it in line. */

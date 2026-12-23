@@ -146,6 +146,8 @@ interface LooseEvent {
     type: string;
     data?: unknown;
 }
+/** Whether an inbox message is a notice of `plugin`, or carries one of `texts` as a block. */
+export declare function isNoticeOf(m: unknown, plugin: string, texts: ReadonlyArray<string>): boolean;
 /**
  * True when the session's next-turn inbox still holds a notice from `plugin`, or one of `texts`.
  * dsh restores the inbox from the log on resume, so nudging again would queue a duplicate notice

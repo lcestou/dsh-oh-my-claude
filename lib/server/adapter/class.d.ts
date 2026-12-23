@@ -1497,6 +1497,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  Stops when this instance's scope is disposed, so a short-lived second dsh (`dsh web --help`)
      *  never comes back for them. Keepers whose holder outlives the minute stay theirs. */
     readoptLeft(left: Set<string>, everyMs?: number, tries?: number): Promise<void>;
+    /** Mark a session whose notice was just sent, as its turn will: dsh can go down before that turn
+     *  starts, and then only the mark makes the next dsh look at the session again. */
+    private markWaiting;
     /** Take a session's mark out of the busy file: no turn of it is running. */
     private markIdle;
     /** The busy file as this instance's first adoption found it, read once and kept. The boot resume
@@ -1839,10 +1842,13 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  session events, across a restart too. Source-agnostic: works for dsh's own todo tool.
      *  Scans from the tail and stops at the newest list, so a long session pays a few events, not all. */
     restoreTodos(sessionId: string): void;
-    /** The turn's messages, with a line about the subagents that go on by themselves when a prompt came
-     *  before this lead's own notice after a usage limit. The first thing a lead hears then is that
-     *  they failed, and it would hand out their work again. */
-    private withChildrenGoingOn;
+    /** The subagents that go on by themselves, when a prompt came before this lead's own notice after a
+     *  usage limit. The first thing a lead hears then is that they failed, and it would hand out their
+     *  work again. */
+    private childrenGoingOn;
+    /** The lead's prompt is on its way with `childIds` named, so no later notice names them again. Not
+     *  sooner: a prompt that found no Claude goes out a second time and has to name them too. */
+    private childrenNamed;
     /** The waits of the instance mounted now. A step can outlive a reload, and a wait armed on the
      *  replaced instance would never end. */
     private currentLimitWaits;
@@ -1928,9 +1934,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  message (the finished-task line beside a wake notice). */
     wakeThroughParent(sessionId: string, child: SubagentLink, text: string, extra?: string): Promise<boolean>;
     /** Send `texts` to a subagent's session as a message from its parent, one text block each,
-     *  loading the parent first when dsh had dropped it. False, with the reason noted, when it could
-     *  not be sent. */
-    sendThroughParent(sessionId: string, parentId: string, texts: ReadonlyArray<string>, note: (line: string) => Promise<void>): Promise<boolean>;
+     *  loading the parent first when dsh had dropped it. Answers the message's id, or undefined, with
+     *  the reason noted, when it could not be sent. */
+    sendThroughParent(sessionId: string, parentId: string, texts: ReadonlyArray<string>, note: (line: string) => Promise<void>): Promise<string | undefined>;
     /** Offer a dsh tool call from the MCP bridge to the session's live turn. Undefined when no turn
      *  can take it (idle process, a relay already pending); the bridge then executes it directly. */
     relay(sessionId: string, toolName: string, args: Record<string, JsonValue>, signal: AbortSignal, toolUseId?: string): Promise<RelayResult> | undefined;

@@ -1,4 +1,10 @@
-import type { SessionEvent } from "../dsh.js";
+import type { Agent, SessionEvent } from "../dsh.js";
+/** The notices that ask a session to go on. */
+export declare const CONTINUATIONS: string[];
+/** Start the turn of a notice that an earlier dsh queued and did not live to run. dsh brings the
+ *  queue back but starts nothing for it, so the notice is taken out and sent again. False when the
+ *  agent is at work, which takes the notice by itself, or holds none. */
+export declare function startQueuedNotice(agent: Agent): boolean;
 /** What a wake has to know of a subagent's session. */
 export interface SubagentLink {
     parentId: string;
