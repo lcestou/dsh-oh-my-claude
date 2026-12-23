@@ -355,12 +355,14 @@ await onFakeClock(async (pass) => {
   before.waits.arm("s", reset);
   await pass(MINUTE);
   const { at = 0, ...kept } = before.stored.get("s") ?? {};
+
   const after = waitsOf({
     standing: figures(
       () => "open",
       () => reset,
     ),
   });
+
   after.waits.arm("s", at, kept);
   await pass(MINUTE);
   assert.equal(after.went.length, 1);
