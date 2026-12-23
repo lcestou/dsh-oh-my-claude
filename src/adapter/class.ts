@@ -11435,10 +11435,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     const throttled = this.limitWaits.isThrottled(sessionId);
 
-    // dsh or another plugin tried the turn again meanwhile, on this model or another.
-    const events = this.ctx?.sessions?.get?.(asSessionId(sessionId))?.snapshotEvents() ?? [];
+    /** The session's log, read only for a throttled turn. */
+    const events = () => this.ctx?.sessions?.get?.(asSessionId(sessionId))?.snapshotEvents() ?? [];
 
-    if (throttled && !lastTurnFailed(events)) {
+    // dsh or another plugin tried the turn again meanwhile, on this model or another.
+    if (throttled && !lastTurnFailed(events())) {
       await trace(log, `limit wait ${sessionId}: went on without us, notice dropped`);
 
       return "gone";
