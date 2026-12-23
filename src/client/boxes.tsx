@@ -1117,7 +1117,11 @@ export function LoginSteps({
           </div>
         </>
       )}
-      {login.error && <div style={{ color: T.err, marginTop: 4 }}>{login.error}</div>}
+      {login.error && (
+        <div role="alert" style={{ color: T.err, marginTop: 4 }}>
+          {login.error}
+        </div>
+      )}
     </div>
   );
 }
@@ -2019,7 +2023,11 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
                       {tsLogin?.busy ? t("main.boxes.asking") : t("main.boxes.connect")}
                     </button>
                   )}
-                  {tsLogin?.error && <span style={{ color: T.err }}>{tsLogin.error}</span>}
+                  {tsLogin?.error && (
+                    <span role="alert" style={{ color: T.err }}>
+                      {tsLogin.error}
+                    </span>
+                  )}
                 </>
               )}
             </div>

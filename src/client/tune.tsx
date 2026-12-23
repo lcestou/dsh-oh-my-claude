@@ -1229,7 +1229,11 @@ function PermissionsBlock({
       <span style={{ ...meta, display: "block", padding: "0 0 8px", whiteSpace: "normal" }}>
         {t("tune.permissionsIntro", { scope: SCOPE_LABELS.user })}
       </span>
-      {error ? <span style={{ ...errText, display: "block" }}>{error}</span> : null}
+      {error ? (
+        <span role="alert" style={{ ...errText, display: "block" }}>
+          {error}
+        </span>
+      ) : null}
 
       {PERMISSION_KINDS.filter((k) => rules[k].length > 0).map((k) => (
         <div key={k} style={{ marginBottom: 8 }}>

@@ -645,7 +645,9 @@ export function Sessions({ ctx, boxes, close }: SessionsProps) {
           {remoteLoading ? t("main.sessions.checkingBoxes") : ""}
         </div>
         <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-          {moving && <span style={meta}>{moving}</span>}
+          <span aria-live="polite" style={meta}>
+            {moving}
+          </span>
           {picked.size > 0 && (
             <button
               id="dsh-oh-my-claude-download"
@@ -793,7 +795,11 @@ export function Sessions({ ctx, boxes, close }: SessionsProps) {
         </p>
       )}
       {error && (
-        <p id="dsh-oh-my-claude-error" style={{ color: T.err, fontSize: 13, margin: "8px 0 0" }}>
+        <p
+          id="dsh-oh-my-claude-error"
+          role="alert"
+          style={{ color: T.err, fontSize: 13, margin: "8px 0 0" }}
+        >
           {error}
         </p>
       )}
@@ -935,14 +941,14 @@ export function Sessions({ ctx, boxes, close }: SessionsProps) {
                 type="button"
                 style={opened ? btn : btnPrimary}
                 disabled={busy}
+                // Every row has the same two buttons, so the name says which session.
+                aria-label={`${label}, ${sessionLabel(r.s)}`}
                 // open reports its own failure on the row, so nothing awaits it.
                 onClick={() => void open(r)}
               >
                 {label}
               </button>
               {(isLocal || isSsh) && (
-                // Every row has the same two buttons, so the name says which session.
-                aria-label={`${label}, ${sessionLabel(r.s)}`}
                 <Menu
                   open={menuFor === rowKey(r)}
                   onClose={() => setMenuFor("")}

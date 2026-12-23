@@ -700,7 +700,11 @@ export function DiagnosticsBody({
                 >
                   {rowNote === "Copied" ? t("copied") : t("panel.diag.copyResume")}
                 </button>
-                {rowNote !== "" && rowNote !== "Copied" && <span style={errText}>{rowNote}</span>}
+                {rowNote !== "" && rowNote !== "Copied" && (
+                  <span role="alert" style={errText}>
+                    {rowNote}
+                  </span>
+                )}
               </div>
             </>
           )}
@@ -986,7 +990,9 @@ export function DiagnosticsBody({
               {doctorBusy ? t("panel.diag.running") : t("panel.diag.runDoctor")}
             </button>
             {doctorError && (
-              <div style={{ color: T.err, fontSize: 12, marginTop: 4 }}>{doctorError}</div>
+              <div role="alert" style={{ color: T.err, fontSize: 12, marginTop: 4 }}>
+                {doctorError}
+              </div>
             )}
             {doctorOutput && (
               <pre
