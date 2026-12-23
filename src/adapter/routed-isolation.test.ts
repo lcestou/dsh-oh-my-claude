@@ -131,6 +131,7 @@ assert.equal(
   writeFileSync(file, token);
   const a = adapterHere();
   assert.equal(a.localEnvOverride()?.CLAUDE_CODE_OAUTH_TOKEN, token, "direct: the token rides");
+  assert.equal(a.redact?.(`t=${token}`), "t=[redacted:CLAUDE_CODE_OAUTH_TOKEN]", "and is masked");
   assert.equal(
     a.localEnvOverride(false, undefined, true)?.CLAUDE_CODE_OAUTH_TOKEN,
     undefined,

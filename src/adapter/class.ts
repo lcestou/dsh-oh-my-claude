@@ -567,7 +567,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** What a heal needs from dsh, handed over by the session routes; undefined until they load. */
   heal?: HealHost;
   /** Masks secret env values in tool results; undefined when `redactSecrets` is off. */
-  readonly redact: ((s: string) => string) | undefined;
+  readonly redact?: (s: string) => string;
   /** dsh sessions marked temporary with /temporary; on globalThis so a reload keeps them. */
   readonly temporary: Set<string>;
   /** Per-session turn accounting buffer (last 50 turns); keyed by dsh sessionId. Lives on
@@ -690,7 +690,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     this.realClaudeHome = resolveClaudeHome(config.configDir);
     this.claudeHome = this.realClaudeHome;
-    this.redact = config.redactSecrets ? buildRedactor(process.env) : undefined;
+
+    if (config.redactSecrets) {
+      const inherited = buildRedactor(process.env);
+      this.redact = (text) => buildRedactor(this.handedSecrets())(inherited(text));
+    }
+
     this.displayName =
       config.providerName ||
       (this.providerId === "claude-code"
@@ -6294,6 +6299,16 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     return Object.keys(over).length === 0 ? undefined : over;
+  }
+
+  /** The secrets this plugin itself puts in Claude's environment, which dsh's own environment does
+   *  not hold, so the mask has to be told. Read on every use: the bridge starts after the
+   *  constructor, and a login can change while a session runs. */
+  private handedSecrets(): Record<string, string | undefined> {
+    return {
+      [KEY_ENV]: this.mcp?.key,
+      CLAUDE_CODE_OAUTH_TOKEN: readSshToken(STATE_DIR, this.config.sshHost || THIS_BOX),
+    };
   }
 
   /** What a `claude` started on `host` is handed: the box's panel login, withheld from a turn

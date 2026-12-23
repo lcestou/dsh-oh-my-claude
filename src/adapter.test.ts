@@ -1010,6 +1010,13 @@ assert.deepEqual(JSON.parse(bridged[bridged.indexOf("--mcp-config") + 1]!).mcpSe
   const keyed = new ClaudeCodeAdapter(bareCtx(), Config({}));
   keyed.mcp = fakeBridge({ base: "http://x", key: "secret" });
   assert.equal(keyed.localEnvOverride()?.DSH_OMC_MCP_KEY, "secret", "the key rides in the env");
+
+  // Claude's Bash inherits it, so what it prints is masked like the secrets dsh started with.
+  keyed.mcp = fakeBridge({ base: "http://x", key: "bridge-key-0001" });
+  assert.equal(
+    keyed.redact?.("DSH_OMC_MCP_KEY=bridge-key-0001"),
+    "DSH_OMC_MCP_KEY=[redacted:DSH_OMC_MCP_KEY]",
+  );
 }
 
 assert.ok(bridgedSystem.startsWith("sys\n\n"), "dsh system prompt comes first");
