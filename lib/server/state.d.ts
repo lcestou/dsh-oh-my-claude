@@ -62,8 +62,9 @@ export declare function pendingSelection(events: ReadonlyArray<{
 export declare const COMMAND_UNSEEN_MS: number;
 /** The bridged slash-command names a frame named within `COMMAND_UNSEEN_MS` of `now`, or an empty
  *  list when the file is missing or unreadable. A restart restores from here without a frame, so
- *  the age filter is what drops a gone name from the menu. Never throws. */
-export declare function loadCommandCatalog(dir: string, now?: number): Promise<Array<string>>;
+ *  the age filter is what drops a gone name from the menu. Never throws. Read synchronously: the
+ *  restore has to register every name inside dsh's boot signal, before a page can connect. */
+export declare function loadCommandCatalog(dir: string, now?: number): Array<string>;
 /** Stamp `names` as named by an init frame at `now`, keep the other saved names, and drop every
  *  name no frame has named for `COMMAND_UNSEEN_MS`. Writes the names to `commands.json` and their
  *  stamps to `commands-seen.json`. A write that fails leaves the menu to the next init frame, not
@@ -309,8 +310,8 @@ export declare function saveContextSizes(dir: string, cwd: string, sizes: Record
 /**
  * A replacer that masks the values of secret-looking environment variables (`*KEY`, `*TOKEN`,
  * `*SECRET`, `*PASSWORD`, `*_PASS`, `*PASSPHRASE`, `*CREDENTIAL`, eight characters or longer) as
- * `[redacted:NAME]`, and the password inside an address whatever the variable is called. A password
- * that is an ordinary word is masked only as `:password@`: anywhere else it is likely just the word.
+ * `[redacted:NAME]`, and the password inside an address whatever the variable is called. One that is
+ * also a plain word (`isWordy`) is masked only as `:password@`: elsewhere it is likely just the word.
  * Built once per adapter from its own environment; the Claude CLI inherits that environment, so a
  * `cat .env` or an echoed header would otherwise land verbatim in the session log.
  */
