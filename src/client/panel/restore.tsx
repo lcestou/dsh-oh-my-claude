@@ -432,7 +432,16 @@ export function RestoreBody({
           <span role="alert" data-omc-restore-list-error="" style={errText}>
             {error}
           </span>
-          <button type="button" data-omc-restore-retry="" style={btn} onClick={retry}>
+          <button
+            type="button"
+            data-omc-restore-retry=""
+            style={btn}
+            onClick={() => {
+              // The button goes while the list loads; the keyboard goes to the tab, not to nowhere.
+              document.querySelector<HTMLElement>("#omc-tab-Restore")?.focus();
+              retry();
+            }}
+          >
             {t("main.update.retryShort")}
           </button>
         </div>

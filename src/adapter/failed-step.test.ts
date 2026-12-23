@@ -89,12 +89,14 @@ const turn = async (
   id: string,
   frames: ReadonlyArray<ClaudeEvent>,
   provider: typeof rule = normal,
+  stale = 0,
 ) => {
   rule = provider;
   const left = [...frames];
   const proc = fakeClaudeProcess({ kill() {}, write: () => true });
   // A fake child never exits by itself, so the queue says when it did.
   proc.nextEvent = async () => left.shift() ?? null;
+  proc.countStaleResults = () => stale;
 
   adapter.processes.set(registryKey(adapter.providerId, id), proc);
   const input = `${JSON.stringify({ type: "user", message: { role: "user", content: "go" } })}\n`;
@@ -170,6 +172,37 @@ assert.deepEqual(
   { shown: `FOUND${sentence}`, finish: "stop", thrown: [undefined, undefined] },
   "a turn that does not fail after all still shows the sentence",
 );
+
+// Under a usage limit the failure is the plugin's own line, so the CLI's sentence is shown as well: it
+// alone names a spend cap or a link.
+assert.equal(
+  (
+    await turn("limited", [
+      ...text("m1", "FOUND"),
+      {
+        type: "rate_limit_event",
+        rate_limit_info: { status: "rejected", resetsAt: Date.now() / 1000 + 3600 },
+      },
+      ...failure(),
+    ])
+  ).shown,
+  `FOUND${sentence}`,
+);
+
+// Claude's own turn fails ahead of the prompt, which is then answered in the same step: the sentence
+// stays with the turn it is about.
+{
+  const answered = [...text("m2", "REPLY"), ...failure({ is_error: false }).slice(-1)];
+
+  const { shown } = await turn(
+    "behind",
+    [...text("m1", "OWN"), ...failure(), ...answered],
+    normal,
+    1,
+  );
+
+  assert.ok(shown.startsWith(`OWN${sentence}`) && shown.endsWith("REPLY"), shown);
+}
 
 const overloaded = [...text("m1", "FOUND"), ...failure()];
 

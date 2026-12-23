@@ -9861,17 +9861,22 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    *  refusal reported as a failure is not: that text is never to be shown to a model. */
   private finishOf(options: SessionOptions, tr: Translator, reason: FinishReason): FinishReason {
     let rule: RetryRule | undefined;
+    let waiting: number | undefined;
 
     try {
-      rule = this.ctx?.llm?.providerRetryPolicy?.(options.provider);
+      if (reason.kind === "error") {
+        rule = this.ctx?.llm?.providerRetryPolicy?.(options.provider);
+        waiting = this.ctx?.agents?.get?.(asSessionId(options.sessionId))?.inbox?.nextStep.length;
+      }
     } catch {
-      // The mount was taken away while the turn ran: with no rule the failure goes out as it is.
+      // The mount was taken away while the turn ran: with neither, the failure goes out as it is.
+      rule = undefined;
     }
 
     return endStep(reason, {
       sessionId: options.sessionId,
       saidText: tr.saidText && !tr.refusalEnded,
-      waiting: this.ctx?.agents?.get?.(asSessionId(options.sessionId))?.inbox?.nextStep.length,
+      waiting,
       rule,
     });
   }
@@ -9888,6 +9893,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         return;
       }
 
+      // Stopped stays stopped: this turn left a wait standing that a prompt would have ended.
+      this.currentLimitWaits().clear(sessionId);
       this.takeBackPrompt(sessionId, proc);
 
       if (!this.interruptCli(proc)) {
@@ -10738,6 +10745,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
         // Its first chunk was not the reply's.
         firstChunkAt = 0;
+        yield* tr.drawFailureText();
 
         // A leftover task's notice can end without a word from Claude: nothing to set apart.
         if (event.num_turns !== 0) {

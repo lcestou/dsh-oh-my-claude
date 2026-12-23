@@ -39,6 +39,17 @@ export function openWithDraft(
     : { text: draft.text, restored: true, changed: draft.base !== fileText };
 }
 
+/** The file now holds `now`. Newer text, typed while the save ran, stays a draft over it, also when the
+ *  editor was closed before the save was through. */
+export function savedDraft(key: string, now: string): void {
+  const draft = drafts.get(key);
+
+  if (draft !== undefined) {
+    drafts.delete(key);
+    keepDraft(key, draft.text, now);
+  }
+}
+
 /** The text of one open editor. `key` names the file, on its box; null while no file is open. */
 export function useEditorDraft(key: string | null) {
   const [text, setText] = useState("");
@@ -59,10 +70,10 @@ export function useEditorDraft(key: string | null) {
     setNote(from.restored ? (from.changed ? "changed" : "kept") : "");
   };
 
-  /** The file now holds `now`. Text typed while the save ran stays a draft over it. */
+  /** After a save of `now`: see `savedDraft`. */
   const wrote = (now: string) => {
     if (key !== null) {
-      drafts.delete(key);
+      savedDraft(key, now);
     }
 
     setSaved(now);
@@ -91,7 +102,16 @@ export function DraftNote({ note, onDrop }: { note: "" | "kept" | "changed"; onD
       <span style={{ ...meta, flex: 1, minWidth: 0, whiteSpace: "normal" }}>
         {t(note === "changed" ? "panel.draft.changed" : "panel.draft.kept")}
       </span>
-      <button type="button" data-omc-draft-drop="" style={btn} onClick={onDrop}>
+      <button
+        type="button"
+        data-omc-draft-drop=""
+        style={btn}
+        onClick={(e) => {
+          // The button goes with its line, so the keyboard moves on to the text.
+          e.currentTarget.closest("output")?.parentElement?.querySelector("textarea")?.focus();
+          onDrop();
+        }}
+      >
         {t("panel.draft.drop")}
       </button>
     </output>

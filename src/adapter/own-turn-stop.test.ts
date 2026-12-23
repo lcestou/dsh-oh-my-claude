@@ -135,11 +135,15 @@ assert.deepEqual(
   "the prompt behind Claude's own turn is taken back, and that turn ends",
 );
 
+adapter.limitWaits.arm("alone", Date.now() + 3_600_000);
+
 assert.deepEqual(
   await stopped("alone", [], { wake: true }),
   { sent: ["interrupt"], waiting: 0, owed: true },
   "a turn of Claude's own with no prompt ends",
 );
+
+assert.equal(adapter.limitWaits.until("alone"), undefined, "stopped stays stopped at the reset");
 
 assert.deepEqual(
   await stopped("asked", [life("queued"), life("started")]),

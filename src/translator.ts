@@ -1843,8 +1843,8 @@ export class Translator {
         events.push(...this.endThinking());
         this.closeThinking();
 
-        if (this.failureText && !event.is_error) {
-          events.push(...this.wholeBlock("text", this.failureText));
+        if (!event.is_error) {
+          events.push(...this.drawFailureText());
         }
 
         if (this.denied > 0 && !event.is_error) {
@@ -2025,8 +2025,8 @@ export class Translator {
         // Right after this frame the CLI sends its own sentence as a synthetic assistant message
         // ("You've reached your Fable limit. Switch to another model, or manage usage credits at
         // …"), then the result frame. That message is the only authority on what went wrong, so
-        // the turn does not end here: it is relayed as text when the step has no other
-        // (`failureSentence`), and this failure rides the result.
+        // the turn does not end here: it is relayed as text (`failureSentence`), and this failure
+        // rides the result.
         // The cause may be a cap, an org setting or an outage, but the user reads the CLI's
         // own words, and this row adds only which window it was and when it reopens.
         const name = serverText(LIMIT_NAMES.get(info.rateLimitType ?? "") ?? "limitUsage");
@@ -2425,18 +2425,29 @@ export class Translator {
   }
 
   /** The CLI's sentence about a failed request: kept back after text (`failureText`), drawn at once
-   *  when it is all the step has, without making it Claude's text. */
+   *  when it is all the step has, without making it Claude's text. Under a usage limit it is always
+   *  drawn: the failure is then the plugin's own line, and only the CLI names a spend cap or a link. */
   private failureSentence(content: Array<ClaudeContentBlock>, id?: string): Array<StreamChunk> {
-    if (this.saidText) {
+    const said = this.saidText;
+
+    if (said && this.limitFailure === undefined) {
       this.failureText = content.flatMap((b) => (b.type === "text" ? [b.text ?? ""] : [])).join("");
 
       return [];
     }
 
     const events = this.assistant(content, undefined, id);
-    this.saidText = false;
+    this.saidText = said;
 
     return events;
+  }
+
+  /** Draw the sentence kept back, if any: the failure that would have said it is not this step's. */
+  drawFailureText(): Array<StreamChunk> {
+    const text = this.failureText;
+    this.failureText = "";
+
+    return text === "" ? [] : this.wholeBlock("text", text);
   }
 
   /** A whole assistant message as chunks. A subagent's message folds into one reasoning row, and

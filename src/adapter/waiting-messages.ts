@@ -7,6 +7,8 @@ import { join } from "node:path";
 import type { Message } from "@deepseek-ai/dsh-llm";
 import { isRec, numberValue, stringOf } from "../decode.js";
 import type { SessionEvent } from "../dsh.js";
+import { isNoticeOf } from "../state.js";
+import { WAKE_TEXT } from "./turn.js";
 
 /** What waited in one session: when dsh dropped it, and the message ids in their order. */
 interface Entry {
@@ -118,13 +120,25 @@ export function stoppedSince(events: ReadonlyArray<SessionEvent>, seq: number): 
   return reason.kind === "aborted" && isRec(reason.reason) && STOPS.has(reason.reason.kind);
 }
 
-/** Whether the session's last turn ended on a failure. A log that holds no ended turn counts as one:
- *  nothing says that the work went on. */
+/** Whether the session's last turn ended on a failure. A turn that only showed what Claude wrote by
+ *  itself is passed over: it says nothing about the work before it. A log that holds no other ended
+ *  turn counts as a failure: nothing says that the work went on. */
 export function lastTurnFailed(events: ReadonlyArray<SessionEvent>): boolean {
-  const end = events.findLast((e) => e.type === "turn/end");
-  const reason = isRec(end?.data) && isRec(end.data.reason) ? end.data.reason : undefined;
+  let reason: unknown;
 
-  return reason === undefined || reason.kind === "error";
+  for (const { type, data } of events.toReversed()) {
+    if (type === "turn/end") {
+      if (reason !== undefined) {
+        break;
+      }
+
+      reason = isRec(data) && isRec(data.reason) ? data.reason.kind : undefined;
+    } else if (type === "user/message" && isNoticeOf(data, "", [WAKE_TEXT])) {
+      reason = undefined;
+    }
+  }
+
+  return reason === undefined || reason === "error";
 }
 
 /** Every message whose last word in the log is a cancel. One that was queued again since, or taken by a turn, is not among them. */
