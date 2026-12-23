@@ -1,6 +1,15 @@
 // Offline self-check: bun src/search.test.ts. No network, no files.
 import assert from "node:assert/strict";
-import { GREP_UNFOLDABLE, grepNeedle, recordText, queryWords, searchTranscript } from "./search.js";
+import { GREP_UNFOLDABLE, grepNeedle, recordText, queryWords, searchInRecords } from "./search.js";
+
+/** `searchInRecords` over a transcript's raw text: each line goes through `recordText`, and a line
+ *  it reads nothing from is left out. */
+const searchTranscript = (text: string, words: Array<string>, snippetRadius?: number) =>
+  searchInRecords(
+    text.split("\n").flatMap((line) => recordText(line) ?? []),
+    words,
+    snippetRadius,
+  );
 
 // 1. A user record holding both words matches: count 1, role "user", snippet holds the phrase.
 {
