@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { asSessionId } from "../dsh.js";
 import type { SessionEvent } from "../dsh.js";
 import type { Message } from "@deepseek-ai/dsh-llm";
@@ -56,6 +57,9 @@ const agent = fakeAgent({
   },
 });
 
+/** Whether dsh has the sessions loaded. */
+let live = true;
+
 const session = fakeSession({ id: asSessionId("s"), snapshotEvents: () => events });
 
 const adapter = new ClaudeCodeAdapter(
@@ -66,7 +70,7 @@ const adapter = new ClaudeCodeAdapter(
       }
     },
     sessions: { get: () => session },
-    agents: { get: () => agent },
+    agents: { get: () => (live ? agent : undefined) },
   }),
   Config({}),
 );
@@ -139,6 +143,98 @@ await adapter.tellLostJobs(0, 1);
 
 assert.equal(sent.length, 2);
 
+// It ended while the plugin was reloading: the log knows, and nobody is told.
+log("job/registered", "bash-unheard");
+
+events = [
+  {
+    type: "job/settled",
+    seq: 4,
+    time: 0,
+    data: { jobId: "bash-unheard", cause: "producer", status: "completed" },
+  },
+];
+
+restart();
+
+await adapter.tellLostJobs(0, 1);
+
+assert.equal(sent.length, 2);
+
+assert.deepEqual(readJobs(dir), {});
+
+// A subagent that is done has reported; dsh ended its job when it closed it. It is not started again.
+{
+  const through: Array<string> = [];
+
+  adapter.sendThroughParent = async (sessionId) => through.push(sessionId) > 0;
+
+  const link = {
+    parentId: "p",
+    noticePending: false,
+    stopped: false,
+    endedJobs: new Set<string>(),
+  };
+
+  adapter.subagentLink = async (sessionId) => ({ ...link, finished: sessionId === "done" });
+
+  noteJob(dir, "done", "bash-1", "x");
+
+  noteJob(dir, "cut", "bash-2", "x");
+
+  restart();
+
+  live = false;
+
+  await adapter.tellLostJobs(0, 1);
+
+  live = true;
+
+  assert.deepEqual(through, ["cut"]);
+
+  assert.deepEqual(readJobs(dir), {});
+
+  adapter.subagentLink = async () => undefined;
+}
+
+// A signal ended them: one with dsh going down beside it, one by hand with dsh still up.
+{
+  const before = sent.length;
+
+  adapter.killedJobMs = 20;
+
+  log("job/registered", "bash-by-hand");
+
+  log("job/settled", "bash-by-hand", { cause: "producer", status: "killed" });
+
+  await sleep(60);
+
+  assert.deepEqual(readJobs(dir), {});
+
+  adapter.killedJobMs = 60_000;
+
+  log("job/registered", "bash-systemd");
+
+  log("job/settled", "bash-systemd", { cause: "producer", status: "killed" });
+
+  events = [
+    {
+      type: "job/settled",
+      seq: 5,
+      time: 0,
+      data: { jobId: "bash-systemd", cause: "producer", status: "killed" },
+    },
+  ];
+
+  restart();
+
+  await adapter.tellLostJobs(0, 1);
+
+  assert.equal(sent.length, before + 1);
+
+  assert.match(sent.at(-1) ?? "", /bash-systemd/);
+}
+
 // A stopped session stays stopped.
 events = [
   {
@@ -155,7 +251,7 @@ restart();
 
 await adapter.tellLostJobs(0, 1);
 
-assert.equal(sent.length, 2);
+assert.equal(sent.length, 3);
 
 assert.equal(parked.length, 1, "it reads it when the person goes on");
 

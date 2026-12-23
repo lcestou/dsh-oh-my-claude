@@ -75,6 +75,9 @@ export const ACCESS_MODES = Symbol.for("dsh-oh-my-claude.access-modes");
  *  on a session's messages go back as soon as dsh loads it. */
 export const WAITING_SWEPT = Symbol.for("dsh-oh-my-claude.waiting-swept");
 
+/** Sessions being told about their lost jobs right now, shared by both copies across a hot reload. */
+export const TELLING_JOBS = Symbol.for("dsh-oh-my-claude.telling-jobs");
+
 /** The agents whose agent-scoped `/compact` is mounted, on globalThis: the registration lives under the agent, so it outlasts the adapter instance that made it and a reloaded instance must find it there instead of mounting a second. */
 export const COMPACT_OWNED = Symbol.for("dsh-oh-my-claude.compact-owned");
 

@@ -4,6 +4,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isRec, numberValue, stringOf } from "../decode.js";
+import type { SessionEvent } from "../dsh.js";
 
 /** One job that has not ended: its dsh id, its command cut short, and the dsh process that ran it. */
 export interface OpenJob {
@@ -76,6 +77,27 @@ function store(dir: string, jobs: OpenJobs): void {
   const kept = Object.fromEntries(Object.entries(jobs).filter(([, rows]) => rows.length > 0));
   writeFileSync(tmp, JSON.stringify(kept), { mode: 0o600 });
   renameSync(tmp, fileIn(dir));
+}
+
+/** Whether a `job/settled` line is an end its session knows of. Not when dsh ended the job because it
+ *  closed the session, and not when a signal did, which reads `producer`: at a restart that is
+ *  systemd stopping the job beside dsh. */
+export const jobEnded = ({ cause, status }: JobLine): boolean =>
+  status !== "killed" || cause === "kill";
+
+/** The jobs a session's log shows an end for. */
+export function endedJobs(events: ReadonlyArray<SessionEvent>): ReadonlySet<string> {
+  const ended = new Set<string>();
+
+  for (const { type, data } of events) {
+    const id = type === "job/settled" && isRec(data) ? stringOf(data.jobId) : undefined;
+
+    if (id !== undefined && isRec(data) && jobEnded(data)) {
+      ended.add(id);
+    }
+  }
+
+  return ended;
 }
 
 /** Write down a job that has started. */

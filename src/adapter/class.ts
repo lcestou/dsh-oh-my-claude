@@ -111,6 +111,7 @@ import type {
 } from "../dsh.js";
 import {
   ACCESS_MODES,
+  TELLING_JOBS,
   WAITING_SWEPT,
   ADAPTER_CURRENT,
   COMMAND_CATALOG,
@@ -226,13 +227,22 @@ import { Translator, HOOK_RUNS_KEPT, applyTaskPatch } from "../translator.js";
 import { accessOf, SHIELD_EVENTS, SHIELD_WAIT_MS } from "./access.js";
 import type { Shield } from "./access.js";
 import { keysOfTurnBefore } from "./cut-turn.js";
-import { forgetJobs, isLostJobsText, lostJobs, lostJobsText, noteJob } from "./lost-jobs.js";
+import {
+  endedJobs,
+  forgetJobs,
+  isLostJobsText,
+  jobEnded,
+  lostJobs,
+  lostJobsText,
+  noteJob,
+} from "./lost-jobs.js";
 import type { JobLine } from "./lost-jobs.js";
 import {
   canceledMessages,
   forgetWaiting,
   noteWaiting,
   readWaiting,
+  cutByShutdown,
   stoppedSince,
 } from "./waiting-messages.js";
 import { stopSettled } from "./stop-settle.js";
@@ -897,12 +907,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       }
 
       if (isRec(event) && event.type === "turn/end") {
-        // A step that ended for a dsh tool left the mark on; the turn is over now. Not when dsh is
-        // going down: that turn is the next boot's to continue.
-        if (
-          this.turnSignals.has(sessionId) &&
-          abortKind(this.turnSignals.get(sessionId)) !== "disposed"
-        ) {
+        // A step that ended for a dsh tool left the mark on; the turn is over now. Read from the
+        // event, since a hot reload in the tool leaves this instance without the turn's signal.
+        if (!cutByShutdown(isRec(event.data) ? event.data : {})) {
           this.markIdle(sessionId);
         }
 
@@ -7361,15 +7368,33 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         return;
       }
 
-      const closing =
-        data.cause === "teardown" ||
-        this.ctx.agents.get(asSessionId(sessionId))?.lifetimeSignal?.aborted === true;
-
-      if (!(closing && data.status === "killed")) {
+      if (jobEnded(data)) {
         forgetJobs(this.stateDir, sessionId, [id]);
+      } else if (data.cause === "producer") {
+        // Ended by a signal. With dsh still up a moment later it was no restart, and its session has
+        // had dsh's own notice.
+        setTimeout(() => this.forgetKilled(sessionId, id), this.killedJobMs).unref();
       }
     } catch (error) {
       this.log("warn", `job ${id} of ${sessionId} not written down: ${errorText(error)}`);
+    }
+  }
+
+  /** How long dsh has to outlive a job a signal ended before that job counts as reported. */
+  killedJobMs = 5000;
+
+  /** Cross off a job a signal ended, unless its session is closing: then it stays to be told. */
+  private forgetKilled(sessionId: string, id: string): void {
+    const agent = this.ctx.agents.get(asSessionId(sessionId));
+
+    if (!agent || agent.lifetimeSignal?.aborted === true) {
+      return;
+    }
+
+    try {
+      forgetJobs(this.stateDir, sessionId, [id]);
+    } catch (error) {
+      this.log("warn", `job ${id} of ${sessionId} not crossed off: ${errorText(error)}`);
     }
   }
 
@@ -7382,15 +7407,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     );
   }
 
-  /** Sessions being told right now, shared by every instance: the message itself loads a subagent,
-   *  and that load comes back here. */
-  private static readonly tellingJobs = new Set<string>();
-
   /** One session's share of `tellLostJobs`, behind the notice that continues its cut turn. One that
    *  was stopped gets the message in its queue, where it starts nothing; a stopped subagent dsh has
    *  not loaded gets it at its next load. Told or not, no job is started again. */
   private async tellLostJobsIn(sessionId: string, everyMs: number, tries: number): Promise<void> {
-    const telling = ClaudeCodeAdapter.tellingJobs;
+    // Shared by every instance, across a hot reload: the message itself loads a subagent, and that
+    // load comes back here.
+    const shared: typeof globalThis & { [TELLING_JOBS]?: Set<string> } = globalThis;
+    const telling = (shared[TELLING_JOBS] ??= new Set<string>());
 
     // As in `wake`: a mirrored session is someone's terminal, an archived one would be opened again.
     if (telling.has(sessionId) || this.terminalSync || this.isArchived(sessionId)) {
@@ -7416,15 +7440,25 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         }
 
         const agent = child ? live : (live ?? (await this.agentFor(sessionId))?.agent);
-        const jobs = lostJobs(this.stateDir)[sessionId] ?? [];
+        const events = this.ctx.sessions.get(asSessionId(sessionId))?.snapshotEvents() ?? [];
+        const listed = lostJobs(this.stateDir)[sessionId] ?? [];
+        // An end nobody here heard, during a hot reload say, is in the log.
+        const ended = child ? child.endedJobs : endedJobs(events);
+        const jobs = child?.finished ? [] : listed.filter((job) => !ended.has(job.id));
 
+        // dsh ends the jobs of a subagent that is done, and its parent has its report.
         if (jobs.length === 0) {
+          forgetJobs(
+            this.stateDir,
+            sessionId,
+            listed.map((job) => job.id),
+          );
+
           return;
         }
 
         const text = lostJobsText(jobs);
-        const ids = jobs.map((job) => job.id);
-        const events = this.ctx.sessions.get(asSessionId(sessionId))?.snapshotEvents() ?? [];
+        const ids = listed.map((job) => job.id);
         const stopped = child ? child.stopped : stoppedSince(events, 0);
 
         if (agent) {
@@ -7447,7 +7481,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         }
 
         forgetJobs(this.stateDir, sessionId, ids);
-        await note(`told of ${ids.length} lost job(s)${stopped ? ", parked" : ""}`);
+        await note(`told of ${jobs.length} lost job(s)${stopped ? ", parked" : ""}`);
 
         return;
       }

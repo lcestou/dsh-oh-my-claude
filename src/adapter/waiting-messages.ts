@@ -98,6 +98,17 @@ export function forgetWaiting(dir: string, sessionId: string): void {
 const isMessage = (row: unknown): row is Message =>
   isRec(row) && row.role === "user" && stringOf(row.id) !== undefined && Array.isArray(row.content);
 
+/** Whether a `turn/end` says the turn was cut by dsh going down: `disposed` as dsh stops, and
+ *  `interrupted` when the next load finds a turn without an end. */
+export function cutByShutdown(data: { reason?: unknown }): boolean {
+  const reason = isRec(data.reason) ? data.reason : {};
+
+  return (
+    reason.kind === "interrupted" ||
+    (reason.kind === "aborted" && isRec(reason.reason) && reason.reason.kind === "disposed")
+  );
+}
+
 /** Whether the last turn that ended after `seq` was stopped: by a person, or a subagent's by its
  *  parent. */
 export function stoppedSince(events: ReadonlyArray<SessionEvent>, seq: number): boolean {

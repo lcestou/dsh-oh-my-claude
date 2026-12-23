@@ -86,9 +86,9 @@ const stepIntoTool = async (signal: AbortSignal) => {
 };
 
 /** dsh logs the end of the turn. */
-const turnEnds = () => {
+const turnEnds = (reason: object = { kind: "aborted", reason: { kind: "user" } }) => {
   for (const listener of listeners) {
-    listener(session, { type: "turn/end", data: {} });
+    listener(session, { type: "turn/end", data: { reason } });
   }
 };
 
@@ -100,13 +100,24 @@ turnEnds();
 
 assert.equal(await marked(), false, "over, or stopped by a person in the tool");
 
+await stepIntoTool(new AbortController().signal);
+
+// A hot reload while dsh runs the tool: the instance that hears the Stop never saw the turn.
+adapter.turnSignals.clear();
+
+turnEnds();
+
+assert.equal(await marked(), false, "stopped after a hot reload");
+
 const shutdown = new AbortController();
 
 await stepIntoTool(shutdown.signal);
 
 shutdown.abort({ kind: "disposed" });
 
-turnEnds();
+turnEnds({ kind: "aborted", reason: { kind: "disposed" } });
+
+turnEnds({ kind: "interrupted" });
 
 assert.equal(await marked(), true, "dsh went down in the tool: the next boot continues it");
 
