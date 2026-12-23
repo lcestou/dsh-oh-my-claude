@@ -264,6 +264,38 @@ await onFakeClock(async (pass) => {
   assert.equal(saved.get("s"), reset);
 });
 
+// A turn is running when the wait ends: it goes on after that turn, however long it takes.
+await onFakeClock(async (pass) => {
+  let busy = true;
+  let sent = 0;
+
+  const { waits, saved } = waitsOf({
+    proceed: async () => {
+      sent += busy ? 0 : 1;
+
+      return busy ? "busy" : "sent";
+    },
+  });
+
+  waits.arm("s", Date.now());
+  await pass(2 * HOUR);
+  assert.deepEqual([sent, saved.size], [0, 1]);
+  busy = false;
+  await pass(2 * MINUTE);
+  assert.deepEqual([sent, saved.size], [1, 0]);
+});
+
+// Another window was full too and reopened: that says nothing about the one this session waits for.
+await onFakeClock(async (pass) => {
+  let standing: number | "open" = Date.now() + 2 * HOUR;
+  const { waits, went } = waitsOf({ standing: async () => standing });
+  waits.arm("s", Date.now() + 90 * HOUR);
+  await pass(HOUR);
+  standing = "open";
+  await pass(5 * HOUR);
+  assert.deepEqual(went, []);
+});
+
 // Moved to another account: over here, on disk too, or a restart would bring it back.
 await onFakeClock(async (pass) => {
   const { waits, went, saved } = waitsOf({ elsewhere: () => true });

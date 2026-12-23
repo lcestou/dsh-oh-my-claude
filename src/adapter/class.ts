@@ -10437,8 +10437,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // Ask the CLI to stop; it answers with a result and stays alive for the next turn. Kill only
       // if it does not.
       tr.aborting = true;
-      // Any abort but dsh's own shutdown is a person's Stop; only a kill below makes it matter.
+      // Any abort but dsh's own shutdown is a person's Stop.
       const byPerson = kind !== "disposed";
+
+      if (byPerson) {
+        // Stopped stays stopped: a usage reset does not start the session again.
+        this.currentLimitWaits().clear(options.sessionId);
+      }
+
       // No turn of this step's is running: its prompt has not gone out, or its result was read, or
       // that result is queued behind the ones the turn still has to skip.
       const over = !opened || tr.finished || (proc.countStaleResults?.() ?? 0) > proc.staleResults;
@@ -11248,6 +11254,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     const proc = this.processes.get(registryKey(this.providerId, sessionId));
+
+    if (proc?.busy) {
+      return "busy";
+    }
+
     const sent = await this.wake(sessionId, proc, LIMIT_TEXT);
     await trace(log, `limit wait ${sessionId}: fired, notice ${sent ? "sent" : "not sent"}`);
 

@@ -37,9 +37,13 @@ const LOOK_FIRST_MS = 10_000;
 
 const LOOK_EVERY_MS = 10 * 60_000;
 
+/** How far the usage figures and the refusal may differ about one reset. */
+const SAME_RESET_MS = 10 * 60_000;
+
 /** What became of a session whose wait is over: its notice is `sent`, there is nothing to continue
- *  (`gone`), it `waits` again, or no agent took the notice (`unsent`). */
-export type LimitOutcome = "sent" | "gone" | "waits" | "unsent";
+ *  (`gone`), it `waits` again, a turn of its is running (`busy`), or no agent took the notice
+ *  (`unsent`). */
+export type LimitOutcome = "sent" | "gone" | "waits" | "busy" | "unsent";
 
 /** What the waits need from the adapter they belong to. */
 export interface LimitHost {
@@ -289,11 +293,11 @@ export class LimitWaits {
       return;
     }
 
-    if (outcome === "unsent" && wait.tries < UNSENT_TRIES) {
+    if (outcome === "busy" || (outcome === "unsent" && wait.tries < UNSENT_TRIES)) {
       this.arm(sessionId, Date.now(), {
         atLeastMs: UNSENT_RETRY_MS,
         seen: wait.seen,
-        tries: wait.tries + 1,
+        tries: outcome === "busy" ? wait.tries : wait.tries + 1,
       });
     } else {
       this.clear(sessionId);
@@ -344,7 +348,8 @@ export class LimitWaits {
       }
 
       if (standing !== "open") {
-        wait.seen = true;
+        // A window that reopens long before this wait ends is not the one it waits for.
+        wait.seen ||= standing > wait.resetAt - SAME_RESET_MS;
 
         if (wait.blind) {
           this.arm(id, standing, { seen: true });
