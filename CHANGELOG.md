@@ -77,6 +77,13 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - Diagnostics checks six more places where a dsh update could break a feature.
 - "Always update", "Send now", "Edit all" and "Send all now" can be pressed by voice control.
 - Settings texts for the proxy switch, the dsh system prompt and the free memory wait say what the plugin does.
+- The answer to a side question shows up at once. It used to take up to 30 seconds, and its age stood still while the card was open.
+- The warning before an idle Claude Code process is ended counts down each second.
+- A screen reader says a side question's answer and refused actions, says the plan limit card once instead of every minute, and hears which session each button in the session list belongs to.
+- When a card above the composer closes, keyboard focus goes to the composer.
+- In Safari, the Enter that confirms a word in a Chinese or Japanese input method no longer sends a question or picks a prompt.
+- In Windows contrast themes, switches show whether they are on, and the access shield shows keyboard focus.
+- The suggestion card folds without an animation when the system asks for reduced motion.
 
 ## [1.8.1] - 2026-12-20
 
