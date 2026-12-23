@@ -184,8 +184,8 @@ export declare function toolResultFor(messages: Array<LooseMessage> | undefined,
  * straight from dsh's store, without the 2000 px rule a stdin image gets: that rule exists because
  * a stdin image is not scaled, while the CLI scales and re-encodes an MCP image itself (2.1.325
  * showed a 2560x1440 PNG at 2000x1125, and sent a 4 MB PNG as a 0.5 MB JPEG). An image the store
- * cannot read is skipped and reported through `warn`, so the text still goes back; without a store
- * every result goes back as text alone.
+ * cannot read is skipped and reported through `warn`, so the text still goes back, with a line that
+ * says how many are missing; without a store that is every one.
  */
 export declare function loadRelayImages(results: Array<RelayResult>, store: PluginContext["attachments"] | undefined, signal: AbortSignal | undefined, warn: (msg: string) => void): Promise<void>;
 /** Messages dsh delivered after the last assistant step. */
