@@ -45,6 +45,8 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - A tab no longer misses an update that arrives while a large one is still being sent.
 - The first turn after a dsh restart runs with the session's own access, and the restart no longer ends a Claude that is still working.
 - Messages that waited in a session's queue when dsh was restarted are delivered after the restart, once each. dsh drops them when it stops.
+- Messages queued behind a Stop are still in the queue after a dsh restart, and wait for you to go on.
+- Narrowing a session's access no longer starts a new Claude on the next turn.
 - Changing a session's access reaches a running Claude at once, wherever you change it: the shield, `/permission` or another tab.
 - When dsh's approval policy refuses a command without asking anyone, Claude is no longer told that you denied it.
 - After a dsh restart, the saved slash commands are back in the menu at once. An open tab no longer sends over a thousand requests in the first ten seconds to rebuild it.

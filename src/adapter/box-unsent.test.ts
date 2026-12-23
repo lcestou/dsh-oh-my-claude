@@ -267,7 +267,7 @@ await saveHold(stateDir, "s", record());
   await saveHold(stateDir, "h6", recent);
   await boot();
 
-  for (let i = 0; i < 2000 && (await loadHolds(stateDir)).h8; i++) {
+  for (const end = Date.now() + 20_000; Date.now() < end && (await loadHolds(stateDir)).h8;) {
     await tick();
   }
 
@@ -289,7 +289,7 @@ await saveHold(stateDir, "s", record());
   await onFile((r) => r.unsent.length > 0);
   ended.proc.kill();
 
-  for (let i = 0; i < 2000 && (await loadHolds(stateDir)).s; i++) {
+  for (const end = Date.now() + 20_000; Date.now() < end && (await loadHolds(stateDir)).s;) {
     await tick();
   }
 
