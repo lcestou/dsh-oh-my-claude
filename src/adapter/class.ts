@@ -7385,14 +7385,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
   /** Cross off a job a signal ended, unless its session is closing: then it stays to be told. */
   private forgetKilled(sessionId: string, id: string): void {
-    const agent = this.ctx.agents.get(asSessionId(sessionId));
-
-    if (!agent || agent.lifetimeSignal?.aborted === true) {
-      return;
-    }
-
     try {
-      forgetJobs(this.stateDir, sessionId, [id]);
+      // Throws once the plugin is reloaded or off, and a throw in a timer would end dsh. The job
+      // then stays listed, and its log tells the next look (`endedJobs`).
+      const agent = this.ctx.agents.get(asSessionId(sessionId));
+
+      if (agent && agent.lifetimeSignal?.aborted !== true) {
+        forgetJobs(this.stateDir, sessionId, [id]);
+      }
     } catch (error) {
       this.log("warn", `job ${id} of ${sessionId} not crossed off: ${errorText(error)}`);
     }
@@ -7444,9 +7444,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         const listed = lostJobs(this.stateDir)[sessionId] ?? [];
         // An end nobody here heard, during a hot reload say, is in the log.
         const ended = child ? child.endedJobs : endedJobs(events);
-        const jobs = child?.finished ? [] : listed.filter((job) => !ended.has(job.id));
+        const jobs = listed.filter((job) => !ended.has(job.id));
 
-        // dsh ends the jobs of a subagent that is done, and its parent has its report.
         if (jobs.length === 0) {
           forgetJobs(
             this.stateDir,

@@ -85,15 +85,40 @@ function store(dir: string, jobs: OpenJobs): void {
 export const jobEnded = ({ cause, status }: JobLine): boolean =>
   status !== "killed" || cause === "kill";
 
-/** The jobs a session's log shows an end for. */
-export function endedJobs(events: ReadonlyArray<SessionEvent>): ReadonlySet<string> {
+/** The jobs a session's log shows an end for that needs no telling. Beside `jobEnded` that is a job a
+ *  signal ended whose notice dsh put in the inbox, and one dsh ended as it closed a subagent
+ *  (`child`) that was done: its parent has the report, and a message would start it again. Whether
+ *  it was done is read as of that end, since a cut one may have finished by the time this looks. */
+export function endedJobs(events: ReadonlyArray<SessionEvent>, child = false): ReadonlySet<string> {
   const ended = new Set<string>();
+  const signalled = new Set<string>();
+  let done = false;
 
   for (const { type, data } of events) {
-    const id = type === "job/settled" && isRec(data) ? stringOf(data.jobId) : undefined;
+    if (type === "turn/start") {
+      done = false;
+    } else if (type === "turn/end") {
+      done = isRec(data) && isRec(data.reason) && data.reason.kind === "completed";
+    } else if (type === "agent/inbox/spliced" && signalled.size > 0) {
+      const inserted = JSON.stringify(data);
 
-    if (id !== undefined && isRec(data) && jobEnded(data)) {
-      ended.add(id);
+      for (const id of signalled) {
+        if (inserted.includes(id)) {
+          ended.add(id);
+        }
+      }
+    } else if (type === "job/settled" && isRec(data)) {
+      const id = stringOf(data.jobId);
+
+      if (id === undefined) {
+        continue;
+      }
+
+      if (jobEnded(data) || (child && done && data.cause === "teardown")) {
+        ended.add(id);
+      } else if (data.cause === "producer") {
+        signalled.add(id);
+      }
     }
   }
 

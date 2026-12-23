@@ -1,6 +1,5 @@
 import type { SessionEvent } from "../dsh.js";
 import { hasPendingNotice } from "../state.js";
-import { isRec } from "../decode.js";
 import { endedJobs } from "./lost-jobs.js";
 import { stoppedSince } from "./waiting-messages.js";
 import { RECONNECT_TEXT, RELOAD_TEXT, RESTART_TEXT } from "./turn.js";
@@ -12,9 +11,7 @@ export interface SubagentLink {
   noticePending: boolean;
   /** Its last turn was stopped, by a person or by its parent. */
   stopped: boolean;
-  /** Its last turn ran to its end, so it has reported to its parent. */
-  finished: boolean;
-  /** The dsh jobs its log shows an end for. */
+  /** The dsh jobs its log shows an end for (`endedJobs`). */
   endedJobs: ReadonlySet<string>;
 }
 
@@ -30,14 +27,11 @@ export function subagentLinkOf(
   }
 
   const log = events();
-  const last = log.findLast((e) => e.type === "turn/start" || e.type === "turn/end");
-  const reason = last?.type === "turn/end" && isRec(last.data) ? last.data.reason : undefined;
 
   return {
     parentId: header.parentSession,
     stopped: stoppedSince(log, 0),
-    finished: isRec(reason) && reason.kind === "completed",
-    endedJobs: endedJobs(log),
+    endedJobs: endedJobs(log, true),
     noticePending: hasPendingNotice(log, "dsh-oh-my-claude", [
       RESTART_TEXT,
       RECONNECT_TEXT,

@@ -13,6 +13,7 @@ import { fakeAgent, fakePluginContext, fakeSession } from "../test-context.js";
 import { ClaudeCodeAdapter } from "./class.js";
 import { Config } from "./config.js";
 import {
+  endedJobs,
   forgetJobs,
   isLostJobsText,
   lostJobs,
@@ -57,8 +58,8 @@ const agent = fakeAgent({
   },
 });
 
-/** Whether dsh has the sessions loaded. */
-let live = true;
+/** After a reload cordis throws on every service the old instance asks for. */
+let disposed = false;
 
 const session = fakeSession({ id: asSessionId("s"), snapshotEvents: () => events });
 
@@ -70,7 +71,15 @@ const adapter = new ClaudeCodeAdapter(
       }
     },
     sessions: { get: () => session },
-    agents: { get: () => (live ? agent : undefined) },
+    agents: {
+      get: () => {
+        if (disposed) {
+          throw new Error('cannot get required service "agents" in inactive context');
+        }
+
+        return agent;
+      },
+    },
   }),
   Config({}),
 );
@@ -163,38 +172,37 @@ assert.equal(sent.length, 2);
 
 assert.deepEqual(readJobs(dir), {});
 
-// A subagent that is done has reported; dsh ended its job when it closed it. It is not started again.
+// A subagent that was done when dsh closed it has reported: its job is not told, which would start
+// it again. One that was cut is told, also when it has finished since.
 {
-  const through: Array<string> = [];
+  const line = (type: string, data: SessionEvent["data"]): SessionEvent => ({
+    type,
+    seq: 0,
+    time: 0,
+    data,
+  });
 
-  adapter.sendThroughParent = async (sessionId) => through.push(sessionId) > 0;
+  const completed = line("turn/end", { reason: { kind: "completed" } });
+  const torn = line("job/settled", { jobId: "bash-1", cause: "teardown", status: "killed" });
+  const cut = line("turn/end", { reason: { kind: "aborted", reason: { kind: "disposed" } } });
+  const done = [line("turn/start", {}), completed, torn];
 
-  const link = {
-    parentId: "p",
-    noticePending: false,
-    stopped: false,
-    endedJobs: new Set<string>(),
-  };
+  assert.deepEqual([...endedJobs(done, true)], ["bash-1"]);
 
-  adapter.subagentLink = async (sessionId) => ({ ...link, finished: sessionId === "done" });
+  assert.deepEqual([...endedJobs(done)], [], "any other session is told");
 
-  noteJob(dir, "done", "bash-1", "x");
+  assert.deepEqual(
+    [...endedJobs([line("turn/start", {}), torn, cut, line("turn/start", {}), completed], true)],
+    [],
+  );
 
-  noteJob(dir, "cut", "bash-2", "x");
+  // Ended by a signal while the plugin was reloading: dsh's own notice in the inbox settles it.
+  const killed = line("job/settled", { jobId: "bash-2", cause: "producer", status: "killed" });
+  const notice = line("agent/inbox/spliced", { inserted: [{ text: "background job bash-2" }] });
 
-  restart();
+  assert.deepEqual([...endedJobs([killed, notice])], ["bash-2"]);
 
-  live = false;
-
-  await adapter.tellLostJobs(0, 1);
-
-  live = true;
-
-  assert.deepEqual(through, ["cut"]);
-
-  assert.deepEqual(readJobs(dir), {});
-
-  adapter.subagentLink = async () => undefined;
+  assert.deepEqual([...endedJobs([notice, killed])], []);
 }
 
 // A signal ended them: one with dsh going down beside it, one by hand with dsh still up.
@@ -210,6 +218,21 @@ assert.deepEqual(readJobs(dir), {});
   await sleep(60);
 
   assert.deepEqual(readJobs(dir), {});
+
+  // The plugin reloaded inside the wait: nothing thrown from the timer, which would end dsh.
+  log("job/registered", "bash-reload");
+
+  log("job/settled", "bash-reload", { cause: "producer", status: "killed" });
+
+  disposed = true;
+
+  await sleep(60);
+
+  disposed = false;
+
+  assert.equal(readJobs(dir).s?.length, 1);
+
+  forgetJobs(dir, "s", ["bash-reload"]);
 
   adapter.killedJobMs = 60_000;
 
