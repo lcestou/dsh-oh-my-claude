@@ -2,6 +2,7 @@
 // subagent before its lead, and earlier than announced when the limit is lifted earlier. Who may go
 // on and the notice itself are the adapter's (`continueAfterLimit`); this file keeps the waits.
 import type { StoredWait } from "../state.js";
+import { SAME_RESET_MS } from "../usage.js";
 import { TIMER_MAX_MS } from "./spawn-mode.js";
 import { LIMIT_GRACE_MS } from "./turn.js";
 
@@ -48,8 +49,11 @@ const LOOK_FIRST_MS = 10_000;
 
 const LOOK_EVERY_MS = 10 * 60_000;
 
-/** How far the usage figures and the refusal may differ about one reset. */
-const SAME_RESET_MS = 10 * 60_000;
+/** The next look after one that got no answer about a limit not seen yet, and how many in a row come
+ *  that soon: a limit lifted before it was seen is not noticed. */
+const LOOK_AGAIN_MS = 3 * 60_000;
+
+const LOOKS_AGAIN = 5;
 
 /** What became of a session whose wait is over: its notice is `sent`, there is nothing to continue
  *  (`gone`), it `waits` again, a turn of its is running (`busy`), or no agent took the notice
@@ -64,8 +68,9 @@ export interface LimitHost {
   elsewhere: (sessionId: string) => boolean;
   parentOf: (sessionId: string) => Promise<string | undefined>;
   proceed: (sessionId: string) => Promise<LimitOutcome>;
-  /** The reset of a window that still holds the session, `open` when none does, or `unknown`. */
-  standing: (sessionId: string) => Promise<number | "open" | "unknown">;
+  /** The reset of a window that still holds the session, `open` when none does, or `unknown`.
+   *  `resetAt` is the reset the session waits for. */
+  standing: (sessionId: string, resetAt: number) => Promise<number | "open" | "unknown">;
   /** Keep the wait for the next dsh, or forget it. */
   save: (sessionId: string, wait: StoredWait | undefined) => void;
   note: (line: string) => void;
@@ -139,6 +144,10 @@ export class LimitWaits {
   private parents = new Map<string, string>();
   private running = false;
   private look: NodeJS.Timeout | undefined;
+  /** When the planned look comes; Infinity with none planned. */
+  private lookAt = Infinity;
+  /** Looks in a row without an answer about a limit not seen yet. */
+  private misses = 0;
 
   /** Holds nothing yet: the adapter arms what the last dsh left on disk. */
   constructor(private readonly host: LimitHost) {}
@@ -170,7 +179,9 @@ export class LimitWaits {
       this.throttles.set(sessionId, throttled);
     }
 
-    this.lookIn(LOOK_FIRST_MS);
+    // A limit not seen yet is looked at now, not when the look for an earlier wait comes round.
+    const planned = this.lookAt !== Infinity;
+    this.lookIn(planned && (seen || throttled > 0) ? LOOK_EVERY_MS : LOOK_FIRST_MS);
     this.host.note(
       `${sessionId}: armed for ${new Date(resetAt).toISOString()} (+${Math.round(delay / 1000)}s)`,
     );
@@ -409,32 +420,49 @@ export class LimitWaits {
     }
   }
 
-  /** Look at the usage in `ms`, unless a look is already planned. */
+  /** Look at the usage in `ms`, unless a look is planned that comes sooner. */
   private lookIn(ms: number): void {
-    if (this.look) {
+    const at = Date.now() + ms;
+
+    if (this.lookAt <= at) {
       return;
     }
 
-    this.look = setTimeout(() => {
-      this.lookNow()
-        .catch((cause: unknown) => this.host.note(`usage look: ${String(cause)}`))
-        .finally(() => {
-          this.look = undefined;
+    clearTimeout(this.look);
+    this.lookAt = at;
 
-          if (this.waits.size > 0 && this.host.active()) {
-            this.lookIn(LOOK_EVERY_MS);
-          }
-        });
+    this.look = setTimeout(() => {
+      this.lookAt = Infinity;
+      void this.lookAndPlan();
     }, ms);
 
     this.look.unref?.();
   }
 
+  /** Look at the usage and plan the next look while a session still waits. Never rejects. */
+  private async lookAndPlan(): Promise<void> {
+    let missed = false;
+
+    try {
+      missed = await this.lookNow();
+    } catch (error) {
+      this.host.note(`usage look: ${String(error)}`);
+    }
+
+    this.misses = missed ? this.misses + 1 : 0;
+
+    if (this.waits.size > 0 && this.host.active()) {
+      this.lookIn(missed && this.misses <= LOOKS_AGAIN ? LOOK_AGAIN_MS : LOOK_EVERY_MS);
+    }
+  }
+
   /** Let sessions go on whose limit was lifted before its time, and give a guessed wait the real
-   *  time once the usage figures name it. */
-  private async lookNow(): Promise<void> {
+   *  time once the usage figures name it. True when a limit not seen yet got no answer. */
+  private async lookNow(): Promise<boolean> {
+    let missed = false;
+
     if (!this.host.active()) {
-      return;
+      return missed;
     }
 
     for (const [id, wait] of this.waits) {
@@ -443,9 +471,14 @@ export class LimitWaits {
         continue;
       }
 
-      const standing = await this.host.standing(id);
+      const standing = await this.host.standing(id, wait.resetAt);
 
-      if (this.waits.get(id) !== wait || wait.due || standing === "unknown") {
+      if (this.waits.get(id) !== wait || wait.due) {
+        continue;
+      }
+
+      if (standing === "unknown") {
+        missed ||= !wait.seen;
         continue;
       }
 
@@ -465,5 +498,7 @@ export class LimitWaits {
         this.fall(id);
       }
     }
+
+    return missed;
   }
 }

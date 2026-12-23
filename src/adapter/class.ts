@@ -11400,7 +11400,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       },
       parentOf: async (sessionId) => (await this.subagentLink(sessionId))?.parentId,
       proceed: (sessionId) => this.continueAfterLimit(sessionId),
-      standing: async (sessionId) => {
+      standing: async (sessionId, resetAt) => {
         const reply = await this.usageForLimit(sessionId);
 
         // Extra usage switched on lets Claude go on for money: the person's message starts that.
@@ -11409,7 +11409,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         }
 
         const model = this.limitModel(sessionId);
-        const until = stillLimitedUntil(reply, Date.now(), model);
+        const until = stillLimitedUntil(reply, Date.now(), model, resetAt);
 
         // A session dsh has not loaded names no model, and a full window of one may be its own.
         const unsure =
