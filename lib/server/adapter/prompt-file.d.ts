@@ -1,0 +1,7 @@
+/** The longest prompt, in characters, that stays an argument on Windows, which refuses a whole
+ *  command line over 32,767 (`spawn ENAMETOOLONG`): half is left for the other arguments and for
+ *  the backslash each quote in the text costs. dsh 0.3's computer use guidance alone is 16,500. */
+export declare const PROMPT_ARG_MAX: number;
+/** `args` for a spawn on this machine: a system prompt over `PROMPT_ARG_MAX` moves to a file under
+ *  `dir` on Windows. A CLI that refused the `-file` flag (`denyCliFlag`) keeps the plain one. */
+export declare function promptArgsFor(args: Array<string>, dir: string, platform?: string): Array<string>;
