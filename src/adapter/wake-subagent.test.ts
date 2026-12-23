@@ -18,6 +18,7 @@ import { ClaudeCodeAdapter } from "./class.js";
 import { Config } from "./config.js";
 import {
   childrenContinuedText,
+  LIMIT_TEXT,
   finishedTasksText,
   RESTART_TEXT,
   WAKE_TEXT,
@@ -150,6 +151,21 @@ function world(
     [[RESTART_TEXT, childrenContinuedText(["c1"])]],
   );
   assert.equal(ClaudeCodeAdapter.continuedChildren.has("p1"), false, "named once, then forgotten");
+}
+
+// After a usage limit a lead that was written to first already heard of the subagents in line: the
+// one it was told about is not named to it a second time, at the next limit or restart.
+for (const told of [false, true]) {
+  const w = world({ parentLive: true });
+  w.adapter.limitWaits.arm("c1", Date.now() + 3_600_000);
+
+  if (told) {
+    w.adapter.limitWaits.name("c1");
+  }
+
+  assert.equal(await w.adapter.wake("c1", undefined, LIMIT_TEXT), true);
+  assert.equal(ClaudeCodeAdapter.continuedChildren.has("p1"), !told);
+  w.adapter.limitWaits.clear("c1");
 }
 
 {

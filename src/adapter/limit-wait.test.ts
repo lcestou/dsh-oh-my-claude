@@ -196,6 +196,30 @@ await onFakeClock(async (pass) => {
   assert.equal(a.saved.size, 0, "nothing is left for the next dsh");
 });
 
+// A lead that is written to before its own turn in line can name the subagents still to come.
+await onFakeClock(async (pass) => {
+  const { waits, went } = waitsOf({
+    parentOf: async (id) => (id.startsWith("kid") ? "lead" : undefined),
+  });
+
+  for (const id of ["lead", "kid-1", "kid-2", "other"]) {
+    waits.arm(id, Date.now() + HOUR);
+  }
+
+  await pass(HOUR);
+  assert.deepEqual(waits.childrenInLine("lead"), [], "nobody is due yet");
+  await pass(8000);
+  assert.deepEqual(went, ["kid-1@3606"]);
+  assert.deepEqual(waits.childrenInLine("lead"), ["kid-2"]);
+  assert.deepEqual(waits.childrenInLine("other"), []);
+  waits.name("kid-2");
+  waits.name("kid-1");
+  assert.deepEqual([waits.isNamed("kid-2"), waits.isNamed("kid-1")], [true, false]);
+  await pass(MINUTE);
+  assert.deepEqual(waits.childrenInLine("lead"), [], "all of them went on");
+  assert.equal(waits.isNamed("kid-2"), false, "at the next limit it is named again");
+});
+
 // A message during the limit: the turn it opens is refused with no time named, and the wait stays.
 await onFakeClock(async (pass) => {
   const { waits, went } = waitsOf();

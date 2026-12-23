@@ -71,9 +71,13 @@ interface Wait {
   /** `resetAt` is a guess: the refusal named no time. */
   blind: boolean;
   tries: number;
+  /** Its lead already heard that it goes on. */
+  named: boolean;
 }
 
-type ArmOptions = { atLeastMs?: number } & Partial<Pick<Wait, "seen" | "blind" | "tries">>;
+type ArmOptions = { atLeastMs?: number } & Partial<
+  Pick<Wait, "seen" | "blind" | "tries" | "named">
+>;
 
 /** The next free moment to continue a session, shared by all mounts and across a reload. */
 const PACE = Symbol.for("dsh-oh-my-claude.limit-pace");
@@ -126,7 +130,7 @@ export class LimitWaits {
 
   /** Continue the session once `resetAt` (plus a grace) has passed, in place of any wait it had. */
   arm(sessionId: string, resetAt: number, options: ArmOptions = {}): void {
-    const { atLeastMs = 0, seen = false, blind = false, tries = 0 } = options;
+    const { atLeastMs = 0, seen = false, blind = false, tries = 0, named = false } = options;
     clearTimeout(this.waits.get(sessionId)?.timer);
     const delay = Math.max(resetAt - Date.now() + LIMIT_GRACE_MS, atLeastMs, 0);
 
@@ -142,7 +146,7 @@ export class LimitWaits {
     );
 
     timer.unref?.();
-    this.waits.set(sessionId, { resetAt, timer, due: false, seen, blind, tries });
+    this.waits.set(sessionId, { resetAt, timer, due: false, seen, blind, tries, named });
     this.host.save(sessionId, resetAt);
     this.lookIn(LOOK_FIRST_MS);
     this.host.note(
@@ -203,6 +207,20 @@ export class LimitWaits {
     return [...this.parents].flatMap(([id, parent]) =>
       parent === leadId && this.waits.get(id)?.due ? [id] : [],
     );
+  }
+
+  /** The lead of this subagent in line has been told that it goes on. */
+  name(sessionId: string): void {
+    const wait = this.waits.get(sessionId);
+
+    if (wait) {
+      wait.named = true;
+    }
+  }
+
+  /** Whether its lead was told already, so that the lead's next notice leaves this subagent out. */
+  isNamed(sessionId: string): boolean {
+    return this.waits.get(sessionId)?.named ?? false;
   }
 
   /** The session's turn was answered: the next refusal without a time starts from the first try. */
@@ -306,6 +324,7 @@ export class LimitWaits {
       this.arm(sessionId, Date.now(), {
         atLeastMs: UNSENT_RETRY_MS,
         seen: wait.seen,
+        named: wait.named,
         tries: outcome === "busy" ? wait.tries : wait.tries + 1,
       });
     } else {

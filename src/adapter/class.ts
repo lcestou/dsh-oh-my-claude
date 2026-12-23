@@ -522,6 +522,21 @@ const notifier = new Notifier({
   hints: () => readHints(join(STATE_DIR, "hints.json")),
 });
 
+/** The turn's messages with a line that names the subagents going on by themselves. */
+const withChildrenLine = (
+  options: SessionOptions,
+  childIds: ReadonlyArray<string>,
+): SessionOptions => {
+  const text = childrenContinuedText(childIds);
+
+  const line = createUserMessage({
+    content: [{ type: "text", text }],
+    source: noticeSource(text, false),
+  });
+
+  return { ...options, messages: [...(options.messages ?? []), line] };
+};
+
 /** Whether a request names its session; the persistent path needs one. */
 const hasSession = (options: GenerateOptions<string>): options is SessionOptions =>
   options.sessionId !== undefined && options.sessionId !== null && options.sessionId !== "";
@@ -9940,8 +9955,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const cont = this.continuationFor(options, forceFresh);
     options = cont.options;
 
-    if (cont.mode === "prompt") {
-      options = cont.options = this.withChildrenGoingOn(options);
+    const goingOn = cont.mode === "prompt" ? this.childrenGoingOn(options) : [];
+
+    if (goingOn.length > 0) {
+      options = cont.options = withChildrenLine(options, goingOn);
     }
 
     // The usage this request reports is what dsh prices next, so a compaction before it is spent.
@@ -10509,6 +10526,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // wrote by itself does not: it may have nothing to show and end at once.
     const waits = this.currentLimitWaits();
     const waitedUntil = wakeOnly ? waits.until(options.sessionId) : waits.clear(options.sessionId);
+    this.childrenNamed(options.sessionId, goingOn);
     markBusy(options.sessionId, true, join(this.stateDir, "busy.json")).catch((cause: unknown) =>
       this.log("warn", `busy.json: ${errorText(cause)}`),
     );
@@ -11135,35 +11153,36 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
   }
 
-  /** The turn's messages, with a line about the subagents that go on by themselves when a prompt came
-   *  before this lead's own notice after a usage limit. The first thing a lead hears then is that
-   *  they failed, and it would hand out their work again. */
-  private withChildrenGoingOn(options: SessionOptions): SessionOptions {
+  /** The subagents that go on by themselves, when a prompt came before this lead's own notice after a
+   *  usage limit. The first thing a lead hears then is that they failed, and it would hand out their
+   *  work again. */
+  private childrenGoingOn(options: SessionOptions): Array<string> {
     const { sessionId } = options;
     const waits = this.currentLimitWaits();
 
     if (waits.until(sessionId) === undefined || wakeOnlyTurn(options.messages)) {
-      return options;
+      return [];
     }
 
-    const ids = new Set([
-      ...(ClaudeCodeAdapter.continuedChildren.get(sessionId) ?? []),
-      ...waits.childrenInLine(sessionId),
-    ]);
+    const continued = ClaudeCodeAdapter.continuedChildren.get(sessionId) ?? [];
 
-    if (ids.size === 0) {
-      return options;
+    return [...new Set([...continued, ...waits.childrenInLine(sessionId)])];
+  }
+
+  /** The lead's prompt is on its way with `childIds` named, so no later notice names them again. Not
+   *  sooner: a prompt that found no Claude goes out a second time and has to name them too. */
+  private childrenNamed(leadId: string, childIds: ReadonlyArray<string>): void {
+    const continued = ClaudeCodeAdapter.continuedChildren.get(leadId);
+    const waits = this.currentLimitWaits();
+
+    for (const id of childIds) {
+      continued?.delete(id);
+      waits.name(id);
     }
 
-    ClaudeCodeAdapter.continuedChildren.delete(sessionId);
-    const text = childrenContinuedText([...ids]);
-
-    const line = createUserMessage({
-      content: [{ type: "text", text }],
-      source: noticeSource(text, false),
-    });
-
-    return { ...options, messages: [...(options.messages ?? []), line] };
+    if (continued?.size === 0) {
+      ClaudeCodeAdapter.continuedChildren.delete(leadId);
+    }
   }
 
   /** The waits of the instance mounted now. A step can outlive a reload, and a wait armed on the
@@ -11944,6 +11963,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     // Claimed before the first await: a second wake in the same moment stops at the check above.
     waking.add(sessionId);
+    // Read before the send: the turn it starts ends the wait that knows.
+    const named = this.currentLimitWaits().isNamed(sessionId);
     const blocks = extra ? [text, extra] : [text];
     const sent = await this.sendThroughParent(sessionId, child.parentId, blocks, note);
 
@@ -11956,7 +11977,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // By now the child's turn has started; a later wake is a new one.
     setTimeout(() => waking.delete(sessionId), WAKE_THROUGH_PARENT_HOLD_MS).unref?.();
 
-    if (continuation) {
+    if (continuation && !named) {
       const set = ClaudeCodeAdapter.continuedChildren.get(child.parentId) ?? new Set<string>();
       ClaudeCodeAdapter.continuedChildren.set(child.parentId, set.add(sessionId));
     }
