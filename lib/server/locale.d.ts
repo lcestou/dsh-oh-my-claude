@@ -36,6 +36,7 @@ declare const EN: {
     readonly accountName: "Give the account a name of up to 40 characters, with a letter or digit in it.";
     readonly accountTaken: "{name} is already the name of a box or an account.";
     readonly projectSkillNotOnBox: "A project skill on an SSH box needs a workspace on that box. Add one from Add workspace, or make it a user skill.";
+    readonly workspaceFolderMissing: "{folder} is not on {host}. Project files cannot be saved until that folder is there.";
     readonly absoluteDir: "The path must be an absolute directory.";
     readonly mcpName: "a name is letters, digits, dashes and underscores, and does not start with a dash";
     readonly mcpCommand: "a stdio server needs a command";

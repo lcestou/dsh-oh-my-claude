@@ -71,6 +71,8 @@ const EN = {
   accountTaken: "{name} is already the name of a box or an account.",
   projectSkillNotOnBox:
     "A project skill on an SSH box needs a workspace on that box. Add one from Add workspace, or make it a user skill.",
+  workspaceFolderMissing:
+    "{folder} is not on {host}. Project files cannot be saved until that folder is there.",
   absoluteDir: "The path must be an absolute directory.",
   mcpName: "a name is letters, digits, dashes and underscores, and does not start with a dash",
   mcpCommand: "a stdio server needs a command",
@@ -373,6 +375,7 @@ const ZH = {
   accountTaken: "{name} 已被某个主机或账号使用。",
   projectSkillNotOnBox:
     "在 SSH 主机上创建项目技能需要该主机上的工作区。请通过添加工作区添加一个，或改为用户技能。",
+  workspaceFolderMissing: "{host} 上没有 {folder}。该文件夹出现之前，无法保存项目文件。",
   absoluteDir: "路径必须是绝对目录。",
   mcpName: "名称只能包含字母、数字、短横线和下划线，且不能以短横线开头",
   mcpCommand: "stdio 服务器需要一个命令",

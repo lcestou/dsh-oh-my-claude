@@ -149,6 +149,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - The suggestion card folds without an animation when the system asks for reduced motion.
 - In a session of an extra account, the Tune tab, Rewind and Diagnostics now use that account's own Claude Code settings. On another box, Rewind and Diagnostics now use that box's.
 - Rewind and Diagnostics say so when a session that leaves out your Claude Code settings keeps no file checkpoints. The texts for an expired login, a call auto mode blocked and an MCP server that has not started yet now name the right place to go.
+- Saving project or local settings, or creating a project skill, in a remote workspace whose folder is not on the box now says so and writes nothing. The files used to land in your own `~/.claude` on that box. Thanks to @magalz (#430)
 
 ## [1.8.1] - 2026-12-20
 
