@@ -136,6 +136,9 @@ const WEB = "/home/u/.dsh/profiles/web";
   const theirs = starting("1123456789abcdef-c", "s-their-start", DESKTOP);
   const theirsOld = starting("2123456789abcdef-d", "s-their-dead", DESKTOP, 3_600_000);
   const lost = starting("3123456789abcdef-e", "s-lost-start", WEB);
+  const served = starting("5123456789abcdef-0", "s-served", WEB);
+  // The process that started this test stands in for the server: alive, and not this one.
+  writeFileSync(join(served, "holder.json"), JSON.stringify({ pid: process.ppid, cmdline: "" }));
   const awaited = starting("4123456789abcdef-f", "s-reload", WEB);
   const reloaded = registryKey("claude-code", "s-reload");
   adapter.processes.set(reloaded, fakeClaudeProcess({ starting: true }));
@@ -151,6 +154,7 @@ const WEB = "/home/u/.dsh/profiles/web";
   assert.ok(existsSync(foreign), "and its directory stays");
   assert.ok(existsSync(theirs), "nor is one that still starts for it dropped");
   assert.ok(existsSync(awaited), "or one a process of ours still waits for, after a hot reload");
+  assert.ok(existsSync(served), "or one the server of this same profile waits for");
   assert.equal(existsSync(theirsOld), false, "one that never came up is");
   assert.equal(existsSync(lost), false, "and one of ours whose dsh went down");
   adapter.processes.delete(reloaded);

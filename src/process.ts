@@ -2599,7 +2599,8 @@ export function attachKeeper(
 /**
  * A SubprocessHandle that is usable at once while the real one is still being attached: stdin
  * writes queue until then, stdout/stderr are piped through, done and terminate follow the real one.
- * `cancel` is called for a terminate that comes before the real one: `pending` should then reject.
+ * With `cancel`, a terminate that comes before the real one calls it and ends this handle at once;
+ * a real one that turns up all the same is ended, and what was queued for it is not written.
  */
 export function lazyHandle(
   pending: Promise<SubprocessHandle>,
@@ -2610,32 +2611,52 @@ export function lazyHandle(
   const queued: Array<string> = [];
   let real: SubprocessHandle | undefined;
   let killed = false;
-  let starting = true;
+  let starting = cancel !== undefined;
+  let callOff: (() => void) | undefined;
+
+  const calledOff = new Promise<{ exitCode: number | null; signal: string | null }>((resolve) => {
+    callOff = () => {
+      starting = false;
+      stdout.end();
+      stderr.end();
+      resolve({ exitCode: -1, signal: null });
+    };
+  });
 
   const settled = pending.then(
     (h) => {
       real = h;
       starting = false;
-      h.stdout.pipe(stdout);
-      h.stderr.pipe(stderr);
-
-      for (const line of queued) {
-        h.stdin.write(line);
-      }
-
-      queued.length = 0;
 
       if (killed) {
         h.terminate();
       }
 
+      if (killed && cancel) {
+        return h.done;
+      }
+
+      h.stdout.pipe(stdout);
+      h.stderr.pipe(stderr);
+
+      if (!killed) {
+        for (const line of queued) {
+          h.stdin.write(line);
+        }
+      }
+
+      queued.length = 0;
+
       return h.done;
     },
     (cause: unknown) => {
       starting = false;
-      stderr.write(`keeper: ${errorText(cause)}\n`);
-      stdout.end();
-      stderr.end();
+
+      if (!stderr.writableEnded) {
+        stderr.write(`keeper: ${errorText(cause)}\n`);
+        stdout.end();
+        stderr.end();
+      }
 
       return { exitCode: -1, signal: null };
     },
@@ -2657,14 +2678,16 @@ export function lazyHandle(
     stdin,
     stdout,
     stderr,
-    done: settled,
+    done: Promise.race([settled, calledOff]),
     terminate: () => {
+      const first = !killed;
       killed = true;
 
       if (real) {
         real.terminate();
-      } else {
-        cancel?.();
+      } else if (cancel && first) {
+        cancel();
+        callOff?.();
       }
     },
     starting: () => starting,
@@ -2844,6 +2867,8 @@ export async function spawnKeeper(
   const keeperJs = fileURLToPath(new URL("./keeper.js", import.meta.url));
   let gone = false;
 
+  // Before it answers, so a second dsh booting this profile sees that somebody waits for it.
+  recordHolder(dir);
   launch([process.execPath, ...KEEPER_RUNTIME_FLAGS, keeperJs, dir], () => {
     gone = true;
   });

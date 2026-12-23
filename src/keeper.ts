@@ -359,6 +359,14 @@ function main(dir: string) {
   log(`start pid=${process.pid} claudePid=${child.pid}`);
   writeInfo();
 
+  // The dsh that started this keeper gave up on it (`dropKeeper` in process.ts), before the record
+  // above could tell it which Claude to end.
+  if (!existsSync(join(dir, "spec.json"))) {
+    log("called off while starting; ending Claude");
+    child.kill("SIGKILL");
+    process.exit(0);
+  }
+
   readLines(child.stdout, sendOut);
   readLines(child.stderr, (line) => send({ t: "err", line }));
   // `close`, not `exit`: `exit` fires before stdout and stderr are drained, and the reader above

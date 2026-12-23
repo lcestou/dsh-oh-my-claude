@@ -5,6 +5,8 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 import { lazyHandle, pidAlive, readKeeperInfo, spawnKeeper } from "./process.js";
 import { tempDir } from "./test-tmp.js";
@@ -29,6 +31,8 @@ const slowDir = tempDir("omc-keeper-slow-");
 const goneDir = tempDir("omc-keeper-gone-");
 const lateDir = tempDir("omc-keeper-late-");
 const stopDir = tempDir("omc-keeper-stop-");
+const dropDir = tempDir("omc-keeper-drop-");
+const keeperJs = fileURLToPath(new URL("./keeper.js", import.meta.url));
 const upDir = tempDir("omc-keeper-up-");
 
 await Promise.all([
@@ -80,6 +84,62 @@ await Promise.all([
     assert.ok(Date.now() - started < 1400, "before the keeper was even launched");
     await sleep(4000);
     assert.equal(existsSync(join(stopDir, "keeper.json")), false, "no Claude was started");
+  })(),
+
+  // Called off between the keeper reading its spec and writing its record: it ends the Claude it has
+  // just started. Naming the spec as the stale socket has the keeper remove it right after the read.
+  (async () => {
+    const spec = join(dropDir, "spec.json");
+    writeFileSync(spec, JSON.stringify({ ...specFor(dropDir), sock: spec }));
+
+    const [code] = await once(
+      spawn(process.execPath, [keeperJs, dropDir], { stdio: "ignore" }),
+      "exit",
+    );
+
+    assert.equal(code, 0);
+    const claudePid = readKeeperInfo(dropDir)?.claudePid ?? -1;
+    assert.ok(claudePid > 0, "a Claude was started");
+
+    for (let i = 0; i < 100 && pidAlive(claudePid); i++) {
+      await sleep(50);
+    }
+
+    assert.equal(pidAlive(claudePid), false, "and ended");
+  })(),
+
+  // Called off, and the real handle turns up all the same: ended, with nothing written to it.
+  (async () => {
+    let ended = 0;
+    let wrote = "";
+    const stdin = new PassThrough();
+    stdin.on("data", (d) => (wrote += String(d)));
+
+    const real = {
+      stdin,
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      done: Promise.resolve({ exitCode: 0, signal: null }),
+      terminate: () => {
+        ended += 1;
+      },
+    };
+
+    let arrive: (() => void) | undefined;
+
+    const h = lazyHandle(
+      new Promise((resolve) => {
+        arrive = () => resolve(real);
+      }),
+      () => {},
+    );
+
+    h.stdin.write("prompt\n");
+    h.terminate();
+    assert.equal((await h.done).exitCode, -1, "over before the real one is there");
+    arrive?.();
+    await sleep(20);
+    assert.deepEqual([ended, wrote], [1, ""]);
   })(),
 
   // Given up on with its Claude running: that Claude is ended.

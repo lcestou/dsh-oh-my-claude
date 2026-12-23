@@ -6827,6 +6827,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     const far = this.farEnv(host, spec.routed, spec.window);
 
+    // Set by a Stop that comes before the box has answered; the session may have a newer hold by the
+    // time this one does, whose record must stay.
+    let calledOff = false;
+
     const started = new Promise<SubprocessHandle>((resolve, reject) => {
       const s = run(holdStartScript(holdId, cwd, command, args, far));
       let out = "";
@@ -6846,12 +6850,17 @@ export class ClaudeCodeAdapter extends LlmAdapter {
           return;
         }
 
-        this.keepHold(sessionId, record);
+        if (!calledOff) {
+          this.keepHold(sessionId, record);
+        }
+
         resolve(this.attachHold(run, record));
       })();
     });
 
-    return lazyHandle(started);
+    return lazyHandle(started, () => {
+      calledOff = true;
+    });
   }
 
   /** What runs a hold's scripts on `host`: ssh. A field so a test can play the box. */
@@ -7016,11 +7025,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   }
 
   /** Whether a keeper directory with a spec and no record belongs to a keeper still coming up:
-   *  another dsh's, or one a process of this dsh waits for (a hot reload during its start). One of a
-   *  dsh that is gone is not: nobody would send its Claude the prompt. */
+   *  another dsh's, or one a process of this dsh waits for (a hot reload during its start), or the
+   *  server of this same profile (`keeperHolder`). One of a dsh that is gone is not: nobody would send its Claude the prompt. */
   private async isStarting(dir: string, spec: KeeperSpec): Promise<boolean> {
     const awaited =
       !ownsKeeper(this.keeperOwner, spec.owner) ||
+      keeperHolder(dir) !== undefined ||
       this.processes.get(registryKey(this.providerId, spec.sessionId))?.starting === true;
 
     if (!awaited) {
