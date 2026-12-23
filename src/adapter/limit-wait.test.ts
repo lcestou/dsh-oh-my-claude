@@ -454,6 +454,14 @@ await onFakeClock(async (pass) => {
   assert.equal(stored.get("s")?.blind, false);
 });
 
+// It stays a guess when its try finds the session busy, so the figures can still correct it.
+await onFakeClock(async (pass) => {
+  const { waits, stored } = waitsOf({ proceed: async () => "busy" });
+  waits.arm("s", Date.now() + MINUTE, { blind: true });
+  await pass(3 * MINUTE);
+  assert.equal(stored.get("s")?.blind, true);
+});
+
 // The API throttles: tried again after longer and longer, then left to the person.
 await onFakeClock(async (pass) => {
   // The usage page has nothing to say about it, whatever it shows.

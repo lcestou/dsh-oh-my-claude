@@ -358,6 +358,7 @@ assert.deepEqual(parseFindings("The change looks fine to me.", seen), [
 
   const manifests: Record<string, string> = {
     "deploy/app.yaml": `kind: Secret\nmetadata:\n  name: app\ndata:\n  a: x\n  b: x\n${value}\n`,
+    "deploy/app.json": `{"kind":"Secret","data":{\n"a":"x",\n"db": "zq7Lw_pt"}}`,
     "deploy/map.yaml": `kind: ConfigMap\nmetadata:\n  name: app\ndata:\n  a: x\n  b: x\n${value}\n`,
   };
 
@@ -368,8 +369,8 @@ assert.deepEqual(parseFindings("The change looks fine to me.", seen), [
     diff: () =>
       Promise.resolve({
         ok: true as const,
-        filesCount: 2,
-        linesAdded: 2,
+        filesCount: 3,
+        linesAdded: 3,
         linesRemoved: 0,
         files: snaps++ === 0 ? [] : changed,
       }),
@@ -379,6 +380,7 @@ assert.deepEqual(parseFindings("The change looks fine to me.", seen), [
   await opinions.run("s-kube");
   assert.deepEqual(opinions.reply("s-kube").card?.withheld, [
     { path: "deploy/app.yaml", reason: "secret" },
+    { path: "deploy/app.json", reason: "secret" },
   ]);
   rmSync(dir, { recursive: true, force: true });
 }

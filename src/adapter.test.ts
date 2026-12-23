@@ -4936,7 +4936,7 @@ console.log("ok");
 
 {
   // continueAfterLimit: a rerouted session drops the notice, a window still at its cap re-arms,
-  // otherwise (including extra usage on) the continue notice goes through wake.
+  // also with extra usage on (going on would cost money), otherwise the continue notice goes through wake.
   const dir = tempDir("dsh-oh-my-claude-limit-");
 
   const run = async (
@@ -5014,7 +5014,12 @@ console.log("ok");
     "extra usage on before the reset: the person starts that",
   );
   assert.deepEqual(await run("claude-code", [], false, undefined, early), ["wake s limit"]);
-  assert.deepEqual(await run(undefined, full, true), ["wake s limit"], "extra usage on: continue");
+  assert.deepEqual(
+    await run(undefined, full, true),
+    [`arm s ${later}`],
+    "a window still full with extra usage on: the person starts that",
+  );
+  assert.deepEqual(await run(undefined, [], true), ["wake s limit"], "extra usage on, room again");
   assert.deepEqual(await run("claude-code", [], false, "error"), ["wake s throttle"]);
   assert.deepEqual(await run("claude-code", [], false, "completed"), [], "the turn was retried");
   console.log("continue-after-limit ok");

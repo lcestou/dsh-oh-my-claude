@@ -7,6 +7,9 @@
 // `git ls-files --others --exclude-standard` (read in the 2.1.333 binary, 2026-12-01), so an
 // ignored `.env` is not in the workspace diff at all.
 
+import { isRec, stringOf } from "../decode.js";
+import type { JsonValue } from "../dsh.js";
+import { toJsonValue } from "../process.js";
 import { maskSecretText, privateKeyText } from "../secret-text.js";
 
 /** Why a changed file's text stayed on the box. Shown on the card and named in the review. */
@@ -83,8 +86,11 @@ export function secretName(path: string): boolean {
     const parts = one.replaceAll('"', "").trim().split(/[\\/]/);
     const name = parts.pop() ?? "";
 
-    // `locales/en/password.json` holds a page's words.
-    if (parts.some((dir) => /^(?:locales?|i18n|lang|languages|translations|messages)$/.test(dir))) {
+    // `locales/en/password.json` holds a page's words. `secrets.json` there is judged as anywhere.
+    if (
+      name.includes("passw") &&
+      parts.some((dir) => /^(?:locales?|i18n|lang|languages|translations|messages)$/.test(dir))
+    ) {
       return SECRET_FILE.test(name);
     }
 
@@ -203,10 +209,41 @@ const KNOWN_SECRETS: ReadonlyArray<RegExp> = [
   /\b(?:echo|printf)\b[^\n|$`]{0,60}[ \t]["']?[^\s"'$|`]{6,200}["']?\s*\|[^\n]{0,200}--password-stdin/,
 ];
 
-/** Whether a YAML text is a Kubernetes Secret with a value written out in its data. A value a template
- *  or a variable fills in is not one. Asks for the text as it is in the file: the indent says where the
- *  data ends. */
+/** Whether a value in a manifest's data is written out, not filled in by a template or a variable. */
+const writtenOut = (value: string): boolean =>
+  /^[^\s"'$<{|>#][^\s"']{3,}/.test(value) || /^[\w-]+ \S/.test(value);
+
+/** Whether parsed JSON is, or holds in a list, a Kubernetes Secret with a value written out. */
+function secretInJson(value: JsonValue): boolean {
+  if (Array.isArray(value)) {
+    return value.some(secretInJson);
+  }
+
+  if (!isRec(value)) {
+    return false;
+  }
+
+  if (value.kind !== "Secret") {
+    return Array.isArray(value.items) && value.items.some(secretInJson);
+  }
+
+  return [value.data, value.stringData].some(
+    (data) => isRec(data) && Object.values(data).some((v) => writtenOut(stringOf(v)?.trim() ?? "")),
+  );
+}
+
+/** Whether a YAML or JSON text is a Kubernetes Secret with a value written out in its data. A value a
+ *  template or a variable fills in is not one. Asks for the text as it is in the file: the indent says
+ *  where the data ends. */
 export function secretManifest(text: string): boolean {
+  if (/^\s*[[{]/.test(text)) {
+    try {
+      return secretInJson(toJsonValue(JSON.parse(text)) ?? null);
+    } catch {
+      // A Helm template or YAML in braces: read line by line below.
+    }
+  }
+
   if (!/^[ \t]*kind:[ \t]*["']?Secret["']?[ \t]*(?:#.*)?$/m.test(text)) {
     return false;
   }
@@ -223,6 +260,17 @@ export function secretManifest(text: string): boolean {
 
     const indent = line.length - line.trimStart().length;
 
+    // `data: {db: value}`, all on one line.
+    const inline = /^["']?(?:data|stringData)["']?:\s*\{(?!\{)(.*)/.exec(said)?.[1];
+
+    if (inline !== undefined) {
+      const pairs = inline.matchAll(/[\w.-]+["']?\s*:\s*["']?([^"',}]+)/g);
+
+      if ([...pairs].some((pair) => writtenOut(pair[1]?.trim() ?? ""))) {
+        return true;
+      }
+    }
+
     if (data === -1 || indent <= data) {
       data = /^(?:data|stringData):\s*(?:#.*)?$/.test(said) ? indent : -1;
 
@@ -232,7 +280,7 @@ export function secretManifest(text: string): boolean {
     // `key: value`, or a line of a value that spans several.
     const value = said.replace(/^["']?[\w.-]+["']?:(?:\s+|$)/, "").replace(/^["']/, "");
 
-    if (/^[^\s"'$<{|>#][^\s"']{3,}/.test(value) || /^[\w-]+ \S/.test(value)) {
+    if (writtenOut(value)) {
       return true;
     }
   }
@@ -437,11 +485,17 @@ export function secretText(written: string, path = ""): boolean {
     .replaceAll(/[ \t]{2,}/g, " ")
     .replaceAll(/data:[a-z]+\/[^,\s]{1,60},[\w+/=]+/g, "");
 
-  if (privateKeyText(text) || maskSecretText(text) !== text) {
+  // An address whose password a variable fills in, `postgres://${user}:${pass}@host`, holds none.
+  const filled = text.replaceAll(
+    /(:\/\/)[^\s/@]{0,200}:(?:\$?\{[^}\s:=-]{1,100}\}|\$[A-Z_]\w{0,100})@/g,
+    "$1",
+  );
+
+  if (privateKeyText(text) || maskSecretText(filled) !== filled) {
     return true;
   }
 
-  if (KNOWN_SECRETS.some((re) => re.test(text)) || (text.match(RUN) ?? []).some(random)) {
+  if (KNOWN_SECRETS.some((re) => re.test(filled)) || (text.match(RUN) ?? []).some(random)) {
     return true;
   }
 

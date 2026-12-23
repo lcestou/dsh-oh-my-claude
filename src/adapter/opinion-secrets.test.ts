@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { secretName, secretText } from "./opinion-secrets.js";
+import { secretManifest, secretName, secretText } from "./opinion-secrets.js";
 import { decodeWorkspaceDiff } from "../process.js";
 import { privateKeyText } from "../secret-text.js";
 import { plainSizeAt, plainSizeScript } from "../remote-fs.js";
@@ -58,6 +58,8 @@ for (const p of [
   "gcp/service-account.json",
   "secrets/prod.yaml",
   "dbPassword.txt",
+  "src/i18n/secrets.json",
+  "src/locales/en/credentials.yaml",
 ]) {
   assert.ok(secretName(p), `${p} looks like a secret`);
 }
@@ -256,22 +258,38 @@ if (process.platform !== "win32") {
 
   const held: Array<[path: string, text: string]> = [
     ["a.ts", 'const auth = "bob:hunter2hunter2";'],
+    ["a.yml", "url: postgres://bob:${DB_PASS:-hunter2hunter2}@db/x"],
     ["a.sh", "echo hunter2hunter2 | docker login -u bob --password-stdin"],
     ["a.sh", "printf '%s' 'hunter2hunter2' | docker login --password-stdin"],
     ["conf/a.yml", manifest("Secret", "aHVudGVyMmh1bnRlcjI=")],
     ["conf/a.yml", 'stringData:\n  db: "hunter2"\nkind: "Secret"\n'],
     ["conf/a.yml", "kind: Secret # prod\ndata:\n  a: {{ .Values.a }}\n  # b\n  b: aHVudGVy\n"],
     ["conf/a.yml", "stringData:\n  app.ini: |\n    user bob\nkind: Secret\n"],
+    ["conf/a.yml", 'kind: Secret\ndata: {a: $A, db: "zq7Lw_pt"}\n'],
+    ["conf/a.json", '{"kind": "Secret", "data": {"db": "zq7Lw_pt"}}'],
+    [
+      "conf/a.json",
+      '{"kind": "List", "items": [{"kind": "Secret", "stringData": {"db": "zq7Lw_pt"}}]}',
+    ],
   ];
+
+  assert.ok(
+    !secretManifest("kind: Secret\ndata: {db: $DB_VALUE, a: {{ .Values.a }}}\n"),
+    "a template",
+  );
+  assert.ok(!secretManifest('{"kind": "Secret", "data": {"db": "$DB_VALUE"}}'), "a variable");
 
   const passes: Array<[path: string, text: string]> = [
     ["a.ts", 'const auth = "scheme:basic";'],
+    ["a.ts", "const url = `postgres://${user}:${pass}@${host}/db`;"],
+    ["a.yml", "url: postgres://$DB_USER:$DB_PASS@db/x"],
     ["a.ts", 'const author = "bob:hunter2hunter2";'],
     ["a.ts", 'const auth = "http://localhost8080x";'],
     ["a.sh", 'echo "$REGISTRY" | docker login --password-stdin'],
     ["conf/a.yml", manifest("ConfigMap", "postgres-main")],
     ["conf/a.yml", "data:\n  db: {{ .Values.db | b64enc }}\nkind: Secret\n"],
     ["conf/a.yml", "data:\n  db: $DB_VALUE\nkind: Secret\n"],
+    ["conf/a.json", '{"kind": "ConfigMap", "data": {"db": "zq7Lw_pt"}}'],
     ["conf/a.yml", "data:\n  db: |\n    {{ .Values.db }}\nkind: Secret\n"],
     ["conf/a.yml", "kind: Secret\ntype: Opaque\ndata:\n---\nkind: Service\n"],
   ];

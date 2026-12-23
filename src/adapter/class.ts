@@ -54,7 +54,7 @@ import { hub } from "../events.js";
 import type { OmcEvent } from "../events.js";
 import { gateHookFor } from "./test-gate.js";
 import { managedDir } from "../instructions.js";
-import { limitStanding, readUsage } from "../usage.js";
+import { limitStanding, readUsage, stillLimitedUntil } from "../usage.js";
 import type { UsageReply } from "../usage.js";
 import { endStep, takeFailure } from "./failed-step.js";
 import type { RetryRule } from "./failed-step.js";
@@ -3763,7 +3763,6 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     return approval === undefined ? this.approvalsOff.has(sessionId) : approval === "never";
   }
 
-  /** The effective mode for a session and the stored override, for the header chip. */
   /**
    * The session's dsh access mode right now, from dsh's own services when they are mounted (a pick
    * there is live at once), else the one its last turn ran under.
@@ -9281,8 +9280,6 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     return { agent, how };
   }
 
-  /** Drop processes idle past processIdleMs, then keep the live count under maxProcesses by
-   *  killing the longest-idle ones that are not mid-turn. Called before each spawn. */
   /** Sessions whose wake has said that it waits for dsh's session controller. */
   private readonly controllerAwaited = new Set<string>();
 
@@ -11637,10 +11634,16 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     // Before the reset only figures that show room let it go on: a failed reading does not, nor does
-    // extra usage, which would spend money nobody asked for.
+    // extra usage, which would spend money nobody asked for. A wait without a printed reset has no
+    // such time, so with extra usage on a window that is still full holds it.
     const near = this.limitWaits.near(sessionId);
-    const standing = limitStanding(usage, this.limitModel(sessionId), near);
-    const held = standing === "unknown" ? near?.resetAt : standing;
+    const model = this.limitModel(sessionId);
+    const standing = limitStanding(usage, model, near);
+
+    const full = () =>
+      usage.ok && stillLimitedUntil({ ...usage, extraUsage: undefined }, Date.now(), model);
+
+    const held = standing === "unknown" ? (near?.resetAt ?? (full() || undefined)) : standing;
     const until = held === "open" ? undefined : held;
 
     if (until !== undefined) {
