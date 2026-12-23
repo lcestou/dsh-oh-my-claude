@@ -139,9 +139,12 @@ export declare function parseUsageBreakdown(text: string): Array<UsageBreakdownW
  *  reason. Local via execFile with the box's config dir; an ssh box over ssh with its own login.
  *  COLUMNS/TERM force a wide, dumb terminal so no "Top …" row wraps and loses its tail. */
 export declare function readUsageBreakdown(command: string, realHome?: string, sshHost?: string): Promise<UsageBreakdownReply>;
+/** How far the usage figures and a refusal may differ about one reset. */
+export declare const SAME_RESET_MS: number;
 /** The reset instant of a window still at its cap, or undefined when nothing blocks a request of a
- *  session on `model`: a full week of another model does not hold it up. A reply that could not be read answers undefined too: the wake then finds out by trying. */
-export declare function stillLimitedUntil(reply: UsageReply, now?: number, model?: string): number | undefined;
+ *  session on `model`: a full week of another model does not hold it up. A reply that could not be read answers undefined too: the wake then finds out by trying.
+ *  `named` is the reset a refusal named, for a caller that watches that limit. */
+export declare function stillLimitedUntil(reply: UsageReply, now?: number, model?: string, named?: number): number | undefined;
 /** The persisted usage-breakdown cache, or undefined when the file is not the shape the reader
  *  needs: an older build's, a torn write, a hand edit. Undefined means "no cache", and the next
  *  open spawns and rewrites it, which is exactly the degradation a stale file should get. */

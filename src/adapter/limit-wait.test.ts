@@ -280,6 +280,49 @@ await onFakeClock(async (pass) => {
   assert.equal(went.length, 1, "within one look");
 });
 
+// Refused a minute after another session, and lifted soon after: its limit was seen by then too.
+await onFakeClock(async (pass) => {
+  const reset = Date.now() + 144 * HOUR;
+  let standing: number | "open" = reset;
+  const { waits, went } = waitsOf({ standing: async () => standing });
+  waits.arm("first", reset);
+  await pass(MINUTE);
+  waits.arm("second", reset);
+  await pass(MINUTE);
+  standing = "open";
+  await pass(12 * MINUTE);
+  assert.deepEqual(new Set(went.map((line) => line.split("@")[0])), new Set(["first", "second"]));
+});
+
+// The first look got no answer: the next one comes within minutes, and only a few times that soon.
+await onFakeClock(async (pass) => {
+  const reset = Date.now() + 144 * HOUR;
+  let standing: number | "open" | "unknown" = "unknown";
+  let looks = 0;
+
+  const { waits, went } = waitsOf({
+    standing: async () => {
+      looks++;
+
+      return standing;
+    },
+  });
+
+  waits.arm("s", reset);
+  await pass(MINUTE);
+  standing = reset;
+  await pass(3 * MINUTE);
+  standing = "open";
+  await pass(11 * MINUTE);
+  assert.equal(went.length, 1);
+
+  standing = "unknown";
+  looks = 0;
+  waits.arm("t", reset);
+  await pass(10 * HOUR);
+  assert.ok(looks > 55 && looks < 70, `${looks} looks in ten hours`);
+});
+
 // Let go on too early and refused again with no time named: it waits for the time it had.
 await onFakeClock(async (pass) => {
   let standing: number | "open" = Date.now() + 90 * HOUR;

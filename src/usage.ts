@@ -535,22 +535,35 @@ export function readUsageBreakdown(
   });
 }
 
+/** How far the usage figures and a refusal may differ about one reset. */
+export const SAME_RESET_MS = 10 * 60_000;
+
+/** A window whose reset a refusal named was full then. The figures can lag a little behind it: from
+ *  this share on they still show that limit. */
+const NAMED_FULL_PERCENT = 90;
+
 /** The reset instant of a window still at its cap, or undefined when nothing blocks a request of a
- *  session on `model`: a full week of another model does not hold it up. A reply that could not be read answers undefined too: the wake then finds out by trying. */
+ *  session on `model`: a full week of another model does not hold it up. A reply that could not be read answers undefined too: the wake then finds out by trying.
+ *  `named` is the reset a refusal named, for a caller that watches that limit. */
 export function stillLimitedUntil(
   reply: UsageReply,
   now = Date.now(),
   model?: string,
+  named?: number,
 ): number | undefined {
   if (!reply.ok || reply.extraUsage) {
     return undefined;
   }
 
-  const resets = reply.windows.flatMap((w) =>
-    w.usedPercent >= 100 && w.resetsAt !== null && w.resetsAt > now && bindsModel(w, model)
-      ? [w.resetsAt]
-      : [],
-  );
+  const resets = reply.windows.flatMap((w) => {
+    if (w.resetsAt === null || w.resetsAt <= now || !bindsModel(w, model)) {
+      return [];
+    }
+
+    const isNamed = named !== undefined && Math.abs(w.resetsAt - named) <= SAME_RESET_MS;
+
+    return w.usedPercent >= (isNamed ? NAMED_FULL_PERCENT : 100) ? [w.resetsAt] : [];
+  });
 
   return resets.length > 0 ? Math.max(...resets) : undefined;
 }

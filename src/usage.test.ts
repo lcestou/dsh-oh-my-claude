@@ -226,6 +226,10 @@ assert.equal(!noHeader.ok && noHeader.retryAfterMs, 60_000);
   assert.equal(stillLimitedUntil(ok([fable]), now, "claude-opus-5-6"), undefined);
   assert.equal(stillLimitedUntil(ok([fable]), now, "claude-fable-5-2"), now + 9000);
   assert.equal(stillLimitedUntil(ok([win(99, now + 5000)]), now), undefined);
+  // The refusal named this reset: figures a little behind still show that limit.
+  assert.equal(stillLimitedUntil(ok([win(99, now + 5000)]), now, undefined, now), now + 5000);
+  assert.equal(stillLimitedUntil(ok([win(3, now + 5000)]), now, undefined, now), undefined);
+  assert.equal(stillLimitedUntil(ok([win(99, now + 5e6)]), now, undefined, now), undefined);
   assert.equal(stillLimitedUntil(ok([win(100, now - 1)]), now), undefined);
   assert.equal(stillLimitedUntil(ok([win(100, null)]), now), undefined);
   assert.equal(stillLimitedUntil({ ok: false, error: "x" }, now), undefined);
