@@ -145,12 +145,16 @@ export const childPath = (dir: string, name: string): string =>
  * `base64 -d` is in coreutils and busybox alike. It answers the mtime it left behind, which the
  * editor checks its next write against: reading it back in a second round trip would both cost a
  * connection and report on a file that may have moved on since.
+ *
+ * `cp -p` gives the backup and the temp file the mode of the file they stand in for: settings can
+ * hold API keys, and a new file would be open to whoever the box's umask lets in.
  */
 export const writeScript = (path: string): string =>
   // `$$` is the remote shell's pid: two writes to one path at once would otherwise share a temp
   // name, and the second `mv` would find the file the first one already moved.
-  `mkdir -p ${shq(dirname(path))} && { [ -e ${shq(path)} ] && cp -- ${shq(path)} ${shq(`${path}.bak`)} || true; } && ` +
-  `t=${shq(`${path}.tmp`)}.$$ && base64 -d > "$t" && mv -- "$t" ${shq(path)} && ` +
+  `mkdir -p ${shq(dirname(path))} && t=${shq(`${path}.tmp`)}.$$ && ` +
+  `{ [ -e ${shq(path)} ] && cp -p -- ${shq(path)} ${shq(`${path}.bak`)} && cp -p -- ${shq(path)} "$t" && chmod u+w "$t" || true; } && ` +
+  `base64 -d > "$t" && mv -- "$t" ${shq(path)} && ` +
   `{ stat -c %Y -- ${shq(path)} 2>/dev/null || stat -f %m -- ${shq(path)} 2>/dev/null || echo 0; }`;
 
 /** Delete, and stay silent about a file that was already gone. */

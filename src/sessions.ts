@@ -1851,15 +1851,29 @@ async function writeWithBackup(
   // A project that has never had settings has no `.claude/` yet; every other target dir exists.
   await mkdir(dirname(path), { recursive: true });
   const backup = `${path}.bak`;
-  await copyFile(path, backup).catch((error: unknown) => {
+  // Settings can hold API keys: a file its owner made private stays private, backup included.
+  let mode: number | undefined;
+
+  try {
+    mode = (await stat(path)).mode & 0o777;
+    await copyFile(path, backup);
+    // An older backup keeps its own mode through a copy; one another account owns refuses.
+    await chmod(backup, mode).catch(() => {});
+  } catch (error) {
     if (!isEnoent(error)) {
       throw error;
     }
-  });
+  }
+
   // Two writes to one path race otherwise: both would use this name, the loser's rename finds it
   // gone, and its backup copy can land after the winner's rename and overwrite the pre-edit copy.
   const tmp = `${path}.tmp-${randomUUID()}`;
-  await writeFile(tmp, text.endsWith("\n") ? text : `${text}\n`, "utf8");
+  await writeFile(tmp, text.endsWith("\n") ? text : `${text}\n`, { mode });
+
+  if (mode !== undefined) {
+    await chmod(tmp, mode);
+  }
+
   await rename(tmp, path);
 
   return { path, backup, mtime: (await stat(path)).mtimeMs };

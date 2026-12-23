@@ -944,6 +944,10 @@ import type {
     1,
     "the refused save left the file alone",
   );
+  // Settings can hold API keys: a file the person made private is still private after a save.
+  await chmod(userSettings, 0o600);
+  await writeFile(`${userSettings}.bak`, "{}");
+  await chmod(`${userSettings}.bak`, 0o644);
   r = await respond("GET", "/dsh-oh-my-claude/settings");
   r = await respond(
     "PUT",
@@ -952,6 +956,12 @@ import type {
   );
   assert.ok(r.mtime > 0, "the mtime the read answered is accepted");
   assert.equal(JSON.parse(await readFile(userSettings, "utf8")).a, 3);
+
+  if (process.platform !== "win32") {
+    for (const file of [userSettings, `${userSettings}.bak`]) {
+      assert.equal((await stat(file)).mode & 0o777, 0o600, `${file} is private`);
+    }
+  }
 
   // Below a repository's root the local file is the root's, where the CLI reads and writes it,
   // while the project file stays the session directory's own. A local save lands in the root.

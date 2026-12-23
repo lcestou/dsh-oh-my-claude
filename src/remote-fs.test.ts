@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { chmod, readFile, stat, writeFile, mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, posix, win32 } from "node:path";
 import { PassThrough, Writable } from "node:stream";
@@ -108,7 +108,7 @@ import { tempDir } from "./test-tmp.js";
   // a settings file the CLI would refuse to start on.
   const write = writeScript("/w/.claude/settings.json");
   assert.ok(write.startsWith("mkdir -p '/w/.claude'"), "the parent is created first");
-  assert.ok(write.includes("cp -- '/w/.claude/settings.json' '/w/.claude/settings.json.bak'"));
+  assert.ok(write.includes("cp -p -- '/w/.claude/settings.json' '/w/.claude/settings.json.bak'"));
   // The temp name carries the remote shell's pid: two writes to one path at once would otherwise
   // share it, and the second `mv` would find the file the first one already moved.
   assert.ok(write.includes("t='/w/.claude/settings.json.tmp'.$$"));
@@ -119,6 +119,31 @@ import { tempDir } from "./test-tmp.js";
   // The write answers its own mtime: reading it back would cost a second connection and report on a
   // file that may have moved on since.
   assert.ok(write.endsWith("echo 0; }"), "the write ends by printing the mtime it left");
+}
+
+// A private file stays private through a save: settings.json can hold API keys in its `env`, and a
+// new file under a common umask would be open to every account on the box. The backup too, also when
+// an older save left it open. A read-only file can still be saved.
+{
+  const dir = tempDir("omc-write-mode-");
+  const file = join(dir, "settings.json");
+  await writeFile(file, "old\n", { mode: 0o600 });
+  await writeFile(`${file}.bak`, "older\n");
+  await chmod(`${file}.bak`, 0o644);
+
+  const save = () =>
+    spawnSync("sh", ["-c", `umask 022; ${writeScript(file)}`], {
+      input: Buffer.from("new\n").toString("base64"),
+      encoding: "utf8",
+    });
+
+  assert.equal(save().status, 0);
+  assert.equal(await readFile(file, "utf8"), "new\n");
+  assert.equal((await stat(file)).mode & 0o777, 0o600, "the file keeps its mode");
+  assert.equal((await stat(`${file}.bak`)).mode & 0o777, 0o600, "and so does its backup");
+
+  await chmod(file, 0o400);
+  assert.equal(save().status, 0, "a read-only file is replaced as before");
 }
 
 // The level script prints the resolved path, then $HOME, then one child directory per line.
