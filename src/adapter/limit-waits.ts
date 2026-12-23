@@ -96,7 +96,7 @@ interface Wait {
 }
 
 type ArmOptions = { atLeastMs?: number } & Partial<
-  Pick<Wait, "seen" | "blind" | "tries" | "named" | "throttled">
+  Pick<Wait, "seen" | "full" | "blind" | "tries" | "named" | "throttled">
 >;
 
 /** The next free moment to continue a session, shared by all mounts and across a reload. */
@@ -157,7 +157,7 @@ export class LimitWaits {
   /** Continue the session once `resetAt` (plus a grace) has passed, in place of any wait it had. */
   arm(sessionId: string, resetAt: number, options: ArmOptions = {}): void {
     const { atLeastMs = 0, seen = false, blind = false, tries = 0, named = false } = options;
-    const { throttled = 0 } = options;
+    const { throttled = 0, full = false } = options;
     clearTimeout(this.waits.get(sessionId)?.timer);
     const delay = Math.max(resetAt - Date.now() + LIMIT_GRACE_MS, atLeastMs, 0);
 
@@ -179,7 +179,7 @@ export class LimitWaits {
       timer,
       due: false,
       seen,
-      full: false,
+      full,
       blind,
       tries,
       named,
@@ -203,8 +203,8 @@ export class LimitWaits {
 
   /** Write the wait down for the next dsh, with what its look at the usage has to know. */
   private keep(sessionId: string, wait: Wait): void {
-    const { resetAt: at, seen, blind, throttled } = wait;
-    this.host.save(sessionId, { at, seen, blind, throttled });
+    const { resetAt: at, seen, full, blind, throttled } = wait;
+    this.host.save(sessionId, { at, seen, full, blind, throttled });
   }
 
   /** How long the session would wait if its turn was throttled now; undefined when it would not go on
@@ -432,6 +432,7 @@ export class LimitWaits {
       this.arm(sessionId, Date.now(), {
         atLeastMs: UNSENT_RETRY_MS,
         seen: wait.seen,
+        full: wait.full,
         named: wait.named,
         throttled: wait.throttled,
         tries: outcome === "busy" ? wait.tries : wait.tries + 1,
@@ -498,37 +499,35 @@ export class LimitWaits {
 
       const atCap = await this.host.standing(id);
 
-      if (atCap !== "open" && atCap !== "unknown" && atCap > wait.resetAt - SAME_RESET_MS) {
-        wait.full = true;
-      }
-
-      const standing = wait.full ? atCap : await this.host.standing(id, this.lagging(id));
+      const capped = atCap !== "open" && atCap !== "unknown";
+      const full = wait.full || (capped && Math.abs(atCap - wait.resetAt) <= SAME_RESET_MS);
+      const standing = full ? atCap : await this.host.standing(id, this.lagging(id));
 
       if (this.waits.get(id) !== wait || wait.due) {
         continue;
       }
 
-      missed ||= !wait.seen && (standing === "open" || standing === "unknown");
+      if (standing === "open" && wait.seen) {
+        this.host.note(`${id}: the limit was lifted early`);
+        this.fall(id);
+      } else if (standing !== "open" && standing !== "unknown") {
+        if (wait.blind) {
+          this.arm(id, standing, { seen: true });
+          continue;
+        }
 
-      if (standing === "unknown") {
-        continue;
-      }
-
-      if (standing !== "open") {
         // A window that reopens long before this wait ends is not the one it waits for.
         const seen = wait.seen || standing > wait.resetAt - SAME_RESET_MS;
 
-        if (wait.blind) {
-          this.arm(id, standing, { seen: true });
-        } else if (seen !== wait.seen) {
+        if (seen !== wait.seen || full !== wait.full) {
           wait.seen = seen;
+          wait.full = full;
           // Written down: a limit lifted while dsh is down is noticed by the next one.
           this.keep(id, wait);
         }
-      } else if (wait.seen) {
-        this.host.note(`${id}: the limit was lifted early`);
-        this.fall(id);
       }
+
+      missed ||= !wait.seen;
     }
 
     return missed;

@@ -348,6 +348,45 @@ await onFakeClock(async (pass) => {
   assert.equal(went.length, 1);
 });
 
+// The same with a dsh restart in between: the next dsh knows that the limit stood at its cap.
+await onFakeClock(async (pass) => {
+  const reset = Date.now() + 100 * HOUR;
+  const before = waitsOf({ standing: figures(() => reset) });
+  before.waits.arm("s", reset);
+  await pass(MINUTE);
+  const { at = 0, ...kept } = before.stored.get("s") ?? {};
+  const after = waitsOf({
+    standing: figures(
+      () => "open",
+      () => reset,
+    ),
+  });
+  after.waits.arm("s", at, kept);
+  await pass(MINUTE);
+  assert.equal(after.went.length, 1);
+});
+
+// Another window is at its cap, for longer: this one is not, so its figures may still lag.
+await onFakeClock(async (pass) => {
+  const reset = Date.now() + 5 * HOUR;
+  const { waits } = waitsOf({ standing: figures(() => Date.now() + 90 * HOUR) });
+  waits.arm("s", reset);
+  await pass(MINUTE);
+  assert.equal(waits.lagging("s"), reset);
+});
+
+// The week still lags while the five hours are full: the week is looked for again soon.
+await onFakeClock(async (pass) => {
+  const from = Date.now();
+  const reset = from + 100 * HOUR;
+  const shown = () => Date.now() - from > MINUTE && Date.now() - from < 9 * MINUTE;
+  const { waits, went } = waitsOf({ standing: async () => (shown() ? reset : from + 3 * HOUR) });
+  waits.refused("s", reset, undefined);
+  await pass(5 * MINUTE);
+  assert.deepEqual(went, []);
+  assert.equal(waits.lagging("s"), undefined, "seen at its cap within minutes");
+});
+
 // Figures that stay a little under the cap hold the session as long as they do.
 await onFakeClock(async (pass) => {
   const reset = Date.now() + 100 * HOUR;
@@ -518,7 +557,13 @@ await onFakeClock(async (pass) => {
   waits.arm("s", Date.now() + HOUR, { blind: true });
   assert.equal(stored.get("s")?.blind, true);
   await pass(MINUTE);
-  assert.deepEqual(stored.get("s"), { at: reset, seen: true, blind: false, throttled: 0 });
+  assert.deepEqual(stored.get("s"), {
+    at: reset,
+    seen: true,
+    full: true,
+    blind: false,
+    throttled: 0,
+  });
 });
 
 // The API throttles: tried again after longer and longer, then left to the person.
