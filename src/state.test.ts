@@ -234,11 +234,33 @@ await rm(turnsDir, { recursive: true, force: true });
 // Limit waits: set two, forget one, reload; concurrent saves serialize.
 assert.deepEqual(await loadLimitWaits(dir), new Map());
 
-await Promise.all([saveLimitWait(dir, "s1", 1000), saveLimitWait(dir, "s2", 2000)]);
+await Promise.all([
+  saveLimitWait(dir, "s1", { at: 1000 }),
+  saveLimitWait(dir, "s2", { at: 2000, seen: false, blind: false }),
+]);
 
 await saveLimitWait(dir, "s1", undefined);
 
-assert.deepEqual(await loadLimitWaits(dir), new Map([["s2", 2000]]));
+assert.deepEqual(await loadLimitWaits(dir), new Map([["s2", { at: 2000 }]]));
+
+// A plain time stays a number, as older versions wrote and read it; what a look needs is kept too.
+assert.deepEqual(JSON.parse(await readFile(join(dir, "limit-waits.json"), "utf8")), { s2: 2000 });
+
+const seenWait = { at: 3000, seen: true, blind: false };
+
+await saveLimitWait(dir, "s3", seenWait);
+
+assert.deepEqual(
+  await loadLimitWaits(dir),
+  new Map<string, object>([
+    ["s2", { at: 2000 }],
+    ["s3", seenWait],
+  ]),
+);
+
+await writeFile(join(dir, "limit-waits.json"), '{"a":null,"b":{"seen":true},"c":"9","d":5}');
+
+assert.deepEqual(await loadLimitWaits(dir), new Map([["d", { at: 5 }]]));
 
 console.log("limit-waits ok");
 

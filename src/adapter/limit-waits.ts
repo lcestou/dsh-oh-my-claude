@@ -1,6 +1,7 @@
 // Sessions a usage limit stopped, and how they go on: each once, not all in the same second, a
 // subagent before its lead, and earlier than announced when the limit is lifted earlier. Who may go
 // on and the notice itself are the adapter's (`continueAfterLimit`); this file keeps the waits.
+import type { StoredWait } from "../state.js";
 import { TIMER_MAX_MS } from "./spawn-mode.js";
 import { LIMIT_GRACE_MS } from "./turn.js";
 
@@ -56,7 +57,7 @@ export interface LimitHost {
   /** The reset of a window that still holds the session, `open` when none does, or `unknown`. */
   standing: (sessionId: string) => Promise<number | "open" | "unknown">;
   /** Keep the wait for the next dsh, or forget it. */
-  save: (sessionId: string, resetAt: number | undefined) => void;
+  save: (sessionId: string, wait: StoredWait | undefined) => void;
   note: (line: string) => void;
 }
 
@@ -137,7 +138,7 @@ export class LimitWaits {
     const timer = setTimeout(
       () => {
         if (delay > TIMER_MAX_MS) {
-          this.arm(sessionId, resetAt, options);
+          this.arm(sessionId, resetAt, this.waits.get(sessionId));
         } else {
           this.fall(sessionId);
         }
@@ -146,12 +147,19 @@ export class LimitWaits {
     );
 
     timer.unref?.();
-    this.waits.set(sessionId, { resetAt, timer, due: false, seen, blind, tries, named });
-    this.host.save(sessionId, resetAt);
+    const wait: Wait = { resetAt, timer, due: false, seen, blind, tries, named };
+    this.waits.set(sessionId, wait);
+    this.keep(sessionId, wait);
     this.lookIn(LOOK_FIRST_MS);
     this.host.note(
       `${sessionId}: armed for ${new Date(resetAt).toISOString()} (+${Math.round(delay / 1000)}s)`,
     );
+  }
+
+  /** Write the wait down for the next dsh, with what its look at the usage has to know. */
+  private keep(sessionId: string, wait: Wait): void {
+    const { resetAt: at, seen, blind } = wait;
+    this.host.save(sessionId, { at, seen, blind });
   }
 
   /** Wait again after a refusal. `resetAt` is the time it named; without one, `before` (the wait this
@@ -377,10 +385,14 @@ export class LimitWaits {
 
       if (standing !== "open") {
         // A window that reopens long before this wait ends is not the one it waits for.
-        wait.seen ||= standing > wait.resetAt - SAME_RESET_MS;
+        const seen = wait.seen || standing > wait.resetAt - SAME_RESET_MS;
 
         if (wait.blind) {
           this.arm(id, standing, { seen: true });
+        } else if (seen !== wait.seen) {
+          wait.seen = seen;
+          // Written down: a limit lifted while dsh is down is noticed by the next one.
+          this.keep(id, wait);
         }
       } else if (wait.seen) {
         this.host.note(`${id}: the limit was lifted early`);

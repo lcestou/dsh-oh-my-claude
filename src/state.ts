@@ -450,14 +450,25 @@ export function dropHold(dir: string, sessionId: string, name?: string): Promise
   return run;
 }
 
-/** Sessions waiting for a usage limit to reset: session id to reset instant (ms since epoch). */
+/** A session's wait as the next dsh needs it. A bare number in the file is an `at` alone: every file
+ *  from before the other fields, and still every wait that has none of them. */
+export interface StoredWait {
+  /** When the wait ends, in ms since the epoch. */
+  at: number;
+  /** The limit was seen standing, so finding it gone means it was lifted. */
+  seen?: boolean;
+  /** `at` is a guess: the refusal named no time. */
+  blind?: boolean;
+}
+
+/** Sessions waiting for a usage limit to reset: session id to its wait. */
 const LIMIT_WAITS_FILE = (dir: string) => join(dir, "limit-waits.json");
 const limitQueue = serialQueue();
 
-/** Each waiting session's reset time, keyed by session id. A missing or corrupt file reads as no
- *  waits, and an entry whose value is not a number is dropped. Never throws. */
-export async function loadLimitWaits(dir: string): Promise<Map<string, number>> {
-  const map = new Map<string, number>();
+/** Each waiting session's wait, keyed by session id. A missing or corrupt file reads as no waits,
+ *  and an entry that names no time is dropped. Never throws. */
+export async function loadLimitWaits(dir: string): Promise<Map<string, StoredWait>> {
+  const map = new Map<string, StoredWait>();
 
   try {
     const parsed: unknown = JSON.parse(await readFile(LIMIT_WAITS_FILE(dir), "utf8"));
@@ -465,7 +476,13 @@ export async function loadLimitWaits(dir: string): Promise<Map<string, number>> 
     if (typeof parsed === "object" && parsed !== null) {
       for (const [k, v] of Object.entries(parsed)) {
         if (typeof v === "number") {
-          map.set(k, v);
+          map.set(k, { at: v });
+        } else if (isRec(v) && typeof v.at === "number") {
+          map.set(k, {
+            at: v.at,
+            seen: v.seen === true,
+            blind: v.blind === true,
+          });
         }
       }
     }
@@ -476,18 +493,20 @@ export async function loadLimitWaits(dir: string): Promise<Map<string, number>> 
   return map;
 }
 
-/** Record (or with `resetAt` undefined, forget) a session's wait; saves serialize. */
-export function saveLimitWait(dir: string, sessionId: string, resetAt: number | undefined) {
+/** Record (or with `wait` undefined, forget) a session's wait; saves serialize. */
+export function saveLimitWait(dir: string, sessionId: string, wait: StoredWait | undefined) {
   const run = limitQueue(async () => {
     const map = await loadLimitWaits(dir);
 
-    if (resetAt === undefined) {
+    if (wait === undefined) {
       map.delete(sessionId);
     } else {
-      map.set(sessionId, resetAt);
+      map.set(sessionId, wait);
     }
 
-    await writeJson(LIMIT_WAITS_FILE(dir), Object.fromEntries(map));
+    // A wait with nothing but its time stays a number, which an older plugin reads as well.
+    const rows = [...map].map(([id, w]) => [id, w.seen || w.blind ? w : w.at]);
+    await writeJson(LIMIT_WAITS_FILE(dir), Object.fromEntries(rows));
   });
 
   return run;

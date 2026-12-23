@@ -53,7 +53,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - After a usage limit resets, waiting sessions go on one every five seconds. They all started in the same second.
 - A session whose continue notice was queued when dsh went down again, before its turn began, goes on after the next start. It stayed idle until somebody typed.
 - After a usage limit resets, a lead is told which of its subagents go on by themselves, so it does not hand out their work again.
-- A usage limit lifted before its time is noticed within ten minutes, and the waiting sessions go on.
+- A usage limit lifted before its time is noticed within ten minutes, and the waiting sessions go on. That now also works when it was lifted while dsh was down; the sessions used to wait until the old time, which can be days.
 - A full weekly limit of another model no longer holds up a session, and with usage credits used up a session waits for the plan's reset, which can be days before the credits renew.
 - A plugin reload while sessions wait for a usage reset no longer sends each of them the continue notice twice, and a notice that finds dsh still starting goes out a minute later.
 - A usage limit hit by a subagent no longer marks a turn that finished as stopped by the limit, and a limit that resets in more than 24 days is waited for in full.

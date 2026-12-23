@@ -835,8 +835,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     this.limitWaits = new LimitWaits(this.limitHost());
     // Waits armed before a restart: re-arm them, no earlier than the boot resume nudge.
     restoreQuietly(async () => {
-      for (const [id, at] of await loadLimitWaits(this.stateDir)) {
-        this.limitWaits.arm(id, at, { atLeastMs: RESUME_DELAY_MS + LIMIT_GRACE_MS });
+      for (const [id, { at, ...kept }] of await loadLimitWaits(this.stateDir)) {
+        this.limitWaits.arm(id, at, { ...kept, atLeastMs: RESUME_DELAY_MS + LIMIT_GRACE_MS });
       }
     });
     // What each session asked for before a restart: unconfirmed again until a process says.
@@ -11299,8 +11299,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
         return until ?? (unsure ? "unknown" : "open");
       },
-      save: (sessionId, resetAt) => {
-        saveLimitWait(this.stateDir, sessionId, resetAt).catch(() => {});
+      save: (sessionId, wait) => {
+        saveLimitWait(this.stateDir, sessionId, wait).catch(() => {});
       },
       note: (line) => {
         void trace(join(this.stateDir, "resume.log"), `limit wait ${line}`);
