@@ -2,7 +2,7 @@
 // background task; adoption leaves another dsh's keeper alone, keeps its boot nudge for it, and
 // tags an untagged keeper it takes (#241).
 import { strict as assert } from "node:assert";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { markBusy, takeInterrupted } from "../state.js";
 import type { LiveTask } from "../translator.js";
@@ -121,6 +121,24 @@ const WEB = "/home/u/.dsh/profiles/web";
 
   const foreign = keeper("0123456789abcdef-a", "s-foreign", "/home/u/.dsh/profiles/desktop");
   const oldStart = Date.now() - 3_600_000;
+
+  /** A keeper directory whose keeper has not started its Claude yet: a spec and no record. */
+  const starting = (name: string, sessionId: string, owner: string, ageMs = 0) => {
+    const dir = keeper(name, sessionId, owner);
+    rmSync(join(dir, "keeper.json"));
+    const at = (Date.now() - ageMs) / 1000;
+    utimesSync(join(dir, "spec.json"), at, at);
+
+    return dir;
+  };
+
+  const DESKTOP = "/home/u/.dsh/profiles/desktop";
+  const theirs = starting("1123456789abcdef-c", "s-their-start", DESKTOP);
+  const theirsOld = starting("2123456789abcdef-d", "s-their-dead", DESKTOP, 3_600_000);
+  const lost = starting("3123456789abcdef-e", "s-lost-start", WEB);
+  const awaited = starting("4123456789abcdef-f", "s-reload", WEB);
+  const reloaded = registryKey("claude-code", "s-reload");
+  adapter.processes.set(reloaded, fakeClaudeProcess({ starting: true }));
   const old = keeper("fedcba9876543210-b", "s-old", undefined, oldStart);
   // s-running had a turn going when the last dsh went down; its keeper only turns up for a later pass.
   await markBusy("s-running", true, join(adapter.stateDir, "busy.json"));
@@ -131,6 +149,11 @@ const WEB = "/home/u/.dsh/profiles/web";
     "another dsh's keeper is not adopted",
   );
   assert.ok(existsSync(foreign), "and its directory stays");
+  assert.ok(existsSync(theirs), "nor is one that still starts for it dropped");
+  assert.ok(existsSync(awaited), "or one a process of ours still waits for, after a hot reload");
+  assert.equal(existsSync(theirsOld), false, "one that never came up is");
+  assert.equal(existsSync(lost), false, "and one of ours whose dsh went down");
+  adapter.processes.delete(reloaded);
   assert.ok(adapter.processes.has(registryKey("claude-code", "s-old")), "an untagged one is");
   assert.equal(
     adapter.processes.get(registryKey("claude-code", "s-old"))?.startedAt,

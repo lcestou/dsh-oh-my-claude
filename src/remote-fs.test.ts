@@ -180,12 +180,16 @@ import { tempDir } from "./test-tmp.js";
   await mkdir(claude);
   await mkdir(join(home, "dotfiles"));
   await mkdir(project, { recursive: true });
+  await mkdir(join(claude, "skills/dl"), { recursive: true });
 
   const cases: Array<[link: string, target: string, follows: boolean]> = [
     [join(home, "CLAUDE.md"), join(home, "dotfiles/a.md"), true],
     [join(claude, "settings.json"), join(home, "dotfiles/b.json"), true],
     [join(project, "CLAUDE.md"), join(project, "AGENTS.md"), true],
     [join(project, "settings.local.json"), join(claude, "own.json"), false],
+    // A skill can be a download, and its link is then not the person's own.
+    [join(claude, "skills/dl/SKILL.md"), join(home, "dotfiles/c.md"), false],
+    [join(claude, "skills/dl/README.md"), join(claude, "skills/dl/docs.md"), true],
   ];
 
   for (const [link, target, follows] of cases) {
@@ -204,6 +208,30 @@ import { tempDir } from "./test-tmp.js";
     assert.equal((await lstat(link)).isSymbolicLink(), follows);
     assert.equal(await readFile(`${link}.bak`, "utf8"), "old\n");
   }
+
+  // A target in a folder nobody can write in (a Nix store): the link is replaced, not the save refused.
+  const store = join(home, "store");
+  await mkdir(store);
+  await writeFile(join(store, "s.json"), "old\n");
+  await symlink(join(store, "s.json"), join(claude, "nix.json"));
+  await chmod(store, 0o555);
+
+  // Root may write anywhere, so it follows the link.
+  if (process.getuid?.() !== 0) {
+    const link = join(claude, "nix.json");
+    assert.equal(await linkTarget(link, home, claude), link);
+
+    const { status } = spawnSync("sh", ["-c", writeScript(link)], {
+      input: Buffer.from("new\n").toString("base64"),
+      env: { ...process.env, HOME: home },
+    });
+
+    assert.equal(status, 0);
+    assert.equal(await readFile(link, "utf8"), "new\n");
+    assert.equal(await readFile(join(store, "s.json"), "utf8"), "old\n");
+  }
+
+  await chmod(store, 0o755);
 
   // No link, no file, or a link to nothing: the path itself.
   await symlink(join(home, "gone"), join(home, "broken"));

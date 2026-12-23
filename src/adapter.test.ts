@@ -7568,13 +7568,13 @@ console.log("hook-rows ok");
 
 // A systemd-run that exists but cannot reach its bus exits 1 at once: fall back to a detached
 // keeper. A scope that ends later, or cleanly, is the keeper's own life ending.
-assert.equal(scopeFailed(1, 40), true, "installed, no user bus");
+assert.equal(scopeFailed(1, false), true, "installed, no user bus");
 
-assert.equal(scopeFailed(1, 60_000), false, "the keeper ended after a long life");
+assert.equal(scopeFailed(1, true), false, "the keeper ran and ended");
 
-assert.equal(scopeFailed(0, 40), false, "a clean exit is not a refusal");
+assert.equal(scopeFailed(0, false), false, "a clean exit is not a refusal");
 
-assert.equal(scopeFailed(null, 40), false, "killed by a signal");
+assert.equal(scopeFailed(null, false), false, "killed by a signal");
 
 // keeper mode: the default spawn, one keeper dir per provider id and dsh session, stable across calls.
 {

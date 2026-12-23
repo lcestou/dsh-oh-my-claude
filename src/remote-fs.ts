@@ -14,8 +14,9 @@
  * argument at 128 KiB, so a skill or memory file past about 96 KB failed with `spawn E2BIG`.
  */
 import { execFile } from "node:child_process";
-import { createReadStream } from "node:fs";
+import { constants, createReadStream } from "node:fs";
 import {
+  access,
   lstat,
   mkdir,
   open,
@@ -29,7 +30,7 @@ import {
 import { serverText } from "./locale.js";
 import { StringDecoder } from "node:string_decoder";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, relative, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import nodePath from "node:path";
 import { pipeline } from "node:stream/promises";
 import { nodeSpawner, shq, sshArgs } from "./process.js";
@@ -39,6 +40,8 @@ import { CLAUDE_HOME } from "./state.js";
 /** The part of a mount this module needs: an empty `sshHost` means this PC. */
 export interface FsBox {
   sshHost?: string;
+  /** This account's Claude config folder on this PC; absent, the default one. */
+  configDir?: string;
 }
 
 /** A file as the panel reads it: its text, and when it last changed. */
@@ -147,7 +150,8 @@ const linkTargetScript = (path: string): string => {
 
   return (
     `r=${p}; if [ -L ${p} ]; then q=$(readlink -f -- ${p} 2>/dev/null); d=$(cd -- ${dir} && pwd -P); ` +
-    `if [ -f "$q" ]; then case ${p} in "$HOME"/.claude/*) r=$q;; esac; ` +
+    `if [ -f "$q" ] && [ -w "$(dirname -- "$q")" ]; then case ${p} in ` +
+    `"$HOME"/.claude/skills/*|"$HOME"/.claude/plugins/*) ;; "$HOME"/.claude/*) r=$q;; esac; ` +
     `case "$q" in "$d"/*) r=$q;; esac; if [ ${dir} = "$HOME" ]; then r=$q; fi; fi; fi;`
   );
 };
@@ -162,9 +166,10 @@ const isUnder = (dir: string, path: string): boolean => {
 /**
  * The file a save of `path` replaces: `path` itself, or what it links to, so that a `CLAUDE.md` kept
  * in a dotfiles folder stays a link. Followed only where the link is the person's own (directly in the
- * home folder, or in a Claude config folder) or stays below its own folder (`CLAUDE.md` beside
- * `AGENTS.md`). A link a downloaded project brought along could point a project's save at the
- * person's own settings; such a link is replaced.
+ * home folder, or in their Claude config folder) or stays below its own folder (`CLAUDE.md` beside
+ * `AGENTS.md`). A link a downloaded project or skill brought along could point a save at the
+ * person's own settings; such a link is replaced. So is one into a folder nobody can write in, such
+ * as a Nix store.
  */
 export async function linkTarget(
   path: string,
@@ -179,9 +184,14 @@ export async function linkTarget(
     const dir = dirname(path);
     const [target, realDir] = await Promise.all([realpath(path), realpath(dir)]);
 
-    return dir === home || isUnder(claudeHome, path) || isUnder(realDir, target) ? target : path;
+    await access(dirname(target), constants.W_OK);
+
+    const downloaded = ["skills", "plugins"].some((d) => isUnder(join(claudeHome, d), path));
+    const own = dir === home || (isUnder(claudeHome, path) && !downloaded);
+
+    return own || isUnder(realDir, target) ? target : path;
   } catch {
-    // no file yet, or a link to nothing: written in its place
+    // no file yet, a link to nothing, or a target that cannot be replaced: written in its place
     return path;
   }
 }

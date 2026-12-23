@@ -301,6 +301,9 @@ export interface SubprocessHandle {
    *  on arrival. A keeper keeps a line until then and replays it to the next dsh; a plain child
    *  has nothing to keep. */
   ack?(index: number): void;
+  /** True while the child is still being started: it has read nothing, and `terminate` calls the
+   *  start off. Absent on a handle that is there at once. */
+  starting?(): boolean;
 }
 
 /** One line of the CLI's stream-json stdout, in the shapes this plugin reads. */
@@ -2596,17 +2599,23 @@ export function attachKeeper(
 /**
  * A SubprocessHandle that is usable at once while the real one is still being attached: stdin
  * writes queue until then, stdout/stderr are piped through, done and terminate follow the real one.
+ * `cancel` is called for a terminate that comes before the real one: `pending` should then reject.
  */
-export function lazyHandle(pending: Promise<SubprocessHandle>): SubprocessHandle {
+export function lazyHandle(
+  pending: Promise<SubprocessHandle>,
+  cancel?: () => void,
+): SubprocessHandle {
   const stdout = new PassThrough();
   const stderr = new PassThrough();
   const queued: Array<string> = [];
   let real: SubprocessHandle | undefined;
   let killed = false;
+  let starting = true;
 
   const settled = pending.then(
     (h) => {
       real = h;
+      starting = false;
       h.stdout.pipe(stdout);
       h.stderr.pipe(stderr);
 
@@ -2623,6 +2632,7 @@ export function lazyHandle(pending: Promise<SubprocessHandle>): SubprocessHandle
       return h.done;
     },
     (cause: unknown) => {
+      starting = false;
       stderr.write(`keeper: ${errorText(cause)}\n`);
       stdout.end();
       stderr.end();
@@ -2650,8 +2660,14 @@ export function lazyHandle(pending: Promise<SubprocessHandle>): SubprocessHandle
     done: settled,
     terminate: () => {
       killed = true;
-      real?.terminate();
+
+      if (real) {
+        real.terminate();
+      } else {
+        cancel?.();
+      }
     },
+    starting: () => starting,
     // stdout is the real handle's piped through, so its line indexes are the real one's.
     ack: (index) => real?.ack?.(index),
   };
@@ -2729,8 +2745,6 @@ export function launchKeeper(
   };
 
   try {
-    const started = Date.now();
-
     const c = spawn("systemd-run", scopeArgv(argv, unit, slice), {
       detached: true,
       stdio: "ignore",
@@ -2744,7 +2758,7 @@ export function launchKeeper(
     // this every turn died as "keeper did not answer" (found 2026-09-21 running dsh under Electron
     // with a cleared environment). Decided on exit, not by a probe up front, so nothing blocks.
     c.on("exit", (code) => {
-      if (scopeFailed(code, Date.now() - started)) {
+      if (scopeFailed(code, existsSync(join(argv.at(-1) ?? "", "keeper.log")))) {
         detached();
       } else {
         onGone();
@@ -2756,11 +2770,11 @@ export function launchKeeper(
   }
 }
 
-/** Whether a `systemd-run --scope` that exited with `code` after `elapsedMs` failed to start the
- *  keeper rather than outliving it. A keeper stays up at least three seconds after its Claude dies,
- *  so a non-zero exit inside two seconds is systemd-run refusing, not the keeper ending. */
-export function scopeFailed(code: number | null, elapsedMs: number): boolean {
-  return code !== 0 && code !== null && elapsedMs < 2000;
+/** Whether a `systemd-run --scope` that exited with `code` failed to start the keeper rather than
+ *  outliving it. `ran` is whether the keeper wrote its log, the first thing it does; time does not
+ *  tell, since a refusal can take seconds on a busy box. */
+export function scopeFailed(code: number | null, ran: boolean): boolean {
+  return code !== 0 && code !== null && !ran;
 }
 
 /**
@@ -2777,7 +2791,7 @@ export const KEEPER_RUNTIME_FLAGS: ReadonlyArray<string> = ["--lite-mode"];
 /** How long a new keeper may take to answer. Normally about a second; 37 s was measured on
  *  2026-12-23 on a box at load 130, where the former 8 s failed the turn. One that ends before it
  *  answers fails at once (`launch`'s `onGone`), so only a slow start waits this long. */
-const KEEPER_START_MS = 120_000;
+export const KEEPER_START_MS = 120_000;
 
 /** Make sure a keeper nobody waits for any more holds no Claude: one that has not read its spec yet
  *  finds none and exits, and one that has started its Claude loses it, which ends the keeper too. */
@@ -2799,13 +2813,15 @@ function dropKeeper(dir: string): void {
 /**
  * Start a keeper for one Claude process and attach to it. `launch` runs the keeper command line
  * (plain detached spawn, or a systemd user scope so a service restart's cgroup kill misses it) and
- * calls its second argument if the keeper ends. A keeper given up on is dropped (`dropKeeper`).
+ * calls its second argument if the keeper ends. A keeper given up on, because it is too slow or
+ * `signal` calls it off, is dropped (`dropKeeper`).
  */
 export async function spawnKeeper(
   dir: string,
   spec: KeeperSpec,
   launch: (argv: Array<string>, onGone: () => void) => void,
   startMs = KEEPER_START_MS,
+  signal?: AbortSignal,
 ): Promise<SubprocessHandle> {
   const paths = { ...keeperPaths(dir), sock: keeperSocketPath(dir) };
   // Owner-only: the spec holds the child's whole environment, a login token and the bridge key
@@ -2833,7 +2849,7 @@ export async function spawnKeeper(
   });
 
   try {
-    return await attachKeeper(dir, startMs, () => gone);
+    return await attachKeeper(dir, startMs, () => gone || signal?.aborted === true);
   } catch (error) {
     dropKeeper(dir);
     throw error;
@@ -3322,6 +3338,11 @@ export class ClaudeProcess {
       this.asked.delete(requestId);
       this.used(index);
     }
+  }
+
+  /** Whether the child is still being started: Claude has read nothing yet. */
+  get starting(): boolean {
+    return this.alive && this.child.starting?.() === true;
   }
 
   /** Terminate the child while it is alive, so killing an already-dead process is a no-op. */

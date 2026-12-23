@@ -128,6 +128,45 @@ assert.equal(proc.stoppedByPerson, false, "a kept process is not marked as stopp
   assert.equal(deaf.stoppedByPerson, true, "and its exit is the person's stop");
 }
 
+// A Stop while Claude is still being started: nothing hears an interrupt, so the start is called off
+// at once and the prompt goes out with the next one.
+{
+  const before = killed;
+  let wrote = 0;
+  const keys = new Set(["m1"]);
+
+  const slow = fakeClaudeProcess({
+    ...live(),
+    starting: true,
+    promptKeys: keys,
+    write: () => {
+      wrote += 1;
+
+      return true;
+    },
+  });
+
+  queue.push(
+    {
+      type: "stream_event",
+      event: { type: "content_block_start", index: 0, content_block: { type: "text" } },
+    },
+    { type: "stream_event", event: delta },
+  );
+  a.acquire = async () => ({ prep, proc: slow });
+  const stop3 = new AbortController();
+  const gen3 = a.stream(userTurn("s3", "go", { signal: stop3.signal }));
+  await gen3.next();
+  const written = wrote;
+  stop3.abort();
+  await gen3.return(undefined);
+  assert.equal(killed, before + 1, "the start is called off at once");
+  assert.equal(wrote, written, "with nothing more written to it");
+  assert.equal(slow.stoppedByPerson, true);
+  assert.deepEqual([...(a.takenBack.get("s3") ?? [])], [...slow.promptKeys]);
+  assert.ok(slow.promptKeys.size > 0, "the prompt was one with a key");
+}
+
 // The card follows the flag: a person's stop marks the rows and stays quiet; any other exit
 // names them.
 a.noteTask("q", "t1", { description: "sleep 600", backgrounded: true, status: "running" });

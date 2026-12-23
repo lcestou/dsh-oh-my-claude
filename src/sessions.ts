@@ -112,6 +112,7 @@ import {
   loadWorkspaceModels,
   trace,
   writeJson,
+  resolveClaudeHome,
 } from "./state.js";
 import { boxProviderId } from "./accounts.js";
 import type { Account } from "./accounts.js";
@@ -1877,7 +1878,7 @@ async function writeWithBackup(
 
   // Two writes to one path race otherwise: both would use this name, the loser's rename finds it
   // gone, and its backup copy can land after the winner's rename and overwrite the pre-edit copy.
-  const target = await linkTarget(path);
+  const target = await linkTarget(path, undefined, resolveClaudeHome(box.configDir ?? ""));
   const tmp = `${target}.tmp-${randomUUID()}`;
   await writeFile(tmp, text.endsWith("\n") ? text : `${text}\n`, { mode });
 

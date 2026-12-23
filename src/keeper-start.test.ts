@@ -6,7 +6,7 @@ import { once } from "node:events";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { pidAlive, readKeeperInfo, spawnKeeper } from "./process.js";
+import { lazyHandle, pidAlive, readKeeperInfo, spawnKeeper } from "./process.js";
 import { tempDir } from "./test-tmp.js";
 
 /** A keeper spec whose Claude is a stand-in that waits for ever. */
@@ -28,6 +28,7 @@ const lateBy = (ms: number) => (argv: Array<string>) => {
 const slowDir = tempDir("omc-keeper-slow-");
 const goneDir = tempDir("omc-keeper-gone-");
 const lateDir = tempDir("omc-keeper-late-");
+const stopDir = tempDir("omc-keeper-stop-");
 const upDir = tempDir("omc-keeper-up-");
 
 await Promise.all([
@@ -60,6 +61,25 @@ await Promise.all([
     );
     await sleep(4000);
     assert.equal(existsSync(join(lateDir, "keeper.json")), false, "no Claude was started");
+  })(),
+
+  // Stopped before it started: over at once, and no Claude is started later.
+  (async () => {
+    const started = Date.now();
+    const start = new AbortController();
+
+    const h = lazyHandle(
+      spawnKeeper(stopDir, specFor(stopDir), lateBy(1500), 60_000, start.signal),
+      () => start.abort(),
+    );
+
+    assert.equal(h.starting?.(), true);
+    h.terminate();
+    await h.done;
+    assert.equal(h.starting?.(), false);
+    assert.ok(Date.now() - started < 1400, "before the keeper was even launched");
+    await sleep(4000);
+    assert.equal(existsSync(join(stopDir, "keeper.json")), false, "no Claude was started");
   })(),
 
   // Given up on with its Claude running: that Claude is ended.

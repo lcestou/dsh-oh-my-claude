@@ -109,7 +109,12 @@ function runFile(file: string): Promise<{ file: string; ok: boolean; out: string
 
     child.on("close", (code) => {
       clearTimeout(timer);
-      rmSync(box, { recursive: true, force: true });
+
+      try {
+        rmSync(box, { recursive: true, force: true });
+      } catch {
+        // A test that failed left a folder nobody can write in; its report matters more.
+      }
 
       if (timedOut) {
         out += `\n[run-tests] killed after ${TIMEOUT_MS} ms (OMC_TEST_TIMEOUT_MS)\n`;

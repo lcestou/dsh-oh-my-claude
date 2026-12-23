@@ -3,12 +3,19 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { access, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync, watch } from "node:fs";
 import { dirname } from "../host-path.js";
 import { hostname, tmpdir, totalmem } from "node:os";
 import { basename, join } from "../host-path.js";
-import type { FarEnv, Spawner, SubprocessHandle, CliModel, WaitingSteer } from "../process.js";
+import type {
+  FarEnv,
+  Spawner,
+  SubprocessHandle,
+  CliModel,
+  WaitingSteer,
+  KeeperSpec,
+} from "../process.js";
 import { acceptProgram, acceptProgramPath, runCli, withAcceptProgram } from "./accept-program.js";
 import type { AcceptReply } from "./accept-program.js";
 import type { CliProblem } from "../cli-problem.js";
@@ -95,6 +102,7 @@ import {
   farTokenLine,
   attachKeeper,
   keeperHolder,
+  KEEPER_START_MS,
   launchKeeper,
   lazyHandle,
   pidAlive,
@@ -6753,6 +6761,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       const dir = `${this.keeperDir(sessionId)}-${stamp}`;
       const unit = `omc-keeper-${basename(dir)}`;
       const slice = this.keeperSlice(sessionId);
+      const start = new AbortController();
 
       return lazyHandle(
         spawnKeeper(
@@ -6773,7 +6782,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
             orphanMs: orphanMsFor(this.config.processIdleMs),
           },
           (argv, onGone) => launchKeeper(argv, unit, slice, onGone),
+          KEEPER_START_MS,
+          start.signal,
         ),
+        () => start.abort(),
       );
     };
   }
@@ -7003,6 +7015,23 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
   }
 
+  /** Whether a keeper directory with a spec and no record belongs to a keeper still coming up:
+   *  another dsh's, or one a process of this dsh waits for (a hot reload during its start). One of a
+   *  dsh that is gone is not: nobody would send its Claude the prompt. */
+  private async isStarting(dir: string, spec: KeeperSpec): Promise<boolean> {
+    const awaited =
+      !ownsKeeper(this.keeperOwner, spec.owner) ||
+      this.processes.get(registryKey(this.providerId, spec.sessionId))?.starting === true;
+
+    if (!awaited) {
+      return false;
+    }
+
+    const written = await stat(join(dir, "spec.json")).catch(() => undefined);
+
+    return written !== undefined && Date.now() - written.mtimeMs < KEEPER_START_MS;
+  }
+
   /**
    * At boot, reattach to keepers whose Claude process is still alive (a dsh restart left them
    * running) and register them as this instance's processes. One with output waiting gets a
@@ -7040,6 +7069,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     for (const dir of dirs) {
       const info = readKeeperInfo(dir);
       const spec = readKeeperSpec(dir);
+
+      // Still starting, for another dsh or for this one before a hot reload: it has a spec and no
+      // record yet. Without its spec it could not come up.
+      if (!info && spec && (await this.isStarting(dir, spec))) {
+        continue;
+      }
 
       if (
         !info ||
@@ -10576,6 +10611,18 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // No turn of this step's is running: its prompt has not gone out, or its result was read, or
       // that result is queued behind the ones the turn still has to skip.
       const over = !opened || tr.finished || (proc.countStaleResults?.() ?? 0) > proc.staleResults;
+
+      // Claude has yet to start, so it has read nothing and hears no interrupt: call the start off
+      // and give the prompt out with the next one.
+      if (proc.starting) {
+        if (proc.promptKeys.size > 0) {
+          this.takenBack.set(options.sessionId, proc.promptKeys);
+        }
+
+        proc.stoppedByPerson = byPerson;
+
+        return proc.kill();
+      }
 
       this.takeBackPrompt(options.sessionId, proc);
 
