@@ -10,6 +10,7 @@ import {
   renameSync,
   writeFileSync,
   unlinkSync,
+  rmSync,
 } from "node:fs";
 import { connect } from "node:net";
 import { homedir } from "node:os";
@@ -2457,10 +2458,14 @@ function keeperLogTail(dir: string): string {
 /**
  * Attach to a keeper's socket and present it as a SubprocessHandle: stdin lines become `in`
  * messages, `out`/`err` lines feed the readable sides, `exit` settles `done`, terminate sends
- * `kill`. Rejects when the socket does not answer within `timeoutMs`. Records this process as the
- * keeper's holder (see `keeperHolder`).
+ * `kill`. Rejects when the socket does not answer within `timeoutMs`, or sooner once `gone` says
+ * the keeper ended. Records this process as the keeper's holder (see `keeperHolder`).
  */
-export function attachKeeper(dir: string, timeoutMs = 5000): Promise<SubprocessHandle> {
+export function attachKeeper(
+  dir: string,
+  timeoutMs = 5000,
+  gone: () => boolean = () => false,
+): Promise<SubprocessHandle> {
   const paths = keeperPaths(dir);
   const sockPath = readKeeperSpec(dir)?.sock ?? paths.sock;
 
@@ -2470,7 +2475,7 @@ export function attachKeeper(dir: string, timeoutMs = 5000): Promise<SubprocessH
     const tryConnect = () => {
       const sock = connect(sockPath);
       sock.once("error", () => {
-        if (Date.now() - started > timeoutMs) {
+        if (gone() || Date.now() - started > timeoutMs) {
           reject(new Error(`keeper at ${dir} did not answer${keeperLogTail(dir)}`));
         } else {
           setTimeout(tryConnect, 150);
@@ -2703,8 +2708,13 @@ export function scopeArgv(argv: Array<string>, unit: string, slice?: string): Ar
 /** Launch the keeper in its own systemd user scope when possible (a service restart's cgroup kill
  *  then misses it), else as a detached process with its own group. `slice` places the scope in that
  *  user slice (Settings → Lighter subagents); the detached fallback (macOS, Windows, no user bus) has no
- *  slices and ignores it. */
-export function launchKeeper(argv: Array<string>, unit: string, slice?: string): void {
+ *  slices and ignores it. `onGone` is called when the keeper has ended or could not be started. */
+export function launchKeeper(
+  argv: Array<string>,
+  unit: string,
+  slice?: string,
+  onGone: () => void = () => {},
+): void {
   /** Launch the keeper fully detached with stdio discarded, so it survives the parent that started
    *  it. */
   const detached = () => {
@@ -2713,6 +2723,8 @@ export function launchKeeper(argv: Array<string>, unit: string, slice?: string):
       stdio: "ignore",
     });
 
+    c.on("error", onGone);
+    c.on("exit", onGone);
     c.unref();
   };
 
@@ -2734,6 +2746,8 @@ export function launchKeeper(argv: Array<string>, unit: string, slice?: string):
     c.on("exit", (code) => {
       if (scopeFailed(code, Date.now() - started)) {
         detached();
+      } else {
+        onGone();
       }
     });
     c.unref();
@@ -2760,14 +2774,38 @@ export function scopeFailed(code: number | null, elapsedMs: number): boolean {
  */
 export const KEEPER_RUNTIME_FLAGS: ReadonlyArray<string> = ["--lite-mode"];
 
+/** How long a new keeper may take to answer. Normally about a second; 37 s was measured on
+ *  2026-12-23 on a box at load 130, where the former 8 s failed the turn. One that ends before it
+ *  answers fails at once (`launch`'s `onGone`), so only a slow start waits this long. */
+const KEEPER_START_MS = 120_000;
+
+/** Make sure a keeper nobody waits for any more holds no Claude: one that has not read its spec yet
+ *  finds none and exits, and one that has started its Claude loses it, which ends the keeper too. */
+function dropKeeper(dir: string): void {
+  rmSync(keeperPaths(dir).spec, { force: true });
+
+  // -1 when the record has none, and `kill(-1)` is every process of this user: pidAlive refuses it.
+  const claudePid = readKeeperInfo(dir)?.claudePid ?? -1;
+
+  if (pidAlive(claudePid)) {
+    try {
+      process.kill(claudePid, "SIGTERM");
+    } catch {
+      // Already gone.
+    }
+  }
+}
+
 /**
  * Start a keeper for one Claude process and attach to it. `launch` runs the keeper command line
- * (plain detached spawn, or a systemd user scope so a service restart's cgroup kill misses it).
+ * (plain detached spawn, or a systemd user scope so a service restart's cgroup kill misses it) and
+ * calls its second argument if the keeper ends. A keeper given up on is dropped (`dropKeeper`).
  */
 export async function spawnKeeper(
   dir: string,
   spec: KeeperSpec,
-  launch: (argv: Array<string>) => void,
+  launch: (argv: Array<string>, onGone: () => void) => void,
+  startMs = KEEPER_START_MS,
 ): Promise<SubprocessHandle> {
   const paths = { ...keeperPaths(dir), sock: keeperSocketPath(dir) };
   // Owner-only: the spec holds the child's whole environment, a login token and the bridge key
@@ -2788,9 +2826,18 @@ export async function spawnKeeper(
   // fileURLToPath, not `.pathname`: the pathname keeps %20 for a space and a leading slash before a
   // Windows drive letter, so the keeper script is not found under either.
   const keeperJs = fileURLToPath(new URL("./keeper.js", import.meta.url));
-  launch([process.execPath, ...KEEPER_RUNTIME_FLAGS, keeperJs, dir]);
+  let gone = false;
 
-  return attachKeeper(dir, 8000);
+  launch([process.execPath, ...KEEPER_RUNTIME_FLAGS, keeperJs, dir], () => {
+    gone = true;
+  });
+
+  try {
+    return await attachKeeper(dir, startMs, () => gone);
+  } catch (error) {
+    dropKeeper(dir);
+    throw error;
+  }
 }
 
 /** How a child is started: locally, or on a box over ssh. The adapter holds one per provider. */

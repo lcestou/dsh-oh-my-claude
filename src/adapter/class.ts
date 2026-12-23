@@ -6772,7 +6772,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
             owner: this.keeperOwner,
             orphanMs: orphanMsFor(this.config.processIdleMs),
           },
-          (argv) => launchKeeper(argv, unit, slice),
+          (argv, onGone) => launchKeeper(argv, unit, slice, onGone),
         ),
       );
     };
