@@ -717,7 +717,8 @@ export function isNoticeOf(m: unknown, plugin: string, texts: ReadonlyArray<stri
 }
 
 /**
- * True when the session's next-turn inbox still holds a notice from `plugin`, or one of `texts`.
+ * True when the session's inbox still holds a notice from `plugin`, or one of `texts`: in the
+ * next-turn queue, or in `target`, since a message from a parent waits in a subagent's next step.
  * dsh restores the inbox from the log on resume, so nudging again would queue a duplicate notice
  * (14 of them on 2026-09-05 after a crash loop). The queue is replayed as dsh does it: a turn takes
  * its message out with a splice, and so does a notice the plugin withdrew, which counted as waiting
@@ -727,11 +728,12 @@ export function hasPendingNotice(
   events: Iterable<LooseEvent>,
   plugin: string,
   texts: ReadonlyArray<string> = [],
+  target: "next-turn" | "next-step" = "next-turn",
 ): boolean {
   const queue: Array<unknown> = [];
 
   for (const { type, data } of events) {
-    if (type !== "agent/inbox/spliced" || !isRec(data) || data.target !== "next-turn") {
+    if (type !== "agent/inbox/spliced" || !isRec(data) || data.target !== target) {
       continue;
     }
 

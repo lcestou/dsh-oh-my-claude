@@ -55,6 +55,8 @@ export function subagentLinkOf(
     parentId: header.parentSession,
     stopped: stoppedSince(log, 0),
     endedJobs: endedJobs(log, true),
-    noticePending: hasPendingNotice(log, "", CONTINUATIONS),
+    noticePending: (["next-turn", "next-step"] as const).some((target) =>
+      hasPendingNotice(log, "", CONTINUATIONS, target),
+    ),
   };
 }

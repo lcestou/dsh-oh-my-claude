@@ -261,14 +261,15 @@ for (const told of [false, true]) {
   assert.equal(w.sent.length, 1, "one message through the parent");
 }
 
-{
+// A message from the parent waits in the child's next step, one dsh gave back in its next turn.
+for (const target of ["next-turn", "next-step"] as const) {
   // A restart notice already waits in the child's inbox (an earlier boot sent it): not stacked.
   const pending: SessionEvent = {
     type: "agent/inbox/spliced",
     seq: 0,
     time: 0,
     data: {
-      target: "next-turn",
+      target,
       inserted: [
         {
           source: { kind: "agent-message", form: "relay", senderSessionId: "p1" },
