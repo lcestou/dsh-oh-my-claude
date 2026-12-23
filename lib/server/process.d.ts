@@ -994,10 +994,10 @@ export declare function keeperHolder(dir: string): number | undefined;
 /**
  * Attach to a keeper's socket and present it as a SubprocessHandle: stdin lines become `in`
  * messages, `out`/`err` lines feed the readable sides, `exit` settles `done`, terminate sends
- * `kill`. Rejects when the socket does not answer within `timeoutMs`. Records this process as the
- * keeper's holder (see `keeperHolder`).
+ * `kill`. Rejects when the socket does not answer within `timeoutMs`, or sooner once `gone` says
+ * the keeper ended. Records this process as the keeper's holder (see `keeperHolder`).
  */
-export declare function attachKeeper(dir: string, timeoutMs?: number): Promise<SubprocessHandle>;
+export declare function attachKeeper(dir: string, timeoutMs?: number, gone?: () => boolean): Promise<SubprocessHandle>;
 /**
  * A SubprocessHandle that is usable at once while the real one is still being attached: stdin
  * writes queue until then, stdout/stderr are piped through, done and terminate follow the real one.
@@ -1029,8 +1029,8 @@ export declare function scopeArgv(argv: Array<string>, unit: string, slice?: str
 /** Launch the keeper in its own systemd user scope when possible (a service restart's cgroup kill
  *  then misses it), else as a detached process with its own group. `slice` places the scope in that
  *  user slice (Settings → Lighter subagents); the detached fallback (macOS, Windows, no user bus) has no
- *  slices and ignores it. */
-export declare function launchKeeper(argv: Array<string>, unit: string, slice?: string): void;
+ *  slices and ignores it. `onGone` is called when the keeper has ended or could not be started. */
+export declare function launchKeeper(argv: Array<string>, unit: string, slice?: string, onGone?: () => void): void;
 /** Whether a `systemd-run --scope` that exited with `code` after `elapsedMs` failed to start the
  *  keeper rather than outliving it. A keeper stays up at least three seconds after its Claude dies,
  *  so a non-zero exit inside two seconds is systemd-run refusing, not the keeper ending. */
@@ -1047,9 +1047,10 @@ export declare function scopeFailed(code: number | null, elapsedMs: number): boo
 export declare const KEEPER_RUNTIME_FLAGS: ReadonlyArray<string>;
 /**
  * Start a keeper for one Claude process and attach to it. `launch` runs the keeper command line
- * (plain detached spawn, or a systemd user scope so a service restart's cgroup kill misses it).
+ * (plain detached spawn, or a systemd user scope so a service restart's cgroup kill misses it) and
+ * calls its second argument if the keeper ends. A keeper given up on is dropped (`dropKeeper`).
  */
-export declare function spawnKeeper(dir: string, spec: KeeperSpec, launch: (argv: Array<string>) => void): Promise<SubprocessHandle>;
+export declare function spawnKeeper(dir: string, spec: KeeperSpec, launch: (argv: Array<string>, onGone: () => void) => void, startMs?: number): Promise<SubprocessHandle>;
 /** How a child is started: locally, or on a box over ssh. The adapter holds one per provider. */
 export type Spawner = (command: string, args: Array<string>, cwd: string, envOverride?: Record<string, string>) => SubprocessHandle;
 /** What the steer card shows of a message's file or image: enough to name it, never its bytes. */

@@ -59,6 +59,14 @@ export declare function splitDirs(out: string): DirLevel;
 /** Join a child onto a POSIX level without doubling the root's slash. */
 export declare const childPath: (dir: string, name: string) => string;
 /**
+ * The file a save of `path` replaces: `path` itself, or what it links to, so that a `CLAUDE.md` kept
+ * in a dotfiles folder stays a link. Followed only where the link is the person's own (directly in the
+ * home folder, or in a Claude config folder) or stays below its own folder (`CLAUDE.md` beside
+ * `AGENTS.md`). A link a downloaded project brought along could point a project's save at the
+ * person's own settings; such a link is replaced.
+ */
+export declare function linkTarget(path: string, home?: string, claudeHome?: string): Promise<string>;
+/**
  * Back the file up the way a local write does, then replace it through a temp file so a dropped
  * connection cannot leave a half-written settings file the CLI would refuse to start on.
  * `base64 -d` is in coreutils and busybox alike. It answers the mtime it left behind, which the
