@@ -252,6 +252,44 @@ const WEB = "/home/u/.dsh/profiles/web";
   adapter.wake = async () => false;
   await adapter.resumeInterrupted(busyPath);
   assert.deepEqual(await takeInterrupted(busyPath), ["s-elsewhere"], "an unwakeable nudge is kept");
+
+  // A lead started before many Claudes that have ended since: it is picked up before their folders
+  // are cleared, and neither the restart notice nor a turn starts a second Claude beside it.
+  const lead = keeper("4444444444444444-f", "s-old-lead", undefined, oldStart, true);
+
+  const gone = Array.from({ length: 30 }, (_, i) => {
+    const dir = keeper(`${String(i).padStart(16, "5")}-g`, `s-gone-${i}`);
+
+    const record = {
+      pid: 2 ** 30,
+      claudePid: 2 ** 30,
+      sessionId: `s-gone-${i}`,
+      startedAt: Date.now(),
+    };
+
+    writeFileSync(join(dir, "keeper.json"), JSON.stringify(record));
+
+    return dir;
+  });
+
+  await markBusy("s-old-lead", true, busyPath);
+  rmSync(join(adapter.stateDir, "boot.json"), { force: true });
+  let nudged = 0;
+  adapter.wake = async () => {
+    nudged++;
+
+    return true;
+  };
+
+  const pass = adapter.adoptKeepers();
+  assert.ok(adapter.pickingUp, "turns wait from the first moment");
+  const uncleared = adapter.pickingUp.then(() => gone.filter((dir) => existsSync(dir)).length);
+  await adapter.resumeInterrupted(busyPath);
+  assert.equal(nudged, 0, "the old lead is found before the notices go out");
+  assert.equal(await uncleared, gone.length, "ended ones are cleared after it");
+  await pass;
+  assert.equal(adapter.pickingUp, undefined);
+  assert.ok(existsSync(lead) && !gone.some((dir) => existsSync(dir)));
 }
 
 {

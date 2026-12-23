@@ -607,6 +607,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** Sessions whose live keeper or hold belongs to the other dsh on this box, found at adoption;
    *  the boot nudge leaves them to that dsh. */
   foreignSessions = new Set<string>();
+  /** Set while the boot pass is still picking up the Claudes that outlived dsh. A turn or a restart
+   *  notice before its end would start a second Claude on a session whose first one still works. */
+  pickingUp?: Promise<void>;
   /** dsh's permission preset service, when mounted: the shield's current preset per session. */
   permissionPresets?: PluginContext["permissionPresets"];
   /** dsh's sandbox policy service, when mounted: the file policy it enforces per session. */
@@ -6603,6 +6606,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return [];
     }
 
+    await this.pickingUp;
     const ids = await takeInterrupted(path);
     await trace(
       log,
@@ -7089,6 +7093,37 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * in case the holder was a dsh still shutting down for a restart.
    */
   async adoptKeepers(only?: Set<string>): Promise<Set<string>> {
+    if (only) {
+      return this.adoptPass(only);
+    }
+
+    let release: (() => void) | undefined;
+
+    const promise = new Promise<void>((done) => {
+      release = done;
+    });
+
+    this.pickingUp = promise;
+
+    /** Let waiting turns and the restart notices go; a second call changes nothing. */
+    const picked = () => {
+      if (this.pickingUp === promise) {
+        this.pickingUp = undefined;
+      }
+
+      release?.();
+    };
+
+    try {
+      return await this.adoptPass(undefined, picked);
+    } finally {
+      picked();
+    }
+  }
+
+  /** The pass itself. `picked` runs once only folders of ended Claudes are left: a busy day leaves
+   *  hundreds, and clearing them can take a minute on a loaded computer. */
+  private async adoptPass(only?: Set<string>, picked?: () => void): Promise<Set<string>> {
     const left = new Set<string>();
     const interrupted = await this.busyAtBoot();
     // In every mode, not only keeper: a keeper left from before the switch went off is still running
@@ -7108,13 +7143,29 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     // Newest keeper first, so when a session has more than one alive (a respawn raced a
-    // shutdown) the current one is adopted and the older one is retired below.
-    dirs.sort((a, b) => (readKeeperInfo(b)?.startedAt ?? 0) - (readKeeperInfo(a)?.startedAt ?? 0));
+    // shutdown) the current one is adopted and the older one is retired below. The ended ones come
+    // after all others; one without a record may be starting and one whose Claude outlived it still
+    // has to be stopped, so neither counts as ended.
+    const found = dirs.map((dir) => {
+      const info = readKeeperInfo(dir);
+
+      return {
+        dir,
+        startedAt: info?.startedAt ?? 0,
+        ended: info !== undefined && !pidAlive(info.pid) && !pidAlive(info.claudePid),
+      };
+    });
+
+    found.sort((a, b) => Number(a.ended) - Number(b.ended) || b.startedAt - a.startedAt);
     // Sessions adopted by this pass. Only a keeper older than one of these is retired: a process
     // already in the registry before the pass is a hot reload's, attached to its keeper right now.
     const adoptedNow = new Set<string>();
 
-    for (const dir of dirs) {
+    for (const { dir, ended } of found) {
+      if (ended) {
+        picked?.();
+      }
+
       const info = readKeeperInfo(dir);
       const spec = readKeeperSpec(dir);
 
@@ -8174,6 +8225,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
   /** Reuse the session's process when its spec still matches; otherwise replace it. */
   async acquire(options: SessionOptions, forceFresh?: boolean): Promise<Acquired> {
+    if (this.pickingUp) {
+      await this.pickingUp;
+    }
+
     // The turn's abort signal is dropped: a revive long after this turn must not inherit its abort.
     this.lastTurnOptions.delete(options.sessionId);
     this.lastTurnOptions.set(options.sessionId, { ...options, signal: undefined });
