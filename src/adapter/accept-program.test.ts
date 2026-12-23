@@ -144,10 +144,6 @@ const recorder = (result: CommandResult) => {
   ]);
 }
 
-console.log("ok accept-program");
-
-process.exit(0);
-
 // A home-relative program path: expanded here (no shell runs the command), left bare for the far
 // box's shell to expand over ssh. Other arguments are unchanged.
 {
@@ -160,3 +156,7 @@ process.exit(0);
   assert.equal(line.includes("~/'bin/git'") && !line.includes("'~/"), true, `~ left bare: ${line}`);
   console.log("accept-program home path ok");
 }
+
+console.log("ok accept-program");
+
+process.exit(0);
