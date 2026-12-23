@@ -140,8 +140,8 @@ declare const EN: {
     readonly compactAuto: "auto";
     readonly compacted: "Context compacted by Claude Code ({parts})";
     readonly listSep: ", ";
-    readonly deniedCallsOne: "Claude Code denied {n} tool call that needed approval. Switch Access mode to Full Access to allow them.";
-    readonly deniedCallsOther: "Claude Code denied {n} tool calls that needed approval. Switch Access mode to Full Access to allow them.";
+    readonly deniedCallsOne: "Claude Code denied {n} tool call that needed approval. Switch Access mode to Full access to allow them.";
+    readonly deniedCallsOther: "Claude Code denied {n} tool calls that needed approval. Switch Access mode to Full access to allow them.";
     readonly autoBlockedOne: "Auto mode blocked {n} tool call ({reasons}). A Bash permission rule in Claude Code's settings allows such a call; permissionMode bypassPermissions skips the classifier.";
     readonly autoBlockedOther: "Auto mode blocked {n} tool calls ({reasons}). A Bash permission rule in Claude Code's settings allows such a call; permissionMode bypassPermissions skips the classifier.";
     readonly continuingAtReset: "continuing automatically when it resets";
@@ -266,6 +266,8 @@ declare const EN: {
     readonly skillReportTimeout: "the skill report timed out";
     readonly subagentNoTranscript: "no such subagent transcript";
     readonly usageNeedsLogin: "needs a Claude Code login";
+    readonly usageLoginRanOut: "Claude's login has to be renewed first. Claude does that with your next message";
+    readonly usageBoxSilent: "the box did not answer";
     readonly usageLoginExpired: "login expired: run claude auth login";
     readonly usageLimited: "Anthropic limits how often usage can be read. Try again in a few minutes";
     readonly usageStatus: "Anthropic answered with an error (HTTP {status})";

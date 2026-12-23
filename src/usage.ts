@@ -4,7 +4,14 @@
 import { parsedWith } from "./schema-fits.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { execFile } from "node:child_process";
-import { authHeaders, authHeadersFrom, STATE_DIR, writeJson } from "./state.js";
+import {
+  authHeaders,
+  authHeadersFrom,
+  loginRanOut,
+  STATE_DIR,
+  storedLogin,
+  writeJson,
+} from "./state.js";
 import { errorText, shqCommand, sshArgs } from "./process.js";
 import { cliEnvFor } from "./sessions.js";
 import { bindsModel } from "./limit-model.js";
@@ -114,6 +121,8 @@ export type UsageReply =
       error: string;
       /** The login is missing or expired: older figures must not stand in for this one. */
       loggedOut?: true;
+      /** The login is there and its token has run out; the next Claude that works renews it. */
+      ranOut?: true;
       windows?: undefined;
       host?: string;
       email?: string | null;
@@ -377,14 +386,18 @@ export type UsageFetch = (
 }>;
 
 /** A box's credentials file over ssh: its own `~/.claude`, read with `cat` so no path of this box
- *  is assumed there. Null when the box has none or does not answer. */
-const remoteCredentials = (sshHost: string): Promise<string | null> =>
+ *  is assumed there. Null when the box has none, undefined when ssh did not reach it. */
+const remoteCredentials = (sshHost: string): Promise<string | null | undefined> =>
   new Promise((resolve) => {
     execFile(
       "ssh",
       sshArgs(sshHost, "cat ~/.claude/.credentials.json"),
       { timeout: 15_000, maxBuffer: 64 * 1024 },
-      (err, stdout) => resolve(err ? null : stdout),
+      (err, stdout) => {
+        // ssh's own failures are 255; a timeout has no code. Any other is `cat`: no such file.
+        const reached = !err || (typeof err.code === "number" && err.code !== 255);
+        resolve(err ? (reached ? null : undefined) : stdout);
+      },
     );
   });
 
@@ -395,11 +408,19 @@ export async function readUsage(
   home?: string,
   sshHost?: string,
 ): Promise<UsageReply> {
-  const headers = sshHost
-    ? authHeadersFrom(await remoteCredentials(sshHost))
-    : await authHeaders(home);
+  const far = sshHost ? await remoteCredentials(sshHost) : null;
+
+  if (far === undefined) {
+    return { ok: false, error: serverText("usageBoxSilent") };
+  }
+
+  const headers = sshHost ? authHeadersFrom(far) : await authHeaders(home);
 
   if (!headers?.Authorization) {
+    if (!headers && loginRanOut(sshHost ? far : await storedLogin(home))) {
+      return { ok: false, ranOut: true, error: serverText("usageLoginRanOut") };
+    }
+
     return { ok: false, loggedOut: true, error: serverText("usageNeedsLogin") };
   }
 

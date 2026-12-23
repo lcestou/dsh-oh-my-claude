@@ -89,7 +89,10 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** Sessions a usage limit stopped, waiting for its reset. */
     readonly limitWaits: LimitWaits;
     /** The usage last read for those waits, by box: they all fall due together. */
-    private limitUsage;
+    limitUsage: Map<string, {
+        at: number;
+        reply: Promise<UsageReply>;
+    }>;
     mcp?: McpBridge;
     /** On the instance that mounts the bridge: settles once `mcp` is set or the mount failed. */
     mcpMounting?: Promise<unknown>;
@@ -1894,7 +1897,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** What the waits for a usage reset ask of this adapter (`LimitWaits`). */
     private limitHost;
     /** The plan usage of the box a session runs on, read at most once a minute for all of them. */
-    private usageForLimit;
+    usageForLimit(sessionId: string): Promise<UsageReply>;
+    /** Have Claude renew the login of the box this session runs on. */
+    private renewLogin;
     /** The model the session's next request runs on; undefined when dsh has not loaded it. */
     private limitModel;
     /** The wait fired. Two things may have changed meanwhile: the session may have been rerouted

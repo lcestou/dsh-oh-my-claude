@@ -268,6 +268,7 @@ import {
   stoppedSince,
 } from "./waiting-messages.js";
 import { stopSettled } from "./stop-settle.js";
+import { renewLogin } from "./renew-login.js";
 import { costStateAt } from "./cost-tail.js";
 import { dropEndedKeeper, dropWhenOver } from "./ended-keeper.js";
 import { mergeStopped, stopLiveTasks } from "./stopped-tasks.js";
@@ -639,7 +640,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** Sessions a usage limit stopped, waiting for its reset. */
   readonly limitWaits: LimitWaits;
   /** The usage last read for those waits, by box: they all fall due together. */
-  private limitUsage = new Map<string, { at: number; reply: Promise<UsageReply> }>();
+  limitUsage = new Map<string, { at: number; reply: Promise<UsageReply> }>();
   mcp?: McpBridge;
   /** On the instance that mounts the bridge: settles once `mcp` is set or the mount failed. */
   mcpMounting?: Promise<unknown>;
@@ -11499,7 +11500,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   }
 
   /** The plan usage of the box a session runs on, read at most once a minute for all of them. */
-  private usageForLimit(sessionId: string): Promise<UsageReply> {
+  usageForLimit(sessionId: string): Promise<UsageReply> {
     const host = this.hostLabelFor(sessionId);
     const kept = this.limitUsage.get(host ?? "");
 
@@ -11508,10 +11509,39 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return kept.reply;
     }
 
-    const reply = readUsage(fetch, this.config.configDir ? this.claudeHome : undefined, host);
+    const read = () => readUsage(fetch, this.config.configDir ? this.claudeHome : undefined, host);
+
+    const reply = read().then(async (first) => {
+      if (first.ok || !first.ranOut) {
+        return first;
+      }
+
+      // Nobody works while all wait, so nobody else renews it.
+      const renewed = await this.renewLogin(sessionId);
+      void trace(join(this.stateDir, "resume.log"), `login ran out, renewed=${renewed}`);
+
+      return read();
+    });
+
     this.limitUsage.set(host ?? "", { at: Date.now(), reply });
 
     return reply;
+  }
+
+  /** Have Claude renew the login of the box this session runs on. */
+  private async renewLogin(sessionId: string): Promise<boolean> {
+    try {
+      const cwd = this.sessionCwd(sessionId);
+      const aux = await auxCwd();
+      const spawn = this.spawner();
+
+      // A remote workspace's directory is what sends the spawner to its box.
+      return await renewLogin((args) =>
+        spawn(this.config.command, args, cwd && remoteWorkspaceFor(cwd) ? cwd : aux),
+      );
+    } catch {
+      return false;
+    }
   }
 
   /** The model the session's next request runs on; undefined when dsh has not loaded it. */

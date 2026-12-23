@@ -658,6 +658,32 @@ export async function authHeaders(
   return authHeadersFrom(await keychain());
 }
 
+/** The credentials text `authHeaders` reads for this config dir, whether its token still holds or not. */
+export async function storedLogin(home = CLAUDE_HOME): Promise<string | null> {
+  const file = await readFile(join(home, ".credentials.json"), "utf8").catch(() => null);
+
+  return file ?? (await keychainCredentials(keychainService(resolvePath(home))));
+}
+
+/** Whether these credentials hold a login whose token has run out: Claude renews it by itself the next
+ *  time it works, so nobody has to log in. */
+export function loginRanOut(raw: string | null): boolean {
+  try {
+    const parsed: unknown = JSON.parse(raw ?? "null");
+    const oauth = isRec(parsed) ? parsed.claudeAiOauth : undefined;
+
+    return (
+      isRec(oauth) &&
+      typeof oauth.refreshToken === "string" &&
+      oauth.refreshToken !== "" &&
+      typeof oauth.expiresAt === "number" &&
+      oauth.expiresAt <= Date.now()
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** The same read from the text of a credentials file already in hand: a remote box's, fetched
  *  over ssh, decodes here the way this box's does. */
 export function authHeadersFrom(raw: string | null): Record<string, string> | null {

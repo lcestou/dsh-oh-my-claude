@@ -2376,6 +2376,20 @@ td.translate({
   },
 });
 
+// A program's own words, not a refusal.
+td.translate({
+  type: "user",
+  message: {
+    content: [
+      {
+        type: "tool_result",
+        is_error: true,
+        content: "Exit code 1\ncat: /root/x: Permission denied",
+      },
+    ],
+  },
+});
+
 const ended = td.translate({
   type: "result",
   is_error: false,

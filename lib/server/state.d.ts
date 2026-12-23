@@ -149,6 +149,11 @@ export declare function secureStorageDir(home: string, envDir?: string | undefin
  * the login on macOS, under the entry named for that config dir (keychainService).
  */
 export declare function authHeaders(home?: string, keychain?: (() => Promise<string | null>) | undefined): Promise<Record<string, string> | null>;
+/** The credentials text `authHeaders` reads for this config dir, whether its token still holds or not. */
+export declare function storedLogin(home?: string): Promise<string | null>;
+/** Whether these credentials hold a login whose token has run out: Claude renews it by itself the next
+ *  time it works, so nobody has to log in. */
+export declare function loginRanOut(raw: string | null): boolean;
 /** The same read from the text of a credentials file already in hand: a remote box's, fetched
  *  over ssh, decodes here the way this box's does. */
 export declare function authHeadersFrom(raw: string | null): Record<string, string> | null;

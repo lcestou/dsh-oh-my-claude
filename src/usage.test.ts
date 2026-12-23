@@ -179,6 +179,13 @@ assert.equal(!noHeader.ok && noHeader.retryAfterMs, 60_000);
 
   assert.equal(none.ok, false);
   assert.equal(called, false, "no request without a login");
+
+  // A login whose token ran out is not a missing one: Claude renews it by itself.
+  const over = tempDir("omc-usage-over-");
+  const login = { accessToken: "made-up", refreshToken: "made-up", expiresAt: Date.now() - 1000 };
+  writeFileSync(join(over, ".credentials.json"), JSON.stringify({ claudeAiOauth: login }));
+  const ran = await readUsage(async () => ({ status: 200, json: async () => ({}) }), over);
+  assert.ok(!ran.ok && ran.ranOut && !ran.loggedOut);
 }
 
 // Minute rounding of resets_at against the limit-wait re-check: a reset at 17:00:29 reads as
