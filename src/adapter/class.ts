@@ -7243,6 +7243,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       });
 
       proc.cutPromptHanded = info.prompted;
+      proc.unheard = info.unheard;
       proc.key = specKey(procSpec);
       proc.resuming = true;
       this.adoptedTrust(spec.sessionId, procSpec);
@@ -7342,7 +7343,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   private bootBusy: Promise<ReadonlySet<string>> | undefined;
 
   /** After a boot reattach: a session whose turn was running when the last dsh went down (its busy
-   *  mark is still set) is woken with the reconnect notice to show what it did meanwhile. One whose
+   *  mark is still set) is woken with the reconnect notice to show what it did meanwhile, or with
+   *  the restart notice when its Claude never got the prompt. One whose
    *  turn had ended, by a Stop, an abort or on its own, gets no "continue": a wake here opened a
    *  turn nobody asked for (2026-11-16: a subagent its parent had interrupted resumed its cancelled
    *  task). A reply Claude finished on its own in the gap (a background task done, answered) is
@@ -7353,11 +7355,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     if (interrupted.has(sessionId)) {
       proc.cutTurn = true;
       proc.turnOpen = true;
+
+      const drained = proc.unheard
+        ? this.drainAdopted(proc, sessionId, undefined, undefined, RESTART_TEXT, () => true)
+        : this.drainAdopted(proc, sessionId);
+
       this.reattaching.set(
         sessionId,
-        this.drainAdopted(proc, sessionId).then(
-          (woke) => woke || this.startWaiting(proc, sessionId),
-        ),
+        drained.then((woke) => woke || this.startWaiting(proc, sessionId)),
       );
 
       return;

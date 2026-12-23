@@ -177,6 +177,9 @@ function main(dir: string) {
    *  for a box: the next dsh must not send it again out of its own log. Only for a client that
    *  acknowledges, as nothing would clear it for another. */
   let prompted = false;
+  /** Any user message ever reached this Claude. A dsh that dies while it starts one takes the
+   *  prompt with it. */
+  let heard = false;
   /** The last stdout line there was when that message was written. A result up to it ends an older
    *  turn, one Claude ran on its own, and says nothing about this message. */
   let promptedAfter = 0;
@@ -324,6 +327,7 @@ function main(dir: string) {
         // message from dsh, "child" means Claude exited on its own.
         endedBy,
         prompted,
+        heard,
       }),
     );
     // Renamed into place: a dsh that boots while it is written would drop a half-written record's
@@ -465,6 +469,7 @@ function main(dir: string) {
 
           if (isPromptLine(msg.line)) {
             promptedAfter = lastOut;
+            heard = true;
             setPrompted(clientAcks);
           }
         }

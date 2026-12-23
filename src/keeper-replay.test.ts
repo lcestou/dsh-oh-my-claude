@@ -144,6 +144,8 @@ const prompted = () => readKeeperInfo(dir)?.prompted;
 
 assert.equal(prompted(), false, "nothing handed over yet");
 
+assert.equal(readKeeperInfo(dir)?.unheard, true, "nor ever");
+
 c.stdin.write('{"type":"user","text":"wait"}\n');
 
 await until(() => prompted() === true);
@@ -163,6 +165,8 @@ for (let i = 0; i < 5; i++) {
 await until(() => prompted() === false);
 
 assert.equal(prompted(), false, "its result, used, does");
+
+assert.equal(readKeeperInfo(dir)?.unheard, false, "but Claude has heard one");
 
 // A result from before the prompt, read after it, ends an older turn.
 c.stdin.write("go\n");

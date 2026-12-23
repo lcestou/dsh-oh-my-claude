@@ -8,7 +8,7 @@ import { markBusy, takeInterrupted } from "../state.js";
 import type { LiveTask } from "../translator.js";
 import { ClaudeCodeAdapter } from "./class.js";
 import { Config } from "./config.js";
-import { WAKE_TEXT } from "./turn.js";
+import { RESTART_TEXT, WAKE_TEXT } from "./turn.js";
 import { registryKey } from "./types.js";
 import { fakeClaudeProcess, fakePluginContext } from "../test-context.js";
 
@@ -88,6 +88,7 @@ const WEB = "/home/u/.dsh/profiles/web";
     owner?: string,
     startedAt = Date.now(),
     prompted?: boolean,
+    heard?: boolean,
   ) => {
     const dir = join(adapter.stateDir, "keepers", name);
     mkdirSync(dir, { recursive: true });
@@ -101,6 +102,7 @@ const WEB = "/home/u/.dsh/profiles/web";
         exit: null,
         endedBy: null,
         prompted,
+        heard,
       }),
     );
     writeFileSync(
@@ -145,6 +147,7 @@ const WEB = "/home/u/.dsh/profiles/web";
   const old = keeper("fedcba9876543210-b", "s-old", undefined, oldStart);
   // s-running had a turn going when the last dsh went down; its keeper only turns up for a later pass.
   await markBusy("s-running", true, join(adapter.stateDir, "busy.json"));
+  await markBusy("s-unheard", true, join(adapter.stateDir, "busy.json"));
   const left = await adapter.adoptKeepers();
   assert.equal(
     adapter.processes.has(registryKey("claude-code", "s-foreign")),
@@ -174,7 +177,7 @@ const WEB = "/home/u/.dsh/profiles/web";
   // The boot resume takes the busy file at 10 s; adoption only read it.
   assert.deepEqual(
     await takeInterrupted(join(adapter.stateDir, "busy.json")),
-    ["s-running"],
+    ["s-running", "s-unheard"],
     "the boot resume still finds its mark: adoption only reads it",
   );
 
@@ -184,6 +187,8 @@ const WEB = "/home/u/.dsh/profiles/web";
   // from what the first adoption read.
   const running = keeper("1111111111111111-c", "s-running", undefined, Date.now(), true);
   const stopped = keeper("2222222222222222-d", "s-stopped");
+  // Its dsh was killed while this Claude started: the prompt never left that dsh.
+  keeper("3333333333333333-e", "s-unheard", undefined, Date.now(), false, false);
   const drained: Array<[string, string | undefined, boolean | undefined]> = [];
   adapter.drainAdopted = async (_proc, id, _every, _tries, text, ready) => {
     drained.push([id, text, ready?.()]);
@@ -207,8 +212,14 @@ const WEB = "/home/u/.dsh/profiles/web";
     [
       ["s-running", undefined],
       ["s-stopped", WAKE_TEXT],
+      ["s-unheard", RESTART_TEXT],
     ],
     "the running turn gets the reconnect drain; the stopped one waits only for a reply of its own",
+  );
+  assert.equal(
+    drained.find(([id]) => id === "s-unheard")?.[2],
+    true,
+    "a Claude that never got its prompt is given it, not waited for",
   );
   assert.equal(
     drained.find(([id]) => id === "s-stopped")?.[2],
