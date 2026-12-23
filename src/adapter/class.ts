@@ -3103,6 +3103,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return;
     }
 
+    // Not for a dsh child agent. Registering and unwinding each have every open page ask again for
+    // the commands of every session it holds: 20 children and a page with six sessions made 240
+    // requests, and the page's own waited for seconds (2026-12-22). A child is gone the moment it is
+    // idle, so there is no time in its life when `/compact` could run; dsh's own answers there.
+    if (this.isSubagentSession(agent.session?.id ?? String(agent.id))) {
+      return;
+    }
+
     this.compactOwned.add(agent);
 
     try {
