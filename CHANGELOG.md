@@ -27,6 +27,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - A usage limit hit by a subagent no longer marks a turn that finished as stopped by the limit, and a limit that resets in more than 24 days is waited for in full.
 - A failed turn that came with no message names the kind of failure Claude Code reported.
 - A tab no longer misses an update that arrives while a large one is still being sent.
+- Switching back to a long session is faster on a phone, and its cost and permission mode are there at once. They used to be blank for up to a second, and every panel asked for its data again while the page was still drawing.
 - A message or an approval answer sent while an SSH box is out of reach arrives once the box is back, also when dsh restarts in between. It used to be lost while the chat showed it as sent.
 - A reply that Claude finished on an SSH box or under a saved account while dsh was restarting appears by itself after the restart, without typing a message first.
 - Ending a Claude Code process on an SSH box is repeated until the box has taken it, also after a dsh restart, and works when the box's login shell is dash. It is given up after 7 days without reaching the box.
@@ -53,6 +54,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - When dsh does not answer, or no longer accepts the browser, the panel and Settings say so in plain words. They used to show `Failed to fetch` or `HTTP 401`.
 - Errors about boxes, remote workspaces, transcripts, tasks, skill reports and usage come in the page's language and say what to do, in place of texts like `unknown box` or `connect ECONNREFUSED`.
 - Log out of a box says why it failed, and a Claude Code update stops spinning after 200 seconds when the box stops answering.
+- A Claude Code update that ends without saying which version is installed is offered again. It used to be hidden until the next release.
 - A Claude Code update that failed, for example with no network, is offered again with Retry. It used to disappear until the next release.
 - A box list or added-models list with an entry the plugin cannot read, or a settings file it may not open, is kept beside the new one. The next save used to overwrite it.
 - Waiting a full hour for a subagent no longer ends as a failed call. The plugin's limit for a dsh tool was the same hour, and is now 70 minutes.
