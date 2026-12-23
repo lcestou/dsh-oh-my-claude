@@ -941,6 +941,8 @@ export function Sessions({ ctx, boxes, close }: SessionsProps) {
                 {label}
               </button>
               {(isLocal || isSsh) && (
+                // Every row has the same two buttons, so the name says which session.
+                aria-label={`${label}, ${sessionLabel(r.s)}`}
                 <Menu
                   open={menuFor === rowKey(r)}
                   onClose={() => setMenuFor("")}
@@ -956,7 +958,7 @@ export function Sessions({ ctx, boxes, close }: SessionsProps) {
                   anchor={
                     <button
                       type="button"
-                      aria-label={t("main.sessions.moreActions")}
+                      aria-label={`${t("main.sessions.moreActions")}, ${sessionLabel(r.s)}`}
                       aria-haspopup="menu"
                       aria-expanded={menuFor === rowKey(r)}
                       data-omc-row-menu=""
