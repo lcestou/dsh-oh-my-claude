@@ -123,6 +123,10 @@ export interface TurnDeps {
     } | null>;
     llm: PluginContext["llm"];
 }
+/** The files of a diff that stay here for what the diff itself shows: a secret-looking name (on every
+ *  file, binary or past a limit too, so the card can say why), or a secret on any line of a tracked
+ *  file's hunks, removed and unchanged lines included. */
+export declare function withheldIn(diff: WorkspaceDiff): Map<string, Withheld>;
 /** The runtime: every adapter instance shares it, keyed by session id, like the event hub. */
 declare class SecondOpinions {
     private setting;
