@@ -260,6 +260,8 @@ if (process.platform !== "win32") {
     ["a.sh", "printf '%s' 'hunter2hunter2' | docker login --password-stdin"],
     ["conf/a.yml", manifest("Secret", "aHVudGVyMmh1bnRlcjI=")],
     ["conf/a.yml", 'stringData:\n  db: "hunter2"\nkind: "Secret"\n'],
+    ["conf/a.yml", "kind: Secret # prod\ndata:\n  a: {{ .Values.a }}\n  # b\n  b: aHVudGVy\n"],
+    ["conf/a.yml", "stringData:\n  app.ini: |\n    user bob\nkind: Secret\n"],
   ];
 
   const passes: Array<[path: string, text: string]> = [
@@ -270,6 +272,8 @@ if (process.platform !== "win32") {
     ["conf/a.yml", manifest("ConfigMap", "postgres-main")],
     ["conf/a.yml", "data:\n  db: {{ .Values.db | b64enc }}\nkind: Secret\n"],
     ["conf/a.yml", "data:\n  db: $DB_VALUE\nkind: Secret\n"],
+    ["conf/a.yml", "data:\n  db: |\n    {{ .Values.db }}\nkind: Secret\n"],
+    ["conf/a.yml", "kind: Secret\ntype: Opaque\ndata:\n---\nkind: Service\n"],
   ];
 
   for (const [path, text] of held) {

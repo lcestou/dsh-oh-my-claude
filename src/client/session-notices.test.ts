@@ -54,6 +54,7 @@ Object.assign(globalThis, {
 });
 
 const { watchSessionNotices } = await import("./session-notices.js");
+const { dispatch } = await import("./events.js");
 
 /** Session `a` ends its turn while session `open` is the one dsh shows; what the page did about it. */
 async function stopWhile(open: "a" | "b", hidden: boolean) {
@@ -121,6 +122,20 @@ assert.deepEqual(
   { title: "dsh", log: ["picker claude-opus-5-6"] },
   "the one being looked at: no notice, and the picker names the model that answers now",
 );
+
+// Two prompts open in one session, the newer answered: the older one was announced before.
+{
+  log.length = 0;
+  page.hidden = true;
+  dispatch("awaiting", null, {});
+
+  for (const id of ["old", "new", "old"]) {
+    dispatch("awaiting", null, { a: { id, kind: "approval" } });
+  }
+
+  // Each of the three watchers above says each new prompt once.
+  assert.equal(log.length, 3 * 2);
+}
 
 console.log("session notices ok");
 

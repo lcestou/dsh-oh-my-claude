@@ -150,13 +150,15 @@ import { tempDir } from "./test-tmp.js";
 
   if (process.platform !== "win32") {
     await symlink(join(dir, "shared"), join(rules, "linked"));
+    await symlink(join(dir, "shared"), join(rules, "again"));
     await symlink(rules, join(rules, "frontend", "loop"));
   }
 
   const want = [join(rules, "frontend", "react.md"), join(rules, "top.md")];
 
   if (process.platform !== "win32") {
-    want.splice(1, 0, join(rules, "linked", "team.md"));
+    want.unshift(join(rules, "again", "team.md"));
+    want.splice(2, 0, join(rules, "linked", "team.md"));
   }
 
   const found = await listInstructions(join(dir, "work"), join(dir, "home"));

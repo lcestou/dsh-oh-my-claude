@@ -574,7 +574,8 @@ export const markdownScript = (dir: string): string =>
 export async function listMarkdownAt(
   box: FsBox,
   dir: string,
-  seen = new Set<string>(),
+  /** The real folders above this one. */
+  above: ReadonlyArray<string> = [],
 ): Promise<Array<string>> {
   if (box.sshHost) {
     const r = await ssh(box.sshHost, markdownScript(dir));
@@ -588,12 +589,11 @@ export async function listMarkdownAt(
 
   const real = await realpath(dir).catch(() => null);
 
-  // A link that leads back into the tree would walk it forever.
-  if (real === null || seen.has(real)) {
+  // A link that leads back to a folder above it would be walked forever.
+  if (real === null || above.includes(real)) {
     return [];
   }
 
-  seen.add(real);
   const found: Array<string> = [];
 
   for (const kid of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
@@ -604,7 +604,7 @@ export async function listMarkdownAt(
       (kid.isSymbolicLink() && (await stat(at).catch(() => null))?.isDirectory() === true);
 
     if (isDir) {
-      found.push(...(await listMarkdownAt(box, at, seen)));
+      found.push(...(await listMarkdownAt(box, at, [...above, real])));
     } else if (kid.name.endsWith(".md")) {
       found.push(at);
     }

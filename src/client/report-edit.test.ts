@@ -16,8 +16,8 @@ assert.equal(
 );
 
 assert.equal(
-  reportAfter("mine: den\nState dir: ~/x\nHost: den\n", named, without),
-  "mine: <host>\nState dir: ~/x\n",
+  reportAfter("mine: den, a garden\nState dir: ~/x\nHost: den\n", named, without),
+  "mine: <host>, a garden\nState dir: ~/x\n",
   "switched off, the name goes everywhere",
 );
 

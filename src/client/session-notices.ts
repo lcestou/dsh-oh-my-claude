@@ -57,12 +57,21 @@ export function watchSessionNotices(ctx: ClientCtx) {
   // person is already reading. Same rule `prev` above follows for `newlyWaiting`.
   let prevAwaiting: Record<string, AwaitingRow> | null = null;
   let lastRead = 0;
+  /** The prompts already announced: with two open, answering the newer names the older one again. */
+  const told = new Set<string>();
 
   /** Diff one awaiting map (from the stream or the fallback read) against the last one and
    *  announce every Claude session that newly holds a prompt. The first map after a page load
    *  (`prevAwaiting === null`) is a baseline and fires nothing, whichever way it arrived. */
   const onSnapshot = (nextAwaiting: Record<string, AwaitingRow>) => {
     const snap = ctx.sessions.list.getSnapshot();
+
+    // What is open when the page loads was there to be read.
+    if (prevAwaiting === null) {
+      for (const row of Object.values(nextAwaiting)) {
+        told.add(row.id);
+      }
+    }
 
     // A hidden page shows nobody anything, its open session included.
     const onScreen = document.hidden ? undefined : openSessionId(ctx);
@@ -81,6 +90,12 @@ export function watchSessionNotices(ctx: ClientCtx) {
       }
 
       waiting.add(id);
+
+      if (told.has(prompt.id)) {
+        continue;
+      }
+
+      told.add(prompt.id);
       notifyAwaiting(ctx, id, snap?.byId[id]?.displayTitle ?? id, prompt);
     }
 

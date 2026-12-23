@@ -585,6 +585,14 @@ export function watchUltrathink(ctx: ClientCtx) {
   /** A tab shown again reads every host. */
   const onVisible = () => request(true);
 
+  // dsh writes the theme on the root's style: the words on screen change with it, without a pass.
+  const theme = new MutationObserver(() => {
+    if (purple !== "") {
+      paintPurple();
+    }
+  });
+
+  theme.observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
   document.addEventListener("input", onInput, true);
   document.addEventListener("visibilitychange", onVisible);
   request(true);
@@ -592,6 +600,7 @@ export function watchUltrathink(ctx: ClientCtx) {
   // ultrathink sweep makes no more queries.
   whenContextGone(() => {
     obs.disconnect();
+    theme.disconnect();
     document.removeEventListener("input", onInput, true);
     document.removeEventListener("visibilitychange", onVisible);
     stopSweep();

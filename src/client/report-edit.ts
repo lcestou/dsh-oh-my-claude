@@ -21,7 +21,10 @@ export function reportAfter(text: string, shown: string, next: string): string {
       .split("\n")
       .filter((l) => l !== `Host: ${was}`)
       .join("\n")
-      .replaceAll(was, "<host>");
+      .replaceAll(
+        new RegExp(`\\b${was.replaceAll(/[^\w\s]/g, String.raw`\$&`)}\\b`, "g"),
+        "<host>",
+      );
   }
 
   if (was === undefined && line !== undefined) {
