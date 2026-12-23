@@ -1850,19 +1850,26 @@ export async function readTranscript(
 
   const dir = subagentsDir(path);
   const texts = new Map<string, string>();
-  await Promise.all(
-    [...folded.agents].map(async ([callId, agentId]) => {
-      // A subagent file that is not there is normal: the directory is a 2.1 addition, and a run the
-      // CLI never finished writing has none. The Task call resumes without its text either way.
-      const rows = await foldableRowsAt(box, join(dir, `agent-${agentId}.jsonl`)).catch(
-        () => undefined,
-      );
 
-      if (rows) {
-        texts.set(callId, subagentText(rows));
+  // One file at a time: 26 at once held 240 MB more than the transcript itself (2026-12-23).
+  for (const [callId, agentId] of folded.agents) {
+    const rows: Array<Rec> = [];
+
+    // A subagent file that is not there is normal: the directory is a 2.1 addition, and a run the
+    // CLI never finished writing has none. The Task call resumes without its text either way.
+    const found = await eachLineAt(box, join(dir, `agent-${agentId}.jsonl`), (line) => {
+      const rec = parseLine(stripBom(line));
+
+      if (rec?.type === "assistant") {
+        rows.push(rec);
       }
-    }),
-  );
+    }).catch(() => false);
+
+    if (found) {
+      texts.set(callId, subagentText(rows));
+    }
+  }
+
   attachSubagents(folded, texts);
 
   return folded;

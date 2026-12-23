@@ -6,8 +6,13 @@ import { existsSync, readdirSync } from "node:fs";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tempDir } from "./test-tmp.js";
-import { foldTranscript, foldTranscriptAt, forkTranscriptTo } from "./transcript.js";
-import type { ForkPoint } from "./transcript.js";
+import {
+  foldTranscript,
+  foldTranscriptAt,
+  forkTranscriptTo,
+  readTranscript,
+} from "./transcript.js";
+import type { FoldedTranscript, ForkPoint } from "./transcript.js";
 import { TYPED_META, typedSteerUuid } from "./typed-steers.js";
 
 const dir = tempDir("omc-transcript-read-");
@@ -272,6 +277,50 @@ const call = (id: string, name = "Bash"): string =>
   assert.deepEqual(first?.turns, folded.turns);
   assert.deepEqual(order, ["small", "large", "large 2"]);
   await rm(large);
+}
+
+{
+  // What each subagent said stands behind the call that ran it; one with no file adds nothing.
+  const path = join(dir, "tasks.jsonl");
+  const agents = join(dir, "tasks", "subagents");
+
+  /** One text a subagent wrote. */
+  const said = (text: string): string =>
+    row({ type: "assistant", isSidechain: true, message: { content: [{ type: "text", text }] } });
+
+  /** The result of a Task call, naming the subagent that ran it. */
+  const result = (id: string, agentId: string): string =>
+    row({
+      type: "user",
+      message: { content: [{ type: "tool_result", tool_use_id: id, content: "ok" }] },
+      toolUseResult: { agentId },
+    });
+
+  await mkdir(agents, { recursive: true });
+  await writeFile(
+    join(agents, "agent-a.jsonl"),
+    [prompt("go"), said("one"), said("two")].join("\n"),
+  );
+  await writeFile(join(agents, "agent-c.jsonl"), said("three"));
+  await writeFile(
+    path,
+    [
+      prompt("start"),
+      ...["a", "b", "c"].flatMap((n) => [call(`t-${n}`, "Task"), result(`t-${n}`, n)]),
+    ].join("\n"),
+  );
+
+  /** The blocks that hold a subagent's words. */
+  const reasoning = (folded: FoldedTranscript | undefined) =>
+    (folded?.turns ?? [])
+      .flatMap((t) => t.steps.flatMap((s) => s.content))
+      .flatMap((b) => (b.type === "reasoning" ? [b.text] : []));
+
+  assert.deepEqual(reasoning(await readTranscript({}, path)), [
+    "↳ subagent\none\ntwo",
+    "↳ subagent\nthree",
+  ]);
+  assert.deepEqual(reasoning(await foldTranscriptAt({}, path)), []);
 }
 
 console.log("transcript read ok");
