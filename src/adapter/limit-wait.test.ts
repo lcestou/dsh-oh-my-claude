@@ -220,6 +220,7 @@ await onFakeClock(async (pass) => {
   waits.name("kid-2");
   waits.name("kid-1");
   assert.deepEqual([waits.isNamed("kid-2"), waits.isNamed("kid-1")], [true, false]);
+  assert.deepEqual(waits.childrenInLine("lead"), [], "told once");
   await pass(MINUTE);
   assert.deepEqual(waits.childrenInLine("lead"), [], "all of them went on");
   assert.equal(waits.isNamed("kid-2"), false, "at the next limit it is named again");
@@ -464,6 +465,8 @@ await onFakeClock(async (pass) => {
   waits.throttled("kid");
   await pass(0);
   assert.deepEqual(waits.childrenInLine("lead"), ["kid"]);
+  waits.name("kid");
+  assert.deepEqual(waits.childrenInLine("lead"), [], "told once");
   waits.clear("kid");
   assert.deepEqual(waits.childrenInLine("lead"), []);
 });

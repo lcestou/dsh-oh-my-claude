@@ -275,10 +275,13 @@ export class LimitWaits {
     return wait.resetAt;
   }
 
-  /** The subagents of `leadId` that are in line to go on, or go on soon after a throttled turn. */
+  /** The subagents of `leadId` that are in line to go on, or go on soon after a throttled turn, and
+   *  that it has not been told of (`name`). */
   childrenInLine(leadId: string): Array<string> {
     return [...this.parents].flatMap(([id, parent]) =>
-      parent === leadId && (this.waits.get(id)?.due || this.isThrottled(id)) ? [id] : [],
+      parent === leadId && !this.isNamed(id) && (this.waits.get(id)?.due || this.isThrottled(id))
+        ? [id]
+        : [],
     );
   }
 
