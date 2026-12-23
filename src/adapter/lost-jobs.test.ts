@@ -2,7 +2,7 @@
 // about thirty jobs of sixteen sessions in one restart, each idle until somebody wrote to it.
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -35,6 +35,17 @@ const restart = () =>
     file,
     readFileSync(file, "utf8").replaceAll(`"pid":${process.pid}`, `"pid":${gone}`),
   );
+
+// dsh opens a session while this is read, so a folder that takes no write must not fail it.
+{
+  noteJob(dir, "full", "j1", "build");
+  restart();
+  const tmp = `${file}.tmp-${process.pid}`;
+  mkdirSync(tmp);
+  assert.equal(lostJobs(dir).full?.length, 1, "told although the stamp could not be written");
+  rmSync(tmp, { recursive: true });
+  forgetJobs(dir, "full", ["j1"]);
+}
 
 /** The user messages each session was sent, and those put in its queue without waking it. */
 const sent: Array<string> = [];

@@ -186,7 +186,11 @@ export function lostJobs(dir: string, now = Date.now()): OpenJobs {
   }
 
   if (changed) {
-    store(dir, jobs);
+    try {
+      store(dir, jobs);
+    } catch {
+      // A full disk: the next look stamps them. dsh awaits a caller as it opens a session.
+    }
   }
 
   return lost;

@@ -259,6 +259,7 @@ if (process.platform !== "win32") {
   const held: Array<[path: string, text: string]> = [
     ["a.ts", 'const auth = "bob:hunter2hunter2";'],
     ["a.yml", "url: postgres://bob:${DB_PASS:-hunter2hunter2}@db/x"],
+    ["a.yml", `url: https://AKIA${"ABCD".repeat(4)}:\${PASS}@host/x`],
     ["a.sh", "echo hunter2hunter2 | docker login -u bob --password-stdin"],
     ["a.sh", "printf '%s' 'hunter2hunter2' | docker login --password-stdin"],
     ["conf/a.yml", manifest("Secret", "aHVudGVyMmh1bnRlcjI=")],
