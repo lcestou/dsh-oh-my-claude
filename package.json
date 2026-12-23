@@ -1,39 +1,65 @@
 {
   "name": "dsh-oh-my-claude",
   "version": "1.8.1",
-  "type": "module",
   "description": "Claude Code for dsh (DeepSeek Harness): runs your logged-in Claude Code CLI as a model provider, with live models, session resume, approvals, rewind, memory and remote SSH workspaces",
-  "icon": "icon.svg",
   "keywords": [
-    "dsh",
-    "dsh-plugin",
-    "deepseek",
-    "cordis",
-    "deepseek-harness",
+    "agentic-coding",
+    "ai-agent",
+    "ai-coding-assistant",
+    "anthropic",
+    "anthropic-claude",
+    "bun",
     "claude",
     "claude-code",
     "claude-code-cli",
+    "claude-code-plugin",
     "claude-subscription",
+    "cli",
+    "coding-agent",
+    "cordis",
+    "deepseek",
+    "deepseek-harness",
+    "dsh",
     "dsh-claude",
+    "dsh-plugin",
     "dsh-provider",
-    "anthropic",
     "llm",
     "llm-provider",
-    "ai-agent",
-    "coding-agent",
+    "multi-agent",
     "plugin",
     "stream-json",
-    "cli",
-    "typescript",
-    "bun",
     "subagents",
-    "multi-agent",
-    "agentic-coding",
-    "ai-coding-assistant",
-    "claude-code-plugin",
-    "anthropic-claude"
+    "typescript"
   ],
+  "homepage": "https://github.com/lcestou/dsh-oh-my-claude#readme",
+  "bugs": {
+    "url": "https://github.com/lcestou/dsh-oh-my-claude/issues"
+  },
+  "license": "MIT",
+  "author": {
+    "name": "lcestou",
+    "url": "https://github.com/lcestou"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lcestou/dsh-oh-my-claude.git"
+  },
+  "files": [
+    "src",
+    "!src/**/*.test.ts",
+    "!src/test-clock.ts",
+    "!src/test-context.ts",
+    "!src/test-dsh.ts",
+    "lib",
+    "locale",
+    "icon.svg",
+    "README.md",
+    "CHANGELOG.md",
+    "cordis.patch.yml"
+  ],
+  "type": "module",
   "main": "lib/server/adapter.js",
+  "types": "lib/server/adapter.d.ts",
   "exports": {
     ".": {
       "types": "./lib/server/adapter.d.ts",
@@ -74,40 +100,12 @@
     "typescript": "^7.1.2"
   },
   "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.0.2",
     "@deepseek-ai/dsh-brand": ">=0.3.0-alpha.1 <0.4.0",
     "@deepseek-ai/dsh-llm": ">=0.3.0-alpha.1 <0.4.0",
-    "@deepseek-ai/cordis": "^4.0.2",
     "@deepseek-ai/schemastery": "^3.18.0",
     "react": "^18.3.1 || ^19.0.0",
     "react-dom": "^18.3.1 || ^19.0.0"
-  },
-  "engines": {
-    "node": ">=24.9.0",
-    "dsh": ">=0.3.0-alpha.1 <0.4.0"
-  },
-  "files": [
-    "src",
-    "!src/**/*.test.ts",
-    "!src/test-context.ts",
-    "!src/test-dsh.ts",
-    "lib",
-    "locale",
-    "icon.svg",
-    "README.md",
-    "CHANGELOG.md",
-    "cordis.patch.yml"
-  ],
-  "dsh": {
-    "client": {
-      "platform": "web",
-      "inject": [
-        "@deepseek-ai/dsh-client-ui-settings",
-        "@deepseek-ai/dsh-client-ui-slots"
-      ]
-    },
-    "bundle": {
-      "patch": "./cordis.patch.yml"
-    }
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/dsh-brand": {
@@ -129,18 +127,21 @@
       "optional": true
     }
   },
-  "homepage": "https://github.com/lcestou/dsh-oh-my-claude#readme",
-  "bugs": {
-    "url": "https://github.com/lcestou/dsh-oh-my-claude/issues"
+  "icon": "icon.svg",
+  "engines": {
+    "dsh": ">=0.3.0-alpha.1 <0.4.0",
+    "node": ">=24.9.0"
   },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/lcestou/dsh-oh-my-claude.git"
-  },
-  "license": "MIT",
-  "types": "lib/server/adapter.d.ts",
-  "author": {
-    "name": "lcestou",
-    "url": "https://github.com/lcestou"
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-slots"
+      ]
+    },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
   }
 }
