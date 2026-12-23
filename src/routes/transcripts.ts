@@ -2,7 +2,9 @@
 // The blocks are the chain's own, in its order; the dispatch in sessions.ts calls this group first.
 import { lateParts } from "./late-parts.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { readdir, stat } from "node:fs/promises";
+import { open, readdir, stat } from "node:fs/promises";
+import type { FileHandle } from "node:fs/promises";
+import { pipeline } from "node:stream/promises";
 import { hostname } from "node:os";
 import { basename, join } from "../host-path.js";
 import { UNHANDLED } from "./context.js";
@@ -10,7 +12,7 @@ import type { RouteHandler } from "./context.js";
 import type { Opened, RouteCtx, SearchHit } from "../sessions.js";
 import { serverText } from "../locale.js";
 import { errorText } from "../process.js";
-import { readAt } from "../remote-fs.js";
+import { isEnoent, readAt } from "../remote-fs.js";
 import { grepUtf8Env } from "../grep-locale.js";
 import { grepNeedle, queryWords, searchInRecords } from "../search.js";
 import type { SearchRecord } from "../search.js";
@@ -32,6 +34,42 @@ import { sessionPrompts, turnPrompt } from "../recall-prompts.js";
 import type { TranscriptListItem } from "../transcript.js";
 import { moveAside, restoreBak } from "../session-repair.js";
 import { STATE_DIR, loadSessionRepairs, recordRepair, trace } from "../state.js";
+
+/** Answers with a file of this PC as it is on disk, a piece at a time: a 442 MB transcript read whole
+ *  took 2 GB and stopped every session for 3 s (2026-12-23). False, with nothing sent, when there is
+ *  no such file. Throws when it cannot be read, while the caller can still answer with an error. */
+async function streamFile(
+  res: ServerResponse,
+  path: string,
+  headers: Record<string, string>,
+): Promise<boolean> {
+  let file: FileHandle;
+
+  try {
+    file = await open(path);
+  } catch (error) {
+    if (isEnoent(error)) {
+      return false;
+    }
+
+    throw error;
+  }
+
+  try {
+    // Opening proves little (a folder opens too), so one byte is read before the headers go out.
+    await file.read(Buffer.alloc(1), 0, 1, 0);
+  } catch (error) {
+    await file.close();
+    throw error;
+  }
+
+  res.writeHead(200, headers);
+  // The headers are out, so a failure (the browser left, the disk gave up) can only cut the download
+  // short, which `pipeline` has done by closing both ends.
+  await pipeline(file.createReadStream({ start: 0 }), res).catch(() => {});
+
+  return true;
+}
 
 /** A transcript's user turns as history entries, each as `turnPrompt` reads it. */
 const turnsOf = (turns: ReadonlyArray<PromptTurn>): Array<HistoryEntry> => turns.map(turnPrompt);
@@ -706,21 +744,29 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
         ? [join(await projectDirAt(box, at), `${id}.jsonl`)]
         : transcriptDirs(at).map((d) => join(d, `${id}.jsonl`));
 
-      for (const path of dirs) {
-        const read = await readAt(box, path);
+      const headers = {
+        "content-type": "application/x-ndjson; charset=utf-8",
+        "content-disposition": `attachment; filename="${id}.jsonl"`,
+        "cache-control": "no-store",
+      };
 
-        if (read === null) {
+      for (const path of dirs) {
+        if (!box.sshHost) {
+          if (await streamFile(res, path, headers)) {
+            return;
+          }
+
           continue;
         }
 
-        res.writeHead(200, {
-          "content-type": "application/x-ndjson; charset=utf-8",
-          "content-disposition": `attachment; filename="${id}.jsonl"`,
-          "cache-control": "no-store",
-        });
-        res.end(read.text);
+        const read = await readAt(box, path);
 
-        return;
+        if (read !== null) {
+          res.writeHead(200, headers);
+          res.end(read.text);
+
+          return;
+        }
       }
 
       return json(res, 404, { error: serverText("transcriptNotFound") });
