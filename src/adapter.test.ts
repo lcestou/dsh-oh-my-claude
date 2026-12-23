@@ -6675,6 +6675,46 @@ console.log("approval outcomes ok");
 
 console.log("auto on full access ok");
 
+// decide() after the person narrows the shield in the middle of a full access turn: the turn's own
+// mode still says full access, dsh's live one does not, so the ask goes to dsh's approval. The
+// other way round nothing opens up before the next turn.
+{
+  const asked: Array<ApprovalRequest> = [];
+  const session = fakeSession({ id: asSessionId("s-narrow") });
+
+  const ctx = fakePluginContext({
+    on() {},
+    sessions: { get: () => session },
+    approval: { request: async (req: ApprovalRequest) => (asked.push(req), "rejected") },
+  });
+
+  const adapter = new ClaudeCodeAdapter(ctx, Config({}));
+  let live = "workspace-write";
+  adapter.permissionPresets = { current: () => live };
+
+  const base: Decision = {
+    toolName: "Bash",
+    input: { command: "ls" },
+    request: { subtype: "can_use_tool" },
+    toolUseId: "tu-narrow",
+    agent: fakeAgent({ session }),
+    signal: new AbortController().signal,
+    accessMode: "danger-full-access",
+  };
+
+  assert.equal((await adapter.decide(base)).behavior, "deny", "a narrowed turn asks");
+  assert.equal(asked.length, 1);
+
+  live = "danger-full-access";
+  assert.equal((await adapter.decide(base)).behavior, "allow", "still full access, no ask");
+  assert.equal(asked.length, 1);
+
+  await adapter.decide({ ...base, accessMode: "workspace-write" });
+  assert.equal(asked.length, 2, "a turn that started narrower keeps asking");
+}
+
+console.log("narrowed mid-turn ok");
+
 // commandNames keeps dsh-grammar names from the init frame; the Translator hands them to onInit.
 {
   assert.deepEqual(commandNames(["afmdamc", "Bad Name", "ok-1", 5, "ok-1", "_x"]), [

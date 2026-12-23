@@ -11378,6 +11378,15 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       });
   }
 
+  /** Whether the shield has left full access since the running turn recorded its own mode. A pick
+   *  there is live at once, so a full access turn has to ask from then on. With no session or no
+   *  preset service there is nothing newer than the turn's mode, and that is not narrowed. */
+  private narrowedSince(sessionId: string | undefined): boolean {
+    const now = sessionId === undefined ? null : this.currentAccessMode(sessionId);
+
+    return now !== null && now !== "danger-full-access";
+  }
+
   /** Answer one of Claude's tool permission requests. AskUserQuestion and ExitPlanMode go to dsh's
    *  question dialog, full access allows everything else (but refuses what auto mode could not
    *  check), and the rest go to dsh's approval prompt. A dialog that cannot be shown, or is cancelled, answers deny with the reason. */
@@ -11468,7 +11477,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       }
     }
 
-    if (accessMode === "danger-full-access") {
+    if (accessMode === "danger-full-access" && !this.narrowedSince(agent?.session?.id)) {
       // Since 2.1.337 auto mode asks, where it used to refuse, about an action its safety check
       // could not judge. Full access allowing that ask would run exactly the unchecked actions, and
       // full access never asks, so it is refused as before 2.1.337. Bypass mode never asks at all.
