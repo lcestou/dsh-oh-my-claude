@@ -1664,17 +1664,24 @@ export function saveContextSizes(
 const SECRET_NAME =
   /(KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|(?<![A-Z])PASS|CREDENTIALS?)(_|$)/i;
 
-/** The password of an address such as `postgres://user:password@host`. */
-const URL_PASSWORD = /:\/\/[^\s/:@]*:([^\s/@]{8,})@/;
+/** The user and password of an address such as `postgres://user:password@host`. */
+const URL_LOGIN = /:\/\/([^\s/:@]*):([^\s/@]+)@/;
+
+/** Whether an address's password also turns up as plain text: the user's own name, fewer than eight
+ *  characters, or a word with at most a short number behind it (`postgres`, `password1`). */
+const isWordy = (user: string, password: string): boolean =>
+  password === user || password.length < 8 || /^[a-z]{1,15}\d{0,4}$/i.test(password);
 
 /**
  * A replacer that masks the values of secret-looking environment variables (`*KEY`, `*TOKEN`,
  * `*SECRET`, `*PASSWORD`, `*_PASS`, `*PASSPHRASE`, `*CREDENTIAL`, eight characters or longer) as
- * `[redacted:NAME]`, and the password inside an address whatever the variable is called.
+ * `[redacted:NAME]`, and the password inside an address whatever the variable is called. A password
+ * that is an ordinary word is masked only as `:password@`: anywhere else it is likely just the word.
  * Built once per adapter from its own environment; the Claude CLI inherits that environment, so a
  * `cat .env` or an echoed header would otherwise land verbatim in the session log.
  */
 export function buildRedactor(env: Record<string, string | undefined>): (s: string) => string {
+  /** What to look for, and what takes its place. */
   const secrets: Array<[string, string]> = [];
 
   for (const [name, value] of Object.entries(env)) {
@@ -1682,21 +1689,28 @@ export function buildRedactor(env: Record<string, string | undefined>): (s: stri
       continue;
     }
 
-    const secret = SECRET_NAME.test(name) ? value : URL_PASSWORD.exec(value)?.[1];
+    const mask = `[redacted:${name}]`;
 
-    if (secret !== undefined) {
-      secrets.push([name, secret]);
+    if (SECRET_NAME.test(name)) {
+      secrets.push([value, mask]);
+      continue;
+    }
+
+    const [, user = "", password] = URL_LOGIN.exec(value) ?? [];
+
+    if (password !== undefined) {
+      secrets.push(isWordy(user, password) ? [`:${password}@`, `:${mask}@`] : [password, mask]);
     }
   }
 
-  secrets.sort((a, b) => b[1].length - a[1].length); // longest first, so a prefix never masks part
+  secrets.sort((a, b) => b[0].length - a[0].length); // longest first, so a prefix never masks part
 
   return (s: string) => {
     let out = s;
 
-    for (const [name, value] of secrets) {
-      if (out.includes(value)) {
-        out = out.split(value).join(`[redacted:${name}]`);
+    for (const [secret, mask] of secrets) {
+      if (out.includes(secret)) {
+        out = out.split(secret).join(mask);
       }
     }
 

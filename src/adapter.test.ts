@@ -6475,6 +6475,17 @@ console.log("pending-notice ok");
       HOME_URL: "http://h:8080/a",
     })("postgres://app:db-value-1@db:5432/x PW=db-value-1 http://h:8080/a"),
     "postgres://app:[redacted:DATABASE_URL]@db:5432/x PW=[redacted:DATABASE_URL] http://h:8080/a",
+  ); // One that is an ordinary word is masked where it stands in an address and nowhere else, or every
+  // "postgresql" and "password" in the output would be altered for good.
+  assert.equal(
+    buildRedactor({
+      DATABASE_URL: "postgres://postgres:postgres@db/x",
+      REDIS_URL: "redis://:password1@cache",
+      AMQP_URL: "amqp://svc:q7!@mq",
+    })(
+      "postgresql password1 q7! postgres://postgres:postgres@db/x redis://:password1@cache amqp://svc:q7!@mq",
+    ),
+    "postgresql password1 q7! postgres://postgres:[redacted:DATABASE_URL]@db/x redis://:[redacted:REDIS_URL]@cache amqp://svc:[redacted:AMQP_URL]@mq",
   );
 
   const redact = buildRedactor({
