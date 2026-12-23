@@ -17,7 +17,7 @@ import { delimiter, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PassThrough, Writable } from "node:stream";
 import type { Readable } from "node:stream";
-import { readLines } from "./read-lines.js";
+import { jsonLine, readLines } from "./read-lines.js";
 import type {
   AskUserQuestionItem,
   ImageAttachmentRef,
@@ -2457,7 +2457,7 @@ export function attachKeeper(dir: string, timeoutMs = 5000): Promise<SubprocessH
 
             for (const line of text.split("\n")) {
               if (line !== "") {
-                sock.write(`${JSON.stringify({ t: "in", line: `${line}\n` })}\n`);
+                sock.write(jsonLine({ t: "in", line: `${line}\n` }));
               }
             }
 
