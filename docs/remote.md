@@ -42,7 +42,7 @@ Every row in Boxes offers Log in and Log out for that box; [Login](how-it-works.
 
 dsh separates *what runs a process* from *who asks*: `ctx.subprocess` is a seam, and a community provider can mount a remote one. With `spawn: dsh` this plugin starts `claude` through that seam instead of node's `spawn`, so a workspace that such a provider routes to another machine runs Claude Code there, with that machine's login and transcripts, and no ssh code in this plugin.
 
-Caveats: the seam's environment is dsh's scrubbed one (credentials come from the remote login); the MCP bridge URL points at this dsh's port, which a remote process cannot reach unless forwarded, so `dshTools` is best off for such workspaces; the session browser and settings editor stay local. The seam contract is covered by `src/adapter.test.ts`; a live remote run needs such a provider mounted.
+Caveats: the seam's environment is dsh's scrubbed one (credentials come from the remote login); the MCP bridge URL points at this dsh's port, which a remote process cannot reach unless forwarded, so `dshTools` is best off for such workspaces; the session browser and settings editor stay local. The seam contract is covered by `src/adapter.test.ts`; a live remote run needs such a provider mounted. From a Windows dsh, a system prompt over 16 KB is handed over as a file on this computer ([Configuration](configuration.md)), which the far CLI cannot read: it ends with "System prompt file not found".
 
 ## A box over SSH
 
