@@ -328,10 +328,10 @@ function savedCommandStamps(dir: string): Map<string, number> {
     const parsed: unknown = JSON.parse(readFileSync(COMMANDS_SEEN_FILE(dir), "utf8"));
 
     return isRec(parsed)
-      ? new Map<string, number>(
+      ? new Map(
           Object.entries(parsed).flatMap(([n, at]) => (typeof at === "number" ? [[n, at]] : [])),
         )
-      : new Map();
+      : new Map<string, number>();
   } catch {
     return new Map();
   }
