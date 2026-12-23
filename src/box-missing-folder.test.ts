@@ -96,8 +96,10 @@ const save = (cwd: string, scope: string) =>
 
   setClientLocale("zh");
   const chinese = await save("/stand-in", "project");
+  const inChinese = serverText("workspaceFolderMissing", { folder: gone, host: "far" });
   setClientLocale(undefined);
-  assert.match(String(chinese.body.error), /上没有/, "the refusal follows the language on screen");
+  assert.notEqual(inChinese, refused);
+  assert.equal(chinese.body.error, inChinese, "the refusal follows the language on screen");
 
   assert.ok(!existsSync(join(farHome, ".claude")), "nothing among the user's own files");
   assert.ok(!existsSync(gone), "nor was the folder made");
