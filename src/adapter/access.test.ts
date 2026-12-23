@@ -238,6 +238,7 @@ assert.equal(await modeAfterRestart("full", mount({ permissionMode: "plan" })), 
 
     throw new Error("far enough");
   };
+
   adapter.lastTurnOptions.set("unloaded", {
     ...userTurn("unloaded"),
     sessionId: asSessionId("unloaded"),

@@ -226,6 +226,35 @@ proc.spec.mode = "acceptEdits";
 
 assert.deepEqual(await pick(full), []);
 
+// The turn after a narrowing names the narrower mode. Claude is in it already, and may be at work: a
+// restart of dsh gives such a turn to a Claude in the middle of a command. It is kept.
+proc.spec.mode = "bypassPermissions";
+
+await pick(full);
+
+await pick(write);
+
+sent.length = 0;
+
+assert.equal(await adapter.retarget(proc, { ...proc.spec, mode: "acceptEdits" }), true);
+
+assert.deepEqual(sent, []);
+
+// The pick and the turn can cross: then the turn sends it.
+assert.equal(await adapter.retarget(proc, { ...proc.spec, mode: "plan" }), true);
+
+assert.deepEqual(sent, ["plan"]);
+
+assert.equal(proc.liveMode, "plan");
+
+// Not in place: bypass, which only a launch gives, and a Claude that is planning by itself, which
+// would fall back to its launch mode when it is done.
+assert.equal(await adapter.retarget(proc, { ...proc.spec, mode: "bypassPermissions" }), false);
+
+proc.askedMode = "acceptEdits";
+
+assert.equal(await adapter.retarget(proc, { ...proc.spec, mode: "default" }), false);
+
 rmSync(adapter.stateDir, { recursive: true, force: true });
 
 console.log("follow shield ok");

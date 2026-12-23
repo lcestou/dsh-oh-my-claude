@@ -3813,9 +3813,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   }
 
   /**
-   * A spec that differs from the live process only by model, effort or both is switched in place,
+   * A spec that differs from the live process only by model, effort or mode is switched in place,
    * so the change keeps the process and its MCP bridge instead of a kill and `--resume`: the model
-   * with `set_model`, the effort with `apply_flag_settings`. Anything else (cwd, mode, session
+   * with `set_model`, the effort with `apply_flag_settings`, the mode with `set_permission_mode`
+   * unless it is bypass, which only a launch gives. Anything else (cwd, session
    * flags) still respawns, and so does a switch the CLI did not make. On success the process
    * carries the new spec and key.
    *
@@ -3828,8 +3829,33 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * mismatch and respawns with the new flags, which is correct, only one spawn later than ideal.
    */
   async retarget(proc: ControlledProcess, spec: ClaudeProcessSpec): Promise<boolean> {
-    if (specKey({ ...proc.spec, model: spec.model, effort: spec.effort }) !== specKey(spec)) {
+    const { model, effort, mode } = spec;
+
+    if (specKey({ ...proc.spec, model, effort, mode }) !== specKey(spec)) {
       return false;
+    }
+
+    if (proc.spec.mode !== mode) {
+      // A Claude planning by itself goes back to its launch mode when it is done planning.
+      const ownPlan = proc.liveMode === "plan" && proc.askedMode !== "plan";
+
+      if (mode === "bypassPermissions" || ownPlan) {
+        return false;
+      }
+
+      // Usually there already: `followShield` told it when the shield moved.
+      if (proc.askedMode !== mode) {
+        const reply = await this.control(proc, { subtype: "set_permission_mode", mode }, 5000);
+
+        if (!reply.ok) {
+          this.log("warn", `permission mode ${mode} refused: ${reply.error}; respawning`);
+
+          return false;
+        }
+
+        proc.liveMode = mode;
+        proc.askedMode = mode;
+      }
     }
 
     if (proc.spec.model !== spec.model) {
