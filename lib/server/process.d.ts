@@ -1128,6 +1128,8 @@ export declare class ClaudeProcess {
     args: Array<string>;
     cwd: string;
     busy: boolean;
+    /** How many turns of this dsh have taken the process, a running one included. */
+    turnsRead: number;
     /** A turn has taken this process and has not marked it `busy` yet: the spawn's own waits (the
      *  initialize reply, up to 15 s) come first. The spawn cap skips it meanwhile. Without this a
      *  second session starting in that gap evicted the newborn as the longest-idle process, and its

@@ -1586,8 +1586,10 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  answer says whether a turn took it (that wake, or a prompt that got there first). A
      *  `system` notice on its own is no reply and wakes nobody; the next turn reads it. The one
      *  notice that wakes is `task_notification`, a background task that finished while dsh was away.
-     *  `ready` narrows what counts as worth a wake (default: any turn output). */
-    drainAdopted(proc: ClaudeProcess, sessionId: string, everyMs?: number, tries?: number, text?: string, ready?: () => boolean): Promise<boolean>;
+     *  `ready` narrows what counts as worth a wake (default: any turn output). `turnsBefore` is the
+     *  count of turns this dsh had read from the process: 0 right after a restart, where the idle wake
+     *  can be done before the first look. */
+    drainAdopted(proc: ClaudeProcess, sessionId: string, everyMs?: number, tries?: number, text?: string, ready?: () => boolean, turnsBefore?: number): Promise<boolean>;
     /** Whether the scope `apply` mounted this instance in is still live; false once a hot reload or
      *  a toggle disposed it, while a step it was streaming may still be running. */
     scopeActive(): boolean;
