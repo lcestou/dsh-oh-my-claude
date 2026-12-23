@@ -19,6 +19,7 @@ import {
 } from "../shared.js";
 import type { ClientCtx } from "../shared.js";
 import { t, useLocale } from "../i18n.js";
+import { DraftNote, forgetDraft, useEditorDraft } from "./editor-draft.js";
 import { refusal, shortPath } from "./shared.js";
 
 /** One of Claude's auto-memory files for the current workspace, as `GET /memory` lists it. */
@@ -45,8 +46,6 @@ export function MemoryBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
   // The query the list answers: until this one is answered, "none" would be a claim nobody checked.
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const [file, setFile] = useState<string | null>(null);
-  const [text, setText] = useState("");
-  const [saved, setSaved] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // The list's own failure, apart from `error`: the list is re-read every half minute, and a
@@ -63,6 +62,11 @@ export function MemoryBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
   ]
     .filter((p) => p !== "")
     .join("&");
+
+  /** The name one file's unsaved text is kept under. */
+  const draftKey = (name: string) => `${q}|${name}`;
+
+  const { text, setText, saved, ...draft } = useEditorDraft(file && draftKey(file));
 
   const refresh = useCallback(
     (signal?: AbortSignal) => {
@@ -114,8 +118,7 @@ export function MemoryBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
       );
 
       setFile(n);
-      setText(body.text);
-      setSaved(body.text);
+      draft.open(draftKey(n), body.text);
     } catch (error_) {
       setError(errorText(error_));
     }
@@ -137,7 +140,7 @@ export function MemoryBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
           body: JSON.stringify({ cwd, name: file, text }),
         }),
       );
-      setSaved(text);
+      draft.wrote(text);
       refresh();
     } catch (error_) {
       setError(errorText(error_));
@@ -158,6 +161,7 @@ export function MemoryBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
       await readJson(
         await fetch(`${ROUTE}/memory?${q}&name=${encodeURIComponent(file)}`, { method: "DELETE" }),
       );
+      forgetDraft(draftKey(file));
       setFile(null);
       refresh();
     } catch (error_) {
@@ -265,6 +269,7 @@ export function MemoryBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
               {t("save")}
             </button>
           </div>
+          <DraftNote note={draft.note} onDrop={draft.drop} />
           <textarea
             data-omc-memory-editor=""
             aria-label={t("panel.memory.editorLabel")}

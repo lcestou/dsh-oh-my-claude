@@ -1380,7 +1380,7 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
     if (!loaded) {
       setError(t("main.boxes.notRead"));
 
-      return Promise.resolve();
+      return Promise.resolve(false);
     }
 
     setBusy(true);
@@ -1392,13 +1392,21 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
       body: JSON.stringify({ boxes: next }),
     })
       .then((r) => readJson<{ boxes?: Array<BoxData> }>(r))
-      .then((b) => setBoxes(b.boxes ?? []))
-      .catch((cause: unknown) => setError(errorText(cause)))
+      .then((b) => {
+        setBoxes(b.boxes ?? []);
+
+        return true;
+      })
+      .catch((cause: unknown) => {
+        setError(errorText(cause));
+
+        return false;
+      })
       .finally(() => setBusy(false));
   };
 
-  /** PUTs the SSH box list and shows what the server kept. Never rejects: a failure is the card's
-   *  error line. */
+  /** PUTs the SSH box list, shows what the server kept and says whether it was saved. Never rejects:
+   *  a failure is the card's error line. */
   const saveSsh = async (next: Array<SshBoxData>) => {
     setBusy(true);
     setError("");
@@ -1414,14 +1422,23 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
 
       setSsh(b.boxes ?? []);
       window.dispatchEvent(new Event(BOXES_EVENT));
+
+      return true;
     } catch (error_) {
       setError(errorText(error_));
+
+      return false;
     } finally {
       setBusy(false);
     }
   };
 
-  const clear = () => setDraft({ name: "", url: "", token: "", host: "" });
+  /** Empties the add form after a save. A refused one keeps what was typed, to be put right. */
+  const clear = (ok: boolean) => {
+    if (ok) {
+      setDraft({ name: "", url: "", token: "", host: "" });
+    }
+  };
 
   const add = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1441,7 +1458,6 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
         box.via = kind;
       }
 
-      // The draft clears either way; a refused save shows in the error line (saveSsh never rejects).
       void saveSsh([...ssh, box]).then(clear);
     } else {
       if (!draft.url.trim()) {

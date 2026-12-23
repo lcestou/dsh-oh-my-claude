@@ -33,6 +33,9 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - A prompt with a pasted image whose file name holds a quote comes back clean in prompt history and Rewind.
 - Rewind and prompt recall bring back only the `/skill` line you typed, without the skill's instructions sent along with it.
 - The diff of an edit that only deletes text stays after the edit is done.
+- Unsaved text in the Memory, Instructions and Skills editors is still there after the panel closes, until the page is reloaded. If the file changed in the meantime, the editor says so, and one button goes back to the file's text.
+- A box the server refuses to add leaves the form as you filled it in, with the reason under it. The form used to be emptied.
+- The Restore tab says why its list could not be read and offers to try again. It used to say there was nothing to restore.
 - Adding an MCP server and joining a tailnet with a key no longer put the server's tokens or the key on a command line, where every account on that computer could read them in the process list.
 - A failed command no longer shows its whole command line, which could hold a key. A failed Tailscale join shows Tailscale's own reason.
 - Saving `settings.json` or an instructions file from the panel keeps the file's permissions, on this computer and on SSH boxes. A file closed to other accounts used to become readable by them.
