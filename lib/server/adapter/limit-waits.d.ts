@@ -14,8 +14,9 @@ export interface LimitHost {
     elsewhere: (sessionId: string) => boolean;
     parentOf: (sessionId: string) => Promise<string | undefined>;
     proceed: (sessionId: string) => Promise<LimitOutcome>;
-    /** The reset of a window that still holds the session, `open` when none does, or `unknown`. */
-    standing: (sessionId: string) => Promise<number | "open" | "unknown">;
+    /** The reset of a window that still holds the session, `open` when none does, or `unknown`.
+     *  `resetAt` is the reset the session waits for. */
+    standing: (sessionId: string, resetAt: number) => Promise<number | "open" | "unknown">;
     /** Keep the wait for the next dsh, or forget it. */
     save: (sessionId: string, wait: StoredWait | undefined) => void;
     note: (line: string) => void;
@@ -57,6 +58,10 @@ export declare class LimitWaits {
     private parents;
     private running;
     private look;
+    /** When the planned look comes; Infinity with none planned. */
+    private lookAt;
+    /** Looks in a row without an answer about a limit not seen yet. */
+    private misses;
     /** Holds nothing yet: the adapter arms what the last dsh left on disk. */
     constructor(host: LimitHost);
     /** Continue the session once `resetAt` (plus a grace) has passed, in place of any wait it had. */
@@ -98,10 +103,12 @@ export declare class LimitWaits {
     private run;
     /** Continue one session when its moment comes, unless a message or a reload was quicker. */
     private next;
-    /** Look at the usage in `ms`, unless a look is already planned. */
+    /** Look at the usage in `ms`, unless a look is planned that comes sooner. */
     private lookIn;
+    /** Look at the usage and plan the next look while a session still waits. Never rejects. */
+    private lookAndPlan;
     /** Let sessions go on whose limit was lifted before its time, and give a guessed wait the real
-     *  time once the usage figures name it. */
+     *  time once the usage figures name it. True when a limit not seen yet got no answer. */
     private lookNow;
 }
 export {};
