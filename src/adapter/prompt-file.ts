@@ -20,7 +20,9 @@ import { deniedOnly } from "./cli.js";
  *  the backslash each quote in the text costs. dsh 0.3's computer use guidance alone is 16,500. */
 export const PROMPT_ARG_MAX = 16 * 1024;
 
-/** How long a prompt file no spawn used is kept. */
+/** How long a prompt file no spawn used is kept. The CLI reads the file once, as it starts (checked
+ *  on 2.1.357), and every start, a resume included, writes the file or renews its time first, so a
+ *  Claude that runs longer than this loses nothing. */
 const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** The file in `dir` that holds `text`, named by its digest so equal prompts share one. A file
