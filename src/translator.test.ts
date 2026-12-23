@@ -944,3 +944,42 @@ console.log("translator plugin-warnings ok");
   );
   console.log("translator odd frame ok");
 }
+
+// A connection lost while a tool call was being written: the CLI (2.1.355) closes the message with
+// message_stop alone, never the block, and starts a new message whose blocks count from 0 again. A
+// text block at the cut call's index used to draw that call, half its arguments and no result.
+{
+  const drawn: Array<string> = [];
+
+  const cut = new Translator({
+    onToolCall: (id) => drawn.push(id),
+    onToolResult: () => {},
+  });
+
+  const se = (event: ClaudeStreamPartial) => cut.translate({ type: "stream_event", event });
+
+  const half = (index: number, id: string, name: string) => {
+    se({ type: "content_block_start", index, content_block: { type: "tool_use", id, name } });
+    se({
+      type: "content_block_delta",
+      index,
+      delta: { type: "input_json_delta", partial_json: '{"comm' },
+    });
+  };
+
+  se({ type: "message_start", message: { id: "m1" } });
+  half(0, "cut-bash", "Bash");
+  half(1, "cut-dsh", "mcp__dsh__subagent");
+  se({ type: "message_stop" });
+  se({ type: "message_start", message: { id: "m2" } });
+
+  for (const index of [0, 1]) {
+    se({ type: "content_block_start", index, content_block: { type: "text" } });
+    se({ type: "content_block_delta", index, delta: { type: "text_delta", text: "again" } });
+    se({ type: "content_block_stop", index });
+  }
+
+  assert.deepEqual(drawn, [], "a call cut before its end is never drawn");
+  assert.deepEqual(cut.relayableIds(), [], "and no relay batch waits for one");
+  console.log("translator cut tool call ok");
+}

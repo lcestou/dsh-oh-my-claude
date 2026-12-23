@@ -2244,6 +2244,7 @@ export class Translator {
         // setToolPending covers a relay step that exits before this frame is read.
         if (ev?.type === "message_stop" && !this.nested) {
           this.streaming = false;
+          this.dropCutCalls();
           this.onProgress?.({ mode: "tool-use" });
         }
 
@@ -2253,6 +2254,25 @@ export class Translator {
 
         return [];
     }
+  }
+
+  /** Forget the calls whose blocks never closed although their message has: the connection was lost
+   *  while one was being written, and the CLI asks again in a new message instead of running it.
+   *  That message counts its blocks from 0, so the one closing at a kept index drew the cut call
+   *  with half its arguments, and a dsh call kept as outstanding held up every later relay batch. */
+  private dropCutCalls(): void {
+    for (const { id } of this.cbMeta.values()) {
+      this.callInputs.delete(id ?? "");
+    }
+
+    this.cbMeta.clear();
+
+    for (const id of this.dshBlocks.values()) {
+      this.dshIds.delete(id);
+      this.dshCalls.delete(id);
+    }
+
+    this.dshBlocks.clear();
   }
 
   /** Tracks content_block metadata for native-tool blocks whose input we collect via deltas. */
