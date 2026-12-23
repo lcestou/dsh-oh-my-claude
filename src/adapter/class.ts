@@ -392,7 +392,7 @@ import {
   SELECTION_EXPLAIN,
 } from "./asides.js";
 import { claudeOnlyRefusal } from "./claude-only.js";
-import { cliMidTurn, compactionRoute } from "./cli-compaction.js";
+import { cliMidTurn, compactionRoute, withoutOvertakenCompact } from "./cli-compaction.js";
 import { claudeCommandText, skillContent } from "./skill-line.js";
 import {
   claudeSessionExists,
@@ -9634,9 +9634,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return { mode: "steer", proc: live, options };
     }
 
-    const messages = this.withTakenBack(
-      options.sessionId,
-      (held?.sent.size ?? 0) > 0 ? dropSent(options.messages, held?.sent) : options.messages,
+    const messages = withoutOvertakenCompact(
+      this.withTakenBack(
+        options.sessionId,
+        (held?.sent.size ?? 0) > 0 ? dropSent(options.messages, held?.sent) : options.messages,
+      ) ?? [],
     );
 
     // A fresh turn: a steer flag left by the last turn's final tool call would park this one at

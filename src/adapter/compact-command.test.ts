@@ -483,4 +483,36 @@ for (const pick of [
   }
 }
 
+// A `/compact` that got no reply (a Stop took it back, its turn failed) does not go out in one prompt
+// with what the person types next: Claude Code would read that as instructions for the summary.
+{
+  const { a } = adapterOn("claude-code");
+
+  /** A user message as dsh hands it over. */
+  const typed = (id: string, text: string, kind = "user") => ({
+    id: MessageId(id),
+    role: "user" as const,
+    source: { kind },
+    content: [{ type: "text" as const, text }],
+  });
+
+  /** The ids that go to Claude out of `messages`. */
+  const sentOf = (...messages: Array<ReturnType<typeof typed>>) =>
+    a.continuationFor({ ...prompt, messages }).options.messages?.map((m) => String(m.id));
+
+  const compact = typed("c", "/compact keep X");
+  const question = typed("q", "why does it fail?");
+  assert.deepEqual(sentOf(compact, question), ["q"]);
+  a.takenBack.set("s1", new Set(["c"]));
+  assert.deepEqual(sentOf(compact, question), ["q"], "taken back by a Stop");
+  a.takenBack.delete("s1");
+  assert.deepEqual(sentOf(compact), ["c"], "alone it runs");
+  assert.deepEqual(
+    sentOf(compact, typed("n", "a notice", "job")),
+    ["c", "n"],
+    "a notice stays with it",
+  );
+  assert.deepEqual(sentOf(typed("d", "/compact"), compact), ["d", "c"]);
+}
+
 console.log("compact command ok");

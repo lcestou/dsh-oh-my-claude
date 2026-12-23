@@ -2,6 +2,10 @@
 // the conversation, which Claude never reads, through a `purpose: "compaction"` request this
 // adapter serves. dsh measures that copy by the CLI's own reported prompt, so only compacting
 // the CLI relieves it: the request is answered with Claude Code's compaction, at dsh's threshold.
+import { commandNameOf } from "./lane.js";
+import { textOf } from "./prompt.js";
+import type { LooseMessage } from "./prompt.js";
+import { afterLastAssistant } from "./turn.js";
 
 /** How one dsh compaction request is answered. `reuse`: the summary of a compaction the CLI made
  *  that dsh has not taken yet. `cli`: run `/compact` on the session's CLI now. `refuse`: fail the
@@ -103,4 +107,21 @@ export function compactionRoute(facts: CompactionFacts): CompactionRoute {
   }
 
   return { kind: "cli" };
+}
+
+/** Whether a person's message is a `/compact` line, with or without instructions. */
+export const isCompactLine = (m: LooseMessage): boolean =>
+  m.source?.kind === "user" && commandNameOf(textOf(m.content)) === "compact";
+
+/** `messages` without a `/compact` that got no reply when something else the person typed goes out
+ *  with it: one a Stop took back, or whose turn failed. Joined into one prompt, Claude Code reads
+ *  everything after `/compact` as instructions for the summary, and the other message would never be
+ *  answered. Alone, or beside a notice only, it stays. */
+export function withoutOvertakenCompact<T extends LooseMessage>(messages: Array<T>): Array<T> {
+  const fresh = new Set<LooseMessage>(afterLastAssistant(messages));
+  const typed = [...fresh].filter((m) => m.source?.kind === "user");
+
+  return typed.every(isCompactLine)
+    ? messages
+    : messages.filter((m) => !(fresh.has(m) && isCompactLine(m)));
 }
