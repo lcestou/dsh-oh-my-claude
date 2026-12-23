@@ -935,17 +935,21 @@ export function AsideBubble({
                     {it.quote}
                   </blockquote>
                 ) : null}
-                {it.pending ? (
-                  <div style={{ color: ACCENT_TEXT, fontSize: 12, fontStyle: "italic" }}>
-                    {t("main.aside.thinking")}
-                  </div>
-                ) : it.error ? (
-                  <div style={{ color: T.err, fontSize: 12 }}>{shownError(it.error)}</div>
-                ) : (
-                  <div style={{ color: T.text, fontSize: 13, whiteSpace: "pre-wrap" }}>
-                    {it.answer}
-                  </div>
-                )}
+                {/* In the page from the question on, so a screen reader says the answer when it
+                    takes the place of "thinking". */}
+                <div data-omc-aside-answer={it.id} aria-live="polite">
+                  {it.pending ? (
+                    <div style={{ color: ACCENT_TEXT, fontSize: 12, fontStyle: "italic" }}>
+                      {t("main.aside.thinking")}
+                    </div>
+                  ) : it.error ? (
+                    <div style={{ color: T.err, fontSize: 12 }}>{shownError(it.error)}</div>
+                  ) : (
+                    <div style={{ color: T.text, fontSize: 13, whiteSpace: "pre-wrap" }}>
+                      {it.answer}
+                    </div>
+                  )}
+                </div>
               </div>
             ) : null}
           </div>
