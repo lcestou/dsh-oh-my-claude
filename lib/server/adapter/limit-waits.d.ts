@@ -41,7 +41,7 @@ interface Wait {
 }
 type ArmOptions = {
     atLeastMs?: number;
-} & Partial<Pick<Wait, "seen" | "blind" | "tries" | "named" | "throttled">>;
+} & Partial<Pick<Wait, "seen" | "full" | "blind" | "tries" | "named" | "throttled">>;
 /** `ids` family by family, a lead after its subagents: its notice then names the ones that already
  *  go on, and it does not start their work again. Families keep the order of their first member. */
 export declare function familyOrder(ids: ReadonlyArray<string>, parents: ReadonlyMap<string, string>): Array<string>;

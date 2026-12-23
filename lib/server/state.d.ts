@@ -87,6 +87,8 @@ export interface StoredWait {
     at: number;
     /** The limit was seen standing, so finding it gone means it was lifted. */
     seen?: boolean;
+    /** It was seen at its cap, so anything less means it was lifted. */
+    full?: boolean;
     /** `at` is a guess: the refusal named no time. */
     blind?: boolean;
     /** The API was throttling requests, not a usage limit: how many times in a row by now. */
