@@ -400,6 +400,7 @@ import {
   denyCliFlag,
   dshToolsGuidance,
   mcpToolsByServer,
+  modeForAccess,
   permissionModeFor,
   defaultModesFor,
   missingFlags,
@@ -5602,8 +5603,17 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     proc.onMode = () => {
       const { askedMode, liveMode } = proc;
 
+      const upTo = (mode: string) =>
+        isPermissionMode(mode) && modesUpTo(mode).some((m) => m === liveMode);
+
+      // An approved plan ends plan mode, for a mode dsh allows or the one that asks for everything.
+      const planDone =
+        askedMode === "plan" &&
+        (liveMode === "default" ||
+          upTo(modeForAccess(mounted().liveAccess(sessionId) ?? "") ?? ""));
+
       // Wider than what was asked for: an older request landed after it. Ask again.
-      if (isPermissionMode(askedMode) && !modesUpTo(askedMode).some((m) => m === liveMode)) {
+      if (!upTo(askedMode) && !planDone) {
         proc.askedMode = "";
       }
 

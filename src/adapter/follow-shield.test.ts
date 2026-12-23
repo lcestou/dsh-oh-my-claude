@@ -282,6 +282,35 @@ await claudeMoves("default");
 
 assert.deepEqual(sent, ["acceptEdits"], "a narrower mode is Claude's own business");
 
+// The person picked Plan and approves the plan: Claude leaves plan mode and is not sent back.
+await pick(full);
+
+await adapter.setPermissionMode("s", "plan");
+
+for (const left of ["default", "bypassPermissions"]) {
+  await claudeMoves("plan");
+  sent.length = 0;
+  await claudeMoves(left);
+  assert.deepEqual(sent, [], `plan approved, on to ${left}`);
+}
+
+await adapter.setPermissionMode("s", null);
+
+// Under a read-only shield it may go on asking for everything, not without asking.
+await pick({ preset: "read-only", mode: "read-only", policy: "ask" });
+
+sent.length = 0;
+
+await claudeMoves("default");
+
+assert.deepEqual(sent, []);
+
+await claudeMoves("bypassPermissions");
+
+assert.deepEqual(sent, ["plan"]);
+
+await pick(write);
+
 // A pick in the panel that got no yes leaves the same doubt.
 refusing = true;
 
