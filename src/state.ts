@@ -6,7 +6,7 @@ import { isRec } from "./decode.js";
 import { execFile } from "node:child_process";
 import { appendFile, copyFile, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
 import type { AsideEntry } from "./adapter/types.js";
@@ -312,9 +312,9 @@ export const COMMAND_UNSEEN_MS = 30 * 24 * 60 * 60 * 1000;
 const COMMANDS_SEEN_FILE = (dir: string) => join(dir, "commands-seen.json");
 
 /** The names saved in `commands.json`, or none when it is missing, unreadable or not a list. */
-async function savedCommandNames(dir: string): Promise<Array<string>> {
+function savedCommandNames(dir: string): Array<string> {
   try {
-    const parsed: unknown = JSON.parse(await readFile(COMMANDS_FILE(dir), "utf8"));
+    const parsed: unknown = JSON.parse(readFileSync(COMMANDS_FILE(dir), "utf8"));
 
     return Array.isArray(parsed) ? parsed.filter((n): n is string => typeof n === "string") : [];
   } catch {
@@ -323,12 +323,12 @@ async function savedCommandNames(dir: string): Promise<Array<string>> {
 }
 
 /** The stamps saved in `commands-seen.json`, or none when it is missing or unreadable. */
-async function savedCommandStamps(dir: string): Promise<Map<string, number>> {
+function savedCommandStamps(dir: string): Map<string, number> {
   try {
-    const parsed: unknown = JSON.parse(await readFile(COMMANDS_SEEN_FILE(dir), "utf8"));
+    const parsed: unknown = JSON.parse(readFileSync(COMMANDS_SEEN_FILE(dir), "utf8"));
 
     return isRec(parsed)
-      ? new Map(
+      ? new Map<string, number>(
           Object.entries(parsed).flatMap(([n, at]) => (typeof at === "number" ? [[n, at]] : [])),
         )
       : new Map();
@@ -340,17 +340,18 @@ async function savedCommandStamps(dir: string): Promise<Map<string, number>> {
 /** The saved catalog as name to the time (ms) an init frame last named it. A name with no stamp
  *  (a list saved before the stamps, or by an older version) counts as seen at `now`, so its first
  *  prune is a month out. Empty when `commands.json` is missing or unreadable. Never throws. */
-async function commandStamps(dir: string, now: number): Promise<Map<string, number>> {
-  const seen = await savedCommandStamps(dir);
+function commandStamps(dir: string, now: number): Map<string, number> {
+  const seen = savedCommandStamps(dir);
 
-  return new Map((await savedCommandNames(dir)).map((n) => [n, seen.get(n) ?? now]));
+  return new Map(savedCommandNames(dir).map((n) => [n, seen.get(n) ?? now]));
 }
 
 /** The bridged slash-command names a frame named within `COMMAND_UNSEEN_MS` of `now`, or an empty
  *  list when the file is missing or unreadable. A restart restores from here without a frame, so
- *  the age filter is what drops a gone name from the menu. Never throws. */
-export async function loadCommandCatalog(dir: string, now = Date.now()): Promise<Array<string>> {
-  return [...(await commandStamps(dir, now))].flatMap(([name, at]) =>
+ *  the age filter is what drops a gone name from the menu. Never throws. Read synchronously: the
+ *  restore has to register every name inside dsh's boot signal, before a page can connect. */
+export function loadCommandCatalog(dir: string, now = Date.now()): Array<string> {
+  return [...commandStamps(dir, now)].flatMap(([name, at]) =>
     now - at < COMMAND_UNSEEN_MS ? [name] : [],
   );
 }
@@ -369,7 +370,7 @@ export function saveCommandCatalog(
   now = Date.now(),
 ): Promise<void> {
   return catalogQueue(async () => {
-    const stamps = await commandStamps(dir, now);
+    const stamps = commandStamps(dir, now);
 
     for (const name of names) {
       stamps.set(name, now);

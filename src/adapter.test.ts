@@ -7073,11 +7073,11 @@ console.log("narrowed mid-turn ok");
 
   /** True once the background catalog save holds every name both frames bridged. */
   const saved = async () =>
-    (await loadCommandCatalog(dir)).filter((n) => bridged.includes(n)).length === bridged.length;
+    loadCommandCatalog(dir).filter((n) => bridged.includes(n)).length === bridged.length;
 
   await until(saved);
   assert.deepEqual(
-    (await loadCommandCatalog(dir)).filter((n) => bridged.includes(n)),
+    loadCommandCatalog(dir).filter((n) => bridged.includes(n)),
     bridged,
     "every bridged name, not the last frame",
   );
@@ -7086,8 +7086,8 @@ console.log("narrowed mid-turn ok");
   const b = new ClaudeCodeAdapter(fakePluginContext(base), Config({ commandBridge: true }));
   b.stateDir = dir;
   await b.bridgeCommands(["review", "btw"], undefined);
-  await until(async () => (await loadCommandCatalog(dir)).includes("review"));
-  const after = await loadCommandCatalog(dir);
+  await until(() => loadCommandCatalog(dir).includes("review"));
+  const after = loadCommandCatalog(dir);
   assert.ok(
     after.includes("review") && after.includes("llama") && after.includes("mint"),
     `kept the earlier names: ${after.join(",")}`,
@@ -7108,13 +7108,13 @@ console.log("command-catalog-live ok");
 
   await writeFile(joinPath(dir, "commands.json"), JSON.stringify(["gone-repo-cmd", "llama"]));
   await saveCommandCatalog(dir, ["llama"], now);
-  assert.deepEqual(await loadCommandCatalog(dir), ["gone-repo-cmd", "llama"], "the old list kept");
+  assert.deepEqual(loadCommandCatalog(dir), ["gone-repo-cmd", "llama"], "the old list kept");
 
   await saveCommandCatalog(dir, ["llama"], now + COMMAND_UNSEEN_MS - 1);
-  assert.deepEqual(await loadCommandCatalog(dir), ["gone-repo-cmd", "llama"], "not yet a month");
+  assert.deepEqual(loadCommandCatalog(dir), ["gone-repo-cmd", "llama"], "not yet a month");
 
   await saveCommandCatalog(dir, ["llama"], now + COMMAND_UNSEEN_MS);
-  assert.deepEqual(await loadCommandCatalog(dir), ["llama"], "a month unseen, dropped");
+  assert.deepEqual(loadCommandCatalog(dir), ["llama"], "a month unseen, dropped");
 
   const restored = tempDir("omc-catalog-restore-");
 
@@ -7130,8 +7130,8 @@ console.log("command-catalog-live ok");
   a.stateDir = restored;
   await a.bridgeCommands(["from-disk"], undefined, false);
   await a.bridgeCommands(["from-frame"], undefined);
-  await until(async () => (await loadCommandCatalog(restored)).length > 0);
-  assert.deepEqual(await loadCommandCatalog(restored), ["from-frame"], "only a frame stamps");
+  await until(() => loadCommandCatalog(restored).length > 0);
+  assert.deepEqual(loadCommandCatalog(restored), ["from-frame"], "only a frame stamps");
 
   // A restart restores from the file without a frame, so the load itself leaves out a name no
   // frame has named for COMMAND_UNSEEN_MS.
@@ -7142,7 +7142,7 @@ console.log("command-catalog-live ok");
     joinPath(stale, "commands-seen.json"),
     JSON.stringify({ old: Date.now() - COMMAND_UNSEEN_MS - 1000, fresh: Date.now() }),
   );
-  assert.deepEqual(await loadCommandCatalog(stale), ["fresh"], "a restore skips a stale name");
+  assert.deepEqual(loadCommandCatalog(stale), ["fresh"], "a restore skips a stale name");
 
   // commands.json stays the plain list of names, the shape every released version reads, so a
   // downgraded plugin still restores the menu at boot.
@@ -7157,7 +7157,7 @@ console.log("command-catalog-live ok");
     saveCommandCatalog(both, ["from-b"], now),
   ]);
   assert.deepEqual(
-    (await loadCommandCatalog(both, now)).toSorted(),
+    loadCommandCatalog(both, now).toSorted(),
     ["from-a", "from-b"],
     "neither concurrent save drops the other's name",
   );
@@ -7328,11 +7328,11 @@ console.log("native-rows ok");
 // menu until the next cold start.
 {
   const dir = tempDir("omc-commands-");
-  assert.deepEqual(await loadCommandCatalog(dir), [], "no file reads as no catalog");
+  assert.deepEqual(loadCommandCatalog(dir), [], "no file reads as no catalog");
   await saveCommandCatalog(dir, ["compact", "llama"]);
-  assert.deepEqual(await loadCommandCatalog(dir), ["compact", "llama"]);
+  assert.deepEqual(loadCommandCatalog(dir), ["compact", "llama"]);
   await writeFile(joinPath(dir, "commands.json"), "{ not json", "utf8");
-  assert.deepEqual(await loadCommandCatalog(dir), [], "a damaged file reads as no catalog");
+  assert.deepEqual(loadCommandCatalog(dir), [], "a damaged file reads as no catalog");
 }
 
 console.log("command-catalog ok");

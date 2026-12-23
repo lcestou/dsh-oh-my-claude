@@ -540,6 +540,10 @@ export interface OptionalServices {
   /** Mirrors: @deepseek-ai/dsh-app-boot `ProfileContext`, narrowed to its directory. dsh provides it
    *  on the host before any plugin loads (profile-boot, 0.2.2-rc.1), so it is there at `apply`. */
   profileContext: { readonly dir: string };
+  /** Mirrors: the launcher's readiness signal (`dsh/profile-boot`), which commits once every plugin
+   *  has mounted. dsh-api-gateway admits no page's WebSocket before it. A listener added after the
+   *  commit runs inside the call. Absent under a launcher that provides none. */
+  appReady: { onReady(listener: () => void): () => void };
   /** Mirrors: @deepseek-ai/dsh-session-query `SessionQueryEngine.observeSession`, narrowed to the
    *  header and events a wake reads. Works for a session dsh has not loaded, without loading it. */
   sessionQuery: SessionQueryReader;

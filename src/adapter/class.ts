@@ -3192,14 +3192,37 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * three, then the catalog saved on disk. A box where Claude never ran has no catalog and still
    * needs the three: `/temporary` typed before the first turn went to Claude as a message. The
    * load answers `[]` on any failure; a failed bridge rejects.
+   *
+   * The catalog goes in from dsh's boot signal, in one tick. dsh lets no page open its event stream
+   * before that signal, so the hundreds of `commands/change` reach nobody, and a tab that was open
+   * across the restart asks for each session's commands once, when it connects again. Not earlier:
+   * every plugin has mounted by then, so a name one of them owns is still seen as taken. A signal
+   * that has already fired (the plugin switched on in a running dsh) means a page may be connected,
+   * and the names go in spaced.
    */
-  async restoreCommands(): Promise<void> {
+  restoreCommands(): Promise<void> {
     this.registerOwnCommands();
-    const names = await loadCommandCatalog(this.stateDir);
 
-    if (names.length > 0) {
-      await this.bridgeCommands(names, undefined, false);
+    const restore = async (atOnce: boolean) => {
+      const names = loadCommandCatalog(this.stateDir);
+
+      if (names.length > 0) {
+        await this.bridgeCommands(names, undefined, false, atOnce);
+      }
+    };
+
+    const appReady = this.ctx?.get("appReady");
+
+    if (!appReady) {
+      return restore(false);
     }
+
+    return new Promise((resolve) => {
+      let booting = false;
+      // dsh calls the listener inside this very call when the signal has already fired.
+      appReady.onReady(() => resolve(restore(booting)));
+      booting = true;
+    });
   }
 
   /** Register the plugin's own three commands, each once, and answer dsh's command service;
@@ -3234,12 +3257,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * a `commands_changed` bridging at once cannot both claim a name.
    *
    * `fromFrame` is false for a restore (the saved file, or the catalog a hot reload carried): those
-   * names are bridged but not stamped as seen in the saved catalog.
+   * names are bridged but not stamped as seen in the saved catalog. `atOnce` drops the spacing, for
+   * a caller that knows no page is connected.
    */
   async bridgeCommands(
     names: Array<string>,
     agent: Agent | undefined,
     fromFrame = true,
+    atOnce = false,
   ): Promise<void> {
     // The plugin's own three first: three registrations cannot overrun the tab, and spaced behind
     // a full catalog they would reach the menu seconds after a restart.
@@ -3278,7 +3303,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         continue;
       }
 
-      await sleep(25);
+      if (!atOnce) {
+        await sleep(25);
+      }
 
       // A reload or toggle during the wait leaves this instance dead: its registrations would
       // throw on the inactive scope, and the instance mounted now bridges for itself.
