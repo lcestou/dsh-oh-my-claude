@@ -5969,11 +5969,13 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     void saveStarter(this.stateDir, key, text);
   }
 
-  /** Persist a session's aside ring to disk so an answer survives a restart, eviction or hot reload. */
+  /** An answer or a dismissal changed a session's aside ring: save it, so it survives a restart,
+   *  eviction or hot reload, and tell the session's tabs, whose own read is 30 s apart. */
   persistAsides(sessionId: string) {
     const ring = this.sideQuestions.get(sessionId);
 
     if (ring) {
+      this.publishAsides(sessionId);
       void saveAsides(this.stateDir, sessionId, ring);
     }
   }
