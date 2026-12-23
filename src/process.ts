@@ -2947,6 +2947,9 @@ export class ClaudeProcess {
   /** Reattached with the last dsh's turn cut short: that turn's messages are in dsh's log without a
    *  reply, so dsh sends them again. Cleared by the next turn, which marks them as sent. */
   cutTurn: boolean = false;
+  /** Claude is in a turn: it has written output of one and no `result` yet, or was reattached in the
+   *  middle of one. Says so for a turn it runs by itself too, which `busy` does not. */
+  turnOpen: boolean = false;
   /** With `cutTurn`: that turn's prompt is known to be Claude's, or on its way to the box again, so
    *  no output is needed as proof. A hold's record says so, and a keeper's. */
   cutPromptHanded: boolean = false;
@@ -3119,6 +3122,13 @@ export class ClaudeProcess {
       // up, or a tool that outlasts the drain window after a restart (#241 review).
       if (TURN_FRAME_TEXT.test(line)) {
         this.lastUsed = Date.now();
+
+        // A background subagent's frames name the call they belong to and come after the turn too.
+        if (isResultLine(line)) {
+          this.turnOpen = false;
+        } else if (!line.includes('"parent_tool_use_id":"')) {
+          this.turnOpen = true;
+        }
       }
 
       // Only nextEvent takes from the queue, and it takes lines in the order they were queued.

@@ -47,6 +47,9 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - Messages that waited in a session's queue when dsh was restarted are delivered after the restart, once each. dsh drops them when it stops.
 - Messages queued behind a Stop are still in the queue after a dsh restart, and wait for you to go on.
 - Narrowing a session's access no longer starts a new Claude on the next turn.
+- A session that was waiting in a dsh tool when dsh restarted, such as a lead waiting for a subagent or a subagent waiting for a background job, is continued after the restart like any other.
+- A Claude that works on by itself after a restart is no longer ended to make room for another one. `maxProcesses` counted it as idle.
+- After a dsh restart, a session is told once which of its dsh background jobs were lost, with their ids and commands. Nothing is run again, and a stopped session stays stopped.
 - Changing a session's access reaches a running Claude at once, wherever you change it: the shield, `/permission` or another tab.
 - When dsh's approval policy refuses a command without asking anyone, Claude is no longer told that you denied it.
 - After a dsh restart, the saved slash commands are back in the menu at once. An open tab no longer sends over a thousand requests in the first ten seconds to rebuild it.

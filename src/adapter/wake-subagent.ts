@@ -1,20 +1,34 @@
+import type { SessionEvent } from "../dsh.js";
 import { hasPendingNotice } from "../state.js";
+import { stoppedSince } from "./waiting-messages.js";
 import { RECONNECT_TEXT, RELOAD_TEXT, RESTART_TEXT } from "./turn.js";
+
+/** What a wake has to know of a subagent's session. */
+export interface SubagentLink {
+  parentId: string;
+  /** A restart notice already waits in its inbox. */
+  noticePending: boolean;
+  /** Its last turn was stopped, by a person or by its parent. */
+  stopped: boolean;
+}
 
 /** The parent of a subagent's session and whether a restart notice already waits in its inbox, or
  *  undefined for any other session: a fork carries a parent too, but dsh resumes it like a root.
  *  `events` is called only for a subagent's session, so a caller can pass a lazy read. */
 export function subagentLinkOf(
   header: { parentSession?: string; origin?: string },
-  events: () => Iterable<{ type: string; data?: unknown }>,
-): { parentId: string; noticePending: boolean } | undefined {
+  events: () => ReadonlyArray<SessionEvent>,
+): SubagentLink | undefined {
   if (header.origin !== "subagent" || !header.parentSession) {
     return undefined;
   }
 
+  const log = events();
+
   return {
     parentId: header.parentSession,
-    noticePending: hasPendingNotice(events(), "dsh-oh-my-claude", [
+    stopped: stoppedSince(log, 0),
+    noticePending: hasPendingNotice(log, "dsh-oh-my-claude", [
       RESTART_TEXT,
       RECONNECT_TEXT,
       RELOAD_TEXT,
