@@ -12,7 +12,7 @@
 import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { ChildProcess, SpawnOptions } from "node:child_process";
-import { readFileSync, rmSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { serverText } from "./locale.js";
 import { shqCommand, sshArgs } from "./process.js";
@@ -72,18 +72,64 @@ export function sshTokenPath(stateDir: string, host: string): string {
   return join(stateDir, "ssh-tokens", host === THIS_BOX ? ".this-box" : slug(host));
 }
 
-/** The stored login token for a host, or undefined if the box was never logged in from the panel. */
-export function readSshToken(stateDir: string, host: string): string | undefined {
+/** A token file's content, or undefined when there is none. Anything that is not a whole token reads
+ *  as no login. The spawn env, the hold script and the panel's login badge all route through here,
+ *  so a truncated file left by an older build stops being injected and stops being reported as
+ *  logged in, in one place. */
+function tokenIn(path: string): string | undefined {
   try {
-    const t = readFileSync(sshTokenPath(stateDir, host), "utf8").trim();
+    const t = readFileSync(path, "utf8").trim();
 
-    // Anything that is not a whole token reads as no login. The spawn env, the hold script and the
-    // panel's login badge all route through here, so a truncated file left by an older build stops
-    // being injected and stops being reported as logged in, in one place.
     return TOKEN_ONLY_RE.test(t) ? t : undefined;
   } catch {
     return undefined;
   }
+}
+
+/** Every token seen per state dir, for `knownSshTokens`. */
+const seen = new Map<string, Set<string>>();
+
+/**
+ * Every box's login token this process could have handed to a Claude, for the session log's mask.
+ * The files are read on the first call only: a token saved later is added when `readSshToken` hands
+ * it out, and one removed since stays, because a Claude started with it may still be running.
+ */
+export function knownSshTokens(stateDir: string): ReadonlySet<string> {
+  let known = seen.get(stateDir);
+
+  if (known === undefined) {
+    known = new Set();
+    seen.set(stateDir, known);
+    const dir = join(stateDir, "ssh-tokens");
+    let names: Array<string> = [];
+
+    try {
+      names = readdirSync(dir);
+    } catch {
+      // No box was ever logged in this way.
+    }
+
+    for (const name of names) {
+      const token = tokenIn(join(dir, name));
+
+      if (token !== undefined) {
+        known.add(token);
+      }
+    }
+  }
+
+  return known;
+}
+
+/** The stored login token for a host, or undefined if the box was never logged in from the panel. */
+export function readSshToken(stateDir: string, host: string): string | undefined {
+  const token = tokenIn(sshTokenPath(stateDir, host));
+
+  if (token !== undefined && !knownSshTokens(stateDir).has(token)) {
+    seen.get(stateDir)?.add(token);
+  }
+
+  return token;
 }
 
 /** Remove the host's stored SSH token. A token already gone is not an error. */

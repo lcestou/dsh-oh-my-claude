@@ -165,7 +165,7 @@ import {
 } from "../state.js";
 import { suggestRule } from "../permissions.js";
 import type { ToolMode, ToolModeInfo } from "../rows-probe.js";
-import { readSshToken, THIS_BOX } from "../ssh-login.js";
+import { knownSshTokens, readSshToken, THIS_BOX } from "../ssh-login.js";
 import { CHILD_ENV, SECURE_STORAGE_ENV, childEnv, errorText, windowEnvPairs } from "../process.js";
 import {
   KEEPER_OFF,
@@ -693,7 +693,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     if (config.redactSecrets) {
       const inherited = buildRedactor(process.env);
-      this.redact = (text) => buildRedactor(this.handedSecrets())(inherited(text));
+      this.redact = (text) => this.maskHanded(inherited(text));
     }
 
     this.displayName =
@@ -6321,14 +6321,18 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     return Object.keys(over).length === 0 ? undefined : over;
   }
 
-  /** The secrets this plugin itself puts in Claude's environment, which dsh's own environment does
-   *  not hold, so the mask has to be told. Read on every use: the bridge starts after the
-   *  constructor, and a login can change while a session runs. */
-  private handedSecrets(): Record<string, string | undefined> {
-    return {
-      [KEY_ENV]: this.mcp?.key,
-      CLAUDE_CODE_OAUTH_TOKEN: readSshToken(STATE_DIR, this.config.sshHost || THIS_BOX),
-    };
+  /** Masks the secrets this plugin itself puts in a Claude's environment, which dsh's own does not
+   *  hold. Looked up on every use: the bridge starts after the constructor, and a login can change
+   *  while a session runs. Every box's token counts, since a workspace on an SSH box runs under the
+   *  default mount with that box's login. */
+  private maskHanded(text: string): string {
+    let out = this.mcp?.key ? text.replaceAll(this.mcp.key, `[redacted:${KEY_ENV}]`) : text;
+
+    for (const token of knownSshTokens(STATE_DIR)) {
+      out = out.replaceAll(token, "[redacted:CLAUDE_CODE_OAUTH_TOKEN]");
+    }
+
+    return out;
   }
 
   /** What a `claude` started on `host` is handed: the box's panel login, withheld from a turn
