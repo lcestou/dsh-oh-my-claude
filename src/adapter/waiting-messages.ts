@@ -5,25 +5,37 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Message } from "@deepseek-ai/dsh-llm";
-import { isRec, stringOf } from "../decode.js";
+import { isRec, numberValue, stringOf } from "../decode.js";
 import type { SessionEvent } from "../dsh.js";
 
-/** Session id to message ids, in the order they waited. */
-type Waiting = Record<string, Array<string>>;
+/** What waited in one session: when dsh dropped it, and the message ids in their order. */
+interface Entry {
+  at: number;
+  ids: Array<string>;
+}
+
+/** Session id to what waited there. */
+type Waiting = Record<string, Entry>;
+
+/** How long an entry counts. A message that turns up days later is one the person has long sent
+ *  again, and an entry nobody claims (its session deleted, say) has to go some time. */
+const KEPT_MS = 24 * 60 * 60 * 1000;
 
 /** Beside the busy file, so each mounted account keeps its own. */
 const fileIn = (dir: string): string => join(dir, "waiting-messages.json");
 
-/** What was written down, or nothing when the file is missing or damaged. */
+/** What was written down in the last day, or nothing when the file is missing or damaged. */
 export function readWaiting(dir: string): Waiting {
   const waiting: Waiting = {};
 
   try {
     const stored: unknown = JSON.parse(readFileSync(fileIn(dir), "utf8"));
 
-    for (const [sessionId, ids] of isRec(stored) ? Object.entries(stored) : []) {
-      if (Array.isArray(ids)) {
-        waiting[sessionId] = ids.flatMap((id) => stringOf(id) ?? []);
+    for (const [sessionId, entry] of isRec(stored) ? Object.entries(stored) : []) {
+      const at = isRec(entry) ? numberValue(entry.at) : undefined;
+
+      if (isRec(entry) && Array.isArray(entry.ids) && at && Date.now() - at < KEPT_MS) {
+        waiting[sessionId] = { at, ids: entry.ids.flatMap((id) => stringOf(id) ?? []) };
       }
     }
   } catch {
@@ -44,11 +56,14 @@ function store(dir: string, waiting: Waiting): void {
 /** Add `ids` to what is waiting for a session. */
 export function noteWaiting(dir: string, sessionId: string, ids: ReadonlyArray<string>): void {
   const waiting = readWaiting(dir);
-  waiting[sessionId] = [...new Set([...(waiting[sessionId] ?? []), ...ids])];
+  waiting[sessionId] = {
+    at: Date.now(),
+    ids: [...new Set([...(waiting[sessionId]?.ids ?? []), ...ids])],
+  };
   store(dir, waiting);
 }
 
-/** Drop a session's entry once its messages are back in its queue, or cannot be put back. */
+/** Drop a session's entry once its messages are back in its queue. */
 export function forgetWaiting(dir: string, sessionId: string): void {
   const { [sessionId]: gone, ...rest } = readWaiting(dir);
 

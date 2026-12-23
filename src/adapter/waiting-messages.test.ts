@@ -2,7 +2,7 @@
 // cancel empties the queue in the log, and the next boot found nothing to deliver: a prompt sent
 // to a busy session from another one was gone without a word.
 import { strict as assert } from "node:assert";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Message } from "@deepseek-ai/dsh-llm";
@@ -21,8 +21,11 @@ let log: Array<SessionEvent> = [];
 
 const session = fakeSession({ id: asSessionId("s"), snapshotEvents: () => log });
 
+/** The message ids written down for the session. */
+const noted = () => readWaiting(stateDir).s?.ids ?? [];
+
 /** One run of dsh over that log: its adapter, its session's running turn and what it delivered. */
-const boot = (archived = false) => {
+const boot = ({ archived = false, elsewhere = false } = {}) => {
   const listeners: Array<(...args: Array<unknown>) => void> = [];
   const delivered: Array<string> = [];
 
@@ -63,7 +66,7 @@ const boot = (archived = false) => {
         }
       },
       sessions: { get: () => session },
-      agents: { get: () => agent },
+      agents: { get: () => (elsewhere ? undefined : agent) },
       services: { workspaceRegistry },
     }),
     Config({}),
@@ -144,21 +147,36 @@ dsh.queue("kept");
 
 await dsh.cancel("next-turn", 1, "disposed");
 
-assert.deepEqual(readWaiting(stateDir), { s: ["kept"] });
+assert.deepEqual(noted(), ["kept"]);
 
-dsh = boot(true);
+// Not ours to deliver: the session is archived, or runs in another dsh on this state folder. Both
+// leave the message for whoever can.
+for (const run of [{ archived: true }, { elsewhere: true }]) {
+  dsh = boot(run);
+  await dsh.adapter.restoreWaiting(0, 1);
+  assert.deepEqual(dsh.delivered, []);
+  assert.deepEqual(noted(), ["kept"]);
+}
+
+// Nobody could for more than a day.
+writeFileSync(
+  join(stateDir, "waiting-messages.json"),
+  JSON.stringify({ s: { at: Date.now() - 25 * 60 * 60 * 1000, ids: ["kept"] } }),
+);
+
+dsh = boot();
 
 await dsh.adapter.restoreWaiting(0, 1);
 
-assert.deepEqual(dsh.delivered, [], "an archived session is not opened for it");
+assert.deepEqual(dsh.delivered, []);
 
-assert.deepEqual(readWaiting(stateDir), {});
+log = [];
 
 dsh.queue("stopped");
 
 await dsh.cancel("next-turn", 1, "user");
 
-assert.deepEqual(readWaiting(stateDir), {});
+assert.deepEqual(noted(), []);
 
 // Steers: Claude has the first already, and a notice of this plugin's own is said anew.
 log = [];
@@ -189,6 +207,6 @@ dsh.append("agent/inbox/spliced", {
 
 await dsh.cancel("next-step", 3, "disposed");
 
-assert.deepEqual(readWaiting(stateDir), { s: ["unread"] });
+assert.deepEqual(noted(), ["unread"]);
 
 rmSync(stateDir, { recursive: true, force: true });

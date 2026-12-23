@@ -7161,13 +7161,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   }
 
   /** One session's share of `restoreWaiting`: behind the notice that continues its cut turn, once
-   *  dsh has its agent. Given up after `tries` looks, since a message that turns up days later is
-   *  one the person has long sent again. A subagent's agent comes back only through its parent. */
+   *  dsh has its agent. After `tries` looks the entry is left where it is: the session may belong
+   *  to another dsh on this state folder, or be archived for now, and its age removes it. A
+   *  subagent's agent comes back only through its parent. */
   private async restoreWaitingIn(sessionId: string, everyMs: number, tries: number): Promise<void> {
     // Asking dsh for an archived session's agent would open it again.
     if (this.isArchived(sessionId)) {
-      forgetWaiting(this.stateDir, sessionId);
-
       return;
     }
 
@@ -7188,7 +7187,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
       // Nothing awaits between this read of the log and the writes to it, so a second instance that
       // comes here finds the messages queued.
-      const ids = new Set(readWaiting(this.stateDir)[sessionId]);
+      const ids = new Set(readWaiting(this.stateDir)[sessionId]?.ids);
       const back = canceledMessages(events).filter(({ message }) => ids.has(String(message.id)));
 
       for (const { message } of back) {
@@ -7204,8 +7203,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return;
     }
 
-    forgetWaiting(this.stateDir, sessionId);
-    await trace(join(this.stateDir, "resume.log"), `waiting ${sessionId}: given up, no agent`);
+    await trace(join(this.stateDir, "resume.log"), `waiting ${sessionId}: left, no agent here`);
   }
 
   /** Every 2 s for a minute: a reply waiting in an adopted process's queue opens a dsh turn, and the
