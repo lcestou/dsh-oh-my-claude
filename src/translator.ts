@@ -439,6 +439,8 @@ const BENIGN_EVENTS = new Set([
   "timeout",
   "dsh_relay",
   "keep_alive",
+  // Where a line that carries a uuid stands: queued, started, completed.
+  "command_lifecycle",
 ]);
 
 // stream_event sub-types with no renderable delta (SSE bookkeeping).

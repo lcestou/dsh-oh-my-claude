@@ -81,6 +81,7 @@ import {
   decodeCliModels,
   elicitationQuestions,
   elicitationResult,
+  isOwnTurnResult,
   decodeTitle,
   toJsonValue,
   nodeSpawner,
@@ -2939,6 +2940,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       spec.child = spawnMode;
     }
 
+    const promptId = randomUUID();
+
     return {
       cwd,
       args,
@@ -2946,8 +2949,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       spec,
       accessMode,
       input: stdin
-        ? buildInput(prompt, images, undefined, this.composedFor(options.sessionId, prompt))
+        ? buildInput(prompt, images, promptId, this.composedFor(options.sessionId, prompt))
         : null,
+      promptId,
       drops,
       copies,
       sizes,
@@ -9574,6 +9578,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       });
     }
 
+    proc.promptId = prep.promptId;
     proc.promptSentAt = Date.now();
     notifier.cancel(cont.options.sessionId);
     // The guess was for the prompt that just went out; the result that follows brings a new one,
@@ -10481,11 +10486,20 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         return "retry";
       }
 
-      if (event.type === "result" && proc.staleResults > 0) {
-        // End of a turn Claude ran on its own between prompts (see ClaudeProcess.countStaleResults).
+      const stale = proc.staleResults > 0;
+
+      // After a Stop the next result ends the step, whichever turn it stopped.
+      if (
+        event.type === "result" &&
+        (stale || (!tr.aborting && isOwnTurnResult(event, proc.promptId)))
+      ) {
+        // End of a turn Claude ran on its own, before the prompt was written (see
+        // ClaudeProcess.countStaleResults) or ahead of answering it (see isOwnTurnResult).
         // Its text already streamed into this step. On a wake-only turn the last one ends the
         // turn; under a real prompt, draw a rule and keep reading for the real reply.
-        proc.staleResults--;
+        if (stale) {
+          proc.staleResults--;
+        }
 
         if (wakeOnly && proc.staleResults === 0) {
           yield* tr.translate(event);
@@ -10493,7 +10507,13 @@ export class ClaudeCodeAdapter extends LlmAdapter {
           return "finished";
         }
 
-        yield* tr.wholeBlock("text", "\n\n---\n\n");
+        // Its first chunk was not the reply's.
+        firstChunkAt = 0;
+
+        // A leftover task's notice can end without a word from Claude: nothing to set apart.
+        if (event.num_turns !== 0) {
+          yield* tr.wholeBlock("text", "\n\n---\n\n");
+        }
 
         return "continue";
       }
@@ -10727,6 +10747,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     try {
       // A relay dsh never answered would otherwise hand its figures to the next turn.
       if (cont.mode === "prompt") {
+        proc.promptId = undefined;
         this.liveTurn.delete(options.sessionId);
         hub.flush(`live-turn:${options.sessionId}`, {
           kind: "live-turn",
