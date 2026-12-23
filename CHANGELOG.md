@@ -12,7 +12,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Changed
 
-- `redactSecrets` also masks variables named `*_PASS` or `*PASSPHRASE`, the password inside an address such as `DATABASE_URL`, the key of the plugin's own tool bridge and the login made in the panel.
+- `redactSecrets` also masks variables named `*_PASS` or `*PASSPHRASE`, the password inside an address such as `DATABASE_URL`, the key of the plugin's own tool bridge, the login made in the panel and the logins of your SSH boxes.
 - The problem report and phone notices also mask GitLab, Google, Stripe, Hugging Face and Tailscale keys, Slack app tokens, JWTs and passwords inside addresses.
 - Green, amber and red words are dark enough to read in light mode, and red is light enough in dark mode. On white, amber read at 2.2:1 and green at 2.3:1; each is now at least 4.5:1.
 
@@ -25,6 +25,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - Claude is told when an attached image, or an image in a dsh tool's result, could not be loaded. It used to be left out without a word.
 - A picture from a dsh tool that Claude calls while working on its own reaches Claude as a picture.
 - A prompt with a pasted image whose file name holds a quote comes back clean in prompt history and Rewind.
+- Rewind and prompt recall bring back only the `/skill` line you typed, without the skill's instructions sent along with it.
 - The diff of an edit that only deletes text stays after the edit is done.
 - Moving the access shield off Full access while Claude works takes effect at once: the next command asks. It used to wait for the end of the turn.
 - A failed command no longer shows its whole command line, which could hold a key. A failed Tailscale join shows Tailscale's own reason.
