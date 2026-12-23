@@ -538,16 +538,18 @@ export class ClaudeUpdater {
       const to = await installedClaude(this.opts.exec);
       // Success is the version moving, not the CLI's wording: a later CLI may say it differently.
       const ok = to !== null && from !== null && isNewer(from, to);
-      const failed = !ok && r.error !== undefined;
+      // Without a version afterwards nobody knows what the run did, so it can be tried again.
+      const failed = !ok && (r.error !== undefined || to === null);
 
       // The CLI ends a failure with a hint to run `claude doctor`; the reason is in the lines before.
-      const note = failed
-        ? r.error
-            ?.trim()
-            .replace(/^Error:\s*/i, "")
-            .replaceAll(/\s*\n\s*/g, ". ")
-            .slice(0, 200)
-        : lastLine(r.out, r.error);
+      const note =
+        failed && r.error !== undefined
+          ? r.error
+              .trim()
+              .replace(/^Error:\s*/i, "")
+              .replaceAll(/\s*\n\s*/g, ". ")
+              .slice(0, 200)
+          : lastLine(r.out, r.error);
 
       const entry: ClaudeUpdateEntry = { at: this.tick(), from, to, by, ok };
 
@@ -563,12 +565,7 @@ export class ClaudeUpdater {
 
       // The CLI declined, was capped, or is on a slower channel than the pointer: do not offer
       // this release again; the entry's note says why in the CLI's words.
-      if (
-        !ok &&
-        !failed &&
-        next.latest !== undefined &&
-        (to === null || isNewer(to, next.latest))
-      ) {
+      if (!ok && !failed && next.latest !== undefined && to !== null && isNewer(to, next.latest)) {
         next.skipped = next.latest;
       }
 

@@ -340,6 +340,92 @@ const prep = fakePrep({ input: prompt });
   );
 }
 
+// The same Stop, then a side question: it is the whole turn, and the stopped work does not start again.
+{
+  const cli = held("btw");
+  const stop = new AbortController();
+  const asked: Array<string> = [];
+  adapter.acquire = async () => ({ prep, proc: cli.proc });
+
+  adapter.askSideQuestion = (_session, question) => {
+    asked.push(question);
+  };
+
+  const turn = (async () => {
+    for await (const _ of adapter.stream(userTurn("btw", "go", { signal: stop.signal }))) {
+      // only the end matters
+    }
+  })();
+
+  while (cli.prompts.length === 0) {
+    await tick();
+  }
+
+  stop.abort();
+  cli.say([{ type: "result", subtype: "error_during_execution", is_error: true }]);
+  await turn;
+
+  const messages = [
+    ["u-btw", "go"],
+    ["aside", "/btw what time is it"],
+  ].map(([id = "", text = ""]) => ({
+    id: MessageId(id),
+    role: "user" as const,
+    content: [{ type: "text" as const, text }],
+    source: { kind: "user" as const },
+  }));
+
+  for await (const _ of adapter.stream({ ...userTurn("btw"), messages })) {
+    // only what was asked and written matters
+  }
+
+  assert.equal(asked.length, 1, "the side question is asked");
+  assert.equal(cli.prompts.length, 1, "and the stopped prompt is not written again");
+}
+
+// What a closing turn drops with the answer to its Stop: its own output, and nothing older.
+{
+  const { proc } = held("tail");
+
+  const older = [
+    JSON.stringify(delta("BACKGROUND")),
+    JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "BACKGROUND" }),
+  ];
+
+  const notice = JSON.stringify({
+    type: "system",
+    subtype: "task_notification",
+    task_id: "t",
+    status: "completed",
+  });
+
+  const answer = JSON.stringify({
+    type: "result",
+    subtype: "error_during_execution",
+    is_error: true,
+  });
+
+  const used: Array<number> = [];
+
+  /** Close a turn that had `stale` background results to read when its Stop was answered. */
+  const close = (stale: number) => {
+    used.length = 0;
+    proc.used = (index: number) => used.push(index);
+    proc.queue.lines = [...older, JSON.stringify(delta("STOPPED")), notice, answer];
+    proc.queuedIndexes = [10, 11, 12, 13, 14];
+    proc.staleResults = stale;
+    proc.interruptAnswer = answer;
+    proc.dropStoppedTail();
+
+    return [...proc.queue.lines];
+  };
+
+  assert.deepEqual(close(1), [...older, notice], "the unread background reply stays");
+  assert.deepEqual(proc.queuedIndexes, [10, 11, 13], "with its lines still unacknowledged");
+  assert.deepEqual(used, [12, 14], "and the stopped output counts as used");
+  assert.deepEqual(close(0), [notice], "with none owed, all but the notice goes");
+}
+
 rmSync(adapter.stateDir, { recursive: true, force: true });
 
 console.log("stop then prompt ok");

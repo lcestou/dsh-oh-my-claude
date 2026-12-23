@@ -651,7 +651,7 @@ export function buildArgs({
       url: mcp.url,
       headers: { [KEY_HEADER]: `\${${KEY_ENV}}` },
       // Under `isolate` the per-server field would otherwise cut isolate's longer limit back to the
-      // hour: the CLI takes this field over MCP_TOOL_TIMEOUT for the server's total too.
+      // 70 minutes: the CLI takes this field over MCP_TOOL_TIMEOUT for the server's total too.
       timeout: Number((config.isolate ? ISOLATED_ENV : CHILD_ENV).MCP_TOOL_TIMEOUT),
     };
 

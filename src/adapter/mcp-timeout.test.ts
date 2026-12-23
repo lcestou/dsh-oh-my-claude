@@ -13,7 +13,7 @@ assert.equal(dsh.timeout, 4_200_000);
 assert.equal(dsh.type, "http");
 
 // Under `isolate` the entry takes isolate's longer limit: the CLI reads this field before
-// MCP_TOOL_TIMEOUT for the server's total, so the hour would cut it back.
+// MCP_TOOL_TIMEOUT for the server's total, so the usual limit would cut it back.
 {
   const iso = buildArgs({
     model: "m",

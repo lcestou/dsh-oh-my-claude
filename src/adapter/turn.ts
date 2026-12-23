@@ -641,7 +641,7 @@ export function wakeOnlyTurn(
 /** Drop messages Claude already received live on stdin (matched by `steerKey`). */
 export function dropSent<T extends LooseMessage>(
   messages: Array<T> | undefined,
-  sent: Set<string> | undefined,
+  sent: ReadonlySet<string> | undefined,
 ): Array<T> {
   if (!sent || sent.size === 0) {
     return messages ?? [];

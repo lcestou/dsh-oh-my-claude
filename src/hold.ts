@@ -316,6 +316,8 @@ export function holdHandle(
   /** The indexes in `unused` that are a turn's `result`. */
   const results = new Set<number>();
   let lineIndex = 0;
+  /** `lineIndex` when a prompt was last handed over: a result before it ends an older turn. */
+  let promptedFrom = 0;
   let resolveDone: ((v: { exitCode: number | null; signal: string | null }) => void) | undefined;
 
   const done = new Promise<{ exitCode: number | null; signal: string | null }>((r) => {
@@ -474,7 +476,11 @@ export function holdHandle(
 
         const message = { client, n: ++lastSent, line };
         mail.unsent.push(message);
-        mail.prompted ||= isPromptLine(line);
+
+        if (isPromptLine(line)) {
+          mail.prompted = true;
+          promptedFrom = lineIndex;
+        }
 
         if (current && ready) {
           sendLine(current, message);
@@ -519,7 +525,7 @@ export function holdHandle(
         unused.delete(index);
         used = markUsed(used, ...span);
 
-        if (results.delete(index)) {
+        if (results.delete(index) && index >= promptedFrom) {
           mail.prompted = false;
         }
 

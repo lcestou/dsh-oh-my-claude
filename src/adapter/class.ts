@@ -8552,6 +8552,15 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
   }
 
+  /** `messages` without a prompt that was stopped before it drew a reply. dsh lists it again beside
+   *  whatever comes next, and an aside or a terminal's turn must not start that work again. */
+  private withoutStopped(sessionId: string, messages: SessionOptions["messages"]) {
+    return dropSent(
+      messages,
+      this.processes.get(registryKey(this.providerId, sessionId))?.stoppedPrompt,
+    );
+  }
+
   /**
    * How this dsh request continues the session's Claude process, if at all:
    * - `relay`: parked on relayed tool call(s) and dsh brought every result: answer them, keep going.
@@ -9114,7 +9123,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // Nothing else was typed and no step is waiting on us: the aside is the whole turn.
       const midTurn = held?.alive === true && (held.relays.size > 0 || held.parked !== undefined);
 
-      if (!midTurn && !hasPendingInput(messages, { sent: held?.sent })) {
+      const typed = this.withoutStopped(options.sessionId, messages);
+
+      if (!midTurn && !hasPendingInput(typed, { sent: held?.sent })) {
         yield* new Translator({ toolActivity: false }).wholeBlock(
           "text",
           `Asked as a side question. The answer opens in the ✻ aside bubble.`,
@@ -9137,7 +9148,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       options = { ...options, messages };
       yield* this.streamMirror(options.sessionId, stream);
 
-      if (!typedAfterMirror(messages)) {
+      if (!typedAfterMirror(this.withoutStopped(options.sessionId, messages))) {
         yield { type: "finish", reason: { kind: "stop" } };
         setTimeout(() => void this.pumpMirror(options.sessionId), 1000).unref?.();
 
@@ -9161,7 +9172,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         mirrorReply(flight.turn, this.config.toolTextLimit),
       );
 
-      if (!typedAfterMirror(messages)) {
+      if (!typedAfterMirror(this.withoutStopped(options.sessionId, messages))) {
         yield { type: "finish", reason: { kind: "stop" } };
         // The next exchange, once dsh has closed this turn: a followup sent while it closes would
         // ride in as a steer. ponytail: a fixed second stands in for a turn/end hook dsh does not

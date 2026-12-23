@@ -177,6 +177,9 @@ function main(dir: string) {
    *  for a box: the next dsh must not send it again out of its own log. Only for a client that
    *  acknowledges, as nothing would clear it for another. */
   let prompted = false;
+  /** The last stdout line there was when that message was written. A result up to it ends an older
+   *  turn, one Claude ran on its own, and says nothing about this message. */
+  let promptedAfter = 0;
   let lastOut = 0;
   let dropped = 0;
   const attached = () => client !== undefined && !client.destroyed;
@@ -348,7 +351,7 @@ function main(dir: string) {
   const used = (n: number) => {
     unacked.delete(n);
 
-    if (results.delete(n)) {
+    if (results.delete(n) && n > promptedAfter) {
       setPrompted(false);
     }
   };
@@ -453,6 +456,7 @@ function main(dir: string) {
           child.stdin.write(msg.line);
 
           if (isPromptLine(msg.line)) {
+            promptedAfter = lastOut;
             setPrompted(clientAcks);
           }
         }

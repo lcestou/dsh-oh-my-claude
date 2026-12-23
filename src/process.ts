@@ -1715,6 +1715,21 @@ export function elicitationResult(
   return Object.keys(content).length > 0 ? { action: "accept", content } : { action: "cancel" };
 }
 
+/** True for the CLI's notice that a background task ended; a text that mentions the name is not. */
+export function isTaskNotice(line: string): boolean {
+  if (!line.includes("task_notification")) {
+    return false;
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(line);
+
+    return isRec(parsed) && parsed.type === "system" && parsed.subtype === "task_notification";
+  } catch {
+    return false;
+  }
+}
+
 /** True for the CLI's `background_tasks_changed` frame, the snapshot of its live background tasks;
  *  a tool's text that merely mentions the name is another frame type and is false. */
 export function isBackgroundTasksFrame(line: string): boolean {
@@ -3349,16 +3364,47 @@ export class ClaudeProcess {
 
   /** Called as a turn closes. The answer to its Stop can land in that same moment: `busy` still set,
    *  so `noteIdleResult` left it to the turn, which reads no more. What is unread up to and with
-   *  that answer is the stopped turn's, and the next turn would draw it as its own. */
+   *  that answer is the stopped turn's, and the next turn would draw it as its own. Kept for that
+   *  next turn: the rest of a background reply the stopped turn had not read to its end
+   *  (`staleResults`), and the notice that a background task ended. */
   dropStoppedTail() {
     const at = this.interruptAnswer ? this.queue.lines.lastIndexOf(this.interruptAnswer) : -1;
     this.interruptAnswer = undefined;
-    // An injected line is an object and has no index of its own.
-    const texts = this.queue.lines.splice(0, at + 1).filter((l) => typeof l === "string");
 
-    for (const index of this.queuedIndexes.splice(0, texts.length)) {
-      this.used(index);
+    if (at === -1) {
+      return;
     }
+
+    const unread = this.queue.lines.splice(0, at + 1);
+
+    const older = unread
+      .slice(0, at)
+      .flatMap((l, i) => (typeof l === "string" && isResultLine(l) ? [i] : []))
+      .slice(0, this.staleResults);
+
+    const keepTo = older.at(-1) ?? -1;
+    const kept: typeof unread = [];
+    const keptIndexes: Array<number> = [];
+
+    for (const [i, line] of unread.entries()) {
+      const keep = i <= keepTo || (typeof line === "string" && isTaskNotice(line));
+
+      if (keep) {
+        kept.push(line);
+      }
+
+      // An injected line is an object and has no index of its own.
+      const index = typeof line === "string" ? this.queuedIndexes.shift() : undefined;
+
+      if (index !== undefined && keep) {
+        keptIndexes.push(index);
+      } else if (index !== undefined) {
+        this.used(index);
+      }
+    }
+
+    this.queue.lines.unshift(...kept);
+    this.queuedIndexes.unshift(...keptIndexes);
   }
 
   /** Count buffered `result` events with no turn reading them, so the loop can tell a real reply

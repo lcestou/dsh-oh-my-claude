@@ -467,6 +467,33 @@ assert.equal(lastLine("x".repeat(300), undefined)?.length, 200);
     "the record keeps the failure",
   );
 
+  // The update ends well, but no version comes back after it: nobody knows, so it stays on offer.
+  let ran = false;
+
+  const u5 = new ClaudeUpdater({
+    dir: dir2,
+    host: "mute",
+    label: "mute",
+    env: {},
+    exec: async (args) => {
+      if (args[0] === "update") {
+        ran = true;
+
+        return { out: "Successfully updated\n" };
+      }
+
+      return ran ? { out: "", error: "timed out" } : { out: "2.1.273 (Claude Code)\n" };
+    },
+    fetchFn: declinedFetch,
+    now: () => 5000,
+  });
+
+  await u5.check();
+  const mute = await u5.runUpdate("button");
+  assert.equal(mute.to, null);
+  assert.equal(mute.failed, true, "a run nobody can read is one to try again");
+  assert.equal(u5.state().skipped, undefined, "and does not skip the release");
+
   // Throwing exec: busy clears, next call is a fresh promise.
   const boomExec: Exec = async (args, _timeoutMs) => {
     execCalls.push(args);

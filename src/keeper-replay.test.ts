@@ -164,6 +164,23 @@ await until(() => prompted() === false);
 
 assert.equal(prompted(), false, "its result, used, does");
 
+// A result from before the prompt, read after it, ends an older turn.
+c.stdin.write("go\n");
+
+await until(() => seenByC.length >= 10);
+
+c.stdin.write('{"type":"user","text":"wait"}\n');
+
+await until(() => prompted() === true);
+
+for (let i = 5; i < 10; i++) {
+  c.ack?.(i);
+}
+
+await wait(300);
+
+assert.equal(prompted(), true, "an older result does not clear a newer prompt");
+
 console.log("keeper-replay ok");
 
 c.terminate();
