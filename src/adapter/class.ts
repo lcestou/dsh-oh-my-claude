@@ -5942,6 +5942,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     try {
       const { proc, claimedBefore } = await this.acquire({
         ...options,
+        // The access an old turn named says nothing about now: dsh answers, or it is read-only.
+        messages: options.messages.filter((m) => accessModeOf([m]) === undefined),
         signal: signal ?? AbortSignal.timeout(REVIVE_WAIT_MS),
       });
 

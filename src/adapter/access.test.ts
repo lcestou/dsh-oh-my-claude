@@ -228,6 +228,25 @@ assert.equal(await modeAfterRestart("full", mount({ permissionMode: "plan" })), 
   assert.equal(await modeAfterRestart("unknown", late), "plan", "never a wider guess");
 }
 
+// A side question starts the Claude of a session dsh has unloaded, from its last turn's messages.
+// The access they name is of that day; nobody can say what it is now.
+{
+  let mode: string | undefined;
+
+  adapter.acquire = async (options) => {
+    ({ mode } = (await adapter.prepare(options)).spec);
+
+    throw new Error("far enough");
+  };
+  adapter.lastTurnOptions.set("unloaded", {
+    ...userTurn("unloaded"),
+    sessionId: asSessionId("unloaded"),
+    messages: [context, prompt],
+  });
+  await adapter.revive("unloaded");
+  assert.equal(mode, "plan");
+}
+
 rmSync(adapter.stateDir, { recursive: true, force: true });
 
 console.log("access ok");
