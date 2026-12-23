@@ -225,6 +225,7 @@ import { Translator, HOOK_RUNS_KEPT, applyTaskPatch } from "../translator.js";
 import { accessOf, SHIELD_EVENTS, SHIELD_WAIT_MS } from "./access.js";
 import type { Shield } from "./access.js";
 import { keysOfTurnBefore } from "./cut-turn.js";
+import { canceledMessages, forgetWaiting, noteWaiting, readWaiting } from "./waiting-messages.js";
 import { stopSettled } from "./stop-settle.js";
 import { mergeStopped, stopLiveTasks } from "./stopped-tasks.js";
 import { addTrusted, folderTrust, shippedConfig, shortPath, tildePath } from "./trust.js";
@@ -463,6 +464,7 @@ import {
   wantedUltracode,
   WATCH_LOOKBACK_BYTES,
   isSpliceEvent,
+  isOwnSource,
 } from "./turn.js";
 import { relayedNotTyped, typedSteerUuid } from "../typed-steers.js";
 import type {
@@ -544,6 +546,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   sandboxPolicy?: PluginContext["sandboxPolicy"];
   /** Settles once `sandboxPolicy` is set, on the instance dsh hands it to; undefined elsewhere. */
   shieldReady?: Promise<void>;
+  /** The abort signal of each session's last dsh turn. Its reason tells a shutdown from a Stop, also
+   *  while the turn waits on a dsh tool and no step of it is streaming here. */
+  turnSignals = new Map<string, AbortSignal>();
+  /** Per session cut by a restart, the wait for the notice that continues it. */
+  reattaching = new Map<string, Promise<boolean>>();
   processes: Map<string, ClaudeProcess>;
   /** Per session, the timer that continues the task once its usage limit resets. */
   limitTimers: Map<string, ReturnType<typeof setTimeout>>;
@@ -855,6 +862,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
       if (!isSpliceEvent(event)) {
         return undefined;
+      }
+
+      if (event.data?.outcome === "canceled" && !event.data.inserted?.length) {
+        // The cancel that throws the queue away aborts the turn right after, in the same call.
+        queueMicrotask(() => this.keepWaiting(sessionId, event.seq));
       }
 
       if (event.data?.target === "next-turn") {
@@ -7047,7 +7059,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   reattachWake(proc: ClaudeProcess, sessionId: string, interrupted: ReadonlySet<string>): void {
     if (interrupted.has(sessionId)) {
       proc.cutTurn = true;
-      void this.drainAdopted(proc, sessionId);
+      this.reattaching.set(sessionId, this.drainAdopted(proc, sessionId));
 
       return;
     }
@@ -7059,6 +7071,92 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     void this.drainAdopted(proc, sessionId, undefined, undefined, WAKE_TEXT, () =>
       proc.hasIdleReply(),
     );
+  }
+
+  /**
+   * dsh threw a session's waiting messages away. When it did so because it is shutting down, write
+   * down which, for the next boot; a person's Stop or a row a person deleted leaves the turn's
+   * signal without that reason, and stays thrown away. A steer Claude was handed already is not
+   * waiting, and this plugin's own notices are said anew.
+   */
+  private keepWaiting(sessionId: string, seq: number | undefined): void {
+    if (abortKind(this.turnSignals.get(sessionId)) !== "disposed") {
+      return;
+    }
+
+    try {
+      const sent = this.processes.get(registryKey(this.providerId, sessionId))?.sent;
+      const events = this.ctx.sessions.get(asSessionId(sessionId))?.snapshotEvents() ?? [];
+
+      const ids = canceledMessages(events).flatMap(({ message, seq: at }) =>
+        at === seq && !isOwnSource(message.source) && !sent?.has(steerKey(message) ?? "")
+          ? [String(message.id)]
+          : [],
+      );
+
+      if (ids.length > 0) {
+        noteWaiting(this.stateDir, sessionId, ids);
+      }
+    } catch (error) {
+      this.log("warn", `messages waiting for ${sessionId} not kept: ${errorText(error)}`);
+    }
+  }
+
+  /** At boot: put back what waited in each session when dsh went down (`keepWaiting`). */
+  async restoreWaiting(everyMs = 5000, tries = 24): Promise<void> {
+    await Promise.all(
+      Object.keys(readWaiting(this.stateDir))
+        .filter((sessionId) => !this.foreignSessions.has(sessionId))
+        .map((sessionId) => this.restoreWaitingIn(sessionId, everyMs, tries)),
+    );
+  }
+
+  /** One session's share of `restoreWaiting`: behind the notice that continues its cut turn, once
+   *  dsh has its agent. Given up after `tries` looks, since a message that turns up days later is
+   *  one the person has long sent again. A subagent's agent comes back only through its parent. */
+  private async restoreWaitingIn(sessionId: string, everyMs: number, tries: number): Promise<void> {
+    // Asking dsh for an archived session's agent would open it again.
+    if (this.isArchived(sessionId)) {
+      forgetWaiting(this.stateDir, sessionId);
+
+      return;
+    }
+
+    await this.reattaching.get(sessionId);
+    const child = await this.subagentLink(sessionId);
+
+    for (let i = 0; i < tries; i++) {
+      const agent = child
+        ? this.ctx.agents.get(asSessionId(sessionId))
+        : (await this.agentFor(sessionId))?.agent;
+
+      const events = this.ctx.sessions.get(asSessionId(sessionId))?.snapshotEvents();
+
+      if (!agent || !events) {
+        await sleep(everyMs, undefined, { ref: false });
+        continue;
+      }
+
+      // Nothing awaits between this read of the log and the writes to it, so a second instance that
+      // comes here finds the messages queued.
+      const ids = new Set(readWaiting(this.stateDir)[sessionId]);
+      const back = canceledMessages(events).filter(({ message }) => ids.has(String(message.id)));
+
+      for (const { message } of back) {
+        agent.followup(message);
+      }
+
+      forgetWaiting(this.stateDir, sessionId);
+      await trace(
+        join(this.stateDir, "resume.log"),
+        `waiting ${sessionId}: put back ${back.length} of ${ids.size} message(s)`,
+      );
+
+      return;
+    }
+
+    forgetWaiting(this.stateDir, sessionId);
+    await trace(join(this.stateDir, "resume.log"), `waiting ${sessionId}: given up, no agent`);
   }
 
   /** Every 2 s for a minute: a reply waiting in an adopted process's queue opens a dsh turn, and the
@@ -9275,6 +9373,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * tool calls, honor interrupts and usage limits, and yield the finish. */
   async *turn(options: SessionOptions, forceFresh?: boolean): AsyncGenerator<StreamChunk> {
     this.compactQueued.delete(options.sessionId);
+
+    if (options.signal) {
+      this.turnSignals.set(options.sessionId, options.signal);
+    }
 
     const asides = sideQuestionsIn(options.messages).filter(
       (a) => a.message.source?.rpcId === undefined || !this.asked.has(a.message.source.rpcId),

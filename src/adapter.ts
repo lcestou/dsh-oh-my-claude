@@ -296,6 +296,7 @@ export function apply(ctx: PluginContext, config: Schemastery.TypeT<typeof Confi
       for (const inst of g[ADAPTER_CURRENT]?.values() ?? []) {
         inst
           .resumeInterrupted(join(inst.stateDir, "busy.json"))
+          .then(() => inst.restoreWaiting())
           .catch((cause: unknown) => trace(`resume after restart failed: ${errorText(cause)}`));
       }
     }, RESUME_DELAY_MS);
