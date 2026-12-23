@@ -96,6 +96,7 @@ export interface ResultFrame {
     result?: unknown;
     errors?: Array<unknown>;
     api_error_status?: number;
+    api_error?: string;
     subtype?: string;
 }
 /** The result's own words, for the error text and the login match: its text, else its errors, else
@@ -105,6 +106,10 @@ export declare const resultMessage: (result: ResultFrame) => string;
  *  API's 401 once a stored token has been revoked. The one test both the error text and the login
  *  card key on, so they cannot disagree about what counts. */
 export declare function isLoginFailure(result: ResultFrame): boolean;
+/** A turn the API ended by throttling, once the CLI's own retries ran out: overloaded (529), or a 429
+ *  in the CLI's words for one that is no usage limit. The words are asked for because an older CLI
+ *  names no `api_error`, and a full plan window or missing credits are a 429 as well. */
+export declare const isThrottled: (result: ResultFrame) => boolean;
 /**
  * On an error result it builds the message a person sees: it names the box the turn ran on and,
  * for a 5xx, appends the incident the status page reports so the failure reads as the provider's.
@@ -237,6 +242,10 @@ export declare const STREAM_MAX_MS: number;
 export declare const RECONNECT_TEXT = "[Oh My Claude] dsh restarted and reattached to your still-running Claude Code process; what you did meanwhile is shown above. Continue where you are.";
 /** Sent when a usage limit that ended a turn has reset, so Claude picks the task back up. */
 export declare const LIMIT_TEXT = "[Oh My Claude] your usage limit has reset. Continue the task where the limit stopped you.";
+/** Sent some minutes after a throttled or overloaded API ended a turn. */
+export declare const THROTTLE_TEXT = "[Oh My Claude] the API was limiting requests for a while, not your usage limit, and that ended your last turn. Continue the task where it stopped.";
+/** Whether a notice lets a session go on that the API had refused. */
+export declare const isLimitNotice: (text: string) => boolean;
 /** Sent after a hot reload of this plugin cut short the step that was streaming: Claude's process may
  *  have kept going (its output is drained into the same turn) or may be gone. */
 export declare const RELOAD_TEXT = "[Oh My Claude] the plugin reloaded while this turn was in progress and the step that was streaming ended early. If your Claude Code process kept running, what it did meanwhile is shown above. Pick up where the transcript stops and finish the task.";

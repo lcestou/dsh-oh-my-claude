@@ -619,6 +619,13 @@ export interface PluginContext {
             name: string;
             bytes: number;
         }) => string;
+        /** The retry policy dsh applies to a provider's failures; throws for one not registered. Optional:
+         *  the suites' fakes carry none. */
+        providerRetryPolicy?: (provider: string) => {
+            readonly mode: "normal" | "always";
+            readonly retryableCodes?: ReadonlyArray<string>;
+            readonly maxDelayMs: number;
+        };
         /** Every provider dsh has registered. dsh's own model switch refuses one not listed here. */
         listProviders(): ReadonlyArray<{
             id: string;

@@ -80,11 +80,23 @@ export declare function saveHold(dir: string, sessionId: string, record: unknown
  * old hold's exit arrives, and that exit must not take the new record with it.
  */
 export declare function dropHold(dir: string, sessionId: string, name?: string): Promise<void>;
-/** Each waiting session's reset time, keyed by session id. A missing or corrupt file reads as no
- *  waits, and an entry whose value is not a number is dropped. Never throws. */
-export declare function loadLimitWaits(dir: string): Promise<Map<string, number>>;
-/** Record (or with `resetAt` undefined, forget) a session's wait; saves serialize. */
-export declare function saveLimitWait(dir: string, sessionId: string, resetAt: number | undefined): Promise<void>;
+/** A session's wait as the next dsh needs it. A bare number in the file is an `at` alone: every file
+ *  from before the other fields, and still every wait that has none of them. */
+export interface StoredWait {
+    /** When the wait ends, in ms since the epoch. */
+    at: number;
+    /** The limit was seen standing, so finding it gone means it was lifted. */
+    seen?: boolean;
+    /** `at` is a guess: the refusal named no time. */
+    blind?: boolean;
+    /** The API was throttling requests, not a usage limit: how many times in a row by now. */
+    throttled?: number;
+}
+/** Each waiting session's wait, keyed by session id. A missing or corrupt file reads as no waits,
+ *  and an entry that names no time is dropped. Never throws. */
+export declare function loadLimitWaits(dir: string): Promise<Map<string, StoredWait>>;
+/** Record (or with `wait` undefined, forget) a session's wait; saves serialize. */
+export declare function saveLimitWait(dir: string, sessionId: string, wait: StoredWait | undefined): Promise<void>;
 /** Scratch cwd for title and compaction one-shots, so their transcripts stay out of workspaces. */
 export declare const auxCwd: () => Promise<string>;
 /**

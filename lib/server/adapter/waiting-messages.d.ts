@@ -29,6 +29,10 @@ export declare function cutByShutdown(data: {
 /** Whether the last turn that ended after `seq` was stopped: by a person, or a subagent's by its
  *  parent. */
 export declare function stoppedSince(events: ReadonlyArray<SessionEvent>, seq: number): boolean;
+/** Whether the session's last turn ended on a failure. A turn that only showed what Claude wrote by
+ *  itself is passed over: it says nothing about the work before it, unless it was stopped. A log that holds no other ended
+ *  turn counts as a failure: nothing says that the work went on. */
+export declare function lastTurnFailed(events: ReadonlyArray<SessionEvent>): boolean;
 /** Every message whose last word in the log is a cancel. One that was queued again since, or taken by a turn, is not among them. */
 export declare function canceledMessages(events: ReadonlyArray<SessionEvent>): Array<Canceled>;
 export {};

@@ -94,7 +94,6 @@ export declare function failureText(cmd: string, e: {
     code?: string | number | null;
     killed?: boolean;
 }, stderr: string): string;
-/** Output of a probe command, or "" plus the failure text so the panel can show why. */
 /**
  * One command's stdout, and the failure text when it did not exit 0 (`failureText`). Stdout is kept on a failure too: `claude auth
  * status` prints its JSON and exits 1 on a logged-out box, and an ssh script exits with its last
@@ -103,8 +102,9 @@ export declare function failureText(cmd: string, e: {
  * by the timeout, never started): grep's 1 is "no match", which a timeout's empty stdout is not.
  * `missing` is set when `cmd` itself was not found (ENOENT), which callers tell apart from a CLI
  * that ran and said no.
+ * `input` goes to its stdin, for a value the process list must not show.
  */
-declare const run: (cmd: string, args: Array<string>, env?: NodeJS.ProcessEnv, cwd?: string, timeout?: number) => Promise<{
+declare const run: (cmd: string, args: Array<string>, env?: NodeJS.ProcessEnv, cwd?: string, timeout?: number, input?: string) => Promise<{
     out: string;
     error?: string;
     exit?: number;
