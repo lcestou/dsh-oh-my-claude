@@ -9,6 +9,7 @@
  */
 import { stringOf, isRec } from "./decode.js";
 import { serverText } from "./locale.js";
+import { shq } from "./process.js";
 import type { SshBox } from "./sessions.js";
 
 export type ReachStage =
@@ -295,7 +296,7 @@ export interface TailnetJoin {
 }
 
 /**
- * The two strings reach `tailscale up` through shq, so this is about shape, not shell safety: a
+ * The server reaches `tailscale up` through shq and the key through stdin, so this is about shape, not shell safety: a
  * login server is an http(s) URL, and a key is what Tailscale (`tskey-auth-…`) or Headscale (hex,
  * sometimes base64-ish) hands out.
  */
@@ -323,4 +324,16 @@ export function validateTailnetJoin(raw: {
   }
 
   return { value: { loginServer, authKey } };
+}
+
+/** The shell script that joins a tailnet with the key on its stdin, since a key among the arguments
+ *  shows in the process list of every account there. The shell reads it once and hands it to both
+ *  tries: passwordless sudo first, then the operator path. Wrapped in `sh -c` for a box whose login
+ *  shell is not a POSIX one. */
+export function joinWithKeyScript(loginServer: string): string {
+  const flags = loginServer ? ` --login-server ${shq(loginServer)}` : "";
+  const up = `tailscale up${flags} --auth-key file:/dev/stdin --timeout 30s 2>&1`;
+  const key = String.raw`printf '%s\n' "$k"`;
+
+  return `sh -c ${shq(`IFS= read -r k; ${key} | sudo -n ${up} || ${key} | ${up}`)}`;
 }

@@ -1,7 +1,12 @@
 // Offline self-check: bun src/reach.test.ts. OpenSSH's own last lines, and a tailscale status document.
 import { strict as assert } from "node:assert";
+import { execFileSync } from "node:child_process";
+import { chmodSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tempDir } from "./test-tmp.js";
 import {
   classifyReach,
+  joinWithKeyScript,
   loginUrlIn,
   peerSaved,
   reachScript,
@@ -205,5 +210,39 @@ assert.equal(
   validateTailnetJoin({ authKey: "has spaces in it here" }).error,
   "that does not look like a pre-auth key",
 );
+
+// A join with a key: the key goes in on stdin and is in no argument, and the second try still gets
+// it after sudo refused. Stand-ins for sudo and tailscale record what each was called with.
+{
+  const dir = tempDir("omc-join-");
+  const key = "tskey-auth-madeup123";
+  writeFileSync(
+    join(dir, "sudo"),
+    `#!/bin/sh\necho "sudo $*"\n[ -e "${dir}/root" ] || exit 1\nshift\nexec "$@"\n`,
+  );
+  writeFileSync(
+    join(dir, "tailscale"),
+    `#!/bin/sh\necho "tailscale $*"\nfor a; do case $a in file:*) echo "read $(cat "\${a#file:}")";; esac; done\n`,
+  );
+  chmodSync(join(dir, "sudo"), 0o755);
+  chmodSync(join(dir, "tailscale"), 0o755);
+  const script = joinWithKeyScript("https://hs.test");
+  assert.ok(!script.includes(key));
+
+  /** What the two stand-ins printed for one join. */
+  const joined = () =>
+    execFileSync("sh", ["-c", script], {
+      encoding: "utf8",
+      env: { PATH: `${dir}:${process.env.PATH ?? ""}` },
+      input: `${key}\n`,
+    })
+      .trim()
+      .split("\n");
+
+  const up = "tailscale up --login-server https://hs.test --auth-key file:/dev/stdin --timeout 30s";
+  assert.deepEqual(joined(), [`sudo -n ${up}`, up, `read ${key}`]);
+  writeFileSync(join(dir, "root"), "");
+  assert.deepEqual(joined(), [`sudo -n ${up}`, up, `read ${key}`]);
+}
 
 console.log("reach ok");
