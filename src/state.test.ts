@@ -246,7 +246,7 @@ assert.deepEqual(await loadLimitWaits(dir), new Map([["s2", { at: 2000 }]]));
 // A plain time stays a number, as older versions wrote and read it; what a look needs is kept too.
 assert.deepEqual(JSON.parse(await readFile(join(dir, "limit-waits.json"), "utf8")), { s2: 2000 });
 
-const seenWait = { at: 3000, seen: true, blind: false, throttled: 0 };
+const seenWait = { at: 3000, seen: true, full: true, blind: false, throttled: 0 };
 
 await saveLimitWait(dir, "s3", seenWait);
 

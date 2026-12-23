@@ -457,6 +457,8 @@ export interface StoredWait {
   at: number;
   /** The limit was seen standing, so finding it gone means it was lifted. */
   seen?: boolean;
+  /** It was seen at its cap, so anything less means it was lifted. */
+  full?: boolean;
   /** `at` is a guess: the refusal named no time. */
   blind?: boolean;
   /** The API was throttling requests, not a usage limit: how many times in a row by now. */
@@ -483,6 +485,7 @@ export async function loadLimitWaits(dir: string): Promise<Map<string, StoredWai
           map.set(k, {
             at: v.at,
             seen: v.seen === true,
+            full: v.full === true,
             blind: v.blind === true,
             throttled: typeof v.throttled === "number" ? v.throttled : 0,
           });
