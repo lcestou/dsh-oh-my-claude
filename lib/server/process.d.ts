@@ -975,6 +975,8 @@ export interface KeeperInfo {
     /** Claude was given a prompt whose result no turn has used. False from a keeper that an older
      *  plugin started, which does not say. */
     prompted: boolean;
+    /** No user message ever reached this Claude. False from a keeper that does not say. */
+    unheard: boolean;
 }
 /** The keeper record in a spawn directory, or undefined when it is missing or damaged. */
 export declare function readKeeperInfo(dir: string): KeeperInfo | undefined;
@@ -1220,6 +1222,9 @@ export declare class ClaudeProcess {
     /** With `cutTurn`: that turn's prompt is known to be Claude's, or on its way to the box again, so
      *  no output is needed as proof. A hold's record says so, and a keeper's. */
     cutPromptHanded: boolean;
+    /** With `cutTurn`: this Claude never got a prompt, since the last dsh went down while it started.
+     *  It has nothing to show, so the turn is continued as one whose Claude is gone. */
+    unheard: boolean;
     /** The messages (`steerKey`) of a turn that a person stopped after they were written. dsh sends
      *  them again when the turn drew no reply, but the CLI keeps a stopped prompt, in its memory and
      *  in its transcript (probed on 2.1.356). Cleared by the next turn. */

@@ -1515,7 +1515,8 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     busyAtBoot(): Promise<ReadonlySet<string>>;
     private bootBusy;
     /** After a boot reattach: a session whose turn was running when the last dsh went down (its busy
-     *  mark is still set) is woken with the reconnect notice to show what it did meanwhile. One whose
+     *  mark is still set) is woken with the reconnect notice to show what it did meanwhile, or with
+     *  the restart notice when its Claude never got the prompt. One whose
      *  turn had ended, by a Stop, an abort or on its own, gets no "continue": a wake here opened a
      *  turn nobody asked for (2026-11-16: a subagent its parent had interrupted resumed its cancelled
      *  task). A reply Claude finished on its own in the gap (a background task done, answered) is
