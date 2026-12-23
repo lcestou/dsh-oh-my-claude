@@ -244,6 +244,9 @@ export declare const RESTART_TEXT = "[Oh My Claude] dsh restarted while this tur
 /** Added to a parent's restart notice when some of its subagents were continued through it, so the
  *  parent waits for their reports instead of sending them the work a second time. */
 export declare function childrenContinuedText(childIds: ReadonlyArray<string>): string;
+/** Whether a notice asks a session to go on with work something cut: its lead is told, so that it does
+ *  not start the same work again. */
+export declare const isContinuation: (text: string) => boolean;
 /** How long a subagent woken through its parent ignores further wakes: long enough for the turn
  *  the message opened to start and mark the process busy. */
 export declare const WAKE_THROUGH_PARENT_HOLD_MS = 10000;

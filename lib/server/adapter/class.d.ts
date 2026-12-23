@@ -7,7 +7,9 @@ import type { GenerateOptions, LlmResolvedModelInfo, StreamChunk } from "@deepse
 import type { ContextSource } from "../context-sources.js";
 import type { PickerRow } from "../sessions.js";
 import type { OmcEvent } from "../events.js";
-import { readUsage } from "../usage.js";
+import type { UsageReply } from "../usage.js";
+import { LimitWaits } from "./limit-waits.js";
+import type { LimitOutcome } from "./limit-waits.js";
 import type { McpBridge } from "../mcp.js";
 import { ClaudeProcess } from "../process.js";
 import type { ClaudeEvent } from "../process.js";
@@ -73,7 +75,10 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     reattaching: Map<string, Promise<boolean>>;
     processes: Map<string, ClaudeProcess>;
     /** Per session, the timer that continues the task once its usage limit resets. */
-    limitTimers: Map<string, ReturnType<typeof setTimeout>>;
+    /** Sessions a usage limit stopped, waiting for its reset. */
+    readonly limitWaits: LimitWaits;
+    /** The usage last read for those waits, by box: they all fall due together. */
+    private limitUsage;
     mcp?: McpBridge;
     /** On the instance that mounts the bridge: settles once `mcp` is set or the mount failed. */
     mcpMounting?: Promise<unknown>;
@@ -1834,16 +1839,19 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  session events, across a restart too. Source-agnostic: works for dsh's own todo tool.
      *  Scans from the tail and stops at the newest list, so a long session pays a few events, not all. */
     restoreTodos(sessionId: string): void;
-    /** A usage limit ended the session's turn: once it resets (plus a grace), drop the continue
-     *  notice through the same path a restart uses. Persisted so a restart re-arms it. */
-    armLimitWait(sessionId: string, resetAt: number, atLeastMs?: number): void;
+    /** What the waits for a usage reset ask of this adapter (`LimitWaits`). */
+    private limitHost;
+    /** The plan usage of the box a session runs on, read at most once a minute for all of them. */
+    private usageForLimit;
+    /** When the limit that holds this session resets, by `reply`; undefined when none does. */
+    private limitedUntil;
     /** The wait fired. Two things may have changed meanwhile: the session may have been rerouted
      *  to another provider (then the notice would reach a model the limit never touched), and the
      *  account may still be capped (another window, another login, a moved reset). Check both
      *  before the notice goes out; a probe that cannot answer lets the wake try. Extra usage turned
      *  on meanwhile needs no detection: a prompt cancels the wait, and once Claude runs, its own
      *  rate_limit_event says whether credits cover the overflow. */
-    continueAfterLimit(sessionId: string, probe?: typeof readUsage): Promise<void>;
+    continueAfterLimit(sessionId: string, probe?: () => Promise<UsageReply>): Promise<LimitOutcome>;
     /** The provider a session runs on, resolved the way dsh's session controller does: the newest
      *  pick in its log, else the provider its last request ran on, else the box's default model.
      *  Undefined when the session cannot be read; the default is not guessed then, because
@@ -1856,8 +1864,6 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  read of its log both `sessionProvider` and `modelSwitchPending` make. Undefined without the
      *  session; throws when it cannot be read. */
     private sessionRoutes;
-    /** Cancel and forget a session's limit-wait timer, if any, so a usage reset does not fire it twice. */
-    clearLimitWait(sessionId: string): void;
     /** Claude Code's summary for the compaction whose boundary reported `preTokens`, read from the
      *  transcript the CLI writes it into (`src/compact-summary.ts`). Read twice, 700 ms apart: the
      *  boundary frame can reach stdout before the row is flushed. Undefined with no transcript, no
