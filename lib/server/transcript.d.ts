@@ -11,6 +11,7 @@ export declare const transcriptRows: (text: string) => Array<Rec>;
  * runtime-context block after it. A Rewind row labelled with the raw text led with the notice
  * ("The approval policy changed from "never" to "ask" …") instead of the question asked, and
  * prompt recall brought a session's first prompt back with the block attached.
+ * A skill's text sent behind its `/name` line goes first, since it can hold any of the rest.
  * Text without these parts comes back trimmed and otherwise untouched, and so does text that
  * would be left empty.
  */

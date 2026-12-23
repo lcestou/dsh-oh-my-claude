@@ -67,6 +67,8 @@ export declare const childPath: (dir: string, name: string) => string;
  *
  * `cp -p` gives the backup and the temp file the mode of the file they stand in for: settings can
  * hold API keys, and a new file would be open to whoever the box's umask lets in.
+ * The two copies are separate steps, so a backup that cannot be written does not cost the file its
+ * mode, and when the second copy fails the new file is made for its owner only.
  */
 export declare const writeScript: (path: string) => string;
 /** Delete, and stay silent about a file that was already gone. */

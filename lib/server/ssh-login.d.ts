@@ -8,6 +8,12 @@ export declare const THIS_BOX = "";
  * `.this-box`, a name a slug can never produce, so no saved ssh box can collide with it.
  */
 export declare function sshTokenPath(stateDir: string, host: string): string;
+/**
+ * Every box's login token this process could have handed to a Claude, for the session log's mask.
+ * The files are read on the first call only: a token saved later is added when `readSshToken` hands
+ * it out, and one removed since stays, because a Claude started with it may still be running.
+ */
+export declare function knownSshTokens(stateDir: string): ReadonlySet<string>;
 /** The stored login token for a host, or undefined if the box was never logged in from the panel. */
 export declare function readSshToken(stateDir: string, host: string): string | undefined;
 /** Remove the host's stored SSH token. A token already gone is not an error. */

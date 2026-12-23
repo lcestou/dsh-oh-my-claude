@@ -309,7 +309,8 @@ export declare function saveContextSizes(dir: string, cwd: string, sizes: Record
 /**
  * A replacer that masks the values of secret-looking environment variables (`*KEY`, `*TOKEN`,
  * `*SECRET`, `*PASSWORD`, `*_PASS`, `*PASSPHRASE`, `*CREDENTIAL`, eight characters or longer) as
- * `[redacted:NAME]`, and the password inside an address whatever the variable is called.
+ * `[redacted:NAME]`, and the password inside an address whatever the variable is called. A password
+ * that is an ordinary word is masked only as `:password@`: anywhere else it is likely just the word.
  * Built once per adapter from its own environment; the Claude CLI inherits that environment, so a
  * `cat .env` or an echoed header would otherwise land verbatim in the session log.
  */

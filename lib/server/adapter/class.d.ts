@@ -786,6 +786,10 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * names are bridged but not stamped as seen in the saved catalog.
      */
     bridgeCommands(names: Array<string>, agent: Agent | undefined, fromFrame?: boolean): Promise<void>;
+    /** The name of the access preset dsh's shield shows for a session: one of the built-in three,
+     *  `auto`, a configured one, or `custom` when the policy matches none. Undefined when dsh's
+     *  service is not mounted or does not know the session. */
+    private livePreset;
     /** The effective mode for a session and the stored override, for the header chip. */
     /**
      * The session's dsh access mode right now: the shield's current preset from dsh's own service
@@ -1385,10 +1389,11 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * keeps its own login, which is what a second instance is for.
      */
     localEnvOverride(firstParty?: boolean, window?: number, routed?: boolean, isolate?: boolean): Record<string, string> | undefined;
-    /** The secrets this plugin itself puts in Claude's environment, which dsh's own environment does
-     *  not hold, so the mask has to be told. Read on every use: the bridge starts after the
-     *  constructor, and a login can change while a session runs. */
-    private handedSecrets;
+    /** Masks the secrets this plugin itself puts in a Claude's environment, which dsh's own does not
+     *  hold. Looked up on every use: the bridge starts after the constructor, and a login can change
+     *  while a session runs. Every box's token counts, since a workspace on an SSH box runs under the
+     *  default mount with that box's login. */
+    private maskHanded;
     /** What a `claude` started on `host` is handed: the box's panel login, withheld from a turn
      *  proven to go to a router there (as `localEnvOverride` does here), and the spec's window. */
     private farEnv;
@@ -1824,13 +1829,15 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      */
     elicit(request: NonNullable<ControlRequestEvent["request"]>, requestId: string, options: SessionOptions, proc: ClaudeProcess, pending: Map<string, AbortController>, tr: Translator): AsyncGenerator<StreamChunk, void, unknown>;
     /** Whether the shield has left full access since the running turn recorded its own mode. A pick
-     *  there is live at once, so a full access turn has to ask from then on. With no session or no
-     *  preset service there is nothing newer than the turn's mode, and that is not narrowed. */
+     *  there is live at once, so a full access turn has to ask from then on. Any preset but full
+     *  access and `auto` counts, a configured one and `custom` too, except one of those two that the
+     *  turn itself began under (`atStart`): dsh had already called that full access. Without the
+     *  preset service the last recorded mode answers, and with no session nothing is narrowed. */
     private narrowedSince;
     /** Answer one of Claude's tool permission requests. AskUserQuestion and ExitPlanMode go to dsh's
      *  question dialog, full access allows everything else (but refuses what auto mode could not
      *  check), and the rest go to dsh's approval prompt. A dialog that cannot be shown, or is cancelled, answers deny with the reason. */
-    decide({ toolName, input, request, toolUseId, agent, signal, accessMode, liveMode, }: Decision): Promise<{
+    decide({ toolName, input, request, toolUseId, agent, signal, accessMode, preset, liveMode, }: Decision): Promise<{
         behavior: "allow";
         updatedInput: unknown;
         toolUseID: string;
