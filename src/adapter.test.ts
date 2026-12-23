@@ -131,6 +131,7 @@ import type {
   RelayEvent,
   RelayResult,
   SteerAttachment,
+  ElicitationRequest,
   TurnPrep,
   WaitingSteer,
 } from "./process.js";
@@ -11863,6 +11864,62 @@ const noticeHarness = () => {
       content: { color: "g", tags: ["a", "c"], sizes: ["x", "y"], old: "2", ok: true },
     },
     "words that are neither yes nor no are not sent as a no",
+  );
+
+  // Numbers go back as numbers in a list too, and in a field that may be left empty, in both ways a
+  // schema says so. A word that is no number is left out, for the server to refuse.
+  const numbers: ElicitationRequest = {
+    requested_schema: {
+      type: "object",
+      properties: {
+        ports: { type: "array", items: { type: "integer" } },
+        picks: { type: "array", items: { type: "integer", enum: [1, 2] } },
+        maybe: { type: ["integer", "null"] },
+        optional: { anyOf: [{ type: "number" }, { type: "null" }], title: "Ratio" },
+        list: { anyOf: [{ type: "array", items: { type: "integer" } }, { type: "null" }] },
+        flag: { type: ["boolean", "null"] },
+        either: { type: ["string", "integer"] },
+        none: { type: "array", items: { type: "integer" } },
+      },
+    },
+  };
+
+  const numeric = elicitationQuestions(numbers, "r6") ?? [];
+  assert.equal(numeric[3]?.question, "Ratio");
+  assert.equal(numeric[4]?.multiSelect, true);
+  assert.deepEqual(
+    numeric[5]?.options.map((o) => o.label),
+    ["Yes", "No"],
+  );
+  assert.deepEqual(
+    elicitationResult(
+      numbers,
+      {
+        answers: [
+          { id: "r6:ports", custom: "80, 443, web" },
+          { id: "r6:picks", selected: ["2"] },
+          { id: "r6:maybe", custom: "5" },
+          { id: "r6:optional", custom: "2.5" },
+          { id: "r6:list", custom: "7" },
+          { id: "r6:flag", selected: ["No"] },
+          { id: "r6:either", custom: "5" },
+          { id: "r6:none", custom: "web" },
+        ],
+      },
+      "r6",
+    ),
+    {
+      action: "accept",
+      content: {
+        ports: [80, 443],
+        picks: [2],
+        maybe: 5,
+        optional: 2.5,
+        list: [7],
+        flag: false,
+        either: "5",
+      },
+    },
   );
 
   // A form with no fields asks only for a yes; it used to be declined with nobody asked.
