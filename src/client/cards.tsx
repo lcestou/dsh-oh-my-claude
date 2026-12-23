@@ -795,7 +795,12 @@ export function LimitCard({
           {resetsAt === null ? (
             ""
           ) : (
-            <span style={{ color: T.faint }}> · {resetText(resetsAt)}</span>
+            // Off: the time left is rewritten every minute, and the status around it would say the
+            // whole line again each time.
+            <span aria-live="off" style={{ color: T.faint }}>
+              {" "}
+              · {resetText(resetsAt)}
+            </span>
           )}
         </span>
         <button
