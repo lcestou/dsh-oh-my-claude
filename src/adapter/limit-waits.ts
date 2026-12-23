@@ -29,6 +29,9 @@ const BLIND_WAIT_MS = 15 * 60_000;
 
 const BLIND_WAIT_MAX_MS = 6 * 60 * 60_000;
 
+/** Tries without a time before the session is left to the person: about a week. */
+const BLIND_TRIES = 32;
+
 /** The first look at the usage after a wait begins, and between two looks. */
 const LOOK_FIRST_MS = 10_000;
 
@@ -42,7 +45,7 @@ export type LimitOutcome = "sent" | "gone" | "waits" | "unsent";
 export interface LimitHost {
   /** False once a reload replaced this adapter: the new one has read the same waits from disk. */
   active: () => boolean;
-  /** Whether the session runs on another mount, which keeps its own copy of the wait. */
+  /** Whether the session was moved to another mount: its wait here is over. */
   elsewhere: (sessionId: string) => boolean;
   parentOf: (sessionId: string) => Promise<string | undefined>;
   proceed: (sessionId: string) => Promise<LimitOutcome>;
@@ -71,13 +74,15 @@ type ArmOptions = { atLeastMs?: number } & Partial<Pick<Wait, "seen" | "blind" |
 /** The next free moment to continue a session, shared by all mounts and across a reload. */
 const PACE = Symbol.for("dsh-oh-my-claude.limit-pace");
 
-/** Take the next free moment: how long to wait for it. */
+/** Take the next free moment: how long to wait for it. Counted from the process start, so that a
+ *  clock set back does not hold the line up. */
 function paceDelay(): number {
   const shared: typeof globalThis & { [PACE]?: number } = globalThis;
-  const at = Math.max(Date.now(), shared[PACE] ?? 0);
+  const now = performance.now();
+  const at = Math.max(now, shared[PACE] ?? 0);
   shared[PACE] = at + LIMIT_PACE_MS;
 
-  return at - Date.now();
+  return at - now;
 }
 
 /** `ids` family by family, a lead after its subagents: its notice then names the ones that already
@@ -104,6 +109,9 @@ export class LimitWaits {
   private waits = new Map<string, Wait>();
   /** Refusals in a row that named no time, by session. */
   private blindTries = new Map<string, number>();
+  /** The time a session was let go on for, until its turn begins: refused after all, with no time
+   *  named, it waits for that one again. */
+  private wentFor = new Map<string, number>();
   private running = false;
   private look: NodeJS.Timeout | undefined;
 
@@ -150,17 +158,31 @@ export class LimitWaits {
     }
 
     const n = this.blindTries.get(sessionId) ?? 0;
+
+    if (n >= BLIND_TRIES) {
+      this.host.note(`${sessionId}: refused ${n} times with no reset named, left alone`);
+
+      return;
+    }
+
     this.blindTries.set(sessionId, n + 1);
     const delay = Math.min(BLIND_WAIT_MS * 2 ** n, BLIND_WAIT_MAX_MS);
     this.arm(sessionId, Date.now() + delay, { blind: true });
   }
 
-  /** Forget the session's wait and answer the time it was for. */
+  /** The time the session waits for, or was just let go on for; undefined when it does neither. */
+  until(sessionId: string): number | undefined {
+    return this.waits.get(sessionId)?.resetAt ?? this.wentFor.get(sessionId);
+  }
+
+  /** Forget the session's wait and answer the time it was for, as `until` does. */
   clear(sessionId: string): number | undefined {
     const wait = this.waits.get(sessionId);
+    const wentFor = this.wentFor.get(sessionId);
+    this.wentFor.delete(sessionId);
 
     if (!wait) {
-      return undefined;
+      return wentFor;
     }
 
     clearTimeout(wait.timer);
@@ -235,7 +257,7 @@ export class LimitWaits {
     }
 
     if (this.host.elsewhere(sessionId)) {
-      this.waits.delete(sessionId);
+      this.clear(sessionId);
 
       return;
     }
@@ -275,6 +297,10 @@ export class LimitWaits {
       });
     } else {
       this.clear(sessionId);
+
+      if (outcome === "sent") {
+        this.wentFor.set(sessionId, wait.resetAt);
+      }
     }
   }
 

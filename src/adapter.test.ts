@@ -4937,8 +4937,8 @@ console.log("ok");
       route: async () => ({ state: "direct" }),
       limitWaits: { arm: (id: string, at: number) => calls.push(`arm ${id} ${at}`) },
       isArchived: () => false,
-      limitedUntil: ClaudeCodeAdapter.prototype["limitedUntil"],
-      sessionRoutes: () => undefined,
+      limitModel: () => undefined,
+      agentFor: async () => undefined,
       wake: async (id: string, _proc: unknown, text: string) => {
         calls.push(`wake ${id} ${text === LIMIT_TEXT ? "limit" : "?"}`);
 

@@ -97,6 +97,9 @@ const onFakeClock = async (script: (pass: (ms: number) => Promise<void>) => Prom
 
   swap("clearTimeout", (id: number) => pending.delete(id));
   Date.now = () => now;
+  const { performance } = globalThis;
+  const uptime = performance.now;
+  performance.now = () => now - start;
 
   const settle = () =>
     new Promise<void>((resolve) => {
@@ -128,6 +131,7 @@ const onFakeClock = async (script: (pass: (ms: number) => Promise<void>) => Prom
     swap("setTimeout", real.setTimeout);
     swap("clearTimeout", real.clear);
     Date.now = real.now;
+    performance.now = uptime;
   }
 };
 
@@ -244,6 +248,28 @@ await onFakeClock(async (pass) => {
   standing = "open";
   await pass(11 * MINUTE);
   assert.equal(went.length, 1, "within one look");
+});
+
+// Let go on too early and refused again with no time named: it waits for the time it had.
+await onFakeClock(async (pass) => {
+  let standing: number | "open" = Date.now() + 90 * HOUR;
+  const { waits, went, saved } = waitsOf({ standing: async () => standing });
+  const reset = Date.now() + 90 * HOUR;
+  waits.arm("s", reset);
+  await pass(MINUTE);
+  standing = "open";
+  await pass(11 * MINUTE);
+  assert.equal(went.length, 1);
+  waits.refused("s", undefined, waits.clear("s"));
+  assert.equal(saved.get("s"), reset);
+});
+
+// Moved to another account: over here, on disk too, or a restart would bring it back.
+await onFakeClock(async (pass) => {
+  const { waits, went, saved } = waitsOf({ elsewhere: () => true });
+  waits.arm("s", Date.now() + MINUTE);
+  await pass(HOUR);
+  assert.deepEqual([went, saved.size], [[], 0]);
 });
 
 // A limit the usage figures never show is left to the time the CLI named.
