@@ -1856,9 +1856,10 @@ async function writeWithBackup(
 
   try {
     mode = (await stat(path)).mode & 0o777;
+    // A read-only backup from an earlier save would refuse the copy.
+    await rm(backup, { force: true });
     await copyFile(path, backup);
-    // An older backup keeps its own mode through a copy; one another account owns refuses.
-    await chmod(backup, mode).catch(() => {});
+    await chmod(backup, mode);
   } catch (error) {
     if (!isEnoent(error)) {
       throw error;

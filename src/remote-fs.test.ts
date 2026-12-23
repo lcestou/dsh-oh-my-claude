@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { chmod, readFile, stat, writeFile, mkdir } from "node:fs/promises";
+import { chmod, readFile, rm, stat, writeFile, mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, posix, win32 } from "node:path";
 import { PassThrough, Writable } from "node:stream";
@@ -108,7 +108,7 @@ import { tempDir } from "./test-tmp.js";
   // a settings file the CLI would refuse to start on.
   const write = writeScript("/w/.claude/settings.json");
   assert.ok(write.startsWith("mkdir -p '/w/.claude'"), "the parent is created first");
-  assert.ok(write.includes("cp -p -- '/w/.claude/settings.json' '/w/.claude/settings.json.bak'"));
+  assert.ok(write.includes("cp -pf -- '/w/.claude/settings.json' '/w/.claude/settings.json.bak'"));
   // The temp name carries the remote shell's pid: two writes to one path at once would otherwise
   // share it, and the second `mv` would find the file the first one already moved.
   assert.ok(write.includes("t='/w/.claude/settings.json.tmp'.$$"));
@@ -144,6 +144,21 @@ import { tempDir } from "./test-tmp.js";
 
   await chmod(file, 0o400);
   assert.equal(save().status, 0, "a read-only file is replaced as before");
+
+  // A backup nobody can overwrite, or a file that cannot be copied, must not open the new one.
+  await chmod(file, 0o600);
+  await chmod(`${file}.bak`, 0o400);
+  assert.equal(save().status, 0);
+  assert.equal((await stat(file)).mode & 0o777, 0o600, "a read-only backup changes nothing");
+
+  await rm(`${file}.bak`);
+  await mkdir(`${file}.bak`, { mode: 0o500 });
+  assert.equal(save().status, 0);
+  assert.equal((await stat(file)).mode & 0o777, 0o600, "nor does one that cannot be written");
+
+  await chmod(file, 0o200);
+  assert.equal(save().status, 0);
+  assert.equal((await stat(file)).mode & 0o077, 0, "a failed copy still ends private");
 }
 
 // The level script prints the resolved path, then $HOME, then one child directory per line.

@@ -961,6 +961,15 @@ import type {
     for (const file of [userSettings, `${userSettings}.bak`]) {
       assert.equal((await stat(file)).mode & 0o777, 0o600, `${file} is private`);
     }
+
+    // A read-only backup, which a read-only file leaves behind, does not stop the next save.
+    await chmod(`${userSettings}.bak`, 0o400);
+    r = await respond(
+      "PUT",
+      "/dsh-oh-my-claude/settings",
+      JSON.stringify({ text: '{"a":3}\n', scope: "user" }),
+    );
+    assert.ok(r.mtime > 0, "saved over a read-only backup");
   }
 
   // Below a repository's root the local file is the root's, where the CLI reads and writes it,

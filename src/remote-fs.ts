@@ -148,12 +148,15 @@ export const childPath = (dir: string, name: string): string =>
  *
  * `cp -p` gives the backup and the temp file the mode of the file they stand in for: settings can
  * hold API keys, and a new file would be open to whoever the box's umask lets in.
+ * The two copies are separate steps, so a backup that cannot be written does not cost the file its
+ * mode, and when the second copy fails the new file is made for its owner only.
  */
 export const writeScript = (path: string): string =>
   // `$$` is the remote shell's pid: two writes to one path at once would otherwise share a temp
   // name, and the second `mv` would find the file the first one already moved.
   `mkdir -p ${shq(dirname(path))} && t=${shq(`${path}.tmp`)}.$$ && ` +
-  `{ [ -e ${shq(path)} ] && cp -p -- ${shq(path)} ${shq(`${path}.bak`)} && cp -p -- ${shq(path)} "$t" && chmod u+w "$t" || true; } && ` +
+  `{ [ ! -e ${shq(path)} ] || { cp -pf -- ${shq(path)} ${shq(`${path}.bak`)} || true; ` +
+  `cp -p -- ${shq(path)} "$t" && chmod u+w "$t" || { rm -f -- "$t"; umask 077; }; }; } && ` +
   `base64 -d > "$t" && mv -- "$t" ${shq(path)} && ` +
   `{ stat -c %Y -- ${shq(path)} 2>/dev/null || stat -f %m -- ${shq(path)} 2>/dev/null || echo 0; }`;
 
