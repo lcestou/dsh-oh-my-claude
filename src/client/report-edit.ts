@@ -17,7 +17,11 @@ export function reportAfter(text: string, shown: string, next: string): string {
   const line = HOST.exec(next)?.[0];
 
   if (was !== undefined && line === undefined) {
-    return text.replace(`Host: ${was}\n`, "").replaceAll(was, "<host>");
+    return text
+      .split("\n")
+      .filter((l) => l !== `Host: ${was}`)
+      .join("\n")
+      .replaceAll(was, "<host>");
   }
 
   if (was === undefined && line !== undefined) {

@@ -27,6 +27,8 @@ assert.equal(
   "its neighbour gone: at the end",
 );
 
+assert.equal(reportAfter("mine\nHost: den", named, without), "mine", "and off again from there");
+
 assert.equal(reportAfter("mine", without, without), "mine", "nothing about the host changed");
 
 console.log("report edit ok");
