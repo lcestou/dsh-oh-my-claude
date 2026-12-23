@@ -1438,3 +1438,46 @@ for (const h of ["k3y-abd", "k3y-ab", "k3y-abcd", "", undefined, ["k3y-abc", "k3
 }
 
 console.log("bridge-key ok");
+
+// A call no dsh turn takes (Claude working on its own between prompts) runs here, and its picture
+// goes back as a picture. It went back as the JSON of dsh's reference to it.
+{
+  const pictures = {
+    name: "read_image",
+    description: "",
+    parameters: {},
+    output: {
+      render: (): JsonValue => [
+        { type: "text", text: "a.png" },
+        { type: "image", attachment: { attachmentId: "sha256:a", mediaType: "image/png" } },
+        { type: "image", attachment: { attachmentId: "sha256:gone", mediaType: "image/png" } },
+      ],
+    },
+    execute: async () => ({}),
+  } satisfies ToolSchema & DshTool;
+
+  const reply = await handleRpc(
+    { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_image", arguments: {} } },
+    {
+      ...env,
+      tools: { getAll: () => [pictures], get: () => pictures },
+      attachments: {
+        readImage: async (ref) => {
+          if (ref.attachmentId === "sha256:gone") {
+            throw new Error("gone");
+          }
+
+          return { data: new Uint8Array([1, 2, 3]), ref };
+        },
+      },
+    },
+  );
+
+  assert.deepEqual(reply?.result, {
+    content: [
+      { type: "text", text: "a.png\n[1 image of this result could not be loaded and is not shown.]" },
+      { type: "image", data: "AQID", mimeType: "image/png" },
+    ],
+  });
+  console.log("bridge image ok");
+}
