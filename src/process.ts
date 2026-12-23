@@ -1594,16 +1594,44 @@ export interface ElicitationRequest {
   requested_schema?: JsonValue;
 }
 
+/** One answer a field offers: the value its server expects and the words shown for it. */
+type SchemaChoice = { value: JsonValue; label: string };
+
 type SchemaProp = {
   key: string;
   type: string;
-  enum?: Array<string>;
+  /** Empty when the field takes free text. */
+  choices: Array<SchemaChoice>;
   title?: string;
   description?: string;
 };
 
+/** The words for a choice its schema gives no title. */
+const choiceText = (v: JsonValue): string => (typeof v === "string" ? v : JSON.stringify(v));
+
+/** The choices a field's schema lists, in either form MCP has for them: `enum`, with `enumNames` for
+ *  the words, or `oneOf` / `anyOf` entries with a `const` and a `title`. A list field (`array`)
+ *  keeps them under `items`. */
+function schemaChoices(def: Record<string, JsonValue>): Array<SchemaChoice> {
+  const from = def.type === "array" && isRecord(def.items) ? def.items : def;
+
+  if (Array.isArray(from.enum)) {
+    const names = Array.isArray(from.enumNames) ? from.enumNames : [];
+
+    return from.enum.map((value, i) => ({ value, label: str(names[i]) ?? choiceText(value) }));
+  }
+
+  const listed = Array.isArray(from.oneOf) ? from.oneOf : from.anyOf;
+
+  return (Array.isArray(listed) ? listed : []).flatMap((o) =>
+    isRecord(o) && o.const !== undefined
+      ? [{ value: o.const, label: str(o.title) ?? choiceText(o.const) }]
+      : [],
+  );
+}
+
 /** Pull a schema's top-level properties out of an MCP elicitation request, or undefined when it has
- *  no usable properties or more than 20. */
+ *  none it can read or more than 20. An empty list is a form that asks only for a yes. */
 function schemaProps(schema: JsonValue | undefined): Array<SchemaProp> | undefined {
   const s = isRecord(schema) ? schema : {};
   const props = isRecord(s.properties) ? s.properties : undefined;
@@ -1620,11 +1648,7 @@ function schemaProps(schema: JsonValue | undefined): Array<SchemaProp> | undefin
     }
 
     const type = typeof def.type === "string" ? def.type : "string";
-    const prop: SchemaProp = { key, type };
-
-    if (Array.isArray(def.enum)) {
-      prop.enum = def.enum.map((e) => (typeof e === "string" ? e : JSON.stringify(e)));
-    }
+    const prop: SchemaProp = { key, type, choices: schemaChoices(def) };
 
     if (typeof def.title === "string") {
       prop.title = def.title;
@@ -1637,13 +1661,13 @@ function schemaProps(schema: JsonValue | undefined): Array<SchemaProp> | undefin
     out.push(prop);
   }
 
-  return out.length > 0 && out.length <= 20 ? out : undefined;
+  return out.length <= 20 ? out : undefined;
 }
 
 /**
  * An MCP elicitation as dsh questions: one per top-level schema property. Enum and boolean
- * properties become choices, strings and numbers a custom answer. Undefined when the schema has
- * no usable properties, or the mode is not a form.
+ * properties become choices, strings and numbers a custom answer, and a form with no properties one
+ * yes or no. Undefined when the schema has no properties to read, or the mode is not a form.
  */
 export function elicitationQuestions(
   request: ElicitationRequest,
@@ -1660,17 +1684,21 @@ export function elicitationQuestions(
   }
 
   const header = request.display_name ?? request.mcp_server_name ?? "MCP server";
+  const yesNo = [{ label: "Yes" }, { label: "No" }];
+
+  if (props.length === 0) {
+    const question = request.message ?? header;
+
+    return [{ id: `${requestId}:`, header, question, options: yesNo, multiSelect: false }];
+  }
 
   return props.map((p, index) => {
     const item: AskUserQuestionItem = {
       id: `${requestId}:${p.key}`,
       header,
       question: p.title ?? p.description ?? p.key,
-      options:
-        p.type === "boolean"
-          ? [{ label: "Yes" }, { label: "No" }]
-          : (p.enum ?? []).map((label) => ({ label })),
-      multiSelect: false,
+      options: p.type === "boolean" ? yesNo : p.choices.map(({ label }) => ({ label })),
+      multiSelect: p.type === "array",
     };
 
     if (index === 0 && request.message) {
@@ -1681,34 +1709,65 @@ export function elicitationQuestions(
   });
 }
 
-/** dsh's answers → the elicitation result the CLI relays: accept with content, or cancel. */
+/** What a yes or no button, or a typed word, means; undefined for words that say neither. */
+const yesOrNo = (text: string): boolean | undefined =>
+  /^(yes|y|true|1|是)$/i.test(text) ? true : /^(no|n|false|0|否)$/i.test(text) ? false : undefined;
+
+/** dsh's answers → the elicitation result the CLI relays: accept with content, or cancel. Each
+ *  value goes back as its schema types it; one that cannot is left out, for the server to refuse. */
 export function elicitationResult(
   request: ElicitationRequest,
   response: { answers?: Array<{ id: string; custom?: string; selected?: Array<string> }> },
   requestId: string,
 ): Record<string, JsonValue> {
-  const props = schemaProps(request.requested_schema) ?? [];
+  const props = schemaProps(request.requested_schema);
   const byId = new Map((response?.answers ?? []).map((a) => [a.id, a]));
   const content: Record<string, JsonValue> = {};
 
-  for (const p of props) {
-    const a = byId.get(`${requestId}:${p.key}`);
-    const raw = (typeof a?.custom === "string" && a.custom) || a?.selected?.[0] || "";
+  /** The answer given to one field: the typed one, else the first picked, else empty. */
+  const given = (key: string): string => {
+    const a = byId.get(`${requestId}:${key}`);
+
+    return ((typeof a?.custom === "string" && a.custom) || a?.selected?.[0] || "").trim();
+  };
+
+  if (props?.length === 0) {
+    const said = yesOrNo(given(""));
+
+    return said === undefined
+      ? { action: "cancel" }
+      : said
+        ? { action: "accept", content }
+        : { action: "decline" };
+  }
+
+  for (const p of props ?? []) {
+    const raw = given(p.key);
+    const valueOf = (word: string) => p.choices.find((c) => c.label === word)?.value ?? word;
 
     if (raw === "") {
       continue;
     }
 
-    if (p.type === "boolean") {
-      content[p.key] = raw === "Yes";
+    if (p.type === "array") {
+      const a = byId.get(`${requestId}:${p.key}`);
+      const typed = (a?.custom ?? "").split(/[,，\n]/).map((w) => w.trim());
+      const words = new Set([...(a?.selected ?? []), ...typed]);
+      content[p.key] = [...words].flatMap((w) => (w ? [valueOf(w)] : []));
+    } else if (p.type === "boolean") {
+      const said = yesOrNo(raw);
+
+      if (said !== undefined) {
+        content[p.key] = said;
+      }
     } else if (p.type === "number" || p.type === "integer") {
-      const n = Number(raw);
+      const n = Number(valueOf(raw));
 
       if (Number.isFinite(n)) {
         content[p.key] = n;
       }
     } else {
-      content[p.key] = raw;
+      content[p.key] = valueOf(raw);
     }
   }
 

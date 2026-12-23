@@ -11707,6 +11707,77 @@ const noticeHarness = () => {
     undefined,
   );
   assert.equal(elicitationQuestions({ mcp_server_name: "srv" }, "r3"), undefined, "no schema");
+
+  // Choices with titles, several choices at once, and a typed answer to a yes or no: the server gets
+  // the values and the types its schema names, not the words on the buttons.
+  const choices: Parameters<typeof elicitationQuestions>[0] = {
+    requested_schema: {
+      type: "object",
+      properties: {
+        color: {
+          type: "string",
+          oneOf: [
+            { const: "r", title: "Red" },
+            { const: "g", title: "Green" },
+          ],
+        },
+        tags: { type: "array", items: { type: "string", enum: ["a", "b", "c"] } },
+        sizes: {
+          type: "array",
+          items: { anyOf: [{ const: "x", title: "Extra" }, { const: "y" }] },
+        },
+        old: { type: "string", enum: ["1", "2"], enumNames: ["One", "Two"] },
+        ok: { type: "boolean" },
+        sure: { type: "boolean" },
+      },
+    },
+  };
+
+  const asked = elicitationQuestions(choices, "r4") ?? [];
+  assert.deepEqual(
+    asked.map((q) => [q.multiSelect, ...q.options.map((o) => o.label)]),
+    [
+      [false, "Red", "Green"],
+      [true, "a", "b", "c"],
+      [true, "Extra", "y"],
+      [false, "One", "Two"],
+      [false, "Yes", "No"],
+      [false, "Yes", "No"],
+    ],
+  );
+  assert.deepEqual(
+    elicitationResult(
+      choices,
+      {
+        answers: [
+          { id: "r4:color", selected: ["Green"] },
+          { id: "r4:tags", selected: ["a", "c"] },
+          { id: "r4:sizes", selected: ["Extra"], custom: "y" },
+          { id: "r4:old", selected: ["Two"] },
+          { id: "r4:ok", selected: [], custom: "yes" },
+          { id: "r4:sure", selected: [], custom: "what is this?" },
+        ],
+      },
+      "r4",
+    ),
+    {
+      action: "accept",
+      content: { color: "g", tags: ["a", "c"], sizes: ["x", "y"], old: "2", ok: true },
+    },
+    "words that are neither yes nor no are not sent as a no",
+  );
+
+  // A form with no fields asks only for a yes; it used to be declined with nobody asked.
+  const confirm = { message: "Delete it?", requested_schema: { type: "object", properties: {} } };
+  const [only] = elicitationQuestions(confirm, "r5") ?? [];
+  assert.equal(only?.question, "Delete it?");
+
+  const say = (selected: Array<string>) =>
+    elicitationResult(confirm, { answers: [{ id: only?.id ?? "", selected }] }, "r5");
+
+  assert.deepEqual(say(["Yes"]), { action: "accept", content: {} });
+  assert.deepEqual(say(["No"]), { action: "decline" });
+  assert.deepEqual(say([]), { action: "cancel" });
   console.log("elicitation ok");
 }
 
