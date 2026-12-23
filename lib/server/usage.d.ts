@@ -53,6 +53,8 @@ export type UsageReply = {
 } | {
     ok: false;
     error: string;
+    /** The login is missing or expired: older figures must not stand in for this one. */
+    loggedOut?: true;
     windows?: undefined;
     host?: string;
     email?: string | null;

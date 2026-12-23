@@ -269,7 +269,7 @@ export declare const typedAfterMirror: (messages: Array<LooseMessage> | undefine
  *  wrote. Anything else waiting in the same batch, whoever produced it, makes it a normal turn. */
 export declare function wakeOnlyTurn(messages: Array<LooseMessage> | undefined, filter?: PendingFilter): boolean;
 /** Drop messages Claude already received live on stdin (matched by `steerKey`). */
-export declare function dropSent<T extends LooseMessage>(messages: Array<T> | undefined, sent: Set<string> | undefined): Array<T>;
+export declare function dropSent<T extends LooseMessage>(messages: Array<T> | undefined, sent: ReadonlySet<string> | undefined): Array<T>;
 /** What dsh delivered at this step boundary besides the tool result: steers the user sent while
  *  the tool ran, subagent notices, other injections. Claude only sees the tool result, so they
  *  ride along with it. Empty when there is nothing. A message already written live to stdin is

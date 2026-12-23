@@ -33,6 +33,8 @@ export declare function writeJson(file: string, value: unknown, opts?: {
     pretty?: boolean;
     mode?: number;
     ours?: boolean;
+    /** False for stored JSON this store's reader takes as empty; see `keepUnreadable`. */
+    fits?: (stored: unknown) => boolean;
 }): Promise<void>;
 /** Record (or clear) that a session's turn is running; serialized read-modify-write. */
 export declare function markBusy(id: string, on: boolean, path?: string): Promise<void>;

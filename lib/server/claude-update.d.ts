@@ -10,8 +10,11 @@ export interface ClaudeUpdateEntry {
     by: "button" | "auto";
     /** True when `to` is a release after `from`. */
     ok: boolean;
-    /** The CLI's last output line, kept for a failure and for a run it declined. */
+    /** The CLI's last output line, or for a failed run its error text. */
     note?: string;
+    /** The command itself failed (no network, killed at the time limit, an unreachable box), which
+     *  says nothing about the release: it stays on offer. Absent for a run the CLI declined. */
+    failed?: true;
 }
 /** The record of one box, and the two choices around it. */
 export interface ClaudeUpdates {
@@ -137,8 +140,8 @@ export declare class ClaudeUpdater {
     /** Run `claude update` on the box; a second caller while one runs gets the same promise. */
     runUpdate(by: "button" | "auto"): Promise<ClaudeUpdateEntry>;
     /** Run `claude update` and log the result. Success means the installed version moved, whatever
-     *  the CLI printed, and a failed run marks the latest release skipped so it is not offered
-     *  again. */
+     *  the CLI printed. A run that ended well and moved nothing marks the latest release skipped, so
+     *  it is not offered again; one that failed leaves it on offer. */
     private runOnce;
     /** Toggle auto-update on or off and persist the change. */
     setAuto(on: boolean): Promise<ClaudeUpdateState>;
