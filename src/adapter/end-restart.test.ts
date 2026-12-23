@@ -42,7 +42,7 @@ const record = (name: string): HoldRecord => ({
 /** Waits until holds.json holds these keys, for a write still in its queue. By the clock, not by
  *  rounds: on a busy disk 2,000 reads went by before one queued write had landed. */
 const holds = async (...keys: Array<string>) => {
-  for (const end = Date.now() + 20_000; Date.now() < end; ) {
+  for (const end = Date.now() + 20_000; Date.now() < end;) {
     if (Object.keys(await loadHolds(stateDir)).join(",") === keys.join(",")) {
       break;
     }
