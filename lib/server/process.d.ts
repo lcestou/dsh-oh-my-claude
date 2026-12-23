@@ -1004,7 +1004,8 @@ export declare function attachKeeper(dir: string, timeoutMs?: number, gone?: () 
 /**
  * A SubprocessHandle that is usable at once while the real one is still being attached: stdin
  * writes queue until then, stdout/stderr are piped through, done and terminate follow the real one.
- * `cancel` is called for a terminate that comes before the real one: `pending` should then reject.
+ * With `cancel`, a terminate that comes before the real one calls it and ends this handle at once;
+ * a real one that turns up all the same is ended, and what was queued for it is not written.
  */
 export declare function lazyHandle(pending: Promise<SubprocessHandle>, cancel?: () => void): SubprocessHandle;
 /** The keeper's record of the process it babysits, written at spawn and read after a restart. */

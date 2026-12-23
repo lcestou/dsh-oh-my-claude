@@ -1484,8 +1484,8 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      */
     adoptHolds(): Promise<void>;
     /** Whether a keeper directory with a spec and no record belongs to a keeper still coming up:
-     *  another dsh's, or one a process of this dsh waits for (a hot reload during its start). One of a
-     *  dsh that is gone is not: nobody would send its Claude the prompt. */
+     *  another dsh's, or one a process of this dsh waits for (a hot reload during its start), or the
+     *  server of this same profile (`keeperHolder`). One of a dsh that is gone is not: nobody would send its Claude the prompt. */
     private isStarting;
     /**
      * At boot, reattach to keepers whose Claude process is still alive (a dsh restart left them
