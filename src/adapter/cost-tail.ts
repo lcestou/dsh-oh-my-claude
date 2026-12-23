@@ -2,37 +2,60 @@
 import { open } from "node:fs/promises";
 import { costStateOf } from "../process.js";
 
-/** Claude writes the row as it exits, so it is close to the end. */
-const TAIL_BYTES = 1024 * 1024;
+/** One piece of the file, and so about what the read holds in memory. */
+const PIECE_BYTES = 4 * 1024 * 1024;
 
-/** `costStateOf` for a file on this computer. The prompt waits for this read, so a transcript of
- *  hundreds of megabytes is read whole only when its last part has no such row. Rejects when the
- *  file cannot be read. */
+const ROW = '"type":"cost-state"';
+
+const NEWLINE = 10;
+
+/** `costStateOf` for a file on this computer. The prompt waits for this read, so the file is walked
+ *  back from its end a piece at a time, up to the last row that parses. Claude writes the row as it
+ *  exits, but one that was killed left none: in the five largest transcripts in use on 2026-12-23
+ *  (155 to 463 MB) the last row was 3 to 92 MB from the end, and one read whole took 1.5 GB of
+ *  memory for a moment. Rejects when the file cannot be read. */
 export async function costStateAt(
   path: string,
-  tailBytes = TAIL_BYTES,
+  pieceBytes = PIECE_BYTES,
 ): Promise<ReturnType<typeof costStateOf>> {
   const file = await open(path);
 
   try {
-    const { size } = await file.stat();
+    let end = (await file.stat()).size;
+    // The start of the line that the piece after this one began in.
+    let rest: Buffer = Buffer.alloc(0);
 
-    if (size > tailBytes) {
+    while (end > 0) {
+      const start = Math.max(0, end - pieceBytes);
+
       const { buffer, bytesRead } = await file.read(
-        Buffer.alloc(tailBytes),
+        Buffer.alloc(end - start),
         0,
-        tailBytes,
-        size - tailBytes,
+        end - start,
+        start,
       );
 
-      const state = costStateOf(buffer.toString("utf8", 0, bytesRead));
+      const piece = Buffer.concat([buffer.subarray(0, bytesRead), rest]);
+      const cut = start === 0 ? 0 : piece.indexOf(NEWLINE) + 1;
+      end = start;
+
+      if (start > 0 && cut === 0) {
+        rest = piece;
+        continue;
+      }
+
+      const lines = piece.subarray(cut);
+      rest = piece.subarray(0, cut);
+
+      // Looked for in the bytes first: text of the whole piece is made only where a row is.
+      const state = lines.includes(ROW) ? costStateOf(lines.toString("utf8")) : undefined;
 
       if (state) {
         return state;
       }
     }
 
-    return costStateOf(await file.readFile("utf8"));
+    return undefined;
   } finally {
     await file.close();
   }
