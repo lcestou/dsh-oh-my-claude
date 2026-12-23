@@ -18,7 +18,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Fixed
 
-- A message sent to a session whose Claude was stopped with a background command still running gets its answer. Claude first deals with the leftover command, and that used to end the turn with nothing but "Task stopped".
+- A message sent to a session whose Claude was stopped with a background command still running gets its answer. Claude first deals with the leftover command, and that used to end the turn with nothing but "Task stopped". Stopped while it waits there, the message is taken back and goes out with the next one.
 - A prompt holding a Unicode line separator, common in text copied from a web page or a PDF, reaches Claude. It used to vanish without an error.
 - A dsh skill used in a session on an SSH box, or in a folder, where Claude does not have that skill reaches Claude with its instructions.
 - Questions from an MCP server show their choices, allow several where the server does, and send back the type the server asked for. A typed "yes" is no longer sent as no, and a plain confirmation is shown instead of being declined.

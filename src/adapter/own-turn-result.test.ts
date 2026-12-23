@@ -56,7 +56,8 @@ const reply = (id: string, text: string, mark: object) => [
 
 const own = { origin: { kind: "task-notification" } };
 
-const ours = { user_message_uuids: [promptId] };
+/** Claude Code says where the prompt's line stands. */
+const life = (state: string) => ({ type: "command_lifecycle", command_uuid: promptId, state });
 
 /** The text dsh shows for a prompt that Claude Code answers with `frames`, and how often it was sent. */
 const turn = async (id: string, frames: ReadonlyArray<object>) => {
@@ -97,26 +98,99 @@ const turn = async (id: string, frames: ReadonlyArray<object>) => {
 
 const empty = { type: "result", subtype: "success", is_error: false, num_turns: 0, result: "" };
 
+const queued = life("queued");
+
+const started = life("started");
+
 assert.deepEqual(
-  await turn("resumed", [notice, { ...empty, ...own }, ...reply("m1", "PEAR", ours)]),
+  await turn("resumed", [
+    queued,
+    notice,
+    { ...empty, ...own },
+    started,
+    ...reply("m1", "PEAR", {}),
+  ]),
   { text: "PEAR", finish: "stop", sent: 1 },
   "the prompt gets its own answer, once",
 );
 
 assert.deepEqual(
-  await turn("talked", [...reply("m1", "Task stopped.", own), ...reply("m2", "PEAR", ours)]),
+  await turn("talked", [
+    queued,
+    ...reply("m1", "Task stopped.", own),
+    started,
+    ...reply("m2", "PEAR", {}),
+  ]),
   { text: "Task stopped.\n\n---\n\nPEAR", finish: "stop", sent: 1 },
   "what Claude said on its own is set apart from the answer",
 );
 
 assert.deepEqual(
-  await turn("folded", [
-    ...reply("m1", "42", { ...own, ...ours }),
-    ...reply("m2", "a later turn", own),
-  ]),
+  await turn("folded", [queued, started, ...reply("m1", "42", own), ...reply("m2", "later", own)]),
   { text: "42", finish: "stop", sent: 1 },
   "a prompt Claude took into its own turn is answered by that turn's result",
 );
+
+assert.deepEqual(
+  await turn("old", [...reply("m1", "42", own), ...reply("m2", "later", own)]),
+  { text: "42", finish: "stop", sent: 1 },
+  "a Claude Code that says nothing about the line ends the turn as before",
+);
+
+// Stopped while the prompt still waits behind Claude's own turn: an interrupt stops only that turn,
+// and Claude would answer the prompt after the Stop.
+for (const waiting of [true, false]) {
+  const proc = fakeClaudeProcess({ kill() {} });
+  const id = `stopped-${waiting}`;
+  const stop = new AbortController();
+  const requests: Array<string> = [];
+
+  proc.write = (line) => {
+    const { type, request, request_id } = JSON.parse(line);
+    const push = (frame: object) => proc.child.stdout.push(`${JSON.stringify(frame)}\n`);
+
+    if (type === "user") {
+      push(queued);
+
+      if (!waiting) {
+        push(started);
+      }
+
+      setTimeout(() => stop.abort({ kind: "user" }), 30);
+    } else if (type === "control_request") {
+      requests.push(request.subtype);
+      const response = request.subtype === "interrupt" ? {} : { cancelled: true };
+      push({ type: "control_response", response: { subtype: "success", request_id, response } });
+
+      if (request.subtype === "interrupt") {
+        push({ ...empty, ...own, subtype: "error_during_execution", is_error: true });
+      }
+    }
+
+    return true;
+  };
+
+  adapter.processes.set(registryKey(adapter.providerId, id), proc);
+
+  const input = `${JSON.stringify({ type: "user", uuid: promptId, message: { role: "user", content: "go" } })}\n`;
+
+  adapter.acquire = async () => ({ prep: fakePrep({ input, promptId }), proc });
+
+  const kinds: Array<string> = [];
+
+  for await (const chunk of adapter.stream({ ...userTurn(id, "go"), signal: stop.signal })) {
+    kinds.push(chunk.type);
+  }
+
+  assert.equal(kinds.at(-1), "finish");
+
+  assert.deepEqual(
+    requests.filter((name) => name !== "initialize"),
+    waiting ? ["cancel_async_message", "interrupt"] : ["interrupt"],
+  );
+
+  assert.equal(proc.stoppedPrompt === undefined, waiting, "taken back, it goes out next time");
+}
 
 rmSync(adapter.stateDir, { recursive: true, force: true });
 

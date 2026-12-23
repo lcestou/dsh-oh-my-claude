@@ -81,7 +81,6 @@ import {
   decodeCliModels,
   elicitationQuestions,
   elicitationResult,
-  isOwnTurnResult,
   decodeTitle,
   toJsonValue,
   nodeSpawner,
@@ -9579,6 +9578,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     proc.promptId = prep.promptId;
+    proc.promptQueued = false;
     proc.promptSentAt = Date.now();
     notifier.cancel(cont.options.sessionId);
     // The guess was for the prompt that just went out; the result that follows brings a new one,
@@ -10363,6 +10363,23 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // that result is queued behind the ones the turn still has to skip.
       const over = !opened || tr.finished || (proc.countStaleResults?.() ?? 0) > proc.staleResults;
 
+      // Still behind a turn Claude runs by itself, the prompt would outlive the interrupt, which
+      // stops only that turn, and be answered after the Stop (probed on 2.1.357). Taken back, it was
+      // never Claude's, so it goes out with the next message.
+      if (proc.promptQueued && proc.promptId) {
+        void this.control(
+          proc,
+          { subtype: "cancel_async_message", message_uuid: proc.promptId },
+          5000,
+        ).then((reply) => {
+          if (reply.ok && decodeCancelled(reply.response)) {
+            proc.stoppedPrompt = undefined;
+          }
+
+          return undefined;
+        });
+      }
+
       if (!this.interruptCli(proc, over)) {
         proc.stoppedByPerson = byPerson;
 
@@ -10491,10 +10508,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // After a Stop the next result ends the step, whichever turn it stopped.
       if (
         event.type === "result" &&
-        (stale || (!tr.aborting && isOwnTurnResult(event, proc.promptId)))
+        (stale || (!tr.aborting && proc.promptQueued && event.origin))
       ) {
         // End of a turn Claude ran on its own, before the prompt was written (see
-        // ClaudeProcess.countStaleResults) or ahead of answering it (see isOwnTurnResult).
+        // ClaudeProcess.countStaleResults) or ahead of answering it (see ClaudeProcess.promptQueued).
         // Its text already streamed into this step. On a wake-only turn the last one ends the
         // turn; under a real prompt, draw a rule and keep reading for the real reply.
         if (stale) {
@@ -10748,6 +10765,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // A relay dsh never answered would otherwise hand its figures to the next turn.
       if (cont.mode === "prompt") {
         proc.promptId = undefined;
+        proc.promptQueued = false;
         this.liveTurn.delete(options.sessionId);
         hub.flush(`live-turn:${options.sessionId}`, {
           kind: "live-turn",

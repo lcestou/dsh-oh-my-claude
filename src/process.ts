@@ -487,8 +487,6 @@ export type ClaudeEvent =
       /** What started the turn, when it was not a prompt: `task-notification` for a turn the CLI
        *  ran by itself because a background task ended. A prompt's result has none (2.1.357). */
       origin?: { kind?: string };
-      /** The uuids of the stdin lines the turn took in. */
-      user_message_uuids?: Array<string>;
       /** The tool calls the turn's permission checks refused; a member can be null. */
       permission_denials?: Array<{
         tool_name?: string;
@@ -545,6 +543,8 @@ export type ClaudeEvent =
   | { type: "timeout" }
   /** A heartbeat the CLI (2.1.318) can send between turns; it carries nothing to draw. */
   | { type: "keep_alive" }
+  /** Where a stdin line that carries a uuid stands: `queued`, `started`, `completed`, `cancelled`. */
+  | { type: "command_lifecycle"; command_uuid?: string; state?: string }
   /** Queued by the adapter's idle watchdog shortly before it stops a silent process. */
   | { type: "idle_warning"; silentSeconds: number; leftSeconds: number }
   | RelayEvent;
@@ -1883,20 +1883,6 @@ export function isIdleReply(line: string): boolean {
   }
 }
 
-/**
- * True for the `result` of a turn the CLI ran by itself while the prompt sent as `promptId` still
- * waits: resumed with a background command left over, it answers that notice first. The mark alone
- * does not tell. A prompt written while such a turn runs a tool is taken into it, and its one
- * result, marked the same, is the prompt's answer too (both probed 2026-12-23 on 2.1.357).
- */
-export const isOwnTurnResult = (
-  result: Extract<ClaudeEvent, { type: "result" }>,
-  promptId: string | undefined,
-): boolean =>
-  promptId !== undefined &&
-  Boolean(result.origin) &&
-  result.user_message_uuids?.includes(promptId) !== true;
-
 /** stdin line for any control request this plugin sends; the CLI answers with a `control_response`. */
 export function controlRequestLine(requestId: string, request: Record<string, JsonValue>): string {
   return `${JSON.stringify({ type: "control_request", request_id: requestId, request })}\n`;
@@ -2126,7 +2112,7 @@ export interface TurnPrep {
   /** dsh's own name for the access preset when the turn was prepared, for the permission asks. */
   preset?: string | undefined;
   input: string | null;
-  /** The uuid on `input`'s line, which the result of the turn that answers it names. */
+  /** The uuid on `input`'s line, which the CLI's `command_lifecycle` frames name. */
   promptId?: string;
   /** The context blocks the Settings switches withhold, read once when this turn was assembled. */
   drops?: ReadonlySet<ContextSource>;
@@ -2991,6 +2977,14 @@ export class ClaudeProcess {
   /** The uuid of the prompt this turn wrote (`TurnPrep.promptId`); undefined on a turn that wrote
    *  none. Kept across the steps of a turn, whose result can come several steps later. */
   promptId: string | undefined;
+  /**
+   * That prompt waits in the CLI behind a turn the CLI runs by itself: resumed with a background
+   * command left over, it answers that notice first. A `result` marked with an `origin` then ends
+   * only the CLI's own turn. The mark alone does not tell: a prompt written while such a turn runs a
+   * tool is taken into it, and its one result, marked the same, is the prompt's answer too (probed
+   * 2026-12-23 on 2.1.250, 2.1.299 and 2.1.357; 2.1.200 sends no such frames, and nothing is skipped).
+   */
+  promptQueued: boolean = false;
   /** When this turn's prompt was written, for time-to-first-token; 0 once a result has read it. */
   promptSentAt: number = 0;
   /** `total_cost_usd` and `duration_api_ms` as of the last result frame. Both are running totals
@@ -3718,6 +3712,12 @@ export class ClaudeProcess {
 
           if (parsed.type === "control_cancel_request") {
             this.release(parsed.request_id);
+          } else if (
+            parsed.type === "command_lifecycle" &&
+            parsed.command_uuid !== undefined &&
+            parsed.command_uuid === this.promptId
+          ) {
+            this.promptQueued = parsed.state === "queued";
           }
 
           return parsed;
