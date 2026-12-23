@@ -141,6 +141,9 @@ export declare function parseUsageBreakdown(text: string): Array<UsageBreakdownW
 export declare function readUsageBreakdown(command: string, realHome?: string, sshHost?: string): Promise<UsageBreakdownReply>;
 /** How far the usage figures and a refusal may differ about one reset. */
 export declare const SAME_RESET_MS: number;
+/** What the usage figures say about a waiting session on `model`: the reset of the window that holds
+ *  it, `open` when none does, `unknown` when they cannot tell. */
+export declare function limitStanding(reply: UsageReply, model: string | undefined, named?: number): number | "open" | "unknown";
 /** The reset instant of a window still at its cap, or undefined when nothing blocks a request of a
  *  session on `model`: a full week of another model does not hold it up. A reply that could not be read answers undefined too: the wake then finds out by trying.
  *  `named` is the reset a refusal named, for a caller that watches that limit. */

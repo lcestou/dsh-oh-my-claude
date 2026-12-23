@@ -4930,6 +4930,7 @@ console.log("ok");
     windows: Array<any>,
     extraUsage = false,
     lastEnd?: string,
+    lagging?: number,
   ) => {
     const calls: Array<string> = [];
 
@@ -4944,6 +4945,7 @@ console.log("ok");
       limitWaits: {
         arm: (id: string, at: number) => calls.push(`arm ${id} ${at}`),
         isThrottled: () => lastEnd !== undefined,
+        lagging: () => lagging,
       },
       ctx: {
         sessions: {
@@ -4985,6 +4987,9 @@ console.log("ok");
   assert.deepEqual(await run(undefined, [{ label: "w", usedPercent: 40, resetsAt: later }]), [
     "wake s limit",
   ]);
+  const almost = [{ label: "w", usedPercent: 99, resetsAt: later }];
+  assert.deepEqual(await run("claude-code", almost, false, undefined, later), [`arm s ${later}`]);
+  assert.deepEqual(await run("claude-code", almost), ["wake s limit"]);
   assert.deepEqual(await run(undefined, full, true), ["wake s limit"], "extra usage on: continue");
   assert.deepEqual(await run("claude-code", [], false, "error"), ["wake s throttle"]);
   assert.deepEqual(await run("claude-code", [], false, "completed"), [], "the turn was retried");
