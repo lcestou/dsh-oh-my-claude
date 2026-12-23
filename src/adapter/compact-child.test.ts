@@ -7,12 +7,12 @@ import type { SessionHeader } from "../dsh.js";
 import { fakeAgent, fakePluginContext, fakeSession } from "../test-context.js";
 
 /** How many commands a turn of a session with this header puts on its agent. */
-const mountsFor = (header: Partial<SessionHeader>): number => {
+const mountsFor = (header: Partial<SessionHeader>, sshHost?: string): number => {
   let mounts = 0;
 
   const adapter = new ClaudeCodeAdapter(
     fakePluginContext({ on() {}, sessions: { get: () => fakeSession({ header }) } }),
-    Config({}),
+    Config(sshHost === undefined ? {} : { sshHost }),
   );
 
   adapter.mountCompactOverride(
@@ -32,6 +32,8 @@ const mountsFor = (header: Partial<SessionHeader>): number => {
 };
 
 assert.equal(mountsFor({}), 1, "a session of its own gets it");
+
+assert.equal(mountsFor({}, "box"), 1, "one on another box too");
 
 assert.equal(mountsFor({ origin: "subagent" }), 0, "a dsh child agent does not");
 
