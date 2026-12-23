@@ -2987,6 +2987,8 @@ export class ClaudeProcess {
   args: Array<string>;
   cwd: string;
   busy: boolean;
+  /** How many turns of this dsh have taken the process, a running one included. */
+  turnsRead = 0;
   /** A turn has taken this process and has not marked it `busy` yet: the spawn's own waits (the
    *  initialize reply, up to 15 s) come first. The spawn cap skips it meanwhile. Without this a
    *  second session starting in that gap evicted the newborn as the longest-idle process, and its
@@ -3543,9 +3545,10 @@ export class ClaudeProcess {
           this.queue.lines.length - 1,
         );
 
-        this.queue.lines.splice(from);
+        const spent = this.queue.lines.splice(from).filter((l) => typeof l === "string").length;
 
-        for (const index of this.queuedIndexes.splice(from)) {
+        // Counted from the end: an injected line has no index, so the two lists can differ in length.
+        for (const index of this.queuedIndexes.splice(-spent)) {
           this.used(index);
         }
       }

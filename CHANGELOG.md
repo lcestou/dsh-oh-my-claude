@@ -48,6 +48,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - When the computer is short of memory, sessions started together give up at the limit you set, not one limit after the other.
 - The second opinion also holds back a file with a login pair (`auth = "name:password"`), a password piped into `--password-stdin`, or a Kubernetes Secret with its values, also when only a line far below its `kind` changed, in YAML or JSON. The docs now say what it cannot recognise.
 - A message no longer fails with "keeper … did not answer" when the computer is so busy that starting Claude takes longer than eight seconds. It waits up to two minutes, and still fails at once when Claude's helper process ends before it is ready. Stop works during that wait, and the stopped prompt goes out with your next message.
+- A message that waited in the queue over a dsh restart comes back at once when Claude has already answered. It could take a minute.
 - A session whose Claude was still starting when dsh went down goes on after the restart. It used to stand still until somebody wrote in it.
 - When a turn fails after Claude has written something (a refusal, an overloaded server, a usage limit, a Claude process that died), that text stays in the chat with the error below it. It used to disappear and could only be read in Trajectory.
 - The Changes tab shows a file name with an accent, a quote, a tab or a backslash as it is on disk. `ñ.txt` used to read `"\303\261.txt"`, and the second opinion could not open a new file with such a name.

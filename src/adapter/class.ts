@@ -7448,8 +7448,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       proc.turnOpen = true;
 
       const drained = proc.unheard
-        ? this.drainAdopted(proc, sessionId, undefined, undefined, RESTART_TEXT, () => true)
-        : this.drainAdopted(proc, sessionId);
+        ? this.drainAdopted(proc, sessionId, undefined, undefined, RESTART_TEXT, () => true, 0)
+        : this.drainAdopted(proc, sessionId, undefined, undefined, undefined, undefined, 0);
 
       this.reattaching.set(
         sessionId,
@@ -7732,7 +7732,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    *  answer says whether a turn took it (that wake, or a prompt that got there first). A
    *  `system` notice on its own is no reply and wakes nobody; the next turn reads it. The one
    *  notice that wakes is `task_notification`, a background task that finished while dsh was away.
-   *  `ready` narrows what counts as worth a wake (default: any turn output). */
+   *  `ready` narrows what counts as worth a wake (default: any turn output). `turnsBefore` is the
+   *  count of turns this dsh had read from the process: 0 right after a restart, where the idle wake
+   *  can be done before the first look. */
   async drainAdopted(
     proc: ClaudeProcess,
     sessionId: string,
@@ -7740,6 +7742,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     tries = 30,
     text = RECONNECT_TEXT,
     ready = () => proc.hasTurnOutput(),
+    turnsBefore = proc.turnsRead,
   ): Promise<boolean> {
     // On a busy boot dsh's session controller took 56 s, and until then no wake can land. Those
     // looks do not count, up to four times `tries`.
@@ -7753,9 +7756,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         i--;
       }
 
-      if (proc.busy) {
+      // A prompt or the idle wake got there first: that turn drains the queue itself. It may have
+      // started and ended between two looks.
+      if (proc.busy || proc.turnsRead !== turnsBefore) {
         return true;
-      } // a prompt got there first; the turn drains the queue itself
+      }
 
       if (!ready()) {
         continue;
@@ -10799,6 +10804,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     proc.busy = true;
+    proc.turnsRead++;
     this.publishProcesses();
 
     if (cont.mode === "prompt") {
@@ -11990,6 +11996,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     };
 
     proc.busy = true;
+    proc.turnsRead++;
     this.publishProcesses();
     proc.compacting = true;
     proc.lastUsed = Date.now();
