@@ -723,7 +723,9 @@ export function AccessShield({ sessionId, ctx }: { sessionId: string; ctx: Clien
 // own hook.
 const ACCESS_TRIGGER_CSS =
   "[data-omc-access-trigger]:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}" +
-  "[data-omc-access-trigger]:focus-visible{box-shadow:0 0 0 2px var(--dsw-alias-border-l3)}" +
+  // The clear outline is for forced colours (Windows contrast themes), which drop the shadow and
+  // draw any outline in a system colour.
+  "[data-omc-access-trigger]:focus-visible{box-shadow:0 0 0 2px var(--dsw-alias-border-l3);outline:2px solid transparent}" +
   // dsh's `.triggerIcon svg`: the capsule's glyph is 14 px, like the glyph cell in its menu rows.
   "[data-omc-access-trigger]>span:first-child svg{width:14px;height:14px}" +
   // dsh's rule for a narrow composer: at 460 px or less the label goes and the glyph and chevron
@@ -766,7 +768,6 @@ const accessTriggerStyle: CSSProperties = {
   background: "transparent",
   border: "none",
   borderRadius: "var(--dsw-radius-sm, 8px)",
-  outline: "none",
   alignItems: "center",
   gap: 4,
   padding: "0 4px 0 8px",
