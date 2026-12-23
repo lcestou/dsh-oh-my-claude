@@ -7,6 +7,7 @@ import { execFile } from "node:child_process";
 import { authHeaders, authHeadersFrom, STATE_DIR, writeJson } from "./state.js";
 import { errorText, shqCommand, sshArgs } from "./process.js";
 import { cliEnvFor } from "./sessions.js";
+import { bindsModel } from "./limit-model.js";
 import { serverText } from "./locale.js";
 import type { PluginContext } from "./dsh.js";
 import z from "@deepseek-ai/schemastery";
@@ -534,15 +535,21 @@ export function readUsageBreakdown(
   });
 }
 
-/** The reset instant of a window still at its cap, or undefined when nothing blocks a request.
- *  A reply that could not be read answers undefined too: the wake then finds out by trying. */
-export function stillLimitedUntil(reply: UsageReply, now = Date.now()): number | undefined {
+/** The reset instant of a window still at its cap, or undefined when nothing blocks a request of a
+ *  session on `model`: a full week of another model does not hold it up. A reply that could not be read answers undefined too: the wake then finds out by trying. */
+export function stillLimitedUntil(
+  reply: UsageReply,
+  now = Date.now(),
+  model?: string,
+): number | undefined {
   if (!reply.ok || reply.extraUsage) {
     return undefined;
   }
 
   const resets = reply.windows.flatMap((w) =>
-    w.usedPercent >= 100 && w.resetsAt !== null && w.resetsAt > now ? [w.resetsAt] : [],
+    w.usedPercent >= 100 && w.resetsAt !== null && w.resetsAt > now && bindsModel(w, model)
+      ? [w.resetsAt]
+      : [],
   );
 
   return resets.length > 0 ? Math.max(...resets) : undefined;

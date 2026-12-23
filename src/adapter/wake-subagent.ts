@@ -2,7 +2,7 @@ import type { SessionEvent } from "../dsh.js";
 import { hasPendingNotice } from "../state.js";
 import { endedJobs } from "./lost-jobs.js";
 import { stoppedSince } from "./waiting-messages.js";
-import { RECONNECT_TEXT, RELOAD_TEXT, RESTART_TEXT } from "./turn.js";
+import { LIMIT_TEXT, RECONNECT_TEXT, RELOAD_TEXT, RESTART_TEXT } from "./turn.js";
 
 /** What a wake has to know of a subagent's session. */
 export interface SubagentLink {
@@ -36,6 +36,7 @@ export function subagentLinkOf(
       RESTART_TEXT,
       RECONNECT_TEXT,
       RELOAD_TEXT,
+      LIMIT_TEXT,
     ]),
   };
 }

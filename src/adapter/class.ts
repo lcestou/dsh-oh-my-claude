@@ -48,6 +48,9 @@ import type { OmcEvent } from "../events.js";
 import { gateHookFor } from "./test-gate.js";
 import { managedDir } from "../instructions.js";
 import { readUsage, stillLimitedUntil } from "../usage.js";
+import type { UsageReply } from "../usage.js";
+import { LimitWaits } from "./limit-waits.js";
+import type { LimitHost, LimitOutcome } from "./limit-waits.js";
 import { MCP_PATH } from "../mcp.js";
 import type { McpBridge } from "../mcp.js";
 import { KEY_ENV } from "../mcp-config.js";
@@ -446,6 +449,7 @@ import {
   killAfterGrace,
   leftForNextBoot,
   LIMIT_GRACE_MS,
+  isContinuation,
   LIMIT_TEXT,
   MIRROR_TURN_TIMEOUT_MS,
   NATIVE_RESULT_WAIT_MS,
@@ -588,7 +592,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   reattaching = new Map<string, Promise<boolean>>();
   processes: Map<string, ClaudeProcess>;
   /** Per session, the timer that continues the task once its usage limit resets. */
-  limitTimers: Map<string, ReturnType<typeof setTimeout>>;
+  /** Sessions a usage limit stopped, waiting for its reset. */
+  readonly limitWaits: LimitWaits;
+  /** The usage last read for those waits, by box: they all fall due together. */
+  private limitUsage = new Map<string, { at: number; reply: Promise<UsageReply> }>();
   mcp?: McpBridge;
   /** On the instance that mounts the bridge: settles once `mcp` is set or the mount failed. */
   mcpMounting?: Promise<unknown>;
@@ -808,11 +815,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         }
       }
     });
-    this.limitTimers = new Map();
+    this.limitWaits = new LimitWaits(this.limitHost());
     // Waits armed before a restart: re-arm them, no earlier than the boot resume nudge.
     restoreQuietly(async () => {
       for (const [id, at] of await loadLimitWaits(this.stateDir)) {
-        this.armLimitWait(id, at, RESUME_DELAY_MS + LIMIT_GRACE_MS);
+        // The limit stood when the wait was stored: one that is gone now was lifted meanwhile.
+        this.limitWaits.arm(id, at, { atLeastMs: RESUME_DELAY_MS + LIMIT_GRACE_MS, seen: true });
       }
     });
     // What each session asked for before a restart: unconfirmed again until a process says.
@@ -10487,7 +10495,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     proc.claimed = false;
     proc.lastUsed = Date.now();
-    this.clearLimitWait(options.sessionId); // a prompt (or our own notice) supersedes the wait
+    const waitedUntil = this.limitWaits.clear(options.sessionId); // a prompt (or our own notice) supersedes the wait
     markBusy(options.sessionId, true, join(this.stateDir, "busy.json")).catch((cause: unknown) =>
       this.log("warn", `busy.json: ${errorText(cause)}`),
     );
@@ -10912,8 +10920,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         break;
       }
 
-      if (tr.limitResetAt !== undefined && this.config.continueAfterLimit) {
-        this.armLimitWait(options.sessionId, tr.limitResetAt);
+      const refused = tr.limitResetAt !== undefined || tr.limitRefused;
+
+      if (refused && !tr.aborting && this.config.continueAfterLimit) {
+        this.limitWaits.refused(options.sessionId, tr.limitResetAt, waitedUntil);
+      } else if (!refused && outcome === "finished") {
+        this.limitWaits.answered(options.sessionId);
       }
 
       // What this step spent, once, just before the chunk that closes it. A step that streamed
@@ -11110,41 +11122,62 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
   }
 
-  /** A usage limit ended the session's turn: once it resets (plus a grace), drop the continue
-   *  notice through the same path a restart uses. Persisted so a restart re-arms it. */
-  armLimitWait(sessionId: string, resetAt: number, atLeastMs = 0) {
-    const log = join(this.stateDir, "resume.log");
-    const delay = Math.max(resetAt - Date.now() + LIMIT_GRACE_MS, atLeastMs, 0);
-    const old = this.limitTimers.get(sessionId);
+  /** What the waits for a usage reset ask of this adapter (`LimitWaits`). */
+  private limitHost(): LimitHost {
+    return {
+      active: () => this.scopeActive(),
+      elsewhere: (sessionId) => {
+        const provider = this.sessionProvider(sessionId);
 
-    if (old) {
-      clearTimeout(old);
-    }
-
-    const timer = setTimeout(
-      () => {
-        if (delay > TIMER_MAX_MS) {
-          this.armLimitWait(sessionId, resetAt);
-
-          return;
-        }
-
-        this.limitTimers.delete(sessionId);
-        saveLimitWait(this.stateDir, sessionId, undefined).catch(() => {});
-        this.continueAfterLimit(sessionId).catch((cause: unknown) =>
-          trace(log, `limit wait ${sessionId}: ${errorText(cause)}`),
+        return (
+          provider !== undefined &&
+          provider !== this.providerId &&
+          mountedInstance(provider) !== undefined
         );
       },
-      Math.min(delay, TIMER_MAX_MS),
-    );
+      parentOf: async (sessionId) => (await this.subagentLink(sessionId))?.parentId,
+      proceed: (sessionId) => this.continueAfterLimit(sessionId),
+      standing: async (sessionId) => {
+        const reply = await this.usageForLimit(sessionId);
 
-    timer.unref?.();
-    this.limitTimers.set(sessionId, timer);
-    saveLimitWait(this.stateDir, sessionId, resetAt).catch(() => {});
-    void trace(
-      log,
-      `limit wait ${sessionId}: armed for ${new Date(resetAt).toISOString()} (+${Math.round(delay / 1000)}s)`,
-    );
+        return reply.ok ? (this.limitedUntil(sessionId, reply) ?? "open") : "unknown";
+      },
+      save: (sessionId, resetAt) => {
+        saveLimitWait(this.stateDir, sessionId, resetAt).catch(() => {});
+      },
+      note: (line) => {
+        void trace(join(this.stateDir, "resume.log"), `limit wait ${line}`);
+      },
+    };
+  }
+
+  /** The plan usage of the box a session runs on, read at most once a minute for all of them. */
+  private usageForLimit(sessionId: string): Promise<UsageReply> {
+    const host = this.hostLabelFor(sessionId);
+    const kept = this.limitUsage.get(host ?? "");
+
+    if (kept && Date.now() - kept.at < 60_000) {
+      return kept.reply;
+    }
+
+    const reply = readUsage(fetch, this.config.configDir ? this.claudeHome : undefined, host);
+    this.limitUsage.set(host ?? "", { at: Date.now(), reply });
+
+    return reply;
+  }
+
+  /** When the limit that holds this session resets, by `reply`; undefined when none does. */
+  private limitedUntil(sessionId: string, reply: UsageReply): number | undefined {
+    let model: string | undefined;
+
+    try {
+      const routes = this.sessionRoutes(sessionId);
+      model = routes?.picked?.model ?? routes?.ran?.model;
+    } catch {
+      // Unknown: only the windows that hold every model count.
+    }
+
+    return stillLimitedUntil(reply, Date.now(), model);
   }
 
   /** The wait fired. Two things may have changed meanwhile: the session may have been rerouted
@@ -11153,14 +11186,23 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    *  before the notice goes out; a probe that cannot answer lets the wake try. Extra usage turned
    *  on meanwhile needs no detection: a prompt cancels the wait, and once Claude runs, its own
    *  rate_limit_event says whether credits cover the overflow. */
-  async continueAfterLimit(sessionId: string, probe = readUsage) {
+  async continueAfterLimit(
+    sessionId: string,
+    probe: () => Promise<UsageReply> = () => this.usageForLimit(sessionId),
+  ): Promise<LimitOutcome> {
     const log = join(this.stateDir, "resume.log");
     const provider = this.sessionProvider(sessionId);
 
     if (provider !== undefined && provider !== this.providerId) {
       await trace(log, `limit wait ${sessionId}: session now on ${provider}, notice dropped`);
 
-      return;
+      return "gone";
+    }
+
+    if (!this.config.continueAfterLimit || this.isArchived(sessionId)) {
+      await trace(log, `limit wait ${sessionId}: switched off or archived, notice dropped`);
+
+      return "gone";
     }
 
     // The box may have been switched to a router meanwhile. The wake's turn would run there, and
@@ -11168,24 +11210,30 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // since nothing says when the router goes off again.
     if ((await this.route().catch((): Route => ({ state: "unknown" }))).state === "routed") {
       await trace(log, `limit wait ${sessionId}: box is routed now, notice dropped`);
-      this.clearLimitWait(sessionId);
 
-      return;
+      return "gone";
     }
 
-    const reply = await probe(fetch, this.config.configDir ? this.claudeHome : undefined);
-    const until = stillLimitedUntil(reply);
+    const until = this.limitedUntil(sessionId, await probe());
 
     if (until !== undefined) {
       await trace(log, `limit wait ${sessionId}: still at the cap, re-armed`);
-      this.armLimitWait(sessionId, until);
+      this.limitWaits.arm(sessionId, until, { seen: true });
 
-      return;
+      return "waits";
     }
 
     const proc = this.processes.get(registryKey(this.providerId, sessionId));
+
+    // A turn is running: somebody was quicker, and the session goes on already.
+    if (proc?.busy) {
+      return "gone";
+    }
+
     const sent = await this.wake(sessionId, proc, LIMIT_TEXT);
     await trace(log, `limit wait ${sessionId}: fired, notice ${sent ? "sent" : "not sent"}`);
+
+    return sent ? "sent" : "unsent";
   }
 
   /** The provider a session runs on, resolved the way dsh's session controller does: the newest
@@ -11241,19 +11289,6 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       picked: pendingSelection(session.snapshotEvents()),
       ran: session.requestHeader()?.config,
     };
-  }
-
-  /** Cancel and forget a session's limit-wait timer, if any, so a usage reset does not fire it twice. */
-  clearLimitWait(sessionId: string) {
-    const timer = this.limitTimers.get(sessionId);
-
-    if (!timer) {
-      return;
-    }
-
-    clearTimeout(timer);
-    this.limitTimers.delete(sessionId);
-    saveLimitWait(this.stateDir, sessionId, undefined).catch(() => {});
   }
 
   /** Claude Code's summary for the compaction whose boundary reported `preTokens`, read from the
@@ -11628,7 +11663,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     const { agent, how } = found;
 
-    if (text === RESTART_TEXT || text === RELOAD_TEXT) {
+    if (text === RESTART_TEXT || text === RELOAD_TEXT || text === LIMIT_TEXT) {
       // A notice from a previous boot or reload may still sit in the durable inbox: do not stack
       // another (the old instance's idle wake and the new one's takeover can both reach here).
       try {
@@ -11640,6 +11675,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
             RESTART_TEXT,
             RECONNECT_TEXT,
             RELOAD_TEXT,
+            LIMIT_TEXT,
           ])
         ) {
           await trace(`wake ${sessionId}: restart notice already pending, not stacking another`);
@@ -11654,10 +11690,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     // Subagents this process already continued through this session: its notice names them once.
-    const continued =
-      text === RESTART_TEXT || text === RECONNECT_TEXT || text === RELOAD_TEXT
-        ? ClaudeCodeAdapter.continuedChildren.get(sessionId)
-        : undefined;
+    const continued = isContinuation(text)
+      ? ClaudeCodeAdapter.continuedChildren.get(sessionId)
+      : undefined;
 
     const extra = continued?.size ? childrenContinuedText([...continued]) : finished;
 
@@ -11826,7 +11861,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const note = (line: string) =>
       trace(join(this.stateDir, "resume.log"), `wake ${sessionId}: ${line}`);
 
-    const continuation = text === RESTART_TEXT || text === RECONNECT_TEXT || text === RELOAD_TEXT;
+    const continuation = isContinuation(text);
     const waking = ClaudeCodeAdapter.wokeThroughParent;
 
     if (waking.has(sessionId)) {

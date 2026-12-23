@@ -1,0 +1,332 @@
+// Sessions a usage limit stopped, and how they go on: each once, not all in the same second, a
+// subagent before its lead, and earlier than announced when the limit is lifted earlier. Who may go
+// on and the notice itself are the adapter's (`continueAfterLimit`); this file keeps the waits.
+import { TIMER_MAX_MS } from "./spawn-mode.js";
+import { LIMIT_GRACE_MS } from "./turn.js";
+
+/** Between two sessions that go on. Every one starts a Claude, and after a weekly limit all of them
+ *  are due at the same instant (14 notices in 10 ms, 10 Claudes at once, seen 2026-12-23). */
+export const LIMIT_PACE_MS = 5000;
+
+/** Time for sessions due at the same instant to get in line before the line is put in order: each
+ *  has a timer of its own. */
+const GATHER_MS = 1000;
+
+/** Wait `ms` without keeping dsh from exiting. */
+const pause = (ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms).unref?.();
+  });
+
+/** A notice that found no agent goes out again after this long, this many times: dsh can need a
+ *  minute after its start before it hands one out. */
+const UNSENT_RETRY_MS = 60_000;
+
+const UNSENT_TRIES = 30;
+
+/** A refusal that named no time ahead: the first try, doubled for each one after it. */
+const BLIND_WAIT_MS = 15 * 60_000;
+
+const BLIND_WAIT_MAX_MS = 6 * 60 * 60_000;
+
+/** The first look at the usage after a wait begins, and between two looks. */
+const LOOK_FIRST_MS = 10_000;
+
+const LOOK_EVERY_MS = 10 * 60_000;
+
+/** What became of a session whose wait is over: its notice is `sent`, there is nothing to continue
+ *  (`gone`), it `waits` again, or no agent took the notice (`unsent`). */
+export type LimitOutcome = "sent" | "gone" | "waits" | "unsent";
+
+/** What the waits need from the adapter they belong to. */
+export interface LimitHost {
+  /** False once a reload replaced this adapter: the new one has read the same waits from disk. */
+  active: () => boolean;
+  /** Whether the session runs on another mount, which keeps its own copy of the wait. */
+  elsewhere: (sessionId: string) => boolean;
+  parentOf: (sessionId: string) => Promise<string | undefined>;
+  proceed: (sessionId: string) => Promise<LimitOutcome>;
+  /** The reset of a window that still holds the session, `open` when none does, or `unknown`. */
+  standing: (sessionId: string) => Promise<number | "open" | "unknown">;
+  /** Keep the wait for the next dsh, or forget it. */
+  save: (sessionId: string, resetAt: number | undefined) => void;
+  note: (line: string) => void;
+}
+
+interface Wait {
+  resetAt: number;
+  timer: NodeJS.Timeout;
+  /** The time is over and the session is in line to go on. */
+  due: boolean;
+  /** The limit was seen to stand, so a later look that finds it gone means it was lifted. A wait
+   *  whose limit the usage figures never show is left to its own time. */
+  seen: boolean;
+  /** `resetAt` is a guess: the refusal named no time. */
+  blind: boolean;
+  tries: number;
+}
+
+type ArmOptions = { atLeastMs?: number } & Partial<Pick<Wait, "seen" | "blind" | "tries">>;
+
+/** The next free moment to continue a session, shared by all mounts and across a reload. */
+const PACE = Symbol.for("dsh-oh-my-claude.limit-pace");
+
+/** Take the next free moment: how long to wait for it. */
+function paceDelay(): number {
+  const shared: typeof globalThis & { [PACE]?: number } = globalThis;
+  const at = Math.max(Date.now(), shared[PACE] ?? 0);
+  shared[PACE] = at + LIMIT_PACE_MS;
+
+  return at - Date.now();
+}
+
+/** `ids` family by family, a lead after its subagents: its notice then names the ones that already
+ *  go on, and it does not start their work again. Families keep the order of their first member. */
+export function familyOrder(
+  ids: ReadonlyArray<string>,
+  parents: ReadonlyMap<string, string>,
+): Array<string> {
+  const families = new Map<string, Array<string>>();
+
+  for (const id of ids) {
+    const root = parents.get(id) ?? id;
+    families.set(root, [...(families.get(root) ?? []), id]);
+  }
+
+  return [...families].flatMap(([root, members]) => [
+    ...members.filter((id) => id !== root),
+    ...members.filter((id) => id === root),
+  ]);
+}
+
+/** The waits of one adapter. */
+export class LimitWaits {
+  private waits = new Map<string, Wait>();
+  /** Refusals in a row that named no time, by session. */
+  private blindTries = new Map<string, number>();
+  private running = false;
+  private look: NodeJS.Timeout | undefined;
+
+  /** Holds nothing yet: the adapter arms what the last dsh left on disk. */
+  constructor(private readonly host: LimitHost) {}
+
+  /** Continue the session once `resetAt` (plus a grace) has passed, in place of any wait it had. */
+  arm(sessionId: string, resetAt: number, options: ArmOptions = {}): void {
+    const { atLeastMs = 0, seen = false, blind = false, tries = 0 } = options;
+    clearTimeout(this.waits.get(sessionId)?.timer);
+    const delay = Math.max(resetAt - Date.now() + LIMIT_GRACE_MS, atLeastMs, 0);
+
+    const timer = setTimeout(
+      () => {
+        if (delay > TIMER_MAX_MS) {
+          this.arm(sessionId, resetAt, options);
+        } else {
+          this.fall(sessionId);
+        }
+      },
+      Math.min(delay, TIMER_MAX_MS),
+    );
+
+    timer.unref?.();
+    this.waits.set(sessionId, { resetAt, timer, due: false, seen, blind, tries });
+    this.host.save(sessionId, resetAt);
+    this.lookIn(LOOK_FIRST_MS);
+    this.host.note(
+      `${sessionId}: armed for ${new Date(resetAt).toISOString()} (+${Math.round(delay / 1000)}s)`,
+    );
+  }
+
+  /** Wait again after a refusal. `resetAt` is the time it named; without one, `before` (the wait this
+   *  turn replaced) still holds when it is ahead, and otherwise the session tries again after a
+   *  while, later each time. */
+  refused(sessionId: string, resetAt: number | undefined, before: number | undefined): void {
+    const known = resetAt ?? (before !== undefined && before > Date.now() ? before : undefined);
+
+    if (known !== undefined) {
+      this.blindTries.delete(sessionId);
+      this.arm(sessionId, known);
+
+      return;
+    }
+
+    const n = this.blindTries.get(sessionId) ?? 0;
+    this.blindTries.set(sessionId, n + 1);
+    const delay = Math.min(BLIND_WAIT_MS * 2 ** n, BLIND_WAIT_MAX_MS);
+    this.arm(sessionId, Date.now() + delay, { blind: true });
+  }
+
+  /** Forget the session's wait and answer the time it was for. */
+  clear(sessionId: string): number | undefined {
+    const wait = this.waits.get(sessionId);
+
+    if (!wait) {
+      return undefined;
+    }
+
+    clearTimeout(wait.timer);
+    this.waits.delete(sessionId);
+    this.host.save(sessionId, undefined);
+
+    return wait.resetAt;
+  }
+
+  /** The session's turn was answered: the next refusal without a time starts from the first try. */
+  answered(sessionId: string): void {
+    this.blindTries.delete(sessionId);
+  }
+
+  /** The session is due: put it in line. */
+  private fall(sessionId: string): void {
+    const wait = this.waits.get(sessionId);
+
+    if (!wait) {
+      return;
+    }
+
+    clearTimeout(wait.timer);
+    wait.due = true;
+    this.run().catch((cause: unknown) => this.host.note(`line stopped: ${String(cause)}`));
+  }
+
+  /** Continue every session in line, one after the other. A second call while one runs only adds to
+   *  the line. */
+  private async run(): Promise<void> {
+    if (this.running) {
+      return;
+    }
+
+    this.running = true;
+
+    try {
+      // One pass per round of due sessions: those that fall due meanwhile are the next round.
+      for (;;) {
+        await pause(GATHER_MS);
+        const due = [...this.waits].flatMap(([id, wait]) => (wait.due ? [id] : []));
+
+        if (due.length === 0 || !this.host.active()) {
+          return;
+        }
+
+        const parents = new Map<string, string>();
+
+        for (const id of due) {
+          const parent = await this.host.parentOf(id).catch(() => undefined);
+
+          if (parent !== undefined) {
+            parents.set(id, parent);
+          }
+        }
+
+        for (const id of familyOrder(due, parents)) {
+          await this.next(id);
+        }
+      }
+    } finally {
+      this.running = false;
+    }
+  }
+
+  /** Continue one session when its moment comes, unless a message or a reload was quicker. */
+  private async next(sessionId: string): Promise<void> {
+    const wait = this.waits.get(sessionId);
+
+    if (!wait?.due) {
+      return;
+    }
+
+    if (this.host.elsewhere(sessionId)) {
+      this.waits.delete(sessionId);
+
+      return;
+    }
+
+    const delay = paceDelay();
+
+    if (delay > 0) {
+      await pause(delay);
+    }
+
+    if (this.waits.get(sessionId) !== wait || !this.host.active()) {
+      wait.due = false;
+
+      return;
+    }
+
+    let outcome: LimitOutcome = "unsent";
+
+    try {
+      outcome = await this.host.proceed(sessionId);
+    } catch (error) {
+      this.host.note(`${sessionId}: ${String(error)}`);
+    }
+
+    wait.due = false;
+
+    // Its turn has begun, or a new wait was armed: that one is not this one's to settle.
+    if (this.waits.get(sessionId) !== wait) {
+      return;
+    }
+
+    if (outcome === "unsent" && wait.tries < UNSENT_TRIES) {
+      this.arm(sessionId, Date.now(), {
+        atLeastMs: UNSENT_RETRY_MS,
+        seen: wait.seen,
+        tries: wait.tries + 1,
+      });
+    } else {
+      this.clear(sessionId);
+    }
+  }
+
+  /** Look at the usage in `ms`, unless a look is already planned. */
+  private lookIn(ms: number): void {
+    if (this.look) {
+      return;
+    }
+
+    this.look = setTimeout(() => {
+      this.lookNow()
+        .catch((cause: unknown) => this.host.note(`usage look: ${String(cause)}`))
+        .finally(() => {
+          this.look = undefined;
+
+          if (this.waits.size > 0 && this.host.active()) {
+            this.lookIn(LOOK_EVERY_MS);
+          }
+        });
+    }, ms);
+
+    this.look.unref?.();
+  }
+
+  /** Let sessions go on whose limit was lifted before its time, and give a guessed wait the real
+   *  time once the usage figures name it. */
+  private async lookNow(): Promise<void> {
+    if (!this.host.active()) {
+      return;
+    }
+
+    for (const [id, wait] of this.waits) {
+      if (wait.due || this.host.elsewhere(id)) {
+        continue;
+      }
+
+      const standing = await this.host.standing(id);
+
+      if (this.waits.get(id) !== wait || wait.due || standing === "unknown") {
+        continue;
+      }
+
+      if (standing !== "open") {
+        wait.seen = true;
+
+        if (wait.blind) {
+          this.arm(id, standing, { seen: true });
+        }
+      } else if (wait.seen) {
+        this.host.note(`${id}: the limit was lifted early`);
+        this.fall(id);
+      }
+    }
+  }
+}

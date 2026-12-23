@@ -478,6 +478,8 @@ export type ClaudeEvent =
       result?: unknown;
       errors?: Array<unknown>;
       api_error_status?: number;
+      /** Why the API refused the turn's last request, such as `usage_limit_reached`. */
+      api_error?: string;
       subtype?: string;
       /** The turn's accounting; an older CLI can leave any of these out. */
       total_cost_usd?: number;

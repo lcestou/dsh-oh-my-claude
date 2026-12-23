@@ -570,6 +570,11 @@ export function childrenContinuedText(childIds: ReadonlyArray<string>): string {
   return `[Oh My Claude] dsh also continued ${childIds.length === 1 ? "this subagent" : "these subagents"} of yours where ${childIds.length === 1 ? "it" : "they"} stopped: ${childIds.join(", ")}. Their results come back to you as messages when they finish; do not send them the task again.`;
 }
 
+/** Whether a notice asks a session to go on with work something cut: its lead is told, so that it does
+ *  not start the same work again. */
+export const isContinuation = (text: string): boolean =>
+  text === RESTART_TEXT || text === RECONNECT_TEXT || text === RELOAD_TEXT || text === LIMIT_TEXT;
+
 /** How long a subagent woken through its parent ignores further wakes: long enough for the turn
  *  the message opened to start and mark the process busy. */
 export const WAKE_THROUGH_PARENT_HOLD_MS = 10_000;

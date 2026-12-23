@@ -2280,7 +2280,7 @@ const soon = Math.floor(Date.now() / 1000) + 120;
     [],
   );
   assert.equal(covered.limitFailure, undefined);
-  // Credits exhausted as well: their reset is the one that drives the wait.
+  // Credits exhausted as well: the plan's window reopens first, and that is enough to go on.
   const drained = new Translator();
   drained.translate({
     type: "rate_limit_event",
@@ -2293,7 +2293,7 @@ const soon = Math.floor(Date.now() / 1000) + 120;
   });
   assert.ok(
     (failureOf(finishOf(drained.translate({ type: "result", is_error: false }).at(-1)))
-      .providerRetryAfterMs ?? 0) > 3_600_000,
+      .providerRetryAfterMs ?? Infinity) <= 3_600_000,
   );
   // Retry banners take the browser's zone when dsh stamped one on a prompt.
   const tokyo = new Translator({ timeZone: "Asia/Tokyo" });
@@ -4930,12 +4930,15 @@ console.log("ok");
     const stub = {
       stateDir: dir,
       providerId: "claude-code",
-      config: {},
+      config: { continueAfterLimit: true },
       claudeHome: "/nowhere",
       processes: new Map(),
       sessionProvider: () => provider,
       route: async () => ({ state: "direct" }),
-      armLimitWait: (id: string, at: number) => calls.push(`arm ${id} ${at}`),
+      limitWaits: { arm: (id: string, at: number) => calls.push(`arm ${id} ${at}`) },
+      isArchived: () => false,
+      limitedUntil: ClaudeCodeAdapter.prototype["limitedUntil"],
+      sessionRoutes: () => undefined,
       wake: async (id: string, _proc: unknown, text: string) => {
         calls.push(`wake ${id} ${text === LIMIT_TEXT ? "limit" : "?"}`);
 
