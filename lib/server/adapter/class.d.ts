@@ -856,7 +856,6 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     private liveAccess;
     /** Whether dsh answers this session's approvals itself, with nobody asked. */
     private asksNobody;
-    /** The effective mode for a session and the stored override, for the header chip. */
     /**
      * The session's dsh access mode right now, from dsh's own services when they are mounted (a pick
      * there is live at once), else the one its last turn ran under.
@@ -1744,8 +1743,6 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
         agent: Agent;
         how: string;
     } | undefined>;
-    /** Drop processes idle past processIdleMs, then keep the live count under maxProcesses by
-     *  killing the longest-idle ones that are not mid-turn. Called before each spawn. */
     /** Sessions whose wake has said that it waits for dsh's session controller. */
     private readonly controllerAwaited;
     /** Trace a wake that found no agent. Until dsh mounts its session controller (a minute into a busy
