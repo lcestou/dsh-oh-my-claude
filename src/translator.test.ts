@@ -983,3 +983,33 @@ console.log("translator plugin-warnings ok");
   assert.deepEqual(cut.relayableIds(), [], "and no relay batch waits for one");
   console.log("translator cut tool call ok");
 }
+
+// An Edit's diff rides its result: dsh drops the one it draws while the call runs. An edit that only
+// deletes, or one that fills an empty file, has an empty side and still is one.
+for (const [old_string, new_string] of [
+  ["gone\n", ""],
+  ["", "first\n"],
+]) {
+  const metas: Array<unknown> = [];
+
+  const t = new Translator({
+    onToolCall: () => 1,
+    onToolResult: (_id, _text, _isError, meta) => void metas.push(meta),
+  });
+
+  const input = { file_path: "/x/y.ts", old_string, new_string };
+
+  t.translate({
+    type: "assistant",
+    message: { id: "m1", content: [{ type: "tool_use", id: "e1", name: "Edit", input }] },
+  });
+  t.translate({
+    type: "user",
+    message: { content: [{ type: "tool_result", tool_use_id: "e1", content: "ok" }] },
+  });
+  assert.deepEqual(metas, [
+    { diffs: [{ path: "/x/y.ts", oldText: old_string, newText: new_string }] },
+  ]);
+}
+
+console.log("translator empty-sided edit ok");

@@ -2794,7 +2794,7 @@ export class Translator {
           const oldText = isRec(inp) ? stringOf(inp.old_string) : undefined;
           const newText = isRec(inp) ? stringOf(inp.new_string) : undefined;
 
-          if (path && oldText && newText) {
+          if (path && oldText !== undefined && newText !== undefined) {
             meta = { diffs: [{ path, oldText, newText }] };
           }
         } catch {
