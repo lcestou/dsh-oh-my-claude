@@ -968,17 +968,28 @@ export function AsideBubble({
 /** Small chip that warns when the idle watchdog is about to kill the process. */
 export function IdleChip({ sessionId }: { sessionId: string }) {
   useLocale();
-  // How long the watchdog has left, worked out when a deadline arrives (each one re-renders the
-  // chip, about once a second while a turn re-arms it); null while there is none.
+  // How long the watchdog has left, worked out when a deadline arrives (about once a second while a
+  // turn re-arms it) and each second of the last minute; null while there is none.
   const [remainingMs, setRemainingMs] = useState<number | null>(null);
   const visibleRef = useRef(true);
 
   useEffect(() => {
     let alive = true;
 
-    /** Puts a deadline from the read or the stream on screen; none or 0 hides the chip. */
-    const show = (deadline: number | null | undefined) =>
-      setRemainingMs(deadline ? deadline - Date.now() : null);
+    let count: ReturnType<typeof setTimeout> | undefined;
+
+    /** Puts a deadline from the read or the stream on screen; none or 0 hides the chip. Counts down
+     *  by itself from the last minute on: a silent process sends no new deadline, and the read
+     *  behind it is 30 s apart, so the seconds stood still. */
+    const show = (deadline: number | null | undefined) => {
+      clearTimeout(count);
+      const left = deadline ? deadline - Date.now() : null;
+      setRemainingMs(left);
+
+      if (left !== null && left > 0) {
+        count = setTimeout(() => show(deadline), left > 60_000 ? left - 60_000 : 1000);
+      }
+    };
 
     /** Never rejects: a refused or failed read keeps the previous deadline. An answer is put on
      *  screen only while `fresh` says no newer push landed after the read went out. */
@@ -1037,6 +1048,7 @@ export function IdleChip({ sessionId }: { sessionId: string }) {
       alive = false;
       cancelFirst();
       offIdle();
+      clearTimeout(count);
 
       if (timer !== undefined) {
         clearTimeout(timer);
