@@ -6,6 +6,7 @@ import { Translator } from "../translator.js";
 import { familyOrder, LimitWaits } from "./limit-waits.js";
 import type { LimitHost } from "./limit-waits.js";
 import type { StoredWait } from "../state.js";
+import { onFakeClock } from "../test-clock.js";
 
 const refused = {
   type: "rate_limit_event",
@@ -79,64 +80,6 @@ assert.deepEqual(
   "a lead goes on after its subagents",
 );
 
-/** Runs `script` on a clock of its own: `pass(ms)` moves it, firing what falls due on the way. */
-const onFakeClock = async (script: (pass: (ms: number) => Promise<void>) => Promise<void>) => {
-  const real = { setTimeout: globalThis.setTimeout, clear: globalThis.clearTimeout, now: Date.now };
-  const start = real.now();
-  let now = start;
-  let made = 0;
-  const pending = new Map<number, { at: number; fire: () => void; delay: number }>();
-
-  const swap = (name: "setTimeout" | "clearTimeout", value: unknown) =>
-    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
-
-  swap("setTimeout", (fire: () => void, delay = 0) => {
-    assert.ok(delay <= 2 ** 31 - 1, "a delay one timer can hold");
-    pending.set(++made, { at: now + delay, fire, delay });
-
-    return made;
-  });
-
-  swap("clearTimeout", (id: number) => pending.delete(id));
-  Date.now = () => now;
-  const { performance } = globalThis;
-  const uptime = performance.now;
-  performance.now = () => now - start;
-
-  const settle = () =>
-    new Promise<void>((resolve) => {
-      setImmediate(resolve);
-    });
-
-  try {
-    await script(async (ms) => {
-      const until = now + ms;
-
-      for (;;) {
-        await settle();
-        const next = [...pending].toSorted((a, b) => a[1].at - b[1].at)[0];
-
-        if (!next || next[1].at > until) {
-          break;
-        }
-
-        pending.delete(next[0]);
-        now = Math.max(now, next[1].at);
-        next[1].fire();
-      }
-
-      now = until;
-      await settle();
-    });
-  } finally {
-    Reflect.deleteProperty(globalThis, Symbol.for("dsh-oh-my-claude.limit-pace"));
-    swap("setTimeout", real.setTimeout);
-    swap("clearTimeout", real.clear);
-    Date.now = real.now;
-    performance.now = uptime;
-  }
-};
-
 /** Waits whose adapter is played by the test: `went` lists who went on and when, in seconds. */
 const waitsOf = (over: Partial<LimitHost> = {}) => {
   const from = Date.now();
@@ -149,6 +92,7 @@ const waitsOf = (over: Partial<LimitHost> = {}) => {
     elsewhere: () => false,
     parentOf: async () => undefined,
     standing: async () => "unknown",
+    modelOf: () => undefined,
     save: (id, wait) => {
       if (wait === undefined) {
         saved.delete(id);
@@ -268,7 +212,7 @@ await onFakeClock(async (pass) => {
   assert.deepEqual([tries, saved.size], [3, 0]);
 });
 
-// Lifted before its time: seen standing, then seen gone.
+// Lifted before its time.
 await onFakeClock(async (pass) => {
   let standing: number | "open" = Date.now() + 48 * HOUR;
   const { waits, went } = waitsOf({ standing: async () => standing });
@@ -280,164 +224,107 @@ await onFakeClock(async (pass) => {
   assert.equal(went.length, 1, "within one look");
 });
 
-// Refused a minute after another session, and lifted soon after: its limit was seen by then too.
+// A limit the usage figures never show: tried early now and then, less and less often.
 await onFakeClock(async (pass) => {
   const reset = Date.now() + 144 * HOUR;
-  let standing: number | "open" = reset;
-  const { waits, went } = waitsOf({ standing: async () => standing });
-  waits.arm("first", reset);
-  await pass(MINUTE);
-  waits.arm("second", reset);
-  await pass(MINUTE);
-  standing = "open";
-  await pass(12 * MINUTE);
-  assert.deepEqual(new Set(went.map((line) => line.split("@")[0])), new Set(["first", "second"]));
-});
+  const tried: Array<number> = [];
+  const from = Date.now();
 
-// The first look got no answer: the next one comes within minutes, and only a few times that soon.
-await onFakeClock(async (pass) => {
-  const reset = Date.now() + 144 * HOUR;
-  let standing: number | "open" | "unknown" = "unknown";
-  let looks = 0;
+  const { waits } = waitsOf({
+    standing: async () => "open",
+    proceed: async () => {
+      tried.push(Math.round((Date.now() - from) / HOUR));
+      waits.refused("s", reset, waits.clear("s"));
 
-  const { waits, went } = waitsOf({
-    standing: async (_id, named) => {
-      looks += named === undefined ? 1 : 0;
-
-      return standing;
+      return "sent";
     },
   });
 
-  waits.arm("s", reset);
-  await pass(MINUTE);
-  standing = reset;
-  await pass(3 * MINUTE);
-  standing = "open";
-  await pass(11 * MINUTE);
-  assert.equal(went.length, 1);
+  waits.refused("s", reset, undefined);
+  await pass(24 * HOUR);
+  assert.ok(tried.length <= 9, `${tried.length} tries on the first day`);
+  await pass(110 * HOUR);
+  assert.ok(tried.length <= 28, `${tried.length} tries in all`);
+});
 
-  standing = "unknown";
-  looks = 0;
-  waits.arm("t", reset);
+// The same when each start first finds a turn running or no agent.
+for (const first of ["busy", "unsent"] as const) {
+  await onFakeClock(async (pass) => {
+    const reset = Date.now() + 144 * HOUR;
+    let asked = 0;
+    let tried = 0;
+
+    const { waits } = waitsOf({
+      standing: async () => "open",
+      proceed: async () => {
+        if (asked++ % 2 === 0) {
+          return first;
+        }
+
+        tried++;
+        waits.refused("s", reset, waits.clear("s"));
+
+        return "sent";
+      },
+    });
+
+    waits.refused("s", reset, undefined);
+    await pass(24 * HOUR);
+    assert.ok(tried > 3 && tried <= 9, `${tried} tries on the first day`);
+  });
+}
+
+// A turn typed and answered while the adapter still reads the figures: the wait is over.
+await onFakeClock(async (pass) => {
+  const held: Array<boolean> = [];
+
+  const { waits } = waitsOf({
+    standing: async () => "open",
+    proceed: async (id, holds) => {
+      held.push(holds());
+      waits.clear(id);
+      waits.answered(id);
+      held.push(holds());
+
+      return "gone";
+    },
+  });
+
+  waits.refused("s", Date.now() + 144 * HOUR, undefined);
+  await pass(HOUR);
+  assert.deepEqual(held, [true, false]);
+});
+
+// The same pause after a dsh restart, and none left once a turn was answered.
+await onFakeClock(async (pass) => {
+  const reset = Date.now() + 144 * HOUR;
+  const { waits, went } = waitsOf({ standing: async () => "open" });
+  waits.arm("s", reset, { since: Date.now(), early: 4 });
+  await pass(75 * MINUTE);
+  assert.deepEqual(went, []);
+  await pass(20 * MINUTE);
+  assert.equal(went.length, 1);
+  waits.answered("s");
+  waits.refused("s", reset, waits.clear("s"));
+  await pass(13 * MINUTE);
+  assert.equal(went.length, 2);
+});
+
+// The reading fails: asked again within minutes, and only a few times that soon.
+await onFakeClock(async (pass) => {
+  let looks = 0;
+
+  const { waits } = waitsOf({
+    standing: async () => {
+      looks++;
+
+      return "unknown";
+    },
+  });
+
+  waits.refused("s", Date.now() + 144 * HOUR, undefined);
   await pass(10 * HOUR);
   assert.ok(looks > 55 && looks < 70, `${looks} looks in ten hours`);
-});
-
-/** The usage figures of a test: `at` answers what stands at its cap, `near` what does with the lag allowed. */
-const figures =
-  (at: () => number | "open", near = at): LimitHost["standing"] =>
-  async (_id, named) =>
-    named === undefined ? at() : near();
-
-// Another window with the same reset stays nearly full: the lift is noticed all the same.
-await onFakeClock(async (pass) => {
-  const reset = Date.now() + 100 * HOUR;
-  let at: number | "open" = reset;
-
-  const { waits, went } = waitsOf({
-    standing: figures(
-      () => at,
-      () => reset,
-    ),
-  });
-
-  waits.arm("s", reset);
-  await pass(MINUTE);
-  at = "open";
-  await pass(11 * MINUTE);
-  assert.equal(went.length, 1);
-});
-
-// The same with a dsh restart in between: the next dsh knows that the limit stood at its cap.
-await onFakeClock(async (pass) => {
-  const reset = Date.now() + 100 * HOUR;
-  const before = waitsOf({ standing: figures(() => reset) });
-  before.waits.arm("s", reset);
-  await pass(MINUTE);
-  const { at = 0, ...kept } = before.stored.get("s") ?? {};
-
-  const after = waitsOf({
-    standing: figures(
-      () => "open",
-      () => reset,
-    ),
-  });
-
-  after.waits.arm("s", at, kept);
-  await pass(MINUTE);
-  assert.equal(after.went.length, 1);
-});
-
-// Another window is at its cap, for longer: this one is not, so its figures may still lag.
-await onFakeClock(async (pass) => {
-  const reset = Date.now() + 5 * HOUR;
-  const { waits } = waitsOf({ standing: figures(() => Date.now() + 90 * HOUR) });
-  waits.arm("s", reset);
-  await pass(MINUTE);
-  assert.equal(waits.lagging("s"), reset);
-});
-
-// The week still lags while the five hours are full: the week is looked for again soon.
-await onFakeClock(async (pass) => {
-  const from = Date.now();
-  const reset = from + 100 * HOUR;
-  const shown = () => Date.now() - from > MINUTE && Date.now() - from < 9 * MINUTE;
-  const { waits, went } = waitsOf({ standing: async () => (shown() ? reset : from + 3 * HOUR) });
-  waits.refused("s", reset, undefined);
-  await pass(5 * MINUTE);
-  assert.deepEqual(went, []);
-  assert.equal(waits.lagging("s"), undefined, "seen at its cap within minutes");
-});
-
-// Figures that stay a little under the cap hold the session as long as they do.
-await onFakeClock(async (pass) => {
-  const reset = Date.now() + 100 * HOUR;
-  let near: number | "open" = reset;
-
-  const { waits, went } = waitsOf({
-    standing: figures(
-      () => "open",
-      () => near,
-    ),
-  });
-
-  waits.arm("s", reset);
-  await pass(5 * HOUR);
-  assert.deepEqual(went, []);
-  assert.equal(waits.lagging("s"), reset);
-  near = "open";
-  await pass(11 * MINUTE);
-  assert.equal(went.length, 1);
-});
-
-// Refused one after the other while the reading fails: every one is looked at again soon.
-await onFakeClock(async (pass) => {
-  const from = Date.now();
-  const reset = from + 100 * HOUR;
-  const lifted = () => Date.now() - from > 8 * MINUTE;
-
-  const { waits, went } = waitsOf({
-    standing: async () => (Date.now() - from < 2 * MINUTE ? "unknown" : lifted() ? "open" : reset),
-  });
-
-  for (let i = 0; i < 8; i++) {
-    waits.refused(`s${i}`, reset, undefined);
-    await pass(11_000);
-  }
-
-  await pass(20 * MINUTE);
-  assert.equal(went.length, 8);
-});
-
-// The first look shows figures from before the refusal: the limit is looked for again soon.
-await onFakeClock(async (pass) => {
-  const from = Date.now();
-  const reset = from + 100 * HOUR;
-  const shown = () => Date.now() - from > MINUTE && Date.now() - from < 9 * MINUTE;
-  const { waits, went } = waitsOf({ standing: async () => (shown() ? reset : "open") });
-  waits.refused("s", reset, undefined);
-  await pass(20 * MINUTE);
-  assert.equal(went.length, 1);
 });
 
 // Let go on too early and refused again with no time named: it waits for the time it had.
@@ -475,31 +362,12 @@ await onFakeClock(async (pass) => {
   assert.deepEqual([sent, saved.size], [1, 0]);
 });
 
-// Another window was full too and reopened: that says nothing about the one this session waits for.
-await onFakeClock(async (pass) => {
-  let standing: number | "open" = Date.now() + 2 * HOUR;
-  const { waits, went } = waitsOf({ standing: async () => standing });
-  waits.arm("s", Date.now() + 90 * HOUR);
-  await pass(HOUR);
-  standing = "open";
-  await pass(5 * HOUR);
-  assert.deepEqual(went, []);
-});
-
 // Moved to another account: over here, on disk too, or a restart would bring it back.
 await onFakeClock(async (pass) => {
   const { waits, went, saved } = waitsOf({ elsewhere: () => true });
   waits.arm("s", Date.now() + MINUTE);
   await pass(HOUR);
   assert.deepEqual([went, saved.size], [[], 0]);
-});
-
-// A limit the usage figures never show is left to the time the CLI named.
-await onFakeClock(async (pass) => {
-  const { waits, went } = waitsOf({ standing: async () => "open" });
-  waits.arm("s", Date.now() + 5 * HOUR);
-  await pass(4 * HOUR);
-  assert.deepEqual(went, []);
 });
 
 // No time named and none known: the usage figures give it, else it tries later and later.
@@ -523,35 +391,6 @@ await onFakeClock(async (pass) => {
   assert.deepEqual(waited, [15, 30, 60, 120, 240, 360, 360]);
 });
 
-// Lifted while dsh was down: the next dsh knows that the limit was seen, and goes on at its first look.
-await onFakeClock(async (pass) => {
-  const at = Date.now() + 48 * HOUR;
-  const before = waitsOf({ standing: async () => at });
-  before.waits.arm("s", at);
-  before.waits.arm("mini", at - 24 * HOUR);
-  assert.equal(before.stored.get("s")?.seen, false, "not looked yet");
-  await pass(MINUTE);
-
-  /** The next dsh, with what the last one wrote down. */
-  const next = (stored: Iterable<[string, StoredWait]>) => {
-    const after = waitsOf({ standing: async () => "open" });
-
-    for (const [id, { at: until, ...kept }] of stored) {
-      after.waits.arm(id, until, { ...kept, atLeastMs: 15_000 });
-    }
-
-    return after;
-  };
-
-  const after = next([...before.stored]);
-  const never = next([["s", { at }]]);
-  await pass(MINUTE);
-  assert.deepEqual(new Set(after.went.map((line) => line.split("@")[0])), new Set(["mini", "s"]));
-  assert.deepEqual(never.went, [], "a limit nobody saw on the usage page keeps its own time");
-  await pass(48 * HOUR);
-  assert.equal(never.went.length, 1);
-});
-
 // A guessed wait gets the real time from the usage figures after a restart too.
 await onFakeClock(async (pass) => {
   const reset = Date.now() + 30 * HOUR;
@@ -559,13 +398,8 @@ await onFakeClock(async (pass) => {
   waits.arm("s", Date.now() + HOUR, { blind: true });
   assert.equal(stored.get("s")?.blind, true);
   await pass(MINUTE);
-  assert.deepEqual(stored.get("s"), {
-    at: reset,
-    seen: true,
-    full: true,
-    blind: false,
-    throttled: 0,
-  });
+  assert.equal(stored.get("s")?.at, reset);
+  assert.equal(stored.get("s")?.blind, false);
 });
 
 // The API throttles: tried again after longer and longer, then left to the person.
