@@ -594,7 +594,9 @@ export const IMAGE_EXT = new Map([
  * inline on the stdin line, which lets Claude see it and nothing more: no path, so no Read, no
  * edit, no handing it to a subagent. dsh's own store names an image by hash with no extension, so
  * the note points at the copy `keepImageCopy` wrote. Files need nothing here: dsh replaces a file
- * block with a line naming its stored path before any provider sees the turn.
+ * block with a line naming its stored path before any provider sees the turn. An image of the turn
+ * that is not in `images` never loaded, and its note says it is missing: without one Claude read
+ * "(see attached)" with nothing attached.
  */
 export function attachmentNotes(
   turns: Array<LooseMessage>,
@@ -604,6 +606,7 @@ export function attachmentNotes(
     images.flatMap((i) => (i.attachmentId && i.path ? [[i.attachmentId, i.path] as const] : [])),
   );
 
+  const sent = new Set(images.map((i) => i.attachmentId));
   const notes: Array<string> = [];
 
   for (const m of turns) {
@@ -618,13 +621,20 @@ export function attachmentNotes(
 
       const ref = b.attachment;
       const path = pathOf.get(ref.attachmentId);
+      const label = `[Image ${ref.name ? `"${ref.name}" ` : ""}(${ref.attachmentId})`;
+
+      if (!sent.has(ref.attachmentId)) {
+        notes.push(
+          `${label}: not in this message, because dsh could not read its file or more than ${MAX_IMAGES} images were waiting. The person sees it in the chat and does not know you cannot; say so if you need it.]`,
+        );
+        continue;
+      }
 
       if (!path) {
         continue;
       }
 
       const size = ref.width && ref.height ? `, ${ref.width}x${ref.height}px` : "";
-      const label = `[Image ${ref.name ? `"${ref.name}" ` : ""}(${ref.attachmentId})`;
       notes.push(
         oversize(ref)
           ? `${label}: not shown inline, it is over ${MAX_IMAGE_SIDE}px on a side, the most the API takes once a conversation holds many images. Read the copy at "${path}" (${ref.mediaType}${size}) with your file tool, which scales it down, and copy it to a writable location before modifying it.]`

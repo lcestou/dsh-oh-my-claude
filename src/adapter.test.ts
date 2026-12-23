@@ -10384,7 +10384,12 @@ const noticeHarness = () => {
     prep,
   );
   assert.equal(writes.length, 1, "no attachment store: still one write");
-  assert.deepEqual(line(), [{ type: "text", text: "look" }], "no attachment store: the text alone");
+  assert.equal(line().length, 1, "no attachment store: the text alone");
+  assert.match(
+    line()[0]?.text ?? "",
+    /^look\n\n\[Image \(sha256:def\): not in this message/,
+    "no attachment store: and that its image is missing",
+  );
   assert.ok(proc.sent.has("r3"), "no attachment store: marked sent");
 
   // A dsh message left unsent at the boundary (it arrived while the process was not busy) goes
@@ -11161,7 +11166,12 @@ const noticeHarness = () => {
     prep,
   );
   assert.equal(turnWrites.length, 1, "steer mode, image alone: written, not skipped");
-  assert.deepEqual(blocksOf(0), [words("(see attached)")], "never an empty text block");
+  assert.equal(blocksOf(0).length, 1);
+  assert.match(
+    stdinLine(turnWrites[0]).blocks[0]?.text ?? "",
+    /^\[Image .*: not in this message/,
+    "never an empty text block",
+  );
   assert.ok(turnProc.sent.has("r-img"));
 
   turnWrites.length = 0;
@@ -11848,6 +11858,7 @@ const noticeHarness = () => {
       attachmentId: "sha256:abc",
       path: "/state/attachments/abc.png",
     },
+    { mediaType: "image/png", data: "aa", attachmentId: "sha256:def" },
   ]);
 
   assert.ok(notes.includes('"/state/attachments/abc.png"'), "the note names the kept copy");
@@ -11855,6 +11866,14 @@ const noticeHarness = () => {
   assert.ok(!notes.includes("sha256:def"), "an image with no copy gets no note");
   assert.ok(notes.includes("shown above"), "a small image was inlined, the note says so");
   assert.equal(attachmentNotes([{ role: "user", content: "plain" }], []), "");
+
+  // An image that did not load (deleted from dsh's store, or past the newest 20) is not in the
+  // message at all; Claude used to read "(see attached)" with nothing attached and no word of it.
+  const lost = attachmentNotes(turns, [
+    { mediaType: "image/png", data: "aa", attachmentId: "sha256:abc" },
+  ]);
+
+  assert.match(lost, /^\[Image \(sha256:def\): not in this message/);
 
   // Over 2000px on a side the image rides by path only: the stdin line carries no image block
   // (the API refuses it once the conversation holds many images) and the note says to Read it.
