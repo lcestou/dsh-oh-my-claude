@@ -7258,11 +7258,17 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // Nothing awaits between this read of the log and the writes to it, so a second instance that
       // comes here finds the messages queued.
       const entry = readWaiting(this.stateDir)[sessionId];
-      const ids = new Set(entry?.ids);
+
+      // Put back meanwhile: the session's own load and the boot pass can both come here.
+      if (!entry) {
+        return;
+      }
+
+      const ids = new Set(entry.ids);
       const back = canceledMessages(events).filter(({ message }) => ids.has(String(message.id)));
 
       const parked =
-        entry?.parked === true ||
+        entry.parked ||
         this.turnSignals.get(sessionId)?.aborted === true ||
         stoppedSince(events, back.at(-1)?.seq ?? 0);
 
