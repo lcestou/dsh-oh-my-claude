@@ -52,7 +52,7 @@ export function gateLine(run: TestGateRun): string | null {
         ? null
         : t(run.attempt === 1 ? "testGate.passedOne" : "testGate.passedOther", { n: run.attempt });
     case "gave-up":
-      return t("testGate.gaveUp", { tries: run.tries });
+      return run.tries === 1 ? t("testGate.gaveUpOne") : t("testGate.gaveUp", { tries: run.tries });
     case "timed-out":
       return t("testGate.timedOut");
     case "broken":

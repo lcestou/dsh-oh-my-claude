@@ -5845,7 +5845,7 @@ console.log("schema-guard ok");
     result: "Not logged in · Please run /login",
   });
 
-  assert.match(failureOf(notIn).message, /not logged in on .+claude auth login/);
+  assert.match(failureOf(notIn).message, /not logged in on .+Boxes/);
   // A remote turn names the box it ran on, not this local host, so the user logs in on the right one.
   const remoteOut = finishReason({ is_error: true, result: "Not logged in" }, "nova");
   assert.match(failureOf(remoteOut).message, /not logged in on nova\./);

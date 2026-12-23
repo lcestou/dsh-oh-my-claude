@@ -358,7 +358,11 @@ export function settingsRoutes(c: RouteCtx): RouteHandler {
 
       const cwd = await knownCwd(url.searchParams.get("cwd"), sessionPersistence);
 
-      return json(res, 200, await featureSwitchesReply(c, url, cwd, settingsPath));
+      return json(
+        res,
+        200,
+        await featureSwitchesReply(c, url, cwd, settingsPath, url.searchParams.get("session")),
+      );
     }
 
     // What Claude Code loads for itself, for the one row on the context card that this

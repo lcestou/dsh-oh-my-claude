@@ -147,6 +147,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - In Safari, the Enter that confirms a word in a Chinese or Japanese input method no longer sends a question or picks a prompt.
 - In Windows contrast themes, switches show whether they are on, and the access shield shows keyboard focus.
 - The suggestion card folds without an animation when the system asks for reduced motion.
+- Rewind and Diagnostics now read the settings of the box the session runs on, and say so when a session that leaves out your Claude Code settings keeps no file checkpoints. The texts for an expired login, a call auto mode blocked and an MCP server that has not started yet now name the right place to go.
 
 ## [1.8.1] - 2026-12-20
 

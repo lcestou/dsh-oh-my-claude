@@ -5039,6 +5039,20 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
   }
 
+  /** Whether the session's Claude runs without the person's settings (`isolate`); false for a
+   *  session whose folder is not known, which has no engine config to read. */
+  async isolatedSession(sessionId: string): Promise<boolean> {
+    const cwd = this.sessionCwd(sessionId);
+
+    if (cwd === undefined) {
+      return false;
+    }
+
+    const targetHost = boxFor(this.config.sshHost, remoteWorkspaceFor(cwd)?.host);
+
+    return engineConfigFor(await this.sessionConfigOf(sessionId), targetHost).isolate;
+  }
+
   /** The session's trust state as the dock asks for it when the session opens, before any turn,
    *  so a Trust there lets the first turn load everything. Runs the same check a spawn would,
    *  from the session's cwd and engine config, without spawning; with the switch off, or under

@@ -75,14 +75,20 @@ const phaseLabel = (phase: string): string => {
   return p ? `${p.glyph} ${t(p.key)}` : phase;
 };
 
+/** A goal's rounds as text; a goal without a limit shows only how many it has started. */
+const roundsText = (n: number, max: number | undefined): string => {
+  if (max !== undefined) {
+    return t("panel.tasks.roundsOf", { n, max });
+  }
+
+  return n === 1 ? t("panel.tasks.roundsOne") : t("panel.tasks.rounds", { n });
+};
+
 /** One dsh goal: its phase and objective, then rounds and age, and why it stopped when blocked. */
 function DshGoalRow({ goal }: { goal: DshGoal }) {
   useLocale();
 
-  const rounds =
-    goal.maxGoalRounds === undefined
-      ? t("panel.tasks.rounds", { n: goal.roundsStarted })
-      : t("panel.tasks.roundsOf", { n: goal.roundsStarted, max: goal.maxGoalRounds });
+  const rounds = roundsText(goal.roundsStarted, goal.maxGoalRounds);
 
   return (
     <div
@@ -183,9 +189,7 @@ function PastGoalRow({ goal }: { goal: DshGoal }) {
         <div style={{ ...nested, margin: "0 0 4px 3px", fontSize: 12, lineHeight: "1.5" }}>
           <div style={{ whiteSpace: "normal" }}>{goal.objective}</div>
           <div style={{ ...meta, fontSize: 11 }}>
-            {goal.maxGoalRounds === undefined
-              ? t("panel.tasks.rounds", { n: goal.roundsStarted })
-              : t("panel.tasks.roundsOf", { n: goal.roundsStarted, max: goal.maxGoalRounds })}
+            {roundsText(goal.roundsStarted, goal.maxGoalRounds)}
           </div>
           {goal.blockedReason ? (
             <div style={{ color: T.err, fontSize: 11, whiteSpace: "normal" }}>

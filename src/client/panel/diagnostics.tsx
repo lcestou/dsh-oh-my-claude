@@ -410,7 +410,7 @@ export function DiagnosticsBody({
   const [doctorOutput, setDoctorOutput] = useState<string | null>(null);
   const [doctorError, setDoctorError] = useState("");
   const [doctorBusy, setDoctorBusy] = useState(false);
-  const switches = useFeatureSwitches(cwd);
+  const switches = useFeatureSwitches(ctx, sessionId, cwd);
 
   /** Reads the session's MCP servers from its process. Never rejects: a failure is the reply. */
   const loadMcp = useCallback(
@@ -810,10 +810,16 @@ export function DiagnosticsBody({
                   ? t("panel.diag.bypassDisabled", { scope: switches.bypassDisabled.scope })
                   : t("panel.diag.bypassAllowed")}
               </div>
-              <div style={{ color: switches.checkpointingDisabled ? T.err : undefined }}>
-                {switches.checkpointingDisabled
-                  ? t("panel.diag.checkpointsOff")
-                  : t("panel.diag.checkpointsOn")}
+              <div
+                style={{
+                  color: switches.checkpointingDisabled || switches.isolated ? T.err : undefined,
+                }}
+              >
+                {switches.isolated
+                  ? t("panel.diag.checkpointsIsolated")
+                  : switches.checkpointingDisabled
+                    ? t("panel.diag.checkpointsOff")
+                    : t("panel.diag.checkpointsOn")}
               </div>
               <div>
                 {t("panel.diag.usageLimit", {

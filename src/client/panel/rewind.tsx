@@ -81,7 +81,7 @@ export function RewindBody({
   const [preview, setPreview] = useState<RewindReply | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const switches = useFeatureSwitches(cwd);
+  const switches = useFeatureSwitches(ctx, sessionId, cwd);
   const [historyOff] = useHintFlag("historySearchOff");
 
   // Another session or workspace starts the walk clean, during the render that switches.
@@ -194,7 +194,7 @@ export function RewindBody({
   const historyButton = picked === null && !historyOff && touchScreen();
   // The file half of a rewind needs checkpoints; without them the button still moves the
   // conversation, so say which half is missing before it is pressed rather than after.
-  const noFiles = switches?.checkpointingDisabled === true;
+  const noFiles = switches?.checkpointingDisabled === true || switches?.isolated === true;
 
   return (
     <div style={bodyFlow}>
@@ -211,7 +211,15 @@ export function RewindBody({
           {t("main.history.title")}
         </button>
       )}
-      {noFiles && <span style={errText}>{t("panel.rewind.noCheckpoints")}</span>}
+      {noFiles && (
+        <span style={errText}>
+          {t(
+            switches?.isolated
+              ? "panel.rewind.noCheckpointsIsolated"
+              : "panel.rewind.noCheckpoints",
+          )}
+        </span>
+      )}
       {picked === null ? (
         prompts.length === 0 ? (
           (loadedFor === walkOf || !error) && (

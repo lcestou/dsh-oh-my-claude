@@ -152,7 +152,7 @@ assert.equal(!noHeader.ok && noHeader.retryAfterMs, 60_000);
   assert.deepEqual(await reply(401), {
     ok: false,
     loggedOut: true,
-    error: "login expired: run claude auth login",
+    error: "login expired: log in again under Settings, Oh My Claude, Boxes",
   });
   assert.deepEqual(await reply(503), {
     ok: false,

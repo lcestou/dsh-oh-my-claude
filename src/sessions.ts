@@ -2116,6 +2116,8 @@ export interface RouteCtx {
   checkTrust: SessionRouteOptions["checkTrust"];
   mountIds: SessionRouteOptions["mountIds"];
   claudeSession: SessionRouteOptions["claudeSession"];
+  providerOf: SessionRouteOptions["providerOf"];
+  isolated: SessionRouteOptions["isolated"];
   sideQuestions: SessionRouteOptions["sideQuestions"];
   skillDoctor: SessionRouteOptions["skillDoctor"];
   sshBoxesPath: SessionRouteOptions["sshBoxesPath"];
@@ -2773,6 +2775,10 @@ export interface SessionRouteOptions {
   mountIds?: () => Array<string>;
   /** Whether a session runs on one of this plugin's Claude mounts. */
   claudeSession?: (sessionId: string) => boolean;
+  /** The mount a session runs on; undefined for one that runs on none of the plugin's. */
+  providerOf?: (sessionId: string) => string | undefined;
+  /** Whether the session's Claude runs without the person's settings, and so keeps no checkpoints. */
+  isolated?: (sessionId: string) => Promise<boolean>;
   /** The CLI's working-tree diff for a session with a live process. */
   workspaceDiff?: (sessionId: string) => Promise<WorkspaceDiffReply>;
   /** Permission rules and hooks for a session with a live process. */
@@ -3028,6 +3034,8 @@ export function registerSessionRoutes(
     checkTrust,
     mountIds,
     claudeSession,
+    providerOf,
+    isolated,
     workspaceDiff,
     permissionReadout,
     hookRuns,
@@ -3692,6 +3700,8 @@ export function registerSessionRoutes(
       checkTrust,
       mountIds,
       claudeSession,
+      providerOf,
+      isolated,
       sideQuestions,
       skillDoctor,
       spawnMode,
