@@ -100,12 +100,13 @@ const SKILL_BLOCK =
   /(?:^|\n\n)<skill_content name="([^"\n]*)">\n<skill_resources>\n[\s\S]*?\n<\/skill_instructions>\n<\/skill_content>(?=\n\n|$)/g;
 
 /** `text` without the skill blocks sent along with it. A block whose `/name` is nowhere in the rest
- *  was not sent that way, so it is something a person pasted and stays. */
+ *  was not sent that way, so it is something a person pasted and stays. dsh takes a `/name` only
+ *  with space around it, so one inside a path does not count. */
 const withoutSkillBlocks = (text: string): string => {
-  const rest = text.replaceAll(SKILL_BLOCK, "");
+  const words = new Set(text.replaceAll(SKILL_BLOCK, "").split(/\s+/));
 
   return text.replaceAll(SKILL_BLOCK, (block: string, name: string) =>
-    rest.includes(`/${name}`) ? "" : block,
+    words.has(`/${name}`) ? "" : block,
   );
 };
 
