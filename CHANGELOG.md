@@ -38,6 +38,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - The Restore tab says why its list could not be read and offers to try again. It used to say there was nothing to restore.
 - Adding an MCP server and joining a tailnet with a key no longer put the server's tokens or the key on a command line, where every account on that computer could read them in the process list.
 - A failed command no longer shows its whole command line, which could hold a key. A failed Tailscale join shows Tailscale's own reason.
+- Saving a settings or instructions file that is a symbolic link, such as a `~/CLAUDE.md` kept in a dotfiles folder, writes the file it points to. The link used to be replaced by a plain copy. A link inside a project that points out of its own folder is still replaced, so that a downloaded project cannot steer a save into your own files.
 - Saving `settings.json` or an instructions file from the panel keeps the file's permissions, on this computer and on SSH boxes. A file closed to other accounts used to become readable by them.
 - The plugin's folder on an SSH box, which holds Claude's output and your attachments, is open to your account only.
 - Phone notices reach a webhook written as `https://user:password@host/…`. They used to fail, and the password went to the log.

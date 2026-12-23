@@ -66,6 +66,7 @@ import {
   listDirsAt,
   localCrumbs,
   makeDirAt,
+  linkTarget,
   readAt,
   writeAt,
 } from "./remote-fs.js";
@@ -1876,14 +1877,15 @@ async function writeWithBackup(
 
   // Two writes to one path race otherwise: both would use this name, the loser's rename finds it
   // gone, and its backup copy can land after the winner's rename and overwrite the pre-edit copy.
-  const tmp = `${path}.tmp-${randomUUID()}`;
+  const target = await linkTarget(path);
+  const tmp = `${target}.tmp-${randomUUID()}`;
   await writeFile(tmp, text.endsWith("\n") ? text : `${text}\n`, { mode });
 
   if (mode !== undefined) {
     await chmod(tmp, mode);
   }
 
-  await rename(tmp, path);
+  await rename(tmp, target);
 
   return { path, backup, mtime: (await stat(path)).mtimeMs };
 }

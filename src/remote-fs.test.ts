@@ -3,7 +3,17 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { chmod, readFile, rm, stat, writeFile, mkdir } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+  mkdir,
+} from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, posix, win32 } from "node:path";
 import { PassThrough, Writable } from "node:stream";
@@ -33,6 +43,7 @@ import {
   splitDirs,
   splitRead,
   writeAt,
+  linkTarget,
   writeScript,
   copyToAt,
 } from "./remote-fs.js";
@@ -111,11 +122,11 @@ import { tempDir } from "./test-tmp.js";
   assert.ok(write.includes("cp -pf -- '/w/.claude/settings.json' '/w/.claude/settings.json.bak'"));
   // The temp name carries the remote shell's pid: two writes to one path at once would otherwise
   // share it, and the second `mv` would find the file the first one already moved.
-  assert.ok(write.includes("t='/w/.claude/settings.json.tmp'.$$"));
+  assert.ok(write.includes('t="$r.tmp.$$"'));
   // The content arrives on stdin, never in the command line, so its size has no argv limit.
   assert.ok(write.includes('base64 -d > "$t"'));
   assert.ok(!write.includes("printf %s"), "no content is inlined in the script");
-  assert.ok(write.includes("mv -- \"$t\" '/w/.claude/settings.json'"));
+  assert.ok(write.includes('mv -- "$t" "$r"'));
   // The write answers its own mtime: reading it back would cost a second connection and report on a
   // file that may have moved on since.
   assert.ok(write.endsWith("echo 0; }"), "the write ends by printing the mtime it left");
@@ -159,6 +170,47 @@ import { tempDir } from "./test-tmp.js";
   await chmod(file, 0o200);
   assert.equal(save().status, 0);
   assert.equal((await stat(file)).mode & 0o077, 0, "a failed copy still ends private");
+}
+
+// A save through a symbolic link writes the file it names, so a CLAUDE.md kept in a dotfiles folder
+// stays linked. A project's link to somewhere else is replaced: it could name the person's settings.
+{
+  const home = await realpath(tempDir("omc-write-link-"));
+  const [claude, project] = [join(home, ".claude"), join(home, "work/proj")];
+  await mkdir(claude);
+  await mkdir(join(home, "dotfiles"));
+  await mkdir(project, { recursive: true });
+
+  const cases: Array<[link: string, target: string, follows: boolean]> = [
+    [join(home, "CLAUDE.md"), join(home, "dotfiles/a.md"), true],
+    [join(claude, "settings.json"), join(home, "dotfiles/b.json"), true],
+    [join(project, "CLAUDE.md"), join(project, "AGENTS.md"), true],
+    [join(project, "settings.local.json"), join(claude, "own.json"), false],
+  ];
+
+  for (const [link, target, follows] of cases) {
+    await writeFile(target, "old\n");
+    await symlink(target, link);
+    assert.equal(await linkTarget(link, home, claude), follows ? target : link);
+
+    const { status } = spawnSync("sh", ["-c", writeScript(link)], {
+      input: Buffer.from("new\n").toString("base64"),
+      env: { ...process.env, HOME: home },
+    });
+
+    assert.equal(status, 0);
+    assert.equal(await readFile(link, "utf8"), "new\n");
+    assert.equal(await readFile(target, "utf8"), follows ? "new\n" : "old\n", link);
+    assert.equal((await lstat(link)).isSymbolicLink(), follows);
+    assert.equal(await readFile(`${link}.bak`, "utf8"), "old\n");
+  }
+
+  // No link, no file, or a link to nothing: the path itself.
+  await symlink(join(home, "gone"), join(home, "broken"));
+
+  for (const path of [join(claude, "own.json"), join(home, "none"), join(home, "broken")]) {
+    assert.equal(await linkTarget(path, home, claude), path);
+  }
 }
 
 // The level script prints the resolved path, then $HOME, then one child directory per line.
