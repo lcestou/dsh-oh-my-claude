@@ -6459,6 +6459,23 @@ console.log("pending-notice ok");
     ),
     "[redacted:PGPASSWORD] [redacted:APIKEY] Jane Doe Jr",
   );
+  // The short form and a passphrase count, a word that only ends in it does not.
+  assert.equal(
+    buildRedactor({
+      SMTP_PASS: "smtp-value-1",
+      GPG_PASSPHRASE: "gpg-value-1",
+      COMPASS: "north-east",
+    })("smtp-value-1 gpg-value-1 north-east"),
+    "[redacted:SMTP_PASS] [redacted:GPG_PASSPHRASE] north-east",
+  );
+  // An address keeps its host and user; only the password in it is masked, wherever it shows up.
+  assert.equal(
+    buildRedactor({
+      DATABASE_URL: "postgres://app:db-value-1@db:5432/x",
+      HOME_URL: "http://h:8080/a",
+    })("postgres://app:db-value-1@db:5432/x PW=db-value-1 http://h:8080/a"),
+    "postgres://app:[redacted:DATABASE_URL]@db:5432/x PW=[redacted:DATABASE_URL] http://h:8080/a",
+  );
 
   const redact = buildRedactor({
     MY_API_KEY: "your-key-0001",
