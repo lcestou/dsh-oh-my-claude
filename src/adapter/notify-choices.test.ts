@@ -255,6 +255,33 @@ const req = (id: string, event: NotifyRequest["event"]): NotifyRequest => ({
   assert.equal(explicit.webhook, "ok", "https://host:443 is the saved host");
 }
 
+// `https://user:password@host/topic` is how a password-protected ntfy is often written. fetch refuses
+// such an address and quotes it, password included, so the pair travels as a header instead.
+{
+  const dir = await mkdtemp(join(tmpdir(), "omc-notify-basic-"));
+  const seen: Array<string> = [];
+
+  /** A stand-in fetch: the first address answers with a move on its own host, the second takes it. */
+  const fake: typeof fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : new Request(input).url;
+    seen.push(`${url} ${new Headers(init?.headers).get("authorization")}`);
+
+    return seen.length === 1
+      ? new Response(null, { status: 307, headers: { location: "/moved" } })
+      : new Response(null, { status: 200 });
+  };
+
+  const note: Note = { event: "finished", session: "s", title: "T", message: "M" };
+  await writeNotifyConfig(dir, { webhookUrl: "https://me:p%40ss@hook.example/t", openUrl: null });
+  const sent = await deliver(dir, note, () => {}, fake);
+  const basic = `Basic ${Buffer.from("me:p@ss").toString("base64")}`;
+  assert.equal(sent.webhook, "ok");
+  assert.deepEqual(seen, [
+    `https://hook.example/t ${basic}`,
+    `https://hook.example/moved ${basic}`,
+  ]);
+}
+
 // What leaves the box has tokens masked, whatever `redactSecrets` says: the title and the detail
 // both reach the webhook's `title`, `message` and `detail` and the push body.
 {

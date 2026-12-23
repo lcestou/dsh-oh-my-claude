@@ -236,8 +236,18 @@ async function sendWebhook(
 
     const signal = AbortSignal.timeout(SEND_TIMEOUT_MS);
     // `host` leaves out a scheme's default port, so https://h and https://h:443 are one host.
-    const host = new URL(url).host;
-    let target = url;
+    const hook = new URL(url);
+    const host = hook.host;
+
+    // fetch refuses an address with a user and password in it, and its error quotes them.
+    if (hook.username !== "" || hook.password !== "") {
+      const pair = `${decodeURIComponent(hook.username)}:${decodeURIComponent(hook.password)}`;
+      headers.set("authorization", `Basic ${Buffer.from(pair).toString("base64")}`);
+      hook.username = "";
+      hook.password = "";
+    }
+
+    let target = hook.href;
 
     let res = await fetchImpl(target, {
       method: "POST",
