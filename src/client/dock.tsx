@@ -892,7 +892,9 @@ export function AsideBubble({
                 >
                   {it.question || t("main.selection.explain")}
                 </span>
-                <span style={{ color: T.faint, fontSize: 11, flex: "0 0 auto" }}>{ago(it.at)}</span>
+                <span style={{ color: T.faint, fontSize: 11, flex: "0 0 auto" }}>
+                  <Age at={it.at} />
+                </span>
                 {/* Up when collapsed, down when open, the same convention as the queue dock. */}
                 <Chevron open={open} />
               </button>
@@ -963,6 +965,20 @@ export function AsideBubble({
       )}
     </div>
   );
+}
+
+/** How long ago `at` was, brought up to date each minute. The dock draws only when something in it
+ *  changes, so a card left open said "1 min ago" for hours. */
+function Age({ at }: { at: number }) {
+  const [, redraw] = useState(0);
+
+  useEffect(() => {
+    const timer = setInterval(() => redraw((n) => n + 1), 60_000);
+
+    return () => clearInterval(timer);
+  }, []);
+
+  return ago(at);
 }
 
 /** Small chip that warns when the idle watchdog is about to kill the process. */
