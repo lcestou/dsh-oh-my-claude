@@ -47,18 +47,7 @@ function world(
   const sent: Array<Sent> = [];
   const followups: Array<{ id: string; content: Array<string | undefined> }> = [];
   const resolved: Array<string> = [];
-  /** What was taken back out of the child's inbox. */
-  const removed: Array<string> = [];
-
-  const child = fakeAgent({
-    id: asSessionId("c1"),
-    status: "running",
-    inbox: {
-      nextStep: [],
-      replace: () => false,
-      remove: (id) => removed.push(id) > 0,
-    },
-  });
+  const child = fakeAgent({ id: asSessionId("c1"), status: "running" });
 
   const headers: Record<string, { parentSession?: string; origin?: string }> = {
     p1: {},
@@ -118,8 +107,6 @@ function world(
           text: content.map((b) => ("text" in b ? b.text : "")).join(""),
         });
 
-        live.set(target, child);
-
         return "m1";
       },
     };
@@ -155,7 +142,7 @@ function world(
     },
   });
 
-  return { adapter, sent, followups, resolved, removed };
+  return { adapter, sent, followups, resolved };
 }
 
 {
@@ -201,6 +188,18 @@ for (const status of ["idle", "running"]) {
   assert.equal(startQueuedNotice(agent), status === "idle");
   assert.deepEqual(again, status === "idle" ? [JSON.stringify(queued.content)] : []);
   assert.equal(queue.length, status === "idle" ? 0 : 1);
+
+  // The same when Claude outlived that dsh: the session is marked, but Claude has nothing to show.
+  if (status === "idle") {
+    const { adapter } = world();
+    queue.push(queued);
+    adapter.drainAdopted = async () => false;
+    adapter.agentFor = async () => ({ agent, how: "live" });
+    adapter.scopeActive = () => true;
+    adapter.reattachWake(fakeClaudeProcess({ alive: true, busy: false }), "s", new Set(["s"]));
+    assert.equal(await adapter.reattaching.get("s"), true);
+    assert.equal(again.length, 2);
+  }
 }
 
 // After a usage limit a lead that was written to first already heard of the subagents in line: the
@@ -286,11 +285,10 @@ for (const told of [false, true]) {
   assert.equal(await busy.adapter.wake("c1", undefined, RESTART_TEXT), true);
   assert.equal(busy.sent.length, 0, "a child at work takes it by itself");
 
-  // Not at work, nothing would start it: a message does, and is taken back for the one that waits.
+  // Not at work, nothing would start it: a message does, and the child reads both in one turn.
   const w = world({ childEvents: [pending] });
   assert.equal(await w.adapter.wake("c1", undefined, RESTART_TEXT), true);
   assert.equal(w.sent.length, 1);
-  assert.deepEqual(w.removed, ["m1"]);
 }
 
 {

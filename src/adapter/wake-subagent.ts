@@ -16,9 +16,7 @@ export function startQueuedNotice(agent: Agent): boolean {
     return false;
   }
 
-  const queued = agent.inbox?.nextTurn?.find((m) =>
-    isNoticeOf(m, "dsh-oh-my-claude", CONTINUATIONS),
-  );
+  const queued = agent.inbox?.nextTurn?.find((m) => isNoticeOf(m, "", CONTINUATIONS));
 
   if (!queued || !agent.inbox?.remove(queued.id)) {
     return false;
@@ -57,6 +55,6 @@ export function subagentLinkOf(
     parentId: header.parentSession,
     stopped: stoppedSince(log, 0),
     endedJobs: endedJobs(log, true),
-    noticePending: hasPendingNotice(log, "dsh-oh-my-claude", CONTINUATIONS),
+    noticePending: hasPendingNotice(log, "", CONTINUATIONS),
   };
 }
