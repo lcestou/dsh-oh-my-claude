@@ -118,6 +118,8 @@ for (const [path, lines] of [
   ["src/db.ts", [' const apiKey = "Zx81kPq0Lm77";', "+go();"]],
   ["notes.txt", ["+-----BEGIN OPENSSH PRIVATE KEY-----"]],
   ["src/a.ts", ['+fetch("https://bob:s3cretpw@host/x")']],
+  ["k8s.yaml", [" - name: DB_PASSWORD", "-  value: x", "+  value: hunter2hunter2"]],
+  ["src/b.ts", [" const password =", '-  "";', '+  "correct horse battery staple";']],
 ] as const) {
   const d = tracked(path, [...lines]);
   const held = withheldIn(d);
@@ -125,6 +127,24 @@ for (const [path, lines] of [
   const { text } = reviewInput("r", d, [path], new Map(), held);
   assert.equal(text, `Request:\nr\n\nDiff:\n--- ${path} (not sent: looks like a secret)`);
 }
+
+// A `.env` that git sees as one file deleted and another one new: its values are known again.
+{
+  const gone = tracked(".env", ["-FOO=hunter2hunter2"]).files;
+  const moved = tracked("src/plain.ts", ['+start("hunter2hunter2");']).files;
+  const held = withheldIn({ ...tracked("", []), files: [...gone, ...moved] });
+  assert.deepEqual([...held.keys()], [".env", "src/plain.ts"]);
+}
+
+// The name of a file goes out too.
+assert.ok(
+  !reviewInput(
+    "r",
+    tracked("logs/password=hunter2hunter2.txt", ["+a"]),
+    ["logs/password=hunter2hunter2.txt"],
+    new Map(),
+  ).text.includes("hunter2"),
+);
 
 assert.equal(withheldIn(diff([" a", "+const token = readToken(input);"])).size, 0, "code goes out");
 

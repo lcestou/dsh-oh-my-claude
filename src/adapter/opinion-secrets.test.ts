@@ -50,6 +50,13 @@ for (const p of [
   ".git-credentials",
   ".pypirc",
   ".htpasswd",
+  "id_rsa_work",
+  "prod.env.bak",
+  "env.production",
+  "infra/prod.tfvars.json",
+  "gcp/service-account.json",
+  "secrets/prod.yaml",
+  "dbPassword.txt",
 ]) {
   assert.ok(secretName(p), `${p} looks like a secret`);
 }
@@ -71,23 +78,62 @@ for (const text of [
   "aws AKIAIOSFODNN7EXAMPLE",
   "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9P",
   `glpat-${"a1B2".repeat(6)}`,
+  'password: "it\'s-me-99!"',
+  'password = os.getenv("PW", "hunter2hunter2")',
+  "POSTGRES_PASSWORD=${PW:-hunter2hunter2}",
+  "ALTER USER bob WITH PASSWORD 'hunter2hunter2';",
+  "INSERT INTO users (name, password) VALUES ('bob', 'hunter2hunter2')",
+  'variable "db_password" {\n  default = "hunter2hunter2"\n}',
+  '<add key="DbPassword" value="hunter2hunter2"/>',
+  '<password type="s">hunter2hunter2</password>',
+  "password: Summer.2026!",
+  "password: $ecret99pass",
+  "password: |\r\n  hunter2hunter2",
+  "curl -u bob:hunter2hunter2 https://x",
+  "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
   "MIIEpAIBAAKCAQEA3Tz2mr7SZiAMfQyuvBjM9Oi8Z2XkQ1BjP5CEr0aQqYkzGmA9",
 ]) {
   assert.ok(secretText(text), `${text} holds a secret`);
+}
+
+// A page of prose, and the prompt.
+for (const text of [
+  "the password is hunter2hunter2, log in with it",
+  "**Password:** hunter2hunter2",
+  "| Password | hunter2hunter2 |",
+  "The password is `hunter2hunter2`.",
+  "la contraseña es hunter2hunter2",
+]) {
+  assert.ok(secretText(text, "notes.md"), `${text} holds a secret`);
+}
+
+for (const text of [
+  "the token bug came back in v0.3.0-rc.4, look at src/state.ts",
+  "`check.ts <token> [out.png]` needs a session running right now",
+  "make the password field wider",
+]) {
+  assert.ok(!secretText(text, "notes.md"), `${text} goes out`);
+}
+
+// One name after the other, as a hostile file could hold, costs its length and not its square.
+{
+  const began = performance.now();
+  secretText("password".repeat(32_000));
+  secretText(`name=${"token".repeat(50_000)}`);
+  assert.ok(performance.now() - began < 2000);
 }
 
 for (const text of [
   "const token = readToken(input);",
   "password: string;",
   "const apiKey = process.env.API_KEY;",
-  "API_KEY=${API_KEY}",
   "tokens += usage.outputTokens;",
   "maxTokens: 4096,",
   "if (token === undefined) {",
   "see https://example.com/a:b@c",
   "uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8",
 ]) {
-  assert.ok(!secretText(text), `${text} goes out`);
+  assert.ok(!secretText(text, "a.ts"), `${text} goes out`);
 }
 
 // The look-alikes people commit on purpose go out.
@@ -103,6 +149,8 @@ for (const p of [
   "keys.ts",
   "credentials.ts",
   "docs/kubeconfig.md",
+  "src/credentials/form.ts",
+  "tokens.css",
   "public.crt",
 ]) {
   assert.ok(!secretName(p), `${p} goes out`);

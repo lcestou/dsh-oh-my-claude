@@ -15,7 +15,7 @@ import type { PluginContext } from "../dsh.js";
 import type { WorkspaceDiff } from "../process.js";
 import type { WorkspaceDiffReply } from "./types.js";
 import type { OpinionFinding } from "../prompts.js";
-import { secretName, secretText, WITHHELD_NOTE } from "./opinion-secrets.js";
+import { secretName, secretText, valuesIn, WITHHELD_NOTE } from "./opinion-secrets.js";
 import type { Withheld } from "./opinion-secrets.js";
 
 /** The model that reviews, and whether it runs on its own after every turn that changed files.
@@ -154,6 +154,9 @@ export function changedPaths(before: TreeMarks | undefined, after: TreeMarks): A
   return [...after].flatMap(([path, mark]) => (before.get(path) === mark ? [] : [path]));
 }
 
+/** What the person typed is read for secrets as a page of prose is. */
+const PROMPT = "prompt.md";
+
 /** The user message the reviewer reads: the request, then each changed file in diff order until
  *  the cap: a tracked file as its diff hunks, a new file whole. The first file always goes, cut at the cap if it alone is over, because a review
  *  with no diff in it is worthless. `reviewed` counts the files that went in. */
@@ -175,22 +178,23 @@ export function reviewInput(
 
     let part: string;
     const kept = withheld.get(f.path);
+    const name = secretText(f.path) ? "(a file whose name looks like a secret)" : f.path;
 
     if (kept !== undefined) {
-      part = `--- ${f.path} (${f.untracked ? "new file, " : ""}${WITHHELD_NOTE[kept]})`;
+      part = `--- ${name} (${f.untracked ? "new file, " : ""}${WITHHELD_NOTE[kept]})`;
     } else if (f.untracked) {
       const body = texts.get(f.path);
       part =
         body === undefined
-          ? `--- ${f.path} (new file, not read)`
-          : `--- ${f.path} (new file)\n${body
+          ? `--- ${name} (new file, not read)`
+          : `--- ${name} (new file)\n${body
               .split("\n")
               .map((l) => `+${l}`)
               .join("\n")}`;
     } else if (f.binary) {
-      part = `--- ${f.path}\nbinary file`;
+      part = `--- ${name}\nbinary file`;
     } else {
-      part = `--- ${f.path}\n${f.hunks
+      part = `--- ${name}\n${f.hunks
         .map((h) => `@@ -${h.oldStart} +${h.newStart} @@\n${h.lines.join("\n")}`)
         .join("\n")}`;
     }
@@ -210,7 +214,7 @@ export function reviewInput(
   }
 
   // Judged whole, before the cut could halve a secret into something that no longer looks like one.
-  const req = secretText(request)
+  const req = secretText(request, PROMPT)
     ? "(not sent: it seems to hold a secret)"
     : request.trim().slice(0, REQUEST_CAP) || "(no request text)";
 
@@ -330,17 +334,29 @@ interface NewFiles {
   withheld: Map<string, Withheld>;
 }
 
+/** The text of a tracked file's diff as it was and as it is now, without the marks in front. Apart,
+ *  since a removed line can stand between a name and its new value. */
+const sidesOf = (f: WorkspaceDiff["files"][number]): Array<string> =>
+  ["+", "-"].map((other) =>
+    f.hunks
+      .map((h) =>
+        h.lines.flatMap((l) => (l.startsWith(other) ? [] : [l.replace(/^[ +-]/, "")])).join("\n"),
+      )
+      .join("\n\n"),
+  );
+
 /** The files of a diff that stay here for what the diff itself shows: a secret-looking name (on every
  *  file, binary or past a limit too, so the card can say why), or a secret on any line of a tracked
  *  file's hunks, removed and unchanged lines included. */
 export function withheldIn(diff: WorkspaceDiff): Map<string, Withheld> {
   const withheld = new Map<string, Withheld>();
+  const values = heldValues(diff);
 
   for (const f of diff.files) {
-    // Without the +, - or space in front, and with the hunks apart.
-    const text = f.hunks.map((h) => h.lines.map((l) => l.slice(1)).join("\n")).join("\n\n");
-
-    if (secretName(f.path) || secretText(text)) {
+    if (
+      secretName(f.path) ||
+      sidesOf(f).some((text) => secretText(text, f.path) || values.some((v) => text.includes(v)))
+    ) {
       withheld.set(f.path, "secret");
     }
   }
@@ -348,12 +364,18 @@ export function withheldIn(diff: WorkspaceDiff): Map<string, Withheld> {
   return withheld;
 }
 
+/** What the files with a secret-looking name set, as far as the diff shows it. */
+const heldValues = (diff: WorkspaceDiff): Array<string> =>
+  diff.files.flatMap((f) => (secretName(f.path) ? sidesOf(f).flatMap(valuesIn) : []));
+
 /** Reads the text of up to `NEW_FILES_READ` new files in the diff, each cut to `NEW_FILE_CAP`. One
  *  with a secret-looking name is never read; a link, a path out of the checkout or a text that seems
- *  to hold a secret is withheld after the read. A read that fails or finds nothing leaves the file out, named unread. */
+ *  to hold a secret is withheld after the read. A read that fails or finds nothing leaves the file
+ *  out, named unread. */
 async function readNewFiles(diff: WorkspaceDiff, read: TurnDeps["read"]): Promise<NewFiles> {
   const texts = new Map<string, string>();
   const withheld = withheldIn(diff);
+  const values = heldValues(diff);
   const readable = diff.files.filter((f) => f.untracked && !f.binary && !withheld.has(f.path));
   await Promise.all(
     readable.slice(0, NEW_FILES_READ).map(async (f) => {
@@ -365,7 +387,7 @@ async function readNewFiles(diff: WorkspaceDiff, read: TurnDeps["read"]): Promis
 
       if ("withheld" in got) {
         withheld.set(f.path, got.withheld);
-      } else if (secretText(got.text)) {
+      } else if (secretText(got.text, f.path) || values.some((v) => got.text.includes(v))) {
         withheld.set(f.path, "secret");
       } else {
         texts.set(f.path, got.text.slice(0, NEW_FILE_CAP));
