@@ -2,13 +2,13 @@
 // busy.json was gone: the next boot took the session for idle and never continued it. Its Claude went
 // on alone, looked idle to the process cap, and was killed at work by the next start.
 import { strict as assert } from "node:assert";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { asSessionId } from "../dsh.js";
 import type { ClaudeEvent } from "../process.js";
 import { LineQueue } from "../process.js";
+import { peekInterrupted } from "../state.js";
 import {
   fakeClaudeProcess,
   fakePluginContext,
@@ -45,16 +45,9 @@ adapter.pumpMirror = async () => {};
 
 adapter.reconnectIfStale = async () => {};
 
-/** Whether busy.json lists the session, once the queued writes have landed. */
-const marked = async () => {
-  await sleep(60);
-
-  try {
-    return readFileSync(join(adapter.stateDir, "busy.json"), "utf8").includes('"s"');
-  } catch {
-    return false;
-  }
-};
+/** Whether busy.json lists the session. The read stands in line behind the writes. */
+const marked = async () =>
+  (await peekInterrupted(join(adapter.stateDir, "busy.json"))).includes("s");
 
 /** One dsh step whose Claude calls a dsh tool, up to where dsh runs the tool. */
 const stepIntoTool = async (signal: AbortSignal) => {
