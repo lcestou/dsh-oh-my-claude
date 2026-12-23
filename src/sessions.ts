@@ -324,10 +324,25 @@ export function parseSettingsText(text: unknown): ParsedSettings {
   return { value };
 }
 
+/** Why a command failed, for the panel: what it printed on stderr, else node's own reason. Node
+ *  words a non-zero exit and a timeout as `Command failed:` plus the whole command line, and that
+ *  line can hold a key or an MCP server's token, so those two name only the program. */
+export function failureText(
+  cmd: string,
+  e: { message: string; code?: string | number | null; killed?: boolean },
+  stderr: string,
+): string {
+  const own = typeof e.code === "string" ? e.message : `Command failed: ${cmd}`;
+
+  return (stderr.trim() || (e.killed && e.code === null ? `${own} (timed out)` : own)).slice(
+    0,
+    300,
+  );
+}
+
 /** Output of a probe command, or "" plus the failure text so the panel can show why. */
 /**
- * One command's stdout, and the failure text when it did not exit 0 (stderr, else the spawn error,
- * which for a timeout is a bare "Command failed"). Stdout is kept on a failure too: `claude auth
+ * One command's stdout, and the failure text when it did not exit 0 (`failureText`). Stdout is kept on a failure too: `claude auth
  * status` prints its JSON and exits 1 on a logged-out box, and an ssh script exits with its last
  * command's status, so a combined probe that ends in it used to lose every answer before it.
  * `exit` is the status the command exited with, and absent when it never exited on its own (killed
@@ -350,7 +365,7 @@ const run = (
         return;
       }
 
-      const error = (err || e.message).trim().slice(0, 300);
+      const error = failureText(cmd, e, err);
 
       if (e.code === "ENOENT") {
         resolve({ out, error, missing: true });
@@ -3998,7 +4013,10 @@ export function registerSessionRoutes(
                   : await run("sh", ["-c", up], undefined, undefined, 45_000);
 
                 if (r.error) {
-                  return json(res, 200, { error: r.error.split(/\r?\n/).at(-1) });
+                  // `2>&1` puts Tailscale's own reason on stdout.
+                  return json(res, 200, {
+                    error: (r.out.trim() || r.error).split(/\r?\n/).at(-1),
+                  });
                 }
 
                 return json(res, 200, { joined: true });

@@ -18,6 +18,7 @@ import { join } from "node:path";
 import type { FetchLike, RouteHost } from "./sessions.js";
 import {
   dshSessionsFor,
+  failureText,
   openTranscriptOnce,
   createVersion,
   probeBox,
@@ -82,6 +83,26 @@ import type {
   SessionId,
   SessionPersistence,
 } from "./dsh.js";
+
+// A failed command is reported by program name: node's own message quotes the whole command line,
+// which for `tailscale up` holds the key and for `claude mcp add-json` the server's tokens.
+{
+  const line = "Command failed: sh -c tailscale up --auth-key 'k-1'";
+
+  assert.equal(
+    failureText("sh", { message: line, code: 1, killed: false }, ""),
+    "Command failed: sh",
+  );
+  assert.equal(
+    failureText("sh", { message: line, code: null, killed: true }, "\n"),
+    "Command failed: sh (timed out)",
+  );
+  assert.equal(failureText("sh", { message: line, code: 1 }, "bad key\n"), "bad key");
+  assert.equal(
+    failureText("nope", { message: "spawn nope ENOENT", code: "ENOENT" }, ""),
+    "spawn nope ENOENT",
+  );
+}
 
 // probeBox forwards init.method and init.body, plus content-type when body is set. Fake fetch, no network.
 {
