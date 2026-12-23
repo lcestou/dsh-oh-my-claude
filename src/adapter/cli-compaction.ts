@@ -2,6 +2,10 @@
 // the conversation, which Claude never reads, through a `purpose: "compaction"` request this
 // adapter serves. dsh measures that copy by the CLI's own reported prompt, so only compacting
 // the CLI relieves it: the request is answered with Claude Code's compaction, at dsh's threshold.
+import { commandNameOf } from "./lane.js";
+import { textOf } from "./prompt.js";
+import type { LooseMessage } from "./prompt.js";
+import { afterLastAssistant } from "./turn.js";
 
 /** How one dsh compaction request is answered. `reuse`: the summary of a compaction the CLI made
  *  that dsh has not taken yet. `cli`: run `/compact` on the session's CLI now. `refuse`: fail the
@@ -21,8 +25,12 @@ export type CompactionFacts = {
    *  away from Claude, and the model it moves to reads dsh's copy, so that copy needs a summary. */
   provider: string | undefined;
   ownProvider: string;
-  /** The terminal mirror is on: the session belongs to a terminal, not to this adapter. */
-  mirrored: boolean;
+  /** An exchange held in a terminal is being shown in this session, or waits to be. */
+  exchange: boolean;
+  /** The live process is due to be replaced: a terminal wrote turns it never read, or its login or
+   *  program was refused. A prompt would replace it; `revive` hands it back as it is, and a
+   *  `/compact` there would run on the old context or login. */
+  stale: boolean;
   /** A live process, or a turn since dsh started whose spec can start one, to run `/compact` on. */
   reachable: boolean;
   /** Claude Code is inside a turn: running, held on relayed tool calls or a steer, or about to run
@@ -48,7 +56,9 @@ export const cliMidTurn = (proc: {
 }): boolean => proc.busy || proc.relays.size > 0 || proc.parked !== undefined || proc.steerPending;
 
 /** Pick the route; a pending CLI summary wins over the rest, since reusing it costs nothing and
- *  leaves the CLI alone. */
+ *  leaves the CLI alone. `exchange` and `stale` come last: they stay set for the whole dsh
+ *  turn they arise in, so asked before `midTurn` they would run the one-shot summarizer ahead of
+ *  every step of it, and that never lowers the figure dsh reads. */
 export function compactionRoute(facts: CompactionFacts): CompactionRoute {
   if (!facts.enabled) {
     return { kind: "fallback", why: "cliCompaction off" };
@@ -60,10 +70,6 @@ export function compactionRoute(facts: CompactionFacts): CompactionRoute {
 
   if (facts.provider !== undefined && facts.provider !== facts.ownProvider) {
     return { kind: "fallback", why: `switching to ${facts.provider}` };
-  }
-
-  if (facts.mirrored) {
-    return { kind: "fallback", why: "terminal mirror on" };
   }
 
   if (!facts.reachable) {
@@ -92,5 +98,30 @@ export function compactionRoute(facts: CompactionFacts): CompactionRoute {
     };
   }
 
+  if (facts.exchange) {
+    return { kind: "fallback", why: "a terminal exchange is on its way into dsh" };
+  }
+
+  if (facts.stale) {
+    return { kind: "fallback", why: "the live process is due to be replaced" };
+  }
+
   return { kind: "cli" };
+}
+
+/** Whether a person's message is a `/compact` line, with or without instructions. */
+export const isCompactLine = (m: LooseMessage): boolean =>
+  m.source?.kind === "user" && commandNameOf(textOf(m.content)) === "compact";
+
+/** `messages` without a `/compact` that got no reply when something else the person typed goes out
+ *  with it: one a Stop took back, or whose turn failed. Joined into one prompt, Claude Code reads
+ *  everything after `/compact` as instructions for the summary, and the other message would never be
+ *  answered. Alone, or beside a notice only, it stays. */
+export function withoutOvertakenCompact<T extends LooseMessage>(messages: Array<T>): Array<T> {
+  const fresh = new Set<LooseMessage>(afterLastAssistant(messages));
+  const typed = [...fresh].filter((m) => m.source?.kind === "user");
+
+  return typed.every(isCompactLine)
+    ? messages
+    : messages.filter((m) => !(fresh.has(m) && isCompactLine(m)));
 }
