@@ -51,7 +51,27 @@ import { tempDir } from "./test-tmp.js";
   assert.equal(isWritableSkillScope("plugin:foo"), false);
   assert.ok(skillTemplate("foo", "bar").startsWith("---\n"));
   assert.ok(skillTemplate("foo", "bar").includes("name: foo"));
-  assert.ok(skillTemplate("foo", "bar").includes("description: bar"));
+
+  // The header is YAML: a `#` or a `: ` in plain text would cut the description or break the header.
+  for (const said of [
+    "bar",
+    "Triage issue #12 reports",
+    'Deploy: build and "push"',
+    String.raw`C:\new`,
+  ]) {
+    const text = skillTemplate("foo", said);
+    assert.ok(
+      text.includes(`\ndescription: ${JSON.stringify(said)}\n`),
+      "quoted, as YAML reads it",
+    );
+    assert.equal(parseSkillHead(text).description, said);
+  }
+
+  assert.equal(
+    parseSkillHead('---\ndescription: "not \\q json"\n---\n').description,
+    String.raw`not \q json`,
+    "a quoted value JSON cannot read keeps its text",
+  );
   assert.ok(skillTemplate("foo", "").includes("One line: what this skill does"));
   assert.equal(
     skillTargetPath("user", "foo", "/home/u/.claude", undefined),

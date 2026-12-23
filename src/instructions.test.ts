@@ -1,8 +1,10 @@
 // Offline self-check: bun src/instructions.test.ts. No CLI, no network.
 import assert from "node:assert/strict";
-import { writeFile, mkdir } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { writeFile, mkdir, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { importsIn, instructionCandidates, listInstructions, managedDir } from "./instructions.js";
+import { markdownScript } from "./remote-fs.js";
 import { tempDir } from "./test-tmp.js";
 
 // The paths the walk is warmed with, in load order: managed, user, then every ancestor root-first.
@@ -132,6 +134,41 @@ import { tempDir } from "./test-tmp.js";
   for (const f of sorted) {
     assert(f.size > 0, `${f.path} should have size > 0`);
     assert(f.mtime > 0, `${f.path} should have mtime > 0`);
+  }
+}
+
+// Rules in subfolders load too, also through a linked folder, and a link into the tree itself ends.
+{
+  const dir = tempDir("omc-instructions-rules-");
+  const rules = join(dir, "work", ".claude", "rules");
+  await mkdir(join(rules, "frontend"), { recursive: true });
+  await mkdir(join(dir, "shared"));
+  await writeFile(join(rules, "top.md"), "# Top\n");
+  await writeFile(join(rules, "frontend", "react.md"), "# React\n");
+  await writeFile(join(rules, "frontend", "notes.txt"), "no rule\n");
+  await writeFile(join(dir, "shared", "team.md"), "# Team\n");
+
+  if (process.platform !== "win32") {
+    await symlink(join(dir, "shared"), join(rules, "linked"));
+    await symlink(rules, join(rules, "frontend", "loop"));
+  }
+
+  const want = [join(rules, "frontend", "react.md"), join(rules, "top.md")];
+
+  if (process.platform !== "win32") {
+    want.splice(1, 0, join(rules, "linked", "team.md"));
+  }
+
+  const found = await listInstructions(join(dir, "work"), join(dir, "home"));
+  assert.deepEqual(
+    found.filter((f) => f.path.startsWith(rules)).map((f) => f.path),
+    want,
+  );
+
+  if (process.platform !== "win32") {
+    const far = execFileSync("sh", ["-c", markdownScript(rules)], { encoding: "utf8" });
+    assert.deepEqual(far.trim().split("\n").toSorted(), want, "a box answers the same");
+    assert.equal(execFileSync("sh", ["-c", markdownScript(join(dir, "none"))]).length, 0);
   }
 }
 

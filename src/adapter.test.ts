@@ -500,7 +500,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { serverText } from "./locale.js";
 import { join as joinPath } from "node:path";
 import { STATE_DIR } from "./state.js";
-import { LINEUP_PROBE_ARGS } from "./adapter/catalog.js";
+import { LINEUP_PROBE_ARGS, withCustomModels } from "./adapter/catalog.js";
 import { removeOnExit, tempDir } from "./test-tmp.js";
 import type { McpBridge } from "./mcp.js";
 import type { Decision, SessionOptions } from "./adapter/types.js";
@@ -7249,8 +7249,7 @@ console.log("command-catalog-live ok");
   );
 
   a.stateDir = dir;
-  // The constructor read this box's own ultracode.json before the state dir moved to the temp
-  // one; whatever sessions that file names would otherwise be saved along with the test's.
+  // One map and one file for every mount: what an earlier block left would be saved with this one's.
   a.ultracode.clear();
   a.registerUltracodeCommand(commands);
   assert.ok(handler);
@@ -7277,7 +7276,7 @@ console.log("command-catalog-live ok");
   /** Whether ultracode.json reads `want` within two seconds: the save is async, and a fixed 30 ms
    *  wait read a file not yet written on a loaded box (2026-12-11). */
   const saved = async (want: Record<string, boolean>): Promise<boolean> => {
-    const path = joinPath(dir, "ultracode.json");
+    const path = joinPath(STATE_DIR, "ultracode.json");
 
     for (let waited = 0; waited < 2000; waited += 20) {
       const text = await readFile(path, "utf8").catch(() => "");
@@ -7656,7 +7655,7 @@ console.log("keeper-mode ok");
   await until(() => killed === 1);
   assert.equal(killed, 1, "killed at the new deadline");
   assert.equal(proc.idleKilled, true);
-  assert.equal(idleAdapter.idleDeadlineMap.get("s1"), null);
+  assert.equal(idleAdapter.idleDeadlineMap.get("s1"), null, "ended by the watchdog");
   assert.equal(idleAdapter.extendIdle("s1"), false, "nothing armed: extend is a no-op");
 
   // Aux streams never warn; clearIdle stops the kill.
@@ -9257,6 +9256,13 @@ console.log("interrupt-on-abort ok");
   assert.ok(!rest.has("claude-haiku-4-5"), "covered by haiku (dated id)");
   assert.ok(!rest.has("claude-fable-5-1"), "a known model the CLI does not offer leaves");
   assert.deepEqual(mergeCatalog([], KNOWN_MODELS), KNOWN_MODELS, "no CLI list: unchanged");
+  // A row someone adds is named after its own model, not after one whose id only starts the same.
+  assert.equal(
+    mergeCatalog([], KNOWN_MODELS, withCustomModels(undefined, [{ model: "claude-fable-5" }])).find(
+      (m) => m.id === "claude-fable-5",
+    )?.name,
+    "Claude Fable 5",
+  );
   assert.deepEqual(
     mergeCatalog(cli, KNOWN_MODELS, undefined),
     merged,
@@ -9717,16 +9723,16 @@ console.log("interrupt-on-abort ok");
       (await routed.pickerModels()).some((m) => m.off && m.name.includes("Opus")),
       "Settings still shows what is set aside",
     );
-    // The switch that keeps Claude's own rows listed is this mount's hint.
+    // The switch that keeps Claude's own rows listed names this mount in the one hints file.
     await writeFile(
-      joinPath(stateDir("claude-code"), "hints.json"),
+      joinPath(STATE_DIR, "hints.json"),
       JSON.stringify({ "routedClaude:claude-code-route-routed": true }),
     );
     assert.ok(
       (await routed.listModels("claude-code-route-routed")).some((m) => m.name.includes("Opus")),
       "with the switch on Claude's rows are listed too",
     );
-    await rm(joinPath(stateDir("claude-code"), "hints.json"), { force: true });
+    await rm(joinPath(STATE_DIR, "hints.json"), { force: true });
 
     // A process reads its environment once, so the base URL a settings file sets joins the spec
     // that keys it: a session started before the router was switched is replaced on its next
@@ -9752,7 +9758,7 @@ console.log("interrupt-on-abort ok");
     assert.equal((await routed.prepare(on(routedId))).via, "router.test:15721");
     // And the process spec says so, which is what keeps the panel login out of its environment.
     assert.equal((await routed.prepare(on(routedId))).spec.routed, true);
-    const hintsFile = joinPath(stateDir("claude-code"), "hints.json");
+    const hintsFile = joinPath(STATE_DIR, "hints.json");
     await writeFile(
       hintsFile,
       JSON.stringify({ "routerWindow:claude-code-route-routed:sonnet": 262_144 }),
@@ -12991,7 +12997,7 @@ const noticeHarness = () => {
 {
   // The seam: `prepare` is what reads hints.json, and nothing above this block touches it. Without
   // this, an omitted argument in `prepare` leaks every block back into the prompt with a green suite.
-  const hints = joinPath(stateDir("claude-code"), "hints.json");
+  const hints = joinPath(STATE_DIR, "hints.json");
   // Master switch on, one block cleared: with the switch off (the default) both blocks drop and the
   // per-source key proves nothing about whether `prepare` read the file.
   await writeFile(hints, '{"dshContextOn":true,"dshContextSkillsOff":true}');
@@ -14924,7 +14930,7 @@ console.log("approval beside relay ok");
     Config({ commandBridge: true, configDir: home }),
   );
 
-  await rm(joinPath(own.stateDir, "hints.json"), { force: true });
+  await rm(joinPath(STATE_DIR, "hints.json"), { force: true });
   await own.bridgeCommands(["wish", "probe", "verify"], undefined);
   sent.length = 0;
 
@@ -14980,13 +14986,13 @@ console.log("approval beside relay ok");
   assert.equal(sent.length, 0);
   await mkdir(own.stateDir, { recursive: true });
   await writeFile(
-    joinPath(own.stateDir, "hints.json"),
+    joinPath(STATE_DIR, "hints.json"),
     JSON.stringify({ claudeSkillsAnywhereOff: true }),
   );
   const off = await handlers.get("wish")!({ agent: target, rawInput: "", attachments: [], signal });
   assert.equal(off.kind, "error", "the switch off refuses the name again");
   assert.equal(sent.length, 0);
-  await rm(joinPath(own.stateDir, "hints.json"), { force: true });
+  await rm(joinPath(STATE_DIR, "hints.json"), { force: true });
 
   const remote = new ClaudeCodeAdapter(
     fakePluginContext(ctx),

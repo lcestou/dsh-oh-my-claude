@@ -18,6 +18,17 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Fixed
 
+- A second Claude account and an SSH box follow Settings like the first one does: prompt suggestions, the tool rows, terminal sync, `/ultracode`, the router's window sizes and what of dsh's context is sent. They used to read a file of their own that Settings never wrote.
+- With two approvals or questions open in one session, answering one no longer lets the idle timer end the Claude that still waits for the other, and a phone notice for the other still goes out.
+- The Compact button no longer makes dsh compact the session a second time.
+- Tune shows the thinking budget as Session default again once Claude was started anew. It kept showing the old pick, and choosing that again did nothing.
+- Saving in the Memory tab no longer removes what Claude wrote to the file after you opened it. The save is refused and says so, and each save keeps the version before it as a `.bak`.
+- A CLAUDE.md or SKILL.md larger than 64 KB can be saved from the panel, and an instructions file can be saved twice in a row without opening it again.
+- With `ownTranscripts` on, a setting or a login changed in `~/.claude` is no longer replaced by an older copy when dsh starts.
+- The Instructions tab lists rules in subfolders of `.claude/rules/`, and the Memory tab lists files whose names have spaces, accents or Chinese characters.
+- A model you add by hand is shown under its own name. `claude-opus-5` could read "Claude Opus 5.5".
+- A new skill's description may hold `#`, `:` and quotes. Claude read it only up to the `#`, or not at all.
+- When the computer is short of memory, sessions started together give up at the limit you set, not one limit after the other.
 - The second opinion also holds back a file with a login pair (`auth = "name:password"`), a password piped into `--password-stdin`, or a Kubernetes Secret with its values. The docs now say what it cannot recognise.
 - A message no longer fails with "keeper … did not answer" when the computer is so busy that starting Claude takes longer than eight seconds. It waits up to two minutes, and still fails at once when Claude's helper process ends before it is ready. Stop works during that wait, and the stopped prompt goes out with your next message.
 - A session whose Claude was still starting when dsh went down goes on after the restart. It used to stand still until somebody wrote in it.

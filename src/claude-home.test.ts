@@ -1,6 +1,14 @@
 // Offline self-check: bun src/claude-home.test.ts. Real files under a temp dir, no CLI.
 import { strict as assert } from "node:assert";
-import { lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { buildMirror, mirrorPlan } from "./claude-home.js";
 import { tempDir } from "./test-tmp.js";
@@ -75,5 +83,19 @@ assert.ok(
   log.some((l) => l.startsWith("info claude home mirror: .credentials.json had forked")),
   "the repair is logged, not silent",
 );
+
+// The person edited the real file after the CLI forked it: theirs is the newer one and stays, and what
+// the CLI wrote is the copy kept beside it.
+{
+  const fork = join(mirror, "settings.json");
+  rmSync(fork);
+  writeFileSync(fork, "older fork\n", "utf8");
+  utimesSync(fork, 1000, 1000);
+  writeFileSync(join(real, "settings.json"), "newer edit\n", "utf8");
+  buildMirror(real, mirror, (level, msg) => log.push(`${level} ${msg}`));
+  assert.equal(readFileSync(join(real, "settings.json"), "utf8"), "newer edit\n");
+  assert.equal(readFileSync(join(real, "settings.json.bak"), "utf8"), "older fork\n");
+  assert.ok(lstatSync(fork).isSymbolicLink(), "relinked either way");
+}
 
 console.log("claude-home ok");
