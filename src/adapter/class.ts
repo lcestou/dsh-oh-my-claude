@@ -9939,6 +9939,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     const cont = this.continuationFor(options, forceFresh);
     options = cont.options;
+
+    if (cont.mode === "prompt") {
+      options = cont.options = this.withChildrenGoingOn(options);
+    }
+
     // The usage this request reports is what dsh prices next, so a compaction before it is spent.
     this.compactedSinceRequest.delete(options.sessionId);
 
@@ -11130,6 +11135,37 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
   }
 
+  /** The turn's messages, with a line about the subagents that go on by themselves when a prompt came
+   *  before this lead's own notice after a usage limit. The first thing a lead hears then is that
+   *  they failed, and it would hand out their work again. */
+  private withChildrenGoingOn(options: SessionOptions): SessionOptions {
+    const { sessionId } = options;
+    const waits = this.currentLimitWaits();
+
+    if (waits.until(sessionId) === undefined || wakeOnlyTurn(options.messages)) {
+      return options;
+    }
+
+    const ids = new Set([
+      ...(ClaudeCodeAdapter.continuedChildren.get(sessionId) ?? []),
+      ...waits.childrenInLine(sessionId),
+    ]);
+
+    if (ids.size === 0) {
+      return options;
+    }
+
+    ClaudeCodeAdapter.continuedChildren.delete(sessionId);
+    const text = childrenContinuedText([...ids]);
+
+    const line = createUserMessage({
+      content: [{ type: "text", text }],
+      source: noticeSource(text, false),
+    });
+
+    return { ...options, messages: [...(options.messages ?? []), line] };
+  }
+
   /** The waits of the instance mounted now. A step can outlive a reload, and a wait armed on the
    *  replaced instance would never end. */
   private currentLimitWaits(): LimitWaits {
@@ -11700,12 +11736,13 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
         if (
           session &&
-          hasPendingNotice(session.snapshotEvents(), "dsh-oh-my-claude", [
-            RESTART_TEXT,
-            RECONNECT_TEXT,
-            RELOAD_TEXT,
-            LIMIT_TEXT,
-          ])
+          // A limit notice is held back only by a notice that continues the session, not by one
+          // that merely shows output.
+          hasPendingNotice(
+            session.snapshotEvents(),
+            text === LIMIT_TEXT ? "" : "dsh-oh-my-claude",
+            [RESTART_TEXT, RECONNECT_TEXT, RELOAD_TEXT, LIMIT_TEXT],
+          )
         ) {
           await trace(`wake ${sessionId}: restart notice already pending, not stacking another`);
 

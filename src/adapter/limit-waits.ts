@@ -116,6 +116,8 @@ export class LimitWaits {
   /** The time a session was let go on for, until its turn begins: refused after all, with no time
    *  named, it waits for that one again. */
   private wentFor = new Map<string, number>();
+  /** The lead of each subagent met in the line, until it goes on. */
+  private parents = new Map<string, string>();
   private running = false;
   private look: NodeJS.Timeout | undefined;
 
@@ -196,6 +198,13 @@ export class LimitWaits {
     return wait.resetAt;
   }
 
+  /** The subagents of `leadId` that are in line to go on. */
+  childrenInLine(leadId: string): Array<string> {
+    return [...this.parents].flatMap(([id, parent]) =>
+      parent === leadId && this.waits.get(id)?.due ? [id] : [],
+    );
+  }
+
   /** The session's turn was answered: the next refusal without a time starts from the first try. */
   answered(sessionId: string): void {
     this.blindTries.delete(sessionId);
@@ -233,17 +242,17 @@ export class LimitWaits {
           return;
         }
 
-        const parents = new Map<string, string>();
+        this.parents.clear();
 
         for (const id of due) {
           const parent = await this.host.parentOf(id).catch(() => undefined);
 
           if (parent !== undefined) {
-            parents.set(id, parent);
+            this.parents.set(id, parent);
           }
         }
 
-        for (const id of familyOrder(due, parents)) {
+        for (const id of familyOrder(due, this.parents)) {
           await this.next(id);
         }
       }
