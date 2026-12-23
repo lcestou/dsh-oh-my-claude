@@ -37,6 +37,7 @@ import { useComposerRecall } from "./recall.js";
 import { useEditLastPrompt } from "./edit-last.js";
 import { HistorySearch, useHistoryOpen } from "./history-search.js";
 import { Chevron } from "./boxes.js";
+import { useFocusToComposer } from "./keep-focus.js";
 import { windowLabel } from "./context-meter.js";
 import type { ContextReply } from "./context-meter.js";
 import {
@@ -642,6 +643,8 @@ export function AsideBubble({
 
     return () => clearTimeout(timer);
   }, [holdStarts]);
+  // Before the early return below, which is also how the last card goes.
+  const keepFocus = useFocusToComposer();
   // Before the early return below: the card is gone once its last row goes, and so would be this.
   useUndoSteerRestore(steers.waiting, steers.held, { inputActions, useInput });
 
@@ -747,7 +750,7 @@ export function AsideBubble({
   return (
     // data-omc-dock-stack: on a phone the whole stack stops at 45% of the screen and scrolls
     // (phone-style.ts). Not DOCK_ATTR, which the selection's floating Ask panel also carries.
-    <div {...{ [DOCK_ATTR]: "1" }} data-omc-dock-stack="" style={DOCK_CARD}>
+    <div {...{ [DOCK_ATTR]: "1" }} data-omc-dock-stack="" style={DOCK_CARD} {...keepFocus}>
       {/* First: Ctrl+R's search card sits right on the composer, where its rows land. */}
       {inputActions && (
         <HistorySearch
