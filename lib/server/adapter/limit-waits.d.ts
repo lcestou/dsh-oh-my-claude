@@ -2,8 +2,9 @@
  *  are due at the same instant (14 notices in 10 ms, 10 Claudes at once, seen 2026-12-23). */
 export declare const LIMIT_PACE_MS = 5000;
 /** What became of a session whose wait is over: its notice is `sent`, there is nothing to continue
- *  (`gone`), it `waits` again, or no agent took the notice (`unsent`). */
-export type LimitOutcome = "sent" | "gone" | "waits" | "unsent";
+ *  (`gone`), it `waits` again, a turn of its is running (`busy`), or no agent took the notice
+ *  (`unsent`). */
+export type LimitOutcome = "sent" | "gone" | "waits" | "busy" | "unsent";
 /** What the waits need from the adapter they belong to. */
 export interface LimitHost {
     /** False once a reload replaced this adapter: the new one has read the same waits from disk. */
