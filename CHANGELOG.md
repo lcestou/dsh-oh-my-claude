@@ -9,6 +9,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 ### Added
 
 - `titleModel: ""` titles a session with the model it runs on. The request goes to a one-shot on that model instead of the live process's `generate_session_title`, which always answers with the CLI's own small model; Claude Code's own session list is then not renamed to dsh's title. The default, `haiku`, works as before. Thanks to @soffits (#428)
+- `/compact` takes instructions in a Claude session, such as `/compact keep the file paths`. Picking it from the slash menu with Tab leaves the cursor after `/compact ` for them, and Enter with nothing typed compacts as before. Typed during a turn, a line with instructions waits in the queue; it used to go to Claude as ordinary text. On another provider's model instructions are refused, since dsh's compaction takes none, and bare `/compact` runs dsh's compaction there. Thanks to @magalz (#429)
 
 ### Changed
 
@@ -37,7 +38,6 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - `UltraThink` in mixed case is coloured like the other spellings, and the purple of `ultracode` follows a change between light and dark.
 - A second Claude account and an SSH box follow Settings like the first one does: prompt suggestions, the tool rows, terminal sync, `/ultracode`, the router's window sizes and what of dsh's context is sent. They used to read a file of their own that Settings never wrote.
 - With two approvals or questions open in one session, answering one no longer lets the idle timer end the Claude that still waits for the other, and a phone notice for the other still goes out.
-- The Compact button no longer makes dsh compact the session a second time.
 - Tune shows the thinking budget as Session default again once Claude was started anew. It kept showing the old pick, and choosing that again did nothing.
 - Saving in the Memory tab no longer removes what Claude wrote to the file after you opened it. The save is refused and says so, and each save keeps the version before it as a `.bak`.
 - A CLAUDE.md or SKILL.md larger than 64 KB can be saved from the panel, and an instructions file can be saved twice in a row without opening it again.
@@ -74,6 +74,11 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - Saving `settings.json` or an instructions file from the panel keeps the file's permissions, on this computer and on SSH boxes. A file closed to other accounts used to become readable by them.
 - The plugin's folder on an SSH box, which holds Claude's output and your attachments, is open to your account only.
 - Phone notices reach a webhook written as `https://user:password@host/…`. They used to fail, and the password went to the log.
+- With the Terminal mirror switch on, Claude sessions compact with Claude Code's own `/compact` again. The switch alone used to send every session's compaction to dsh's one-shot summarizer, which never lowers the figure Claude Code reports, so dsh asked again before nearly every step, summarized an already condensed span and turned the result down with `summary is not smaller than the shadowed content`. With the switch on, a session still gets the one-shot summarizer while a terminal exchange is being shown or waits to be shown, or while its live Claude process has not read turns a terminal wrote. Thanks to @magalz (#429)
+- The plugin's `/compact` is there from the moment dsh opens a session. The first `/compact` after a dsh restart used to be dsh's own, until the session's first turn. Thanks to @magalz (#429)
+- The context card's Compact button no longer lets dsh compact the session just before the `/compact` it sends. Thanks to @magalz (#429)
+- A `/compact` that waited in the queue over a dsh restart, or behind another prompt, no longer compacts the session twice.
+- A message sent after a `/compact` you stopped gets its answer. Claude Code read it as instructions for the summary.
 - Adding an MCP server in the panel accepts an env var or header named `error`. It used to fail with only the value shown, and the server was not added.
 - The Instructions tab says "Loading…" until a slow SSH box answers. It used to say "No instructions for this workspace." while it was still asking, and also when the box failed to answer.
 - Sending a message right after Stop no longer shows the stopped reply again or fails the new turn, and Stop works while Claude is still starting or reconnecting.

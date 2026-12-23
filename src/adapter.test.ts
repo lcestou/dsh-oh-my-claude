@@ -7032,8 +7032,8 @@ console.log("narrowed mid-turn ok");
 }
 
 // mountCompactOverride: a child plugin under the agent's context registers an agent-scoped
-// `compact`; on Claude the handler sends `/compact` to the session as a user message, an argument
-// is refused, and a second mount on the same agent is a no-op.
+// `compact`; on Claude the handler sends `/compact` to the session as a user message, with the
+// instructions typed after it, and a second mount on the same agent is a no-op.
 {
   type Handler = Parameters<OptionalServices["commands"]["register"]>[0]["handler"];
 
@@ -7129,15 +7129,15 @@ console.log("narrowed mid-turn ok");
 
   assert.equal(woke.text, "/compact sent to Claude Code");
 
-  const refused = await handler({
+  const instructed = await handler({
     agent,
     rawInput: " now",
     attachments: [],
     signal: new AbortController().signal,
   });
 
-  assert.equal(refused.kind, "error", "an argument is refused, as dsh's own command refuses it");
-  assert.equal(sent.length, 1, "and nothing more was sent");
+  assert.equal(instructed.text, "/compact sent to Claude Code", "the receipt names the command");
+  assert.deepEqual(sent, ["/compact", "/compact now"], "the instructions go with it");
   // An agent with no context (another runtime's agent) is left alone.
   a.mountCompactOverride(fakeAgent({ id: asSessionId("s2"), followup() {} }));
   assert.equal(mounted.length, 1);
