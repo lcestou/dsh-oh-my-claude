@@ -176,6 +176,23 @@ await dsh.adapter.restoreWaiting(0, 1);
 
 assert.deepEqual(dsh.delivered, []);
 
+// A `/compact` put back is marked as when it was typed, so dsh does not compact just before it.
+log = [];
+
+dsh = boot();
+
+dsh.queue("/compact keep X", "next-turn", { kind: "user" });
+
+dsh.cancel("next-turn", 1, "disposed");
+
+dsh = boot();
+
+await dsh.adapter.restoreWaiting(0, 1);
+
+assert.deepEqual(dsh.delivered, ["/compact keep X"]);
+
+assert.equal(dsh.adapter.compactQueued.has("s"), true);
+
 // A row the person took out, and a Stop that empties the queue: thrown away on purpose.
 log = [];
 

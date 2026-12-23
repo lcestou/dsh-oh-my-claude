@@ -392,7 +392,12 @@ import {
   SELECTION_EXPLAIN,
 } from "./asides.js";
 import { claudeOnlyRefusal } from "./claude-only.js";
-import { cliMidTurn, compactionRoute, withoutOvertakenCompact } from "./cli-compaction.js";
+import {
+  cliMidTurn,
+  compactionRoute,
+  isCompactLine,
+  withoutOvertakenCompact,
+} from "./cli-compaction.js";
 import { claudeCommandText, skillContent } from "./skill-line.js";
 import {
   claudeSessionExists,
@@ -3310,8 +3315,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    *  that turn's step is refused, or the CLI would compact twice, the second time a summary of its
    *  own summary; the turn's `compact_boundary` feeds `syncCompaction` instead. Not refused with a
    *  model switch pending: dsh gives up a switch whose compaction fails, so no turn would start and
-   *  the mark would stay. Cleared when a new Claude turn starts, not at a running turn's next step,
-   *  where the `/compact` still waits; one taken out of the queue is forgotten then too. */
+   *  the mark would stay. Cleared when a new Claude turn starts with no `/compact` waiting behind it, not at a
+   *  running turn's next step; one taken out of the queue is forgotten then too. */
   readonly compactQueued = new Set<string>();
 
   /**
@@ -3449,6 +3454,18 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     } catch (error) {
       compactQueued.delete(agent.id);
       throw error;
+    }
+  }
+
+  /** Whether a `/compact` still waits behind the turn that starts now; its mark is then kept for its
+   *  own turn. False when the agent cannot be read. */
+  private compactWaits(sessionId: string): boolean {
+    try {
+      const inbox = this.ctx?.agents?.get?.(asSessionId(sessionId))?.inbox;
+
+      return inbox?.nextTurn?.some(isCompactLine) ?? false;
+    } catch {
+      return false;
     }
   }
 
@@ -7642,6 +7659,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         this.turnSignals.get(sessionId)?.aborted === true ||
         stoppedSince(events, back.at(-1)?.seq ?? 0);
 
+      // As when it was typed (`queueCompact`): dsh's check before its turn must not compact too.
+      if (this.config.resume && back.some(({ message }) => isCompactLine(message))) {
+        this.compactQueued.add(sessionId);
+      }
+
       for (const { message, target } of back) {
         if (parked && agent.inbox?.append) {
           agent.inbox.append(target, message);
@@ -10320,7 +10342,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // already settled what was owed (`compactionFromCli`). An abandoned turn comes back through here
     // as a prompt.
     if (cont.mode === "prompt") {
-      this.compactQueued.delete(options.sessionId);
+      if (!this.compactWaits(options.sessionId)) {
+        this.compactQueued.delete(options.sessionId);
+      }
+
       this.pendingCompactions.delete(options.sessionId);
       this.owedCompactions.delete(options.sessionId);
     }
