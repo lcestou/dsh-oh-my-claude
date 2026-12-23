@@ -1475,7 +1475,10 @@ console.log("bridge-key ok");
 
   assert.deepEqual(reply?.result, {
     content: [
-      { type: "text", text: "a.png\n[1 image of this result could not be loaded and is not shown.]" },
+      {
+        type: "text",
+        text: "a.png\n[1 image of this result could not be loaded and is not shown.]",
+      },
       { type: "image", data: "AQID", mimeType: "image/png" },
     ],
   });
