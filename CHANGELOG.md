@@ -20,6 +20,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 - When a turn fails after Claude has written something (a refusal, an overloaded server, a usage limit, a Claude process that died), that text stays in the chat with the error below it. It used to disappear and could only be read in Trajectory.
 - The Changes tab shows a file name with an accent, a quote, a tab or a backslash as it is on disk. `ñ.txt` used to read `"\303\261.txt"`, and the second opinion could not open a new file with such a name.
+- The second opinion shows what it found in a file whose name holds a space. Such a finding was dropped.
 - The second opinion no longer sends a changed file that looks like a secret to the reviewing model when git tracks the file, such as a committed `.env`. Until now only new files were held back. Text counts as well as the name: a password, token or key on any line of the change keeps the whole file here, and the card lists it. A prompt that seems to hold a secret is not sent either.
 - A message sent to a session whose Claude was stopped with a background command still running gets its answer. Claude first deals with the leftover command, and that used to end the turn with nothing but "Task stopped".
 - Stop right after sending now stops the message. Claude could still answer it, because Stop only reaches work that has begun. The message is taken back and goes out with the next one, also when Claude was busy with a leftover command or had already written something about it.
