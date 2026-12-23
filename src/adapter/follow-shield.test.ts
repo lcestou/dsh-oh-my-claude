@@ -1,0 +1,151 @@
+// The access shield moved while Claude works, by any way dsh has (its menu, `/permission`, another
+// tab, a preset of one's own). A turn on full access runs in bypassPermissions, where Claude asks
+// for nothing, so until the CLI is told, every command goes on unasked to the end of the turn.
+import { strict as assert } from "node:assert";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setImmediate as tick } from "node:timers/promises";
+import { asSessionId } from "../dsh.js";
+import { fakeClaudeProcess, fakePluginContext, fakeSession } from "../test-context.js";
+import { ClaudeCodeAdapter } from "./class.js";
+import { Config } from "./config.js";
+import { registryKey } from "./types.js";
+
+const session = fakeSession({ id: asSessionId("s") });
+
+let shield = { preset: "danger-full-access", mode: "danger-full-access", policy: "never" };
+
+const listeners: Array<(...args: Array<unknown>) => void> = [];
+
+const ctx = fakePluginContext({
+  on: (event: string, listener: (...args: Array<unknown>) => void) => {
+    if (event === "session/event") {
+      listeners.push(listener);
+    }
+  },
+  sessions: { get: () => session },
+  approval: {
+    request: async () => "rejected",
+    overrideOf: () => (shield.policy === "never" ? "never" : "ask"),
+  },
+});
+
+const adapter = new ClaudeCodeAdapter(ctx, Config({}));
+
+adapter.stateDir = mkdtempSync(join(tmpdir(), "omc-follow-"));
+
+adapter.permissionPresets = { current: () => shield.preset };
+
+adapter.sandboxPolicy = { resolve: () => ({ mode: shield.mode }) };
+
+/** Every mode written to the CLI, in order. */
+const sent: Array<string> = [];
+
+const proc = fakeClaudeProcess({
+  spec: { mode: "bypassPermissions" },
+  liveMode: "bypassPermissions",
+  kill() {},
+});
+
+proc.child.stdin.write = (line: string | Uint8Array) => {
+  const { request_id, request } = JSON.parse(String(line));
+
+  if (request?.subtype === "set_permission_mode") {
+    sent.push(request.mode);
+    proc.controlListener?.({
+      type: "control_response",
+      request_id,
+      response: { subtype: "success", request_id, response: {} },
+    });
+  }
+
+  return true;
+};
+
+adapter.hookProcess(proc, "s");
+
+adapter.processes.set(registryKey(adapter.providerId, "s"), proc);
+
+/** dsh applies a preset: the state moves, then one event per setting; answers what the CLI was told. */
+const pick = async (next: typeof shield) => {
+  shield = next;
+  sent.length = 0;
+
+  for (const [type, data] of [
+    ["permission/preset", { preset: next.preset }],
+    ["sandbox/mode", { mode: next.mode }],
+    ["approval/policy", { policy: next.policy }],
+  ]) {
+    for (const listener of listeners) {
+      listener(session, { type, data });
+    }
+  }
+
+  await tick();
+  await tick();
+
+  return [...sent];
+};
+
+/** The CLI reports a mode of its own, as it does on EnterPlanMode and on an approved plan. */
+const claudeMoves = async (mode: string) => {
+  proc.liveMode = mode;
+  proc.onMode?.();
+  await tick();
+  await tick();
+};
+
+const full = { preset: "danger-full-access", mode: "danger-full-access", policy: "never" };
+
+const write = { preset: "workspace-write", mode: "workspace-write", policy: "ask" };
+
+assert.deepEqual(await pick(write), ["acceptEdits"], "told once, not once per setting");
+
+assert.equal(proc.liveMode, "acceptEdits");
+
+assert.deepEqual(await pick(write), [], "nothing moved");
+
+assert.deepEqual(await pick(full), ["bypassPermissions"]);
+
+// A preset of one's own: dsh calls it by a name this plugin does not know.
+assert.deepEqual(await pick({ ...full, preset: "custom", policy: "ask" }), ["acceptEdits"]);
+
+assert.equal(adapter.permissionModeInfo("s").mode, "acceptEdits", "and the panel says the same");
+
+assert.deepEqual(await pick({ preset: "custom", mode: "read-only", policy: "ask" }), ["plan"]);
+
+// Widening stops at the mode the person set for the session.
+adapter.permissionModes.set("s", "acceptEdits");
+
+assert.deepEqual(await pick(full), ["acceptEdits"]);
+
+adapter.permissionModes.delete("s");
+
+await pick(write);
+
+await pick(full);
+
+// Claude is in plan mode by itself. Nothing throws it out, and once it leaves it lands on the shield.
+await claudeMoves("plan");
+
+assert.deepEqual(await pick(full), [], "an event that changes nothing");
+
+assert.deepEqual(await pick(write), [], "plan is stricter already");
+
+assert.equal(proc.liveMode, "plan");
+
+await claudeMoves("bypassPermissions");
+
+assert.deepEqual(sent, ["acceptEdits"], "the plan is approved: not back to the old shield");
+
+// A process launched below bypass cannot be moved up to it; its next turn is a new launch.
+proc.spec.mode = "acceptEdits";
+
+assert.deepEqual(await pick(full), []);
+
+rmSync(adapter.stateDir, { recursive: true, force: true });
+
+console.log("follow shield ok");
+
+process.exit(0);

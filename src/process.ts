@@ -3004,6 +3004,11 @@ export class ClaudeProcess {
    *  the adapter compares against before sending dsh's rename back, so an echo of a rename the
    *  host itself sent costs no second write. */
   title?: string;
+  /** The mode dsh last chose for this process: the one it was launched in, or the last one sent to
+   *  it. `liveMode` differs while Claude is in plan mode by itself. */
+  askedMode: string;
+  /** Fires each time the CLI reports its permission mode, after `liveMode` took it. */
+  onMode?: () => void;
   /** Fires after `title` changes, so the adapter can rename dsh's session to match. */
   onTitle?: (title: string) => void;
   /** A result line passed since the last prompt went out. A suggestion is stored only then: the
@@ -3030,6 +3035,7 @@ export class ClaudeProcess {
   }) {
     this.spec = spec;
     this.liveMode = spec.mode;
+    this.askedMode = spec.mode;
     this.args = args;
     this.cwd = cwd;
     this.busy = false;
@@ -3054,6 +3060,7 @@ export class ClaudeProcess {
 
       if (reported !== undefined) {
         this.liveMode = reported;
+        this.onMode?.();
       }
 
       this.schedules.note(line);

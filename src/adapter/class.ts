@@ -222,7 +222,7 @@ import { forkTranscriptText } from "../transcript.js";
 import { buildMirror } from "../claude-home.js";
 import { anthropicStatus, degradedNote, peekStatus } from "../anthropic-status.js";
 import { Translator, HOOK_RUNS_KEPT, applyTaskPatch } from "../translator.js";
-import { accessOf, SHIELD_WAIT_MS } from "./access.js";
+import { accessOf, SHIELD_EVENTS, SHIELD_WAIT_MS } from "./access.js";
 import type { Shield } from "./access.js";
 import { keysOfTurnBefore } from "./cut-turn.js";
 import { stopSettled } from "./stop-settle.js";
@@ -846,6 +846,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         } else if (isPlainTyped(event.data)) {
           this.notePlain(event.data.id ?? "");
         }
+      }
+
+      if (isRec(event) && SHIELD_EVENTS.has(String(event.type))) {
+        // dsh writes one event per setting; read once all of them are in.
+        setImmediate(() => void this.followShield(sessionId));
       }
 
       if (!isSpliceEvent(event)) {
@@ -3658,8 +3663,53 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     proc.liveMode = info.mode;
+    proc.askedMode = info.mode;
 
     return { ...this.permissionModeInfo(sessionId), live: true };
+  }
+
+  /**
+   * Move a running Claude to the mode the shield stands for now, for a pick made anywhere in dsh:
+   * a turn in bypassPermissions asks for nothing, so `decide` never sees that the shield moved.
+   * Sent only when the mode dsh wants differs from the one it last asked for, so an event that
+   * changes nothing leaves Claude where it is. A plan mode Claude entered by itself is stricter
+   * than any shield but read-only and is left alone; the CLI's report that it left (`onMode`) comes
+   * back here. Bypass cannot be given to a process not launched in it: the next turn respawns.
+   */
+  private async followShield(sessionId: string): Promise<void> {
+    const proc = this.processes.get(registryKey(this.providerId, sessionId));
+
+    if (!proc?.alive) {
+      return;
+    }
+
+    const { mode } = this.permissionModeInfo(sessionId);
+    const ownPlan = proc.liveMode === "plan" && proc.askedMode !== "plan";
+
+    if (
+      mode === proc.askedMode ||
+      ownPlan ||
+      (mode === "bypassPermissions" && proc.spec.mode !== "bypassPermissions")
+    ) {
+      return;
+    }
+
+    const before = proc.askedMode;
+    proc.askedMode = mode;
+    const reply = await this.control(proc, { subtype: "set_permission_mode", mode }, 5000);
+
+    if (reply.ok) {
+      proc.liveMode = mode;
+    } else {
+      this.log("warn", `permission mode ${mode} not taken by ${sessionId}: ${reply.error}`);
+
+      // Asked again at the CLI's next report or the next pick, unless one has asked since.
+      if (proc.askedMode === mode) {
+        proc.askedMode = before;
+      }
+    }
+
+    this.publishPermissionMode(sessionId);
   }
 
   /**
@@ -5436,6 +5486,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * carried three copies of the suggestion pair before the title hook made it three triples.
    */
   hookProcess(proc: ClaudeProcess, sessionId: string): void {
+    proc.onMode = () => void this.followShield(sessionId);
+
     proc.onSuggestionDropped = (reason) => {
       void trace(join(this.stateDir, "resume.log"), `suggestion ${sessionId}: dropped, ${reason}`);
     };
@@ -7712,6 +7764,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         this.publishProcesses();
         // Awaited: the write must precede the first prompt's (see sendInitialize).
         await this.sendInitialize(proc);
+        // The shield may have moved since `prepare` read it: a spawn can wait for memory.
+        void this.followShield(options.sessionId);
         // The spawn is where `liveMode` changes without a pick.
         this.publishPermissionMode(options.sessionId);
 

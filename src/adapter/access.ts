@@ -3,6 +3,13 @@ import { modeForAccess } from "./cli.js";
 /** How long a turn waits at boot for dsh's sandbox policy service before it counts as absent. */
 export const SHIELD_WAIT_MS = 10_000;
 
+/** The session events dsh writes when a person moves the shield, one per setting. */
+export const SHIELD_EVENTS: ReadonlySet<string> = new Set([
+  "permission/preset",
+  "sandbox/mode",
+  "approval/policy",
+]);
+
 /** What dsh says about a session's access right now. A part its service does not answer is absent. */
 export interface Shield {
   /** The file policy its sandbox enforces. */
