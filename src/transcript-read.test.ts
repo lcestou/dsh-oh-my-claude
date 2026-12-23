@@ -1,12 +1,14 @@
 // Offline self-check: bun src/transcript-read.test.ts. Transcripts read and copied a piece at a
-// time: a fork's copy is the source's own lines up to the cut.
+// time: a fork's copy is the source's own lines up to the cut, a fold that drops what it does not
+// need is the whole one's, and folds wait for each other without a small one waiting on a large one.
 import assert from "node:assert/strict";
 import { existsSync, readdirSync } from "node:fs";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tempDir } from "./test-tmp.js";
-import { forkTranscriptTo } from "./transcript.js";
+import { foldTranscript, foldTranscriptAt, forkTranscriptTo } from "./transcript.js";
 import type { ForkPoint } from "./transcript.js";
+import { TYPED_META, typedSteerUuid } from "./typed-steers.js";
 
 const dir = tempDir("omc-transcript-read-");
 
@@ -115,6 +117,161 @@ const call = (id: string, name = "Bash"): string =>
   await mkdir(join(taken, "x"), { recursive: true });
   await assert.rejects(forkTranscriptTo(src, taken, "OLD", "NEW", 0));
   assert.deepEqual(readdirSync(join(dir, "made")).toSorted(), ["NEW.jsonl", "taken"]);
+}
+
+{
+  // Every field a fold reads, beside the ones the file reader drops before it.
+  const timestamp = "2026-12-01T10:00:00.000Z";
+  const image = { type: "image", source: { type: "base64", data: "AAAA" } };
+
+  /** The answer to one call, with the CLI's own record of the result beside it. */
+  const answer = (id: string, content: unknown, toolUseResult: unknown, more: object = {}) =>
+    row({
+      type: "user",
+      uuid: `r-${id}`,
+      timestamp,
+      message: {
+        content: [{ type: "tool_result", tool_use_id: id, content, is_error: id === "t2" }],
+      },
+      toolUseResult,
+      ...more,
+    });
+
+  const typed = typedSteerUuid();
+
+  const lines = [
+    row({ type: "file-history-snapshot", snapshot: { big: "x" } }),
+    row({
+      type: "user",
+      uuid: "u0",
+      timestamp,
+      message: { content: "<command-name>/go</command-name>" },
+    }),
+    row({ type: "queue-operation", operation: "enqueue", timestamp, content: "queued, then sent" }),
+    row({
+      type: "user",
+      uuid: "u1",
+      timestamp,
+      permissionMode: "plan",
+      message: { content: [{ type: "text", text: "look" }, image] },
+    }),
+    row({
+      type: "assistant",
+      uuid: "a1",
+      timestamp,
+      message: {
+        id: "m1",
+        model: "claude-x",
+        content: [
+          { type: "thinking", thinking: "hm", signature: "s" },
+          { type: "text", text: "yes" },
+          { type: "tool_use", id: "t1", name: "Task", input: { description: "d" } },
+          { type: "tool_use", id: "t2", name: "CronCreate", input: { cron: "7 * * * *" } },
+          { type: "tool_use", id: "t3", name: "Read", input: { file_path: "/a" } },
+        ],
+      },
+    }),
+    row({ type: "progress", data: "x" }),
+    answer("t1", [{ type: "text", text: "done" }, image], { agentId: "helper", content: "x" }),
+    answer("t2", "made", { id: "job", maxAgeMs: 5, durable: false, file: "x" }),
+    answer("t3", "text", "a plain string", {
+      mcpMeta: { _meta: { [TYPED_META]: ["typed meanwhile"] } },
+    }),
+    row({
+      type: "assistant",
+      timestamp,
+      message: { id: "m2", content: [{ type: "text", text: "b" }] },
+    }),
+    row({
+      type: "attachment",
+      timestamp,
+      attachment: {
+        type: "queued_command",
+        source_uuid: typedSteerUuid(),
+        prompt: [{ type: "text", text: "steer" }],
+      },
+    }),
+    row({
+      type: "attachment",
+      timestamp,
+      attachment: { type: "queued_command", source_uuid: typed, prompt: "x" },
+    }),
+    row({ type: "attachment", attachment: { type: "todo", content: "x" } }),
+    row({
+      type: "assistant",
+      timestamp,
+      message: { id: "m3", content: [{ type: "text", text: "c" }] },
+    }),
+    // A helper's rows open no turn, but its texts still count as delivered.
+    row({ type: "user", isSidechain: true, uuid: typed, message: { content: "said by a helper" } }),
+    row({
+      type: "user",
+      uuid: "u2",
+      timestamp,
+      promptSource: "queued",
+      message: { content: "queued, then sent" },
+    }),
+    row({ type: "user", isCompactSummary: true, timestamp, message: { content: "so far" } }),
+    row({ type: "user", isMeta: true, timestamp, message: { content: "skill" } }),
+    row({ type: "user", promptSource: "system", timestamp, message: { content: "notice" } }),
+    row({ type: "queue-operation", operation: "enqueue", timestamp, content: "said by a helper" }),
+    row({
+      type: "assistant",
+      timestamp,
+      message: { id: "m4", content: [{ type: "text", text: "d" }] },
+    }),
+    row({ type: "summary", summary: "A name" }),
+    "null",
+    "[1]",
+    "{torn",
+  ];
+
+  const text = `\uFEFF${lines.join("\n")}`;
+  const path = join(dir, "fold.jsonl");
+  await writeFile(path, text);
+  const folded = foldTranscript(text);
+  assert.deepEqual(await foldTranscriptAt({}, path), folded);
+  assert.equal(folded.title, "A name");
+  assert.equal(folded.permissionMode, "plan");
+  assert.deepEqual([...folded.agents], [["t1", "helper"]]);
+  assert.deepEqual(folded.turns[0]?.steps[0]?.results.get("t2")?.cron, {
+    id: "job",
+    maxAgeMs: 5,
+    durable: false,
+  });
+  assert.deepEqual(
+    folded.turns.map((t) => t.content.map((c) => c.text).join("|")),
+    ["look|[image]", "typed meanwhile", "steer", "queued, then sent"],
+  );
+  assert.equal(await foldTranscriptAt({}, join(dir, "gone.jsonl")), undefined);
+  await assert.rejects(foldTranscriptAt({}, dir), "a folder is a fault");
+  assert.ok(await foldTranscriptAt({}, path), "a failed fold leaves the line moving");
+
+  // Past the size that waits with the large ones; one row the fold drops makes up the bytes.
+  const large = join(dir, "large.jsonl");
+  await writeFile(
+    large,
+    `${row({ type: "progress", data: "x".repeat(33 * 1024 * 1024) })}\n${text}`,
+  );
+  const order: Array<string> = [];
+
+  /** Folds `file` and notes when it was done. */
+  const fold = async (name: string, file: string) => {
+    const done = await foldTranscriptAt({}, file);
+    order.push(name);
+
+    return done;
+  };
+
+  const [first] = await Promise.all([
+    fold("large", large),
+    fold("large 2", large),
+    fold("small", path),
+  ]);
+
+  assert.deepEqual(first?.turns, folded.turns);
+  assert.deepEqual(order, ["small", "large", "large 2"]);
+  await rm(large);
 }
 
 console.log("transcript read ok");

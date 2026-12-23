@@ -7,13 +7,14 @@ import { stringOf, isJsonValue } from "./decode.js";
 import { randomUUID } from "node:crypto";
 import { mkdir, open, readdir, rename, rm, stat } from "node:fs/promises";
 import type { Stats } from "node:fs";
-import { eachLineAt } from "./remote-fs.js";
+import { eachLineAt, sizeAt } from "./remote-fs.js";
 import type { FsBox } from "./remote-fs.js";
 import { dirname, join, resolve } from "./host-path.js";
 import type { JsonValue } from "./dsh.js";
 import { nativeToolName } from "./adapter/cli.js";
 import { formatToolCall, formatToolResult } from "./translator.js";
 import { serverText } from "./locale.js";
+import { serialQueue } from "./state.js";
 
 const UUID_FILE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/;
 const RESULT_TEXT_LIMIT = 4000;
@@ -866,28 +867,99 @@ export function foldTranscript(text: string): FoldedTranscript {
   return foldRows(transcriptRows(text));
 }
 
+/** Above this a transcript waits its turn with the other large ones. One below it folds in under
+ *  half a second. */
+const LARGE_FOLD_BYTES = 32 * 1024 * 1024;
+
+/** One fold at a time, whoever asks: three tabs on a 442 MB transcript held 1.8 GB together
+ *  (2026-12-23). Small transcripts have a line of their own, so none waits seconds behind a large
+ *  one. A fold asks for no other fold while it holds its place, so a line always moves on. */
+const smallFolds = serialQueue();
+const largeFolds = serialQueue();
+
 /** `foldTranscript` for a file, or undefined when there is none. The file is read a piece at a time
  *  and each row parsed as it arrives, so other sessions keep streaming meanwhile: read and folded
- *  whole, a 308 MB transcript held the event loop for 2.6 s (2026-12-22). Throws what `readAt`
- *  throws. */
+ *  whole, a 308 MB transcript held the event loop for 2.6 s (2026-12-22). One on an SSH box waits
+ *  for no other: it is small, and a box that does not answer would hold up the ones here. Throws
+ *  what `readAt` throws. */
 export async function foldTranscriptAt(
   box: FsBox,
   path: string,
 ): Promise<FoldedTranscript | undefined> {
-  const rows = await rowsAt(box, path);
+  /** Reads the rows and folds them. */
+  const fold = async () => {
+    const rows = await foldableRowsAt(box, path);
 
-  return rows && foldRows(rows);
+    return rows && foldRows(rows);
+  };
+
+  if (box.sshHost) {
+    return fold();
+  }
+
+  const size = await sizeAt(box, path);
+
+  if (size === null) {
+    return undefined;
+  }
+
+  return size > LARGE_FOLD_BYTES ? largeFolds(fold) : smallFolds(fold);
 }
 
-/** `transcriptRows` for a file read a piece at a time, or undefined when there is none. */
-async function rowsAt(box: FsBox, path: string): Promise<Array<Rec> | undefined> {
+/** The image blocks of a content list without the image itself, in place: a fold only says that
+ *  one was there. Looks inside tool results too. */
+const dropImageData = (content: unknown): void => {
+  for (const b of Array.isArray(content) ? content : []) {
+    if (isRec(b) && b.type === "image") {
+      delete b.source;
+    } else if (isRec(b) && b.type === "tool_result") {
+      dropImageData(b.content);
+    }
+  }
+};
+
+/** A row without what `foldRows` never looks at, or undefined when it looks at none of it. Most of a
+ *  transcript is such rows (progress, file snapshots), images and `toolUseResult`, the CLI's own copy
+ *  of a result with whole files in it: 510 MB of a 442 MB transcript's rows, 72 without them
+ *  (2026-12-23). A field `foldRows` starts to read has to be kept here too. Edits `rec` in place. */
+const foldable = (rec: Rec): Rec | undefined => {
+  if (rec.type === "attachment") {
+    return typedMessagesOf(rec).length > 0 ? rec : undefined;
+  }
+
+  if (rec.type === "summary" || rec.type === "queue-operation") {
+    return rec;
+  }
+
+  if (rec.type !== "user" && rec.type !== "assistant") {
+    return undefined;
+  }
+
+  dropImageData(isRec(rec.message) ? rec.message.content : undefined);
+
+  const result = isRec(rec.toolUseResult) ? rec.toolUseResult : undefined;
+
+  if (result) {
+    const { agentId, id, maxAgeMs, durable } = result;
+    rec.toolUseResult = { agentId, id, maxAgeMs, durable };
+  } else {
+    delete rec.toolUseResult;
+  }
+
+  return rec;
+};
+
+/** `transcriptRows` for a file read a piece at a time, each cut down to what a fold needs, or
+ *  undefined when there is none. */
+async function foldableRowsAt(box: FsBox, path: string): Promise<Array<Rec> | undefined> {
   const rows: Array<Rec> = [];
 
   const found = await eachLineAt(box, path, (line) => {
     const rec = parseLine(stripBom(line));
+    const kept = rec && foldable(rec);
 
-    if (rec) {
-      rows.push(rec);
+    if (kept) {
+      rows.push(kept);
     }
   });
 
@@ -1782,7 +1854,9 @@ export async function readTranscript(
     [...folded.agents].map(async ([callId, agentId]) => {
       // A subagent file that is not there is normal: the directory is a 2.1 addition, and a run the
       // CLI never finished writing has none. The Task call resumes without its text either way.
-      const rows = await rowsAt(box, join(dir, `agent-${agentId}.jsonl`)).catch(() => undefined);
+      const rows = await foldableRowsAt(box, join(dir, `agent-${agentId}.jsonl`)).catch(
+        () => undefined,
+      );
 
       if (rows) {
         texts.set(callId, subagentText(rows));
