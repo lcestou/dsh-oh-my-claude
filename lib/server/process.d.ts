@@ -97,6 +97,9 @@ export interface SubprocessHandle {
      *  on arrival. A keeper keeps a line until then and replays it to the next dsh; a plain child
      *  has nothing to keep. */
     ack?(index: number): void;
+    /** True while the child is still being started: it has read nothing, and `terminate` calls the
+     *  start off. Absent on a handle that is there at once. */
+    starting?(): boolean;
 }
 /** One line of the CLI's stream-json stdout, in the shapes this plugin reads. */
 export type ClaudeEvent = {
@@ -1001,8 +1004,9 @@ export declare function attachKeeper(dir: string, timeoutMs?: number, gone?: () 
 /**
  * A SubprocessHandle that is usable at once while the real one is still being attached: stdin
  * writes queue until then, stdout/stderr are piped through, done and terminate follow the real one.
+ * `cancel` is called for a terminate that comes before the real one: `pending` should then reject.
  */
-export declare function lazyHandle(pending: Promise<SubprocessHandle>): SubprocessHandle;
+export declare function lazyHandle(pending: Promise<SubprocessHandle>, cancel?: () => void): SubprocessHandle;
 /** The keeper's record of the process it babysits, written at spawn and read after a restart. */
 export interface KeeperSpec {
     command: string;
@@ -1031,10 +1035,10 @@ export declare function scopeArgv(argv: Array<string>, unit: string, slice?: str
  *  user slice (Settings → Lighter subagents); the detached fallback (macOS, Windows, no user bus) has no
  *  slices and ignores it. `onGone` is called when the keeper has ended or could not be started. */
 export declare function launchKeeper(argv: Array<string>, unit: string, slice?: string, onGone?: () => void): void;
-/** Whether a `systemd-run --scope` that exited with `code` after `elapsedMs` failed to start the
- *  keeper rather than outliving it. A keeper stays up at least three seconds after its Claude dies,
- *  so a non-zero exit inside two seconds is systemd-run refusing, not the keeper ending. */
-export declare function scopeFailed(code: number | null, elapsedMs: number): boolean;
+/** Whether a `systemd-run --scope` that exited with `code` failed to start the keeper rather than
+ *  outliving it. `ran` is whether the keeper wrote its log, the first thing it does; time does not
+ *  tell, since a refusal can take seconds on a busy box. */
+export declare function scopeFailed(code: number | null, ran: boolean): boolean;
 /**
  * Runtime flags every keeper starts with. `--lite-mode` makes V8 trade speed for memory: a keeper
  * only relays lines, and one runs per Claude process, so a swarm of sessions pays for each. Measured
@@ -1045,12 +1049,17 @@ export declare function scopeFailed(code: number | null, elapsedMs: number): boo
  * or nothing, and a heap cap would risk the keeper's buffer while no dsh is attached.
  */
 export declare const KEEPER_RUNTIME_FLAGS: ReadonlyArray<string>;
+/** How long a new keeper may take to answer. Normally about a second; 37 s was measured on
+ *  2026-12-23 on a box at load 130, where the former 8 s failed the turn. One that ends before it
+ *  answers fails at once (`launch`'s `onGone`), so only a slow start waits this long. */
+export declare const KEEPER_START_MS = 120000;
 /**
  * Start a keeper for one Claude process and attach to it. `launch` runs the keeper command line
  * (plain detached spawn, or a systemd user scope so a service restart's cgroup kill misses it) and
- * calls its second argument if the keeper ends. A keeper given up on is dropped (`dropKeeper`).
+ * calls its second argument if the keeper ends. A keeper given up on, because it is too slow or
+ * `signal` calls it off, is dropped (`dropKeeper`).
  */
-export declare function spawnKeeper(dir: string, spec: KeeperSpec, launch: (argv: Array<string>, onGone: () => void) => void, startMs?: number): Promise<SubprocessHandle>;
+export declare function spawnKeeper(dir: string, spec: KeeperSpec, launch: (argv: Array<string>, onGone: () => void) => void, startMs?: number, signal?: AbortSignal): Promise<SubprocessHandle>;
 /** How a child is started: locally, or on a box over ssh. The adapter holds one per provider. */
 export type Spawner = (command: string, args: Array<string>, cwd: string, envOverride?: Record<string, string>) => SubprocessHandle;
 /** What the steer card shows of a message's file or image: enough to name it, never its bytes. */
@@ -1324,6 +1333,8 @@ export declare class ClaudeProcess {
     private answered;
     /** Mark one held request as used, if it is held: answered, or withdrawn by the CLI. */
     private release;
+    /** Whether the child is still being started: Claude has read nothing yet. */
+    get starting(): boolean;
     /** Terminate the child while it is alive, so killing an already-dead process is a no-op. */
     kill(): void;
     /** Follow this turn's prompt through its `command_lifecycle` frames. `cancelled` also ends a prompt

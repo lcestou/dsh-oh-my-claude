@@ -3,6 +3,8 @@ import type { SubprocessHandle } from "./process.js";
 /** The part of a mount this module needs: an empty `sshHost` means this PC. */
 export interface FsBox {
     sshHost?: string;
+    /** This account's Claude config folder on this PC; absent, the default one. */
+    configDir?: string;
 }
 /** A file as the panel reads it: its text, and when it last changed. */
 export interface FileRead {
@@ -61,9 +63,10 @@ export declare const childPath: (dir: string, name: string) => string;
 /**
  * The file a save of `path` replaces: `path` itself, or what it links to, so that a `CLAUDE.md` kept
  * in a dotfiles folder stays a link. Followed only where the link is the person's own (directly in the
- * home folder, or in a Claude config folder) or stays below its own folder (`CLAUDE.md` beside
- * `AGENTS.md`). A link a downloaded project brought along could point a project's save at the
- * person's own settings; such a link is replaced.
+ * home folder, or in their Claude config folder) or stays below its own folder (`CLAUDE.md` beside
+ * `AGENTS.md`). A link a downloaded project or skill brought along could point a save at the
+ * person's own settings; such a link is replaced. So is one into a folder nobody can write in, such
+ * as a Nix store.
  */
 export declare function linkTarget(path: string, home?: string, claudeHome?: string): Promise<string>;
 /**
