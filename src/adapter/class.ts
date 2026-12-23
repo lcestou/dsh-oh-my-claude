@@ -2589,9 +2589,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const dshMode = cfg.systemPrompt === "dsh" && !options.purpose;
     // Under `systemPrompt: dsh` the prompt dsh wrote replaces Claude Code's (`buildArgs`).
     const dshSystem = dshMode ? dshSystemPrompt(options.messages, options.system) : undefined;
-    // Claude Code loads no CLAUDE.md under `isolate` and expands no `/skill` line under
-    // `verbatimPrompts`, so dsh's copies of those are then the only ones and are kept.
-    const copies = { claudeMd: !engineConfig.isolate, skills: !cfg.verbatimPrompts };
+    const copies = this.copiesFor(options.sessionId, engineConfig, targetHost !== undefined);
     // No transcript to resume: dsh's log becomes one, so the CLI resumes the conversation as turns
     // and only the new turn goes as the prompt. Every earlier reply then counts, whichever route
     // wrote it, so the prompt starts after the last of them.
@@ -2974,6 +2972,26 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     return cfg;
+  }
+
+  /**
+   * What Claude Code adds of its own in this session, so dsh's copy is left out. It loads no
+   * CLAUDE.md under `isolate` and expands no `/skill` line under `verbatimPrompts`. Which skills it
+   * has is asked of this session's own list: the box-wide one is whatever session started last, and
+   * a skill that one had and this session's box or folder has not reached Claude as a bare `/name`.
+   * Before this session's list has come, only a plain local session goes by the box-wide one.
+   */
+  copiesFor(
+    sessionId: string | undefined,
+    cfg: Pick<Config, "isolate" | "verbatimPrompts">,
+    onBox: boolean,
+  ): NativeCopies {
+    const own = sessionId ? this.sessionCommands.get(sessionId) : undefined;
+
+    return {
+      claudeMd: !cfg.isolate,
+      skills: !cfg.verbatimPrompts && (own ?? (!onBox && !cfg.isolate)),
+    };
   }
 
   /** Whether a stdin line for `sessionId` goes marked as written (`verbatimPrompts`): never for a

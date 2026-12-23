@@ -10448,7 +10448,12 @@ const noticeHarness = () => {
     prep,
   );
   assert.equal(writes.length, 1, "no attachment store: still one write");
-  assert.deepEqual(line(), [{ type: "text", text: "look" }], "no attachment store: the text alone");
+  assert.equal(line().length, 1, "no attachment store: the text alone");
+  assert.match(
+    line()[0]?.text ?? "",
+    /^look\n\n\[Image \(sha256:def\): not in this message/,
+    "no attachment store: and that its image is missing",
+  );
   assert.ok(proc.sent.has("r3"), "no attachment store: marked sent");
 
   // A dsh message left unsent at the boundary (it arrived while the process was not busy) goes
@@ -11225,7 +11230,12 @@ const noticeHarness = () => {
     prep,
   );
   assert.equal(turnWrites.length, 1, "steer mode, image alone: written, not skipped");
-  assert.deepEqual(blocksOf(0), [words("(see attached)")], "never an empty text block");
+  assert.equal(blocksOf(0).length, 1);
+  assert.match(
+    stdinLine(turnWrites[0]).blocks[0]?.text ?? "",
+    /^\[Image .*: not in this message/,
+    "never an empty text block",
+  );
   assert.ok(turnProc.sent.has("r-img"));
 
   turnWrites.length = 0;
@@ -11761,6 +11771,77 @@ const noticeHarness = () => {
     undefined,
   );
   assert.equal(elicitationQuestions({ mcp_server_name: "srv" }, "r3"), undefined, "no schema");
+
+  // Choices with titles, several choices at once, and a typed answer to a yes or no: the server gets
+  // the values and the types its schema names, not the words on the buttons.
+  const choices: Parameters<typeof elicitationQuestions>[0] = {
+    requested_schema: {
+      type: "object",
+      properties: {
+        color: {
+          type: "string",
+          oneOf: [
+            { const: "r", title: "Red" },
+            { const: "g", title: "Green" },
+          ],
+        },
+        tags: { type: "array", items: { type: "string", enum: ["a", "b", "c"] } },
+        sizes: {
+          type: "array",
+          items: { anyOf: [{ const: "x", title: "Extra" }, { const: "y" }] },
+        },
+        old: { type: "string", enum: ["1", "2"], enumNames: ["One", "Two"] },
+        ok: { type: "boolean" },
+        sure: { type: "boolean" },
+      },
+    },
+  };
+
+  const asked = elicitationQuestions(choices, "r4") ?? [];
+  assert.deepEqual(
+    asked.map((q) => [q.multiSelect, ...q.options.map((o) => o.label)]),
+    [
+      [false, "Red", "Green"],
+      [true, "a", "b", "c"],
+      [true, "Extra", "y"],
+      [false, "One", "Two"],
+      [false, "Yes", "No"],
+      [false, "Yes", "No"],
+    ],
+  );
+  assert.deepEqual(
+    elicitationResult(
+      choices,
+      {
+        answers: [
+          { id: "r4:color", selected: ["Green"] },
+          { id: "r4:tags", selected: ["a", "c"] },
+          { id: "r4:sizes", selected: ["Extra"], custom: "y" },
+          { id: "r4:old", selected: ["Two"] },
+          { id: "r4:ok", selected: [], custom: "yes" },
+          { id: "r4:sure", selected: [], custom: "what is this?" },
+        ],
+      },
+      "r4",
+    ),
+    {
+      action: "accept",
+      content: { color: "g", tags: ["a", "c"], sizes: ["x", "y"], old: "2", ok: true },
+    },
+    "words that are neither yes nor no are not sent as a no",
+  );
+
+  // A form with no fields asks only for a yes; it used to be declined with nobody asked.
+  const confirm = { message: "Delete it?", requested_schema: { type: "object", properties: {} } };
+  const [only] = elicitationQuestions(confirm, "r5") ?? [];
+  assert.equal(only?.question, "Delete it?");
+
+  const say = (selected: Array<string>) =>
+    elicitationResult(confirm, { answers: [{ id: only?.id ?? "", selected }] }, "r5");
+
+  assert.deepEqual(say(["Yes"]), { action: "accept", content: {} });
+  assert.deepEqual(say(["No"]), { action: "decline" });
+  assert.deepEqual(say([]), { action: "cancel" });
   console.log("elicitation ok");
 }
 
@@ -11912,6 +11993,7 @@ const noticeHarness = () => {
       attachmentId: "sha256:abc",
       path: "/state/attachments/abc.png",
     },
+    { mediaType: "image/png", data: "aa", attachmentId: "sha256:def" },
   ]);
 
   assert.ok(notes.includes('"/state/attachments/abc.png"'), "the note names the kept copy");
@@ -11919,6 +12001,14 @@ const noticeHarness = () => {
   assert.ok(!notes.includes("sha256:def"), "an image with no copy gets no note");
   assert.ok(notes.includes("shown above"), "a small image was inlined, the note says so");
   assert.equal(attachmentNotes([{ role: "user", content: "plain" }], []), "");
+
+  // An image that did not load (deleted from dsh's store, or past the newest 20) is not in the
+  // message at all; Claude used to read "(see attached)" with nothing attached and no word of it.
+  const lost = attachmentNotes(turns, [
+    { mediaType: "image/png", data: "aa", attachmentId: "sha256:abc" },
+  ]);
+
+  assert.match(lost, /^\[Image \(sha256:def\): not in this message/);
 
   // Over 2000px on a side the image rides by path only: the stdin line carries no image block
   // (the API refuses it once the conversation holds many images) and the note says to Read it.
