@@ -81,7 +81,6 @@ import {
   decodeCancelled,
   decodeContextUsage,
   turnDelta,
-  costStateOf,
   appliedEffort,
   appliedUltracode,
   flagsOf,
@@ -202,7 +201,7 @@ import {
   mirrorReply,
   mirrorReplyBlocks,
   alreadyShown,
-  readTranscript,
+  foldScheduleCalls,
 } from "../transcript.js";
 import { sessionSchedulesFrom } from "../scheduled-tasks.js";
 import { CLOCK_SLACK_MS } from "../cron-time.js";
@@ -231,7 +230,14 @@ import {
   sshRunner,
 } from "../hold.js";
 import type { HoldRecord, RunOnBox } from "../hold.js";
-import { dropHold, isCliHome, loadHolds, saveHold, secureStorageDir } from "../state.js";
+import {
+  dropHold,
+  isCliHome,
+  loadHolds,
+  saveHold,
+  secureStorageDir,
+  serialQueue,
+} from "../state.js";
 import { knownRefusal } from "../session-repair.js";
 import { healLog, rawLogPath } from "../session-heal.js";
 import type { HealHost } from "../session-heal.js";
@@ -262,6 +268,8 @@ import {
   stoppedSince,
 } from "./waiting-messages.js";
 import { stopSettled } from "./stop-settle.js";
+import { costStateAt } from "./cost-tail.js";
+import { dropEndedKeeper, dropWhenOver } from "./ended-keeper.js";
 import { mergeStopped, stopLiveTasks } from "./stopped-tasks.js";
 import { addTrusted, folderTrust, shippedConfig, shortPath, tildePath } from "./trust.js";
 import { trustCheckOn } from "../trust-check.js";
@@ -610,6 +618,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** Set while the boot pass is still picking up the Claudes that outlived dsh. A turn or a restart
    *  notice before its end would start a second Claude on a session whose first one still works. */
   pickingUp?: Promise<void>;
+  /** The transcript reads of `seedSchedules`, one after the other. */
+  private scheduleReads = serialQueue();
   /** dsh's permission preset service, when mounted: the shield's current preset per session. */
   permissionPresets?: PluginContext["permissionPresets"];
   /** dsh's sandbox policy service, when mounted: the file policy it enforces per session. */
@@ -6805,7 +6815,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       const slice = this.keeperSlice(sessionId);
       const start = new AbortController();
 
-      return lazyHandle(
+      const handle = lazyHandle(
         spawnKeeper(
           dir,
           {
@@ -6829,6 +6839,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         ),
         () => start.abort(),
       );
+
+      return dropWhenOver(handle, dir, this.stateDir);
     };
   }
 
@@ -7209,31 +7221,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
           orphanKilled = true;
         }
 
-        await trace(
-          join(this.stateDir, "resume.log"),
-          `dropping keeper ${basename(dir)} for ${info?.sessionId ?? "?"}: exit=${JSON.stringify(info?.exit ?? null)} endedBy=${info?.endedBy ?? "?"} keeperAlive=${info ? pidAlive(info.pid) : "?"} claudeAlive=${info ? pidAlive(info.claudePid) : "?"} spec=${spec ? "ok" : "missing"} orphanKilled=${orphanKilled}`,
-        );
-
-        // Tail the keeper's own log before we nuke its directory.
-        try {
-          const logLines = (await readFile(join(dir, "keeper.log"), "utf8")).split("\n");
-
-          for (const l of logLines.slice(-20)) {
-            if (l) {
-              await trace(join(this.stateDir, "resume.log"), `  keeper.log: ${l}`);
-            }
-          }
-        } catch {
-          // No keeper log to tail.
-        }
-
-        // A socket moved out of the directory (keeper-socket.ts) outlives a keeper that was killed
-        // before its exit handler ran; only a name that function makes is removed.
-        if (spec?.sock && /^k-[0-9a-f]{24}\.sock$/.test(basename(spec.sock))) {
-          await rm(spec.sock, { force: true }).catch(() => {});
-        }
-
-        await rm(dir, { recursive: true, force: true }).catch(() => {});
+        await dropEndedKeeper(dir, this.stateDir, orphanKilled);
         continue;
       }
 
@@ -7327,7 +7315,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         cwd: spec.cwd,
         spec: procSpec,
         command: spec.command,
-        spawner: () => lazyHandle(attachKeeper(dir, 5000)),
+        spawner: () => dropWhenOver(lazyHandle(attachKeeper(dir, 5000)), dir, this.stateDir),
         onExit: (p) => this.processExited(spec.sessionId, key2, p),
       });
 
@@ -8558,7 +8546,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     try {
       const home = box.sshHost ? `${await homeAt(box)}/.claude` : this.claudeHome;
       const cwd = await farCwd(box, remoteCwdFor(box.sshHost ?? "", proc.cwd));
-      folded = await readTranscript(box, `${home}/projects/${projectDirName(cwd)}/${id}.jsonl`);
+      const path = `${home}/projects/${projectDirName(cwd)}/${id}.jsonl`;
+      // One at a time: a dsh start asks for every session whose Claude still runs, at once.
+      folded = await this.scheduleReads(() => foldScheduleCalls(box, path));
     } catch (error) {
       this.log("warn", `seed schedules ${id}: ${errorText(error)}`);
 
@@ -8599,13 +8589,13 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     try {
       const where = await this.transcriptLocation(cwd, claudeId);
 
-      // ponytail: the whole file is read, on this box only. A box over SSH keeps the stand-in;
+      // ponytail: read on this box only. A box over SSH keeps the stand-in;
       // read its tail there if a box's totals are ever seen to drift.
       if (where === undefined || where.box.sshHost !== undefined) {
         return;
       }
 
-      const state = costStateOf(await readFile(where.path, "utf8"));
+      const state = await costStateAt(where.path);
 
       if (state === undefined) {
         return;

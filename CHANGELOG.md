@@ -19,6 +19,10 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 ### Fixed
 
 - After a restart of dsh, Claudes that are still working are found before the folders of ended ones are cleared, and messages wait for that. With hundreds of ended ones a working session could be found so late that it was told to go on as if it had been cut off, which started a second Claude on it.
+- dsh is quicker right after a restart with many long sessions: their transcripts are read one after the other, and only the lines about schedules are parsed. All of them at once took 17 seconds of processor time and 1.7 GB of memory for 37 sessions.
+- The first message after a pause in a long session goes out sooner: only the end of its transcript is read for the totals, not hundreds of megabytes.
+- The folder a finished Claude leaves in the plugin's state directory is removed after it ends, no longer only when dsh restarts. A busy day left about a thousand.
+- A prompt sent after Stop waits up to a minute for Claude to confirm the stop, no longer five seconds. On a loaded computer the new turn could show the stopped answer again and end as failed.
 - The session you have open gives its notice and the mark in the tab title too while you are in another browser tab, for a finished turn and for an approval or question. Only the other sessions did. When a safety check moves the open session to another model for good, the model picker follows.
 - Run on a code block adds the command under the prompt you are typing. It used to replace it.
 - Report a problem keeps your edits when you switch the hostname on or off. The lines you had taken out came back.
