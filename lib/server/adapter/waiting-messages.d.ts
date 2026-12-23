@@ -21,7 +21,13 @@ export declare function readWaiting(dir: string): Waiting;
 export declare function noteWaiting(dir: string, sessionId: string, ids: ReadonlyArray<string>, parked: boolean): void;
 /** Drop a session's entry once its messages are back in its queue. */
 export declare function forgetWaiting(dir: string, sessionId: string): void;
-/** Whether the last turn that ended after `seq` ended by a person's Stop. */
+/** Whether a `turn/end` says the turn was cut by dsh going down: `disposed` as dsh stops, and
+ *  `interrupted` when the next load finds a turn without an end. */
+export declare function cutByShutdown(data: {
+    reason?: unknown;
+}): boolean;
+/** Whether the last turn that ended after `seq` was stopped: by a person, or a subagent's by its
+ *  parent. */
 export declare function stoppedSince(events: ReadonlyArray<SessionEvent>, seq: number): boolean;
 /** Every message whose last word in the log is a cancel. One that was queued again since, or taken by a turn, is not among them. */
 export declare function canceledMessages(events: ReadonlyArray<SessionEvent>): Array<Canceled>;

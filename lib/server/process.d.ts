@@ -259,6 +259,13 @@ export type ClaudeEvent = {
     duration_ms?: number;
     duration_api_ms?: number;
     num_turns?: number;
+    /** What started the turn, when it was not a prompt: `task-notification` for a turn the CLI
+     *  ran by itself because a background task ended. A prompt's result has none (2.1.357). */
+    origin?: {
+        kind?: string;
+    };
+    /** The uuids of the stdin lines the turn took in. */
+    user_message_uuids?: Array<string>;
     /** The tool calls the turn's permission checks refused; a member can be null. */
     permission_denials?: Array<{
         tool_name?: string;
@@ -760,6 +767,15 @@ export declare function isBackgroundTasksFrame(line: string): boolean;
  * (2026-09-06 22:51 to 23:00, eight turns).
  */
 export declare function isIdleReply(line: string): boolean;
+/**
+ * True for the `result` of a turn the CLI ran by itself while the prompt sent as `promptId` still
+ * waits: resumed with a background command left over, it answers that notice first. The mark alone
+ * does not tell. A prompt written while such a turn runs a tool is taken into it, and its one
+ * result, marked the same, is the prompt's answer too (both probed 2026-12-23 on 2.1.357).
+ */
+export declare const isOwnTurnResult: (result: Extract<ClaudeEvent, {
+    type: "result";
+}>, promptId: string | undefined) => boolean;
 /** stdin line for any control request this plugin sends; the CLI answers with a `control_response`. */
 export declare function controlRequestLine(requestId: string, request: Record<string, JsonValue>): string;
 /** stdin line answering one of the CLI's control requests with a failure. */
@@ -830,6 +846,8 @@ export interface TurnPrep {
     /** dsh's own name for the access preset when the turn was prepared, for the permission asks. */
     preset?: string | undefined;
     input: string | null;
+    /** The uuid on `input`'s line, which the result of the turn that answers it names. */
+    promptId?: string;
     /** The context blocks the Settings switches withhold, read once when this turn was assembled. */
     drops?: ReadonlySet<ContextSource>;
     /** What Claude Code adds of its own this turn, so dsh's copies of it are left out (`NativeCopies`
@@ -1181,6 +1199,9 @@ export declare class ClaudeProcess {
     /** Reattached with the last dsh's turn cut short: that turn's messages are in dsh's log without a
      *  reply, so dsh sends them again. Cleared by the next turn, which marks them as sent. */
     cutTurn: boolean;
+    /** Claude is in a turn: it has written output of one and no `result` yet, or was reattached in the
+     *  middle of one. Says so for a turn it runs by itself too, which `busy` does not. */
+    turnOpen: boolean;
     /** With `cutTurn`: that turn's prompt is known to be Claude's, or on its way to the box again, so
      *  no output is needed as proof. A hold's record says so, and a keeper's. */
     cutPromptHanded: boolean;
@@ -1198,6 +1219,9 @@ export declare class ClaudeProcess {
      *  does: both end when the process does, so nothing has to remember to clear it. */
     mcpAsking: Set<string>;
     staleResults: number;
+    /** The uuid of the prompt this turn wrote (`TurnPrep.promptId`); undefined on a turn that wrote
+     *  none. Kept across the steps of a turn, whose result can come several steps later. */
+    promptId: string | undefined;
     /** When this turn's prompt was written, for time-to-first-token; 0 once a result has read it. */
     promptSentAt: number;
     /** `total_cost_usd` and `duration_api_ms` as of the last result frame. Both are running totals
