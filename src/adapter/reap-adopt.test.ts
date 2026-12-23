@@ -145,7 +145,7 @@ const WEB = "/home/u/.dsh/profiles/web";
   const old = keeper("fedcba9876543210-b", "s-old", undefined, oldStart);
   // s-running had a turn going when the last dsh went down; its keeper only turns up for a later pass.
   await markBusy("s-running", true, join(adapter.stateDir, "busy.json"));
-  await adapter.adoptKeepers();
+  const left = await adapter.adoptKeepers();
   assert.equal(
     adapter.processes.has(registryKey("claude-code", "s-foreign")),
     false,
@@ -154,6 +154,7 @@ const WEB = "/home/u/.dsh/profiles/web";
   assert.ok(existsSync(foreign), "and its directory stays");
   assert.ok(existsSync(theirs), "nor is one that still starts for it dropped");
   assert.ok(existsSync(awaited), "or one a process of ours still waits for, after a hot reload");
+  assert.deepEqual([...left], [served], "looked at again: its server may be shutting down");
   assert.ok(existsSync(served), "or one the server of this same profile waits for");
   assert.equal(existsSync(theirsOld), false, "one that never came up is");
   assert.equal(existsSync(lost), false, "and one of ours whose dsh went down");

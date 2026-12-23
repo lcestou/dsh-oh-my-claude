@@ -7083,6 +7083,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // Still starting, for another dsh or for this one before a hot reload: it has a spec and no
       // record yet. Without its spec it could not come up.
       if (!info && spec && (await this.isStarting(dir, spec))) {
+        // Looked at again, in case the dsh that waits for it is one shutting down.
+        if (keeperHolder(dir) !== undefined) {
+          left.add(dir);
+        }
+
         continue;
       }
 
