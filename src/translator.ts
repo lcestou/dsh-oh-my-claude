@@ -2425,12 +2425,13 @@ export class Translator {
   }
 
   /** The CLI's sentence about a failed request: kept back after text (`failureText`), drawn at once
-   *  when it is all the step has, without making it Claude's text. Under a usage limit it is always
-   *  drawn: the failure is then the plugin's own line, and only the CLI names a spend cap or a link. */
+   *  when it is all the step has, without making it Claude's text. Under a usage limit with a
+   *  reset it is always drawn: the failure is then the plugin's own line, and only the CLI names a
+   *  spend cap or a link. */
   private failureSentence(content: Array<ClaudeContentBlock>, id?: string): Array<StreamChunk> {
     const said = this.saidText;
 
-    if (said && this.limitFailure === undefined) {
+    if (said && this.limitFailure?.providerRetryAfterMs === undefined) {
       this.failureText = content.flatMap((b) => (b.type === "text" ? [b.text ?? ""] : [])).join("");
 
       return [];

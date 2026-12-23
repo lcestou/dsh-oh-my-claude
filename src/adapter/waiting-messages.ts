@@ -121,7 +121,7 @@ export function stoppedSince(events: ReadonlyArray<SessionEvent>, seq: number): 
 }
 
 /** Whether the session's last turn ended on a failure. A turn that only showed what Claude wrote by
- *  itself is passed over: it says nothing about the work before it. A log that holds no other ended
+ *  itself is passed over: it says nothing about the work before it, unless it was stopped. A log that holds no other ended
  *  turn counts as a failure: nothing says that the work went on. */
 export function lastTurnFailed(events: ReadonlyArray<SessionEvent>): boolean {
   let reason: unknown;
@@ -133,7 +133,11 @@ export function lastTurnFailed(events: ReadonlyArray<SessionEvent>): boolean {
       }
 
       reason = isRec(data) && isRec(data.reason) ? data.reason.kind : undefined;
-    } else if (type === "user/message" && isNoticeOf(data, "", [WAKE_TEXT])) {
+    } else if (
+      type === "user/message" &&
+      reason !== "aborted" &&
+      isNoticeOf(data, "", [WAKE_TEXT])
+    ) {
       reason = undefined;
     }
   }

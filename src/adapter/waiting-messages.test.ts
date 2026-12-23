@@ -360,6 +360,7 @@ assert.deepEqual([dsh.parked, dsh.delivered], [["late"], []]);
   assert.equal(lastTurnFailed([]), true);
   assert.equal(lastTurnFailed(turns(["go", "error"])), true);
   assert.equal(lastTurnFailed(turns(["go", "error"], [WAKE_TEXT, "completed"])), true);
+  assert.equal(lastTurnFailed(turns(["go", "error"], [WAKE_TEXT, "aborted"])), false);
   assert.equal(lastTurnFailed(turns(["go", "error"], ["again", "completed"])), false);
 
   assert.equal(

@@ -204,6 +204,18 @@ assert.equal(
   assert.ok(shown.startsWith(`OWN${sentence}`) && shown.endsWith("REPLY"), shown);
 }
 
+// A refusal that names no reset is reported in the CLI's own words, so they are not drawn as well.
+assert.equal(
+  (
+    await turn("no-reset", [
+      ...text("m1", "FOUND"),
+      { type: "rate_limit_event", rate_limit_info: { status: "rejected" } },
+      ...failure(),
+    ])
+  ).shown,
+  "FOUND",
+);
+
 const overloaded = [...text("m1", "FOUND"), ...failure()];
 
 // The turn ended another way (a Stop) before the boundary: the next turn must not get the failure.
