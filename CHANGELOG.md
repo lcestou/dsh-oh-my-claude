@@ -18,6 +18,14 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Fixed
 
+- A prompt holding a Unicode line separator, common in text copied from a web page or a PDF, reaches Claude. It used to vanish without an error.
+- A dsh skill used in a session on an SSH box, or in a folder, where Claude does not have that skill reaches Claude with its instructions.
+- Questions from an MCP server show their choices, allow several where the server does, and send back the type the server asked for. A typed "yes" is no longer sent as no, and a plain confirmation is shown instead of being declined.
+- A tool call cut off by a lost connection is no longer drawn with half its arguments, and no longer delays the dsh calls after it.
+- Claude is told when an attached image, or an image in a dsh tool's result, could not be loaded. It used to be left out without a word.
+- A picture from a dsh tool that Claude calls while working on its own reaches Claude as a picture.
+- A prompt with a pasted image whose file name holds a quote comes back clean in prompt history and Rewind.
+- The diff of an edit that only deletes text stays after the edit is done.
 - Moving the access shield off Full access while Claude works takes effect at once: the next command asks. It used to wait for the end of the turn.
 - A failed command no longer shows its whole command line, which could hold a key. A failed Tailscale join shows Tailscale's own reason.
 - Saving `settings.json` or an instructions file from the panel keeps the file's permissions, on this computer and on SSH boxes. A file closed to other accounts used to become readable by them.
