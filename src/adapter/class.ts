@@ -250,6 +250,7 @@ import {
   noteWaiting,
   readWaiting,
   cutByShutdown,
+  lastTurnFailed,
   stoppedSince,
 } from "./waiting-messages.js";
 import { stopSettled } from "./stop-settle.js";
@@ -453,6 +454,8 @@ import {
   LIMIT_GRACE_MS,
   isContinuation,
   LIMIT_TEXT,
+  THROTTLE_TEXT,
+  isLimitNotice,
   MIRROR_TURN_TIMEOUT_MS,
   NATIVE_RESULT_WAIT_MS,
   nativeToolRows,
@@ -10196,6 +10199,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const tr = new Translator({
       toolActivity: this.config.toolActivity,
       continueAfterLimit: this.config.continueAfterLimit,
+      throttleDelay: () => this.currentLimitWaits().throttleDelay(options.sessionId),
       refusalAsFailure: this.config.refusalAsFailure,
       timeZone: clientTimeZone(options.messages),
       toolTextLimit: this.config.toolTextLimit,
@@ -11029,6 +11033,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
       if (refused && !tr.aborting && this.config.continueAfterLimit) {
         this.currentLimitWaits().refused(options.sessionId, tr.limitResetAt, waitedUntil);
+      } else if (!refused && tr.throttled) {
+        if (!tr.aborting && this.config.continueAfterLimit) {
+          this.currentLimitWaits().throttled(options.sessionId);
+        }
       } else if (!refused && outcome === "finished") {
         this.currentLimitWaits().answered(options.sessionId);
       }
@@ -11229,19 +11237,25 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   }
 
   /** The subagents that go on by themselves, when a prompt came before this lead's own notice after a
-   *  usage limit. The first thing a lead hears then is that they failed, and it would hand out their
-   *  work again. */
+   *  usage limit, or after the API throttled them and not their lead. The first thing a lead hears
+   *  then is that they failed, and it would hand out their work again. */
   private childrenGoingOn(options: SessionOptions): Array<string> {
     const { sessionId } = options;
     const waits = this.currentLimitWaits();
 
-    if (waits.until(sessionId) === undefined || wakeOnlyTurn(options.messages)) {
+    if (wakeOnlyTurn(options.messages)) {
       return [];
+    }
+
+    const inLine = waits.childrenInLine(sessionId);
+
+    if (waits.until(sessionId) === undefined) {
+      return inLine;
     }
 
     const continued = ClaudeCodeAdapter.continuedChildren.get(sessionId) ?? [];
 
-    return [...new Set([...continued, ...waits.childrenInLine(sessionId)])];
+    return [...new Set([...continued, ...inLine])];
   }
 
   /** The lead's prompt is on its way with `childIds` named, so no later notice names them again. Not
@@ -11389,7 +11403,18 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return "busy";
     }
 
-    const sent = await this.wake(sessionId, proc, LIMIT_TEXT);
+    const throttled = this.limitWaits.isThrottled(sessionId);
+
+    // dsh or another plugin tried the turn again meanwhile, on this model or another.
+    const events = this.ctx?.sessions?.get?.(asSessionId(sessionId))?.snapshotEvents() ?? [];
+
+    if (throttled && !lastTurnFailed(events)) {
+      await trace(log, `limit wait ${sessionId}: went on without us, notice dropped`);
+
+      return "gone";
+    }
+
+    const sent = await this.wake(sessionId, proc, throttled ? THROTTLE_TEXT : LIMIT_TEXT);
     await trace(log, `limit wait ${sessionId}: fired, notice ${sent ? "sent" : "not sent"}`);
 
     return sent ? "sent" : "unsent";
@@ -11822,7 +11847,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     const { agent, how } = found;
 
-    if (text === RESTART_TEXT || text === RELOAD_TEXT || text === LIMIT_TEXT) {
+    if (text === RESTART_TEXT || text === RELOAD_TEXT || isLimitNotice(text)) {
       // A notice from a previous boot or reload may still sit in the durable inbox: do not stack
       // another (the old instance's idle wake and the new one's takeover can both reach here).
       try {

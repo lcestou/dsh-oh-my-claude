@@ -459,9 +459,11 @@ export interface StoredWait {
   seen?: boolean;
   /** `at` is a guess: the refusal named no time. */
   blind?: boolean;
+  /** The API was throttling requests, not a usage limit: how many times in a row by now. */
+  throttled?: number;
 }
 
-/** Sessions waiting for a usage limit to reset: session id to its wait. */
+/** Sessions waiting for a usage limit to reset, or for a throttled API: session id to its wait. */
 const LIMIT_WAITS_FILE = (dir: string) => join(dir, "limit-waits.json");
 const limitQueue = serialQueue();
 
@@ -482,6 +484,7 @@ export async function loadLimitWaits(dir: string): Promise<Map<string, StoredWai
             at: v.at,
             seen: v.seen === true,
             blind: v.blind === true,
+            throttled: typeof v.throttled === "number" ? v.throttled : 0,
           });
         }
       }
@@ -505,7 +508,7 @@ export function saveLimitWait(dir: string, sessionId: string, wait: StoredWait |
     }
 
     // A wait with nothing but its time stays a number, which an older plugin reads as well.
-    const rows = [...map].map(([id, w]) => [id, w.seen || w.blind ? w : w.at]);
+    const rows = [...map].map(([id, w]) => [id, w.seen || w.blind || w.throttled ? w : w.at]);
     await writeJson(LIMIT_WAITS_FILE(dir), Object.fromEntries(rows));
   });
 

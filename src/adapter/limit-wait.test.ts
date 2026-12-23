@@ -1,6 +1,7 @@
 // A usage limit stops the request it refused, not always the turn; and the wait for its reset can
 // be longer than one timer holds.
 import { strict as assert } from "node:assert";
+import type { ClaudeEvent } from "../process.js";
 import { Translator } from "../translator.js";
 import { familyOrder, LimitWaits } from "./limit-waits.js";
 import type { LimitHost } from "./limit-waits.js";
@@ -397,8 +398,123 @@ await onFakeClock(async (pass) => {
   waits.arm("s", Date.now() + HOUR, { blind: true });
   assert.equal(stored.get("s")?.blind, true);
   await pass(MINUTE);
-  assert.deepEqual(stored.get("s"), { at: reset, seen: true, blind: false });
+  assert.deepEqual(stored.get("s"), { at: reset, seen: true, blind: false, throttled: 0 });
 });
+
+// The API throttles: tried again after longer and longer, then left to the person.
+await onFakeClock(async (pass) => {
+  // The usage page has nothing to say about it, whatever it shows.
+  const { waits, went, stored } = waitsOf({ standing: async () => "open" });
+  const waited: Array<number | undefined> = [];
+
+  for (let i = 0; i < 6; i++) {
+    const delay = waits.throttleDelay("s");
+    waited.push(delay === undefined ? undefined : delay / MINUTE);
+    waits.throttled("s");
+    assert.equal(waits.isThrottled("s"), true);
+    assert.equal(stored.get("s")?.throttled, i + 1);
+    await pass((delay ?? 0) - MINUTE);
+    assert.equal(went.length, i, "not before its time");
+    await pass(MINUTE + 7000);
+    assert.equal(went.length, i + 1);
+    waits.clear("s");
+  }
+
+  assert.deepEqual(waited, [2, 4, 8, 16, 30, 30]);
+  assert.equal(waits.throttleDelay("s"), undefined, "the chat promises nothing more");
+  waits.throttled("s");
+  await pass(48 * HOUR);
+  assert.deepEqual([went.length, stored.size], [6, 0], "it does not go on for ever");
+  assert.equal(waits.throttleDelay("s"), 2 * MINUTE, "a message starts over");
+  waits.throttled("s");
+  waits.clear("s");
+  waits.answered("s");
+  assert.equal(waits.throttleDelay("s"), 2 * MINUTE, "so does an answer");
+});
+
+// Many throttled in the same second go on one after the other, and a restart keeps the count.
+await onFakeClock(async (pass) => {
+  const { waits, went, stored } = waitsOf();
+  const ids = Array.from({ length: 12 }, (_, i) => `s${i}`);
+  ids.forEach((id) => waits.throttled(id));
+  await pass(5 * MINUTE);
+  const times = went.map((line) => Number(line.split("@")[1]));
+  assert.equal(times.length, 12);
+  assert.ok(times.every((at, i) => i === 0 || at - (times[i - 1] ?? 0) === 5));
+  assert.equal(stored.size, 0);
+  const next = waitsOf().waits;
+  next.arm("s", Date.now(), { throttled: 6 });
+  assert.equal(next.throttleDelay("s"), undefined);
+});
+
+// A message during the wait takes its place. A usage limit that stands outlasts a throttled turn.
+await onFakeClock(async (pass) => {
+  const { waits, went } = waitsOf();
+  waits.throttled("s");
+  waits.clear("s");
+  waits.arm("full", Date.now() + 5 * HOUR);
+  waits.throttled("full");
+  await pass(HOUR);
+  assert.deepEqual([went, waits.isThrottled("full")], [[], false]);
+});
+
+// The lead of a throttled subagent can say that it goes on, before it does.
+await onFakeClock(async (pass) => {
+  const { waits } = waitsOf({ parentOf: async () => "lead" });
+  waits.throttled("kid");
+  await pass(0);
+  assert.deepEqual(waits.childrenInLine("lead"), ["kid"]);
+  waits.clear("kid");
+  assert.deepEqual(waits.childrenInLine("lead"), []);
+});
+
+// How the CLI (2.1.357) ends a turn on each refusal, taken from it against a stand-in API.
+{
+  const said =
+    "API Error: Server is temporarily limiting requests (not your usage limit) · Rate limited.";
+
+  /** The end of a turn, and whether the session is tried again. */
+  const end = (frame: Partial<Extract<ClaudeEvent, { type: "result" }>>, via?: string) => {
+    const options = { continueAfterLimit: true, throttleDelay: () => 4 * MINUTE };
+    const t = new Translator(via === undefined ? options : { ...options, via });
+    t.translate({ type: "rate_limit_event", rate_limit_info: { status: "rejected" } });
+
+    const last = JSON.stringify(
+      t.translate({ type: "result", subtype: "success", is_error: true, ...frame }).at(-1),
+    );
+
+    assert.equal(last.includes("in about 4 min"), t.throttled, last);
+
+    return t.throttled;
+  };
+
+  assert.equal(end({ api_error_status: 429, result: said }), true);
+  assert.equal(end({ api_error_status: 529, result: "API Error: 529 Overloaded." }), true);
+
+  const others: Array<Parameters<typeof end>[0]> = [
+    { api_error_status: 429, api_error: "usage_limit_reached", result: "You've hit your limit" },
+    { api_error_status: 429, result: "You've hit your weekly limit" },
+    { api_error_status: 429, api_error: "long_context_credits_required", result: "Usage credits" },
+    { api_error_status: 400, result: "API Error: 400 messages.0: bad" },
+    { api_error_status: 400, result: "Credit balance is too low" },
+    { api_error_status: 401, result: "Failed to authenticate. API Error: 401 invalid" },
+    { api_error_status: 402, result: "API Error: 402 billing" },
+    { api_error_status: 403, api_error: "request_forbidden", result: "API Error: 403 no access" },
+    { api_error_status: 500, result: "API Error: 500 Internal server error." },
+    { api_error: "unexpected_response", result: "API Error: malformed response" },
+    { is_error: false, result: said },
+  ];
+
+  for (const frame of others) {
+    assert.equal(end(frame), false, JSON.stringify(frame));
+  }
+
+  assert.equal(
+    end({ api_error_status: 429, result: said }, "router:8080"),
+    false,
+    "a router's own",
+  );
+}
 
 // Usage credits renew by the month, past the 24.8 days one timer can hold.
 await onFakeClock(async (pass) => {

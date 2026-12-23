@@ -118,6 +118,15 @@ export function stoppedSince(events: ReadonlyArray<SessionEvent>, seq: number): 
   return reason.kind === "aborted" && isRec(reason.reason) && STOPS.has(reason.reason.kind);
 }
 
+/** Whether the session's last turn ended on a failure. A log that holds no ended turn counts as one:
+ *  nothing says that the work went on. */
+export function lastTurnFailed(events: ReadonlyArray<SessionEvent>): boolean {
+  const end = events.findLast((e) => e.type === "turn/end");
+  const reason = isRec(end?.data) && isRec(end.data.reason) ? end.data.reason : undefined;
+
+  return reason === undefined || reason.kind === "error";
+}
+
 /** Every message whose last word in the log is a cancel. One that was queued again since, or taken by a turn, is not among them. */
 export function canceledMessages(events: ReadonlyArray<SessionEvent>): Array<Canceled> {
   const queues = new Map<string, Array<unknown>>();

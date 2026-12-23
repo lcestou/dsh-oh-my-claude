@@ -175,6 +175,7 @@ export interface ResultFrame {
   result?: unknown;
   errors?: Array<unknown>;
   api_error_status?: number;
+  api_error?: string;
   subtype?: string;
 }
 
@@ -196,6 +197,16 @@ export function isLoginFailure(result: ResultFrame): boolean {
     (result.api_error_status === 401 || NOT_LOGGED_IN_RE.test(resultMessage(result)))
   );
 }
+
+/** A turn the API ended by throttling, once the CLI's own retries ran out: overloaded (529), or a 429
+ *  in the CLI's words for one that is no usage limit. The words are asked for because an older CLI
+ *  names no `api_error`, and a full plan window or missing credits are a 429 as well. */
+export const isThrottled = (result: ResultFrame): boolean =>
+  result.is_error === true &&
+  result.api_error === undefined &&
+  (result.api_error_status === 529 ||
+    (result.api_error_status === 429 &&
+      /temporarily limiting requests/i.test(resultMessage(result))));
 
 /** The API's refusal of a model id, as the CLI words it, or its 404 when the wording moves. */
 const isModelRefusal = (result: ResultFrame): boolean =>
@@ -301,7 +312,7 @@ export function noticeSource(
 ):
   | { readonly kind: "user" }
   | { readonly kind: typeof OWN_SOURCE_KIND; readonly form: "notice"; readonly summary: string } {
-  const restart = text === RESTART_TEXT || text === RECONNECT_TEXT || text === LIMIT_TEXT;
+  const restart = text === RESTART_TEXT || text === RECONNECT_TEXT || isLimitNotice(text);
 
   if (restart && goalActive) {
     return { kind: "user" } as const;
@@ -557,6 +568,14 @@ export const RECONNECT_TEXT =
 export const LIMIT_TEXT =
   "[Oh My Claude] your usage limit has reset. Continue the task where the limit stopped you.";
 
+/** Sent some minutes after a throttled or overloaded API ended a turn. */
+export const THROTTLE_TEXT =
+  "[Oh My Claude] the API was limiting requests for a while, not your usage limit, and that ended your last turn. Continue the task where it stopped.";
+
+/** Whether a notice lets a session go on that the API had refused. */
+export const isLimitNotice = (text: string): boolean =>
+  text === LIMIT_TEXT || text === THROTTLE_TEXT;
+
 /** Sent after a hot reload of this plugin cut short the step that was streaming: Claude's process may
  *  have kept going (its output is drained into the same turn) or may be gone. */
 export const RELOAD_TEXT =
@@ -574,7 +593,7 @@ export function childrenContinuedText(childIds: ReadonlyArray<string>): string {
 /** Whether a notice asks a session to go on with work something cut: its lead is told, so that it does
  *  not start the same work again. */
 export const isContinuation = (text: string): boolean =>
-  text === RESTART_TEXT || text === RECONNECT_TEXT || text === RELOAD_TEXT || text === LIMIT_TEXT;
+  text === RESTART_TEXT || text === RECONNECT_TEXT || text === RELOAD_TEXT || isLimitNotice(text);
 
 /** How long a subagent woken through its parent ignores further wakes: long enough for the turn
  *  the message opened to start and mark the process busy. */
