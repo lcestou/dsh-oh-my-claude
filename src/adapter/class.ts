@@ -54,7 +54,7 @@ import { hub } from "../events.js";
 import type { OmcEvent } from "../events.js";
 import { gateHookFor } from "./test-gate.js";
 import { managedDir } from "../instructions.js";
-import { limitStanding, readUsage, stillLimitedUntil } from "../usage.js";
+import { limitStanding, readUsage } from "../usage.js";
 import type { UsageReply } from "../usage.js";
 import { endStep, takeFailure } from "./failed-step.js";
 import type { RetryRule } from "./failed-step.js";
@@ -11495,12 +11495,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return "gone";
     }
 
-    const until = stillLimitedUntil(
-      usage,
-      Date.now(),
-      this.limitModel(sessionId),
-      this.limitWaits.near(sessionId),
-    );
+    // Before the reset only figures that show room let it go on: a failed reading does not, nor does
+    // extra usage, which would spend money nobody asked for.
+    const near = this.limitWaits.near(sessionId);
+    const standing = limitStanding(usage, this.limitModel(sessionId), near);
+    const held = standing === "unknown" ? near?.resetAt : standing;
+    const until = held === "open" ? undefined : held;
 
     if (until !== undefined) {
       await trace(log, `limit wait ${sessionId}: still at the cap, re-armed`);

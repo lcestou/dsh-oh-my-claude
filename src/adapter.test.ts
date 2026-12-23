@@ -4993,6 +4993,13 @@ console.log("ok");
     [`arm s ${later}`],
   );
   assert.deepEqual(await run("claude-code", almost), ["wake s limit"]);
+  const early = { resetAt: later, percent: 99 };
+  assert.deepEqual(
+    await run("claude-code", [], true, undefined, early),
+    [`arm s ${later}`],
+    "extra usage on before the reset: the person starts that",
+  );
+  assert.deepEqual(await run("claude-code", [], false, undefined, early), ["wake s limit"]);
   assert.deepEqual(await run(undefined, full, true), ["wake s limit"], "extra usage on: continue");
   assert.deepEqual(await run("claude-code", [], false, "error"), ["wake s throttle"]);
   assert.deepEqual(await run("claude-code", [], false, "completed"), [], "the turn was retried");

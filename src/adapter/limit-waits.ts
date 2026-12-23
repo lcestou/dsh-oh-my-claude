@@ -477,15 +477,25 @@ export class LimitWaits {
     }
 
     try {
-      outcome = await this.host.proceed(sessionId, () => this.waits.get(sessionId) === wait);
+      const holds = () => this.host.active() && this.waits.get(sessionId) === wait;
+      outcome = await this.host.proceed(sessionId, holds);
     } catch (error) {
       this.host.note(`${sessionId}: ${String(error)}`);
     }
 
     wait.due = false;
 
+    // Reloaded meanwhile: the wait on disk is the new adapter's now.
+    if (!this.host.active()) {
+      return;
+    }
+
     if (outcome !== "sent" && outcome !== "gone") {
-      this.earlyTries.set(sessionId, wait.early);
+      if (wait.early > 0) {
+        this.earlyTries.set(sessionId, wait.early);
+      } else {
+        this.earlyTries.delete(sessionId);
+      }
     }
 
     // Its turn has begun, or a new wait was armed: that one is not this one's to settle.
@@ -493,7 +503,11 @@ export class LimitWaits {
       return;
     }
 
-    if (outcome === "busy" || (outcome === "unsent" && wait.tries < UNSENT_TRIES)) {
+    // Tries used up before the reset do not count after it.
+    const leftMs = wait.resetAt - Date.now();
+    const lastEarly = leftMs > 0 && leftMs <= UNSENT_RETRY_MS;
+
+    if (outcome === "busy" || (outcome === "unsent" && wait.tries < UNSENT_TRIES && !lastEarly)) {
       this.arm(sessionId, wait.resetAt, {
         retryMs: UNSENT_RETRY_MS,
         named: wait.named,

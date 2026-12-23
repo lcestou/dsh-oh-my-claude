@@ -295,6 +295,58 @@ await onFakeClock(async (pass) => {
   assert.deepEqual(held, [true, false]);
 });
 
+// A plugin reload while a start is under way: the new adapter has the wait, the old one leaves it be.
+for (const outcome of ["busy", "unsent", "sent"] as const) {
+  await onFakeClock(async (pass) => {
+    let active = true;
+    const held: Array<boolean> = [];
+    const saves: Array<string> = [];
+
+    const { waits } = waitsOf({
+      active: () => active,
+      standing: async () => "open",
+      save: (id, wait) => saves.push(wait ? `keep ${id}` : `forget ${id}`),
+      proceed: async (_id, holds) => {
+        active = false;
+        held.push(holds());
+
+        return outcome;
+      },
+    });
+
+    waits.refused("s", Date.now() + 144 * HOUR, undefined);
+    await pass(3 * HOUR);
+    assert.deepEqual([held, saves], [[false], ["keep s"]]);
+  });
+}
+
+// No agent from before the reset until some time after it: the tries before it do not count.
+for (const [before, after] of [
+  [29, 5],
+  [25, 15],
+  [31, 20],
+  [2, 25],
+] as const) {
+  await onFakeClock(async (pass) => {
+    const reset = Date.now() + 10 * HOUR;
+    let sent = 0;
+
+    const { waits } = waitsOf({
+      standing: async () => (reset - Date.now() < before * MINUTE ? "open" : reset),
+      proceed: async () => {
+        const back = Date.now() > reset + after * MINUTE;
+        sent += back ? 1 : 0;
+
+        return back ? "sent" : "unsent";
+      },
+    });
+
+    waits.refused("s", reset, undefined);
+    await pass(12 * HOUR);
+    assert.equal(sent, 1, `lifted ${before} min before, agent back ${after} min after`);
+  });
+}
+
 // The same pause after a dsh restart, and none left once a turn was answered.
 await onFakeClock(async (pass) => {
   const reset = Date.now() + 144 * HOUR;
