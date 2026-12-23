@@ -843,6 +843,7 @@ export function SuggestionCard({
   onDismiss: () => void;
 }) {
   useLocale();
+  const still = useReducedMotion();
 
   return (
     <div
@@ -869,8 +870,9 @@ export function SuggestionCard({
         opacity: folded ? 0 : 1,
         overflow: "hidden",
         pointerEvents: folded ? "none" : undefined,
-        transition:
-          "max-height .35s ease, opacity .35s ease, padding .35s ease, border-width .35s ease",
+        transition: still
+          ? "none"
+          : "max-height .35s ease, opacity .35s ease, padding .35s ease, border-width .35s ease",
       }}
     >
       {/* Wraps on a phone: the text takes a line of its own under the label once the row is too
