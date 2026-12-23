@@ -1497,6 +1497,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  Stops when this instance's scope is disposed, so a short-lived second dsh (`dsh web --help`)
      *  never comes back for them. Keepers whose holder outlives the minute stay theirs. */
     readoptLeft(left: Set<string>, everyMs?: number, tries?: number): Promise<void>;
+    /** Claude outlived dsh and has written nothing since: what was cut may be a notice that dsh had
+     *  queued and not started. Answers whether one was there and runs now. */
+    private startWaiting;
     /** Mark a session whose notice was just sent, as its turn will: dsh can go down before that turn
      *  starts, and then only the mark makes the next dsh look at the session again. */
     private markWaiting;
@@ -1934,9 +1937,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  message (the finished-task line beside a wake notice). */
     wakeThroughParent(sessionId: string, child: SubagentLink, text: string, extra?: string): Promise<boolean>;
     /** Send `texts` to a subagent's session as a message from its parent, one text block each,
-     *  loading the parent first when dsh had dropped it. Answers the message's id, or undefined, with
-     *  the reason noted, when it could not be sent. */
-    sendThroughParent(sessionId: string, parentId: string, texts: ReadonlyArray<string>, note: (line: string) => Promise<void>): Promise<string | undefined>;
+     *  loading the parent first when dsh had dropped it. False, with the reason noted, when it could
+     *  not be sent. */
+    sendThroughParent(sessionId: string, parentId: string, texts: ReadonlyArray<string>, note: (line: string) => Promise<void>): Promise<boolean>;
     /** Offer a dsh tool call from the MCP bridge to the session's live turn. Undefined when no turn
      *  can take it (idle process, a relay already pending); the bridge then executes it directly. */
     relay(sessionId: string, toolName: string, args: Record<string, JsonValue>, signal: AbortSignal, toolUseId?: string): Promise<RelayResult> | undefined;
