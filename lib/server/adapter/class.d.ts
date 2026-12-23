@@ -784,8 +784,8 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  that turn's step is refused, or the CLI would compact twice, the second time a summary of its
      *  own summary; the turn's `compact_boundary` feeds `syncCompaction` instead. Not refused with a
      *  model switch pending: dsh gives up a switch whose compaction fails, so no turn would start and
-     *  the mark would stay. Cleared when a new Claude turn starts, not at a running turn's next step,
-     *  where the `/compact` still waits; one taken out of the queue is forgotten then too. */
+     *  the mark would stay. Cleared when a new Claude turn starts with no `/compact` waiting behind it, not at a
+     *  running turn's next step; one taken out of the queue is forgotten then too. */
     readonly compactQueued: Set<string>;
     /**
      * Shadow dsh's `/compact` for one Claude session with Claude Code's. dsh's global `/compact`
@@ -812,6 +812,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  remembered in `commandRows`: `compactQueued` already expects this row to run as `/compact`, so
      *  an edit into plain text leaves it in the queue. */
     private queueCompact;
+    /** Whether a `/compact` still waits behind the turn that starts now; its mark is then kept for its
+     *  own turn. False when the agent cannot be read. */
+    private compactWaits;
     /** dsh's compaction service for an agent. dsh's web and desktop profiles mount it inside each
      *  agent preset and disable the root one, so the agent's own preset is asked first, the way dsh's
      *  session controller reads a preset service; then `scope`, a context under the agent, and the
