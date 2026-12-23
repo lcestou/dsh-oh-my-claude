@@ -12,10 +12,17 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Changed
 
+- `redactSecrets` also masks variables named `*_PASS` or `*PASSPHRASE`, the password inside an address such as `DATABASE_URL`, the key of the plugin's own tool bridge and the login made in the panel.
+- The problem report and phone notices also mask GitLab, Google, Stripe, Hugging Face and Tailscale keys, Slack app tokens, JWTs and passwords inside addresses.
 - Green, amber and red words are dark enough to read in light mode, and red is light enough in dark mode. On white, amber read at 2.2:1 and green at 2.3:1; each is now at least 4.5:1.
 
 ### Fixed
 
+- Moving the access shield off Full access while Claude works takes effect at once: the next command asks. It used to wait for the end of the turn.
+- A failed command no longer shows its whole command line, which could hold a key. A failed Tailscale join shows Tailscale's own reason.
+- Saving `settings.json` or an instructions file from the panel keeps the file's permissions, on this computer and on SSH boxes. A file closed to other accounts used to become readable by them.
+- The plugin's folder on an SSH box, which holds Claude's output and your attachments, is open to your account only.
+- Phone notices reach a webhook written as `https://user:password@host/…`. They used to fail, and the password went to the log.
 - Adding an MCP server in the panel accepts an env var or header named `error`. It used to fail with only the value shown, and the server was not added.
 - The Instructions tab says "Loading…" until a slow SSH box answers. It used to say "No instructions for this workspace." while it was still asking, and also when the box failed to answer.
 - Sending a message right after Stop no longer shows the stopped reply again or fails the new turn, and Stop works while Claude is still starting or reconnecting.
