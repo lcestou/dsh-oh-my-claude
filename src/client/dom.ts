@@ -168,9 +168,6 @@ export const pageIsDark = (): boolean => {
   return (Number(m[1]) * 299 + Number(m[2]) * 587 + Number(m[3]) * 114) / 1000 < 128;
 };
 
-/** The type a closing line copies off dsh's label, so it reads at the size of the text it replaces. */
-export type Face = { fontSize: string; fontWeight: string; fontFamily: string; lineHeight: string };
-
 /** `Node.TEXT_NODE`, spelled out so `setText` runs where there is no DOM (its test). */
 const TEXT_NODE = 3;
 

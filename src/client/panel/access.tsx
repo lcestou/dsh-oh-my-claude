@@ -2,7 +2,7 @@
 // changes it. The panel entry re-exports the shield and the trigger for the composer slot.
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
-import { seed, subscribe } from "../events.js";
+import { lastPermissionMode, seed, subscribe } from "../events.js";
 import type { PermissionModeState } from "../events.js";
 import { meta, T, readJson, ROUTE, activeClaudeSession, errorText } from "../shared.js";
 import type { ClientCtx } from "../shared.js";
@@ -787,9 +787,16 @@ const accessTriggerStyle: CSSProperties = {
 export function AccessTrigger({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx }) {
   useLocale();
   const [open, setOpen] = useState(false);
+
   // The mode the session's process runs in (or will spawn in), from GET /permission-mode; empty
-  // until the first fetch lands.
-  const [mode, setMode] = useState("");
+  // until the first answer lands, or the last known one when the session is opened again, since
+  // filling it in later changes dsh's composer row and dsh then measures it (see `lastPermissionMode`).
+  const [mode, setMode] = useState(() => {
+    const last = lastPermissionMode.get(sessionId);
+
+    return last ? shownMode(last) : "";
+  });
+
   // The stored mode the next turn will spawn in when the running process could not take it live.
   const [pending, setPending] = useState("");
   // The scope whose permissions.disableBypassPermissionsMode refused bypass, empty when allowed;
