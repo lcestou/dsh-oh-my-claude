@@ -12,6 +12,7 @@ import { STATE_DIR, writeJson } from "../state.js";
 import { textOf } from "./prompt.js";
 import type { LooseMessage } from "./prompt.js";
 import type { PluginContext } from "../dsh.js";
+import { pathLine } from "../git-path.js";
 import type { WorkspaceDiff } from "../process.js";
 import type { WorkspaceDiffReply } from "./types.js";
 import type { OpinionFinding } from "../prompts.js";
@@ -180,7 +181,7 @@ export function reviewInput(
     // Each folder and name by itself: `src/password.ts => token2.ts` sets nothing.
     const name = f.path.split(/[/\\{}]| => /).some((word) => secretText(word))
       ? "(a file whose name looks like a secret)"
-      : f.path;
+      : pathLine(f.path);
 
     if (kept !== undefined) {
       part = `--- ${name} (${f.untracked ? "new file, " : ""}${WITHHELD_NOTE[kept]})`;

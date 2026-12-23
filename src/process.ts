@@ -25,6 +25,7 @@ import type {
   SubprocessRuntime,
 } from "./dsh.js";
 import type { ContextSizes, ContextSource } from "./context-sources.js";
+import { gitPath } from "./git-path.js";
 import { STATE_DIR } from "./state.js";
 import { SOCKET_PATH_MAX, keeperSocketPath } from "./keeper-socket.js";
 import { isWebUrl } from "./web-url.js";
@@ -1345,7 +1346,8 @@ const num = (x: JsonValue | undefined) => (typeof x === "number" ? x : 0);
 /** Return the string as-is, or undefined when the CLI omitted or mis-typed the field. */
 const str = (x: JsonValue | undefined) => (typeof x === "string" ? x : undefined);
 
-/** A `get_workspace_diff` answer as totals, per-file counts and hunks, skipping malformed entries. */
+/** A `get_workspace_diff` answer as totals, per-file counts and hunks, skipping malformed entries.
+ *  Paths lose git's quoting here, so every reader has the name the file has on disk. */
 export function decodeWorkspaceDiff(v: JsonValue | undefined): WorkspaceDiff {
   const outer = isRecord(v) ? v : {};
   const d = isRecord(outer.diff) ? outer.diff : outer;
@@ -1372,7 +1374,7 @@ export function decodeWorkspaceDiff(v: JsonValue | undefined): WorkspaceDiff {
         list.push({ oldStart: num(h.oldStart), newStart: num(h.newStart), lines });
       }
 
-      hunksByPath.set(entry.path, list);
+      hunksByPath.set(gitPath(entry.path), list);
     }
   }
 
@@ -1384,13 +1386,15 @@ export function decodeWorkspaceDiff(v: JsonValue | undefined): WorkspaceDiff {
         continue;
       }
 
+      const path = gitPath(f.path);
+
       files.push({
-        path: f.path,
+        path,
         added: num(f.added),
         removed: num(f.removed),
         binary: f.isBinary === true,
         untracked: f.isUntracked === true,
-        hunks: hunksByPath.get(f.path) ?? [],
+        hunks: hunksByPath.get(path) ?? [],
       });
     }
   }

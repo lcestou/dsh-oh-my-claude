@@ -20,6 +20,7 @@ import { asToolCallId } from "../dsh.js";
 import { serverText } from "../locale.js";
 import { errorText } from "../process.js";
 import { isRec, stringOf, isImageRef } from "../decode.js";
+import { pathLine } from "../git-path.js";
 import type {
   ClaudeEvent,
   ClaudeProcessSpec,
@@ -1075,7 +1076,7 @@ export const diffContext = (diff: WorkspaceDiff, path: string): string => {
             .map((h) => `@@ -${h.oldStart} +${h.newStart} @@\n${h.lines.join("\n")}`)
             .join("\n");
 
-    const part = `--- ${f.path}\n${body}`;
+    const part = `--- ${pathLine(f.path)}\n${body}`;
 
     if (parts.length > 0 && size + part.length > DIFF_CONTEXT_CAP) {
       break;
