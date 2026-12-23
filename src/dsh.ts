@@ -71,6 +71,10 @@ export const PERMISSION_MODE_OVERRIDES = Symbol.for("dsh-oh-my-claude.permission
  * session's turn ran on records it, and whichever mount answers the shield's route reads it. */
 export const ACCESS_MODES = Symbol.for("dsh-oh-my-claude.access-modes");
 
+/** The mounts whose boot pass over the waiting messages has begun, kept across hot reloads: from then
+ *  on a session's messages go back as soon as dsh loads it. */
+export const WAITING_SWEPT = Symbol.for("dsh-oh-my-claude.waiting-swept");
+
 /** The agents whose agent-scoped `/compact` is mounted, on globalThis: the registration lives under the agent, so it outlasts the adapter instance that made it and a reloaded instance must find it there instead of mounting a second. */
 export const COMPACT_OWNED = Symbol.for("dsh-oh-my-claude.compact-owned");
 
@@ -233,7 +237,13 @@ export interface Agent {
     readonly nextTurn?: ReadonlyArray<Message>;
     replace(messageId: string, message: Message): boolean;
     remove(messageId: string): boolean;
+    /** Put a message at the end of a list without waking the agent. */
+    append?(target: "next-turn" | "next-step", message: Message): void;
   };
+  /** Aborted once dsh closes this agent, before it empties the queue. dsh's types call it private,
+   *  and nothing public says it: the log line of that emptying reads the same as a person's delete.
+   *  Without it nothing is written down and the queue is lost, as it is on dsh alone. */
+  readonly lifetimeSignal?: AbortSignal;
 }
 
 /** Mirrors: @deepseek-ai/dsh-agent/lib/types/index.d.ts */

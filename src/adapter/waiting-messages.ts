@@ -1,6 +1,6 @@
-// Messages that waited for a session when dsh was stopped. dsh cancels every agent on its way down,
-// and that cancel empties the agent's queue in the session's log, so nothing is left to deliver at
-// the next boot. The ids are written down here at that moment, and the messages are read back from
+// Messages that waited for a session when dsh closed it: every session on dsh's way down, a single
+// one when dsh unloads it. dsh cancels the agent then, and that cancel empties its queue in the
+// session's log, so nothing is left to deliver at the next load. The ids are written down here at that moment, and the messages are read back from
 // the log, which still holds the lines that queued them.
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -12,6 +12,15 @@ import type { SessionEvent } from "../dsh.js";
 interface Entry {
   at: number;
   ids: Array<string>;
+  /** Nothing was going to run them: the person had stopped the session. */
+  parked: boolean;
+}
+
+/** A message dsh threw away, the list it waited in and the `seq` of the splice that did it. */
+interface Canceled {
+  message: Message;
+  target: "next-turn" | "next-step";
+  seq: number;
 }
 
 /** Session id to what waited there. */
@@ -35,7 +44,11 @@ export function readWaiting(dir: string): Waiting {
       const at = isRec(entry) ? numberValue(entry.at) : undefined;
 
       if (isRec(entry) && Array.isArray(entry.ids) && at && Date.now() - at < KEPT_MS) {
-        waiting[sessionId] = { at, ids: entry.ids.flatMap((id) => stringOf(id) ?? []) };
+        waiting[sessionId] = {
+          at,
+          ids: entry.ids.flatMap((id) => stringOf(id) ?? []),
+          parked: entry.parked === true,
+        };
       }
     }
   } catch {
@@ -53,12 +66,18 @@ function store(dir: string, waiting: Waiting): void {
   renameSync(tmp, fileIn(dir));
 }
 
-/** Add `ids` to what is waiting for a session. */
-export function noteWaiting(dir: string, sessionId: string, ids: ReadonlyArray<string>): void {
+/** Add `ids` to what is waiting for a session; the last word on `parked` counts for all of them. */
+export function noteWaiting(
+  dir: string,
+  sessionId: string,
+  ids: ReadonlyArray<string>,
+  parked: boolean,
+): void {
   const waiting = readWaiting(dir);
   waiting[sessionId] = {
     at: Date.now(),
     ids: [...new Set([...(waiting[sessionId]?.ids ?? []), ...ids])],
+    parked,
   };
   store(dir, waiting);
 }
@@ -76,20 +95,25 @@ export function forgetWaiting(dir: string, sessionId: string): void {
 const isMessage = (row: unknown): row is Message =>
   isRec(row) && row.role === "user" && stringOf(row.id) !== undefined && Array.isArray(row.content);
 
-/** Every message whose last word in the log is a cancel, with the `seq` of the splice that did it.
- *  One that was queued again since, or taken by a turn, is not among them. */
-export function canceledMessages(
-  events: ReadonlyArray<SessionEvent>,
-): Array<{ message: Message; seq: number }> {
+/** Whether the last turn that ended after `seq` ended by a person's Stop. */
+export function stoppedSince(events: ReadonlyArray<SessionEvent>, seq: number): boolean {
+  const end = events.findLast((e) => e.type === "turn/end" && e.seq > seq);
+  const reason = isRec(end?.data) && isRec(end.data.reason) ? end.data.reason : {};
+
+  return reason.kind === "aborted" && isRec(reason.reason) && reason.reason.kind === "user";
+}
+
+/** Every message whose last word in the log is a cancel. One that was queued again since, or taken by a turn, is not among them. */
+export function canceledMessages(events: ReadonlyArray<SessionEvent>): Array<Canceled> {
   const queues = new Map<string, Array<unknown>>();
-  const canceled = new Map<string, { message: Message; seq: number }>();
+  const canceled = new Map<string, Canceled>();
 
   for (const { type, seq, data } of events) {
     if (type !== "agent/inbox/spliced" || !isRec(data)) {
       continue;
     }
 
-    const target = stringOf(data.target) ?? "";
+    const target = data.target === "next-step" ? "next-step" : "next-turn";
     const queue = queues.get(target) ?? [];
     queues.set(target, queue);
     const inserted: ReadonlyArray<unknown> = Array.isArray(data.inserted) ? data.inserted : [];
@@ -97,7 +121,7 @@ export function canceledMessages(
 
     for (const row of data.outcome === "canceled" ? removed : []) {
       if (isMessage(row)) {
-        canceled.set(String(row.id), { message: row, seq });
+        canceled.set(String(row.id), { message: row, target, seq });
       }
     }
 
