@@ -75,15 +75,20 @@ const ANSWER = `${JSON.stringify({ type: "control_response", response: { subtype
   adapter.claudeHome = home;
   let started = 0;
 
-  adapter.spawner = () => () => {
-    started++;
+  adapter.spawner = (...how) => {
+    const [, , , withoutToken] = how;
+    assert.equal(withoutToken, true, "the stored token stays out of the renewal");
 
-    return claude((line, out) => {
-      if (line.includes("get_usage")) {
-        login(3_600_000);
-        out.write(ANSWER);
-      }
-    }).handle;
+    return () => {
+      started++;
+
+      return claude((line, out) => {
+        if (line.includes("get_usage")) {
+          login(3_600_000);
+          out.write(ANSWER);
+        }
+      }).handle;
+    };
   };
 
   const asked: Array<string> = [];

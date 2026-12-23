@@ -20,7 +20,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 - After a restart of dsh, Claudes that are still working are found before the folders of ended ones are cleared, and messages wait for that. With hundreds of ended ones a working session could be found so late that it was told to go on as if it had been cut off, which started a second Claude on it.
 - dsh is quicker right after a restart with many long sessions: their transcripts are read one after the other, and only the lines about schedules are parsed. All of them at once took 17 seconds of processor time and 1.7 GB of memory for 37 sessions.
-- Sessions that wait for a usage limit still notice that it was lifted when Claude's login has run out meanwhile. The login lasts about eight hours and only a working Claude renews it; the plugin now has Claude renew it, without a prompt. The usage panel says that the login has to be renewed, and no longer that you have to log in.
+- Sessions that wait for a usage limit still notice that it was lifted when Claude's login has run out meanwhile. The login lasts about eight hours and only a working Claude renews it; the plugin now has Claude renew it, without a prompt. Usage no longer asks you to log in when the login only has to be renewed.
 - A command that fails with "Permission denied" is no longer counted as a call Claude Code refused, with the advice to switch to Full access.
 - The first message after a pause in a long session goes out sooner: only the end of its transcript is read for the totals, not hundreds of megabytes.
 - The folder a finished Claude leaves in the plugin's state directory is removed after it ends, no longer only when dsh restarts. A busy day left about a thousand.
@@ -147,7 +147,8 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - In Safari, the Enter that confirms a word in a Chinese or Japanese input method no longer sends a question or picks a prompt.
 - In Windows contrast themes, switches show whether they are on, and the access shield shows keyboard focus.
 - The suggestion card folds without an animation when the system asks for reduced motion.
-- Rewind and Diagnostics now read the settings of the box the session runs on, and say so when a session that leaves out your Claude Code settings keeps no file checkpoints. The texts for an expired login, a call auto mode blocked and an MCP server that has not started yet now name the right place to go.
+- In a session of an extra account, the Tune tab, Rewind and Diagnostics now use that account's own Claude Code settings. On another box, Rewind and Diagnostics now use that box's.
+- Rewind and Diagnostics say so when a session that leaves out your Claude Code settings keeps no file checkpoints. The texts for an expired login, a call auto mode blocked and an MCP server that has not started yet now name the right place to go.
 
 ## [1.8.1] - 2026-12-20
 

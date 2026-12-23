@@ -3372,9 +3372,17 @@ export function registerSessionRoutes(
    * Where that box keeps the user-scope settings file. A mount's `configDir` is resolved against
    * this PC's home, so a remote box's path has to come from its own `$HOME` (asked once per host);
    * the project and local scopes hang off the session's cwd, which is already the remote path.
+   * An extra account on this computer has a config dir, and so a user file, of its own.
    */
-  const userSettingsPathOf = async (box: MountBox): Promise<string | undefined> =>
-    box.sshHost ? `${await claudeHomeOf(box)}/settings.json` : settingsPath;
+  const userSettingsPathOf = async (box: MountBox): Promise<string | undefined> => {
+    if (box.sshHost) {
+      return `${await claudeHomeOf(box)}/settings.json`;
+    }
+
+    return settingsPath && box.configDir !== configDir
+      ? join(box.configDir, "settings.json")
+      : settingsPath;
+  };
 
   /**
    * Where that box's CLI keeps a workspace's auto-memory. Not the transcript directory: memory is

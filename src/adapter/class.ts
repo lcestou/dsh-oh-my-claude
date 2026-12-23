@@ -11564,7 +11564,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     try {
       const cwd = this.sessionCwd(sessionId);
       const aux = await auxCwd();
-      const spawn = this.spawner();
+      // Never with the token the panel stored: it is not the login that ran out, and a router must
+      // not get it.
+      const spawn = this.spawner(undefined, undefined, undefined, true);
 
       // A remote workspace's directory is what sends the spawner to its box.
       return await renewLogin((args) =>
