@@ -12,6 +12,7 @@ export interface NoticeRow {
 
 export interface NoticeSnapshot {
   byId: Record<string, NoticeRow>;
+  /** The session being looked at; none on a hidden page. */
   current?: string;
 }
 

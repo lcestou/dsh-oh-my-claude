@@ -3,6 +3,7 @@
 import { t } from "./i18n.js";
 import { activeClaudeSession } from "./shared.js";
 import type { ClientCtx } from "./shared.js";
+import { belowDraft, typedDraft } from "./draft.js";
 import { runDraft, SHELL_LANGS } from "./nudge.js";
 import { attachTip } from "./tooltip.js";
 import { onBodyMutation } from "./dom.js";
@@ -37,8 +38,8 @@ function playIcon(): SVGSVGElement {
 }
 
 /**
- * A Run button in the banner of every shell code block in a Claude session. Clicking writes the
- * snippet into the composer as a prompt, fenced under "Run this:", and leaves sending to you: the
+ * A Run button in the banner of every shell code block in a Claude session. Clicking adds the
+ * snippet to the composer as a prompt, fenced under "Run this:", and leaves sending to you: the
  * owner found a button that sends at once too easy to hit for something that tells Claude to run
  * a command (2026-10-21). Nothing on the box runs from the click itself. The block is dsh's `.md-code-block`
  * with a `[data-code-block-banner]` holding the language span and an actions div (Wrap lines);
@@ -84,7 +85,7 @@ export function watchRunButtons(ctx: ClientCtx) {
           return;
         }
 
-        composer.setDraft(runDraft(lang, snippet));
+        composer.setDraft(belowDraft(typedDraft(), runDraft(lang, snippet)));
         document.querySelector<HTMLElement>("[data-composer-input]")?.focus();
       });
       actions.append(button);

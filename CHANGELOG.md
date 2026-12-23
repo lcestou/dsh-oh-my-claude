@@ -18,6 +18,16 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Fixed
 
+- The session you have open gives its notice and the mark in the tab title too while you are in another browser tab, for a finished turn and for an approval or question. Only the other sessions did. When a safety check moves the open session to another model for good, the model picker follows.
+- Run on a code block adds the command under the prompt you are typing. It used to replace it.
+- Report a problem keeps your edits when you switch the hostname on or off. The lines you had taken out came back.
+- Picking a colour for a box or the accent saves once, when you are done. Every step of a drag was saved, and an earlier shade could be the one that stayed.
+- A model's context size can be typed as `200k` or `1M`, and a size that cannot be used no longer stays in the field as if it were saved.
+- Passing through a number field in Settings with the keyboard no longer saves its default over your number when the settings could not be read.
+- Changing the model and then the thinking level for new sessions in quick succession keeps both. A slow connection could bring the old model back.
+- The card that asks to accept a changed program starts fresh for the next program. It showed the last one's failure and output.
+- In Accounts, an error from a failed read goes away with the next good one, and the keyboard stays in place when the Add account form opens or closes.
+- `UltraThink` in mixed case is coloured like the other spellings, and the purple of `ultracode` follows a change between light and dark.
 - A second Claude account and an SSH box follow Settings like the first one does: prompt suggestions, the tool rows, terminal sync, `/ultracode`, the router's window sizes and what of dsh's context is sent. They used to read a file of their own that Settings never wrote.
 - With two approvals or questions open in one session, answering one no longer lets the idle timer end the Claude that still waits for the other, and a phone notice for the other still goes out.
 - The Compact button no longer makes dsh compact the session a second time.

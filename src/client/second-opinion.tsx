@@ -3,6 +3,7 @@
 // src/adapter/second-opinion.ts; the card follows the `second-opinion` event, the row the
 // `second-opinion-setting` one, so a change made in any tab shows in every other.
 import { useCallback, useEffect, useState } from "react";
+import { belowDraft } from "./draft.js";
 import { t, useLocale } from "./i18n.js";
 import {
   ACCENT,
@@ -148,7 +149,7 @@ export function SecondOpinionCard({
     }
 
     const text = secondOpinionSteer(card.model, findings);
-    inputActions.setDraft(draft.trim() === "" ? text : `${draft.trimEnd()}\n\n${text}`);
+    inputActions.setDraft(belowDraft(draft, text));
     setSent(new Set([...sent, ...fresh.map((i) => `${card.at}:${i}`)]));
   };
 

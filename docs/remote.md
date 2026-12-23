@@ -24,7 +24,7 @@ A mount written by hand in the profile's `cordis.patch.yml` still loads, and Box
 
 Move a hand-written mount into Settings before you update the plugin from dsh's Plugins page. Update removes the old version first, then reloads the profile. The hand-written row still names `dsh-oh-my-claude`, which is not installed at that moment, so dsh reports "Could not remove" with the old version's number, stops there, and leaves the plugin uninstalled. This was seen on dsh 0.2.2-rc.5. An account added from Settings has no row in the patch, and the same update goes through. If an update already failed this way, install `dsh-oh-my-claude` again from Add plugin and choose Enable now. The hand-written mount, its login and its sessions come back with it.
 
-Each box tints its Claude model names in its own colour: a shade of the accent until you pick one from the swatch beside its name in Boxes or under Settings → Customize → Box colours.
+Each box tints its Claude model names in its own colour: a shade of the accent until you pick one from the swatch beside its name in Boxes or under Settings → Oh My Claude → Claude look → Customize → Box colours.
 
 An account and an SSH box share one list of names: both mount as `claude-code-<name>`, so Work can be one or the other.
 
@@ -50,7 +50,7 @@ When there is no dsh on the far box and no remote subprocess provider, `sshHost`
 
 ### Adding a box
 
-The Boxes tab does this for you: give a box a name and `user@host` (or an `~/.ssh/config` alias) and the plugin mounts a `claude-code-<name>` instance from its own `ssh-boxes.json`, at boot and on each change, so no config edit and no restart is needed. When a box does not answer, the row says which of four things it is (name not found, unreachable, host key, key refused) and what to do about each, plus "no claude" for a box that answers but has nothing to run.
+The Boxes tab does this for you: give a box a name and `user@host` (or an `~/.ssh/config` alias) and the plugin mounts a `claude-code-<name>` instance from its own `ssh-boxes.json`, at boot and on each change, so no config edit and no restart is needed. When a box does not answer, the row says which of six things it is (name not found, unreachable, host key, key refused, tailnet policy, shell error) and what to do about each, plus "no claude" for a box that answers but has nothing to run.
 
 A box on a tailnet or behind WireGuard is the same box: `sshHost` takes the MagicDNS name, the Tailscale IP or the WireGuard address as it is, and the Boxes tab has Tailscale and WireGuard as box kinds. Tailscale shows whether this PC is on a tailnet and joins it from a Connect button. With Tailscale's own service the approval link opens in your browser; with a self-hosted Headscale you type its URL as the login server and, if you made one with `headscale preauthkeys create`, a pre-auth key, and it joins with no browser at all (the same `tailscale up --login-server … --authkey …` Headscale documents). Peers are then a pick. WireGuard lists the peers of any tunnel that is up, with its last handshake, and the tunnel address is the host.
 

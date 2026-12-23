@@ -10,7 +10,7 @@ It opens a single panel of tabs: Memory with its file count, Instructions, Skill
 
 ## Restore
 
-A new dsh session gets a Restore tab. When its workspace has Claude Code transcripts not already open in dsh, two things happen. The panel opens on Restore, and the very first time on a box the composer's spark pulses three times. The plugin remembers that pulse in its state as a hint, so it never repeats after a browser change or an update, and it is off under reduced motion. With nothing to restore, the tab says so and names the folder. Otherwise it lists that workspace's transcripts not already owned by a live dsh session, newest first, eight at most, in a popover. Picking one runs the same open-or-import path as the [session browser](#session-browser). Past eight, a search box above the rows narrows them the same way the session browser's does. The tab disappears once the session has content.
+A new dsh session gets a Restore tab. When its workspace has Claude Code transcripts not already open in dsh, two things happen. The panel opens on Restore, and the very first time on a box the composer's spark pulses three times. The plugin remembers that pulse in its state as a hint, so it never repeats after a browser change or an update, and it is off under reduced motion. With nothing to restore, the tab says so and names the folder. Otherwise it lists that workspace's transcripts not already owned by a live dsh session, newest first, eight to start and twenty more with each press of the button below them, in a popover. Picking one runs the same open-or-import path as the [session browser](#session-browser). Past eight, a search box above the rows narrows them the same way the session browser's does. The tab disappears once the session has content.
 
 ## Memory
 
@@ -129,6 +129,7 @@ The Tune tab holds the `settings.json` keys that change how Claude answers, on t
 - Thinking (`alwaysThinkingEnabled`, with `showThinkingSummaries` beside it and disabled while thinking is off) and the auto-compact window in tokens. The auto-compact field commits on blur or Enter, never per keystroke, because every write moves the file's mtime.
 - Prompt cache TTL, `promptCacheTtl` for the main conversation and `subagentPromptCacheTtl` for subagents and background work, each offering Default, 5 minutes or 1 hour, with the trade-off under them. An hour keeps the cache warm across longer breaks, and its writes cost more. `CLAUDE_CODE_PROMPT_CACHE_TTL` in the environment beats whatever the tab writes.
 - Advisor (`advisorModel`): Off (key absent, the CLI's default) or a model id from the plugin's catalog. Fable models bill to usage credits and must be enabled from the terminal (`/model fable`) before the tab offers them. The CLI does not use an advisor weaker than the main model for the main conversation, though subagents may still use it.
+- Thinking budget (Session default, Off, 4k, 10k or 32k tokens) changes the running Claude at once, for this session only. It needs a running Claude, is not saved in `settings.json`, and goes back to the default when Claude starts again.
 - Fallback model (`fallbackModel`): Off or a model from the catalog, the one the CLI switches to when the main model is overloaded.
 - Question deadline (`askUserQuestionTimeout`: Default, which never expires, 1, 5 or 10 minutes, or Never) for a question Claude asks, and Approval deadline (`dialogExpiry`: Default of 5 minutes, or the same choices) for a parked permission prompt.
 - Bash output and Task output (`bashOutputMaxChars`, `taskOutputMaxChars`, 4,000 to 128,000 characters, committed on blur or Enter like the auto-compact field) size what Claude receives back from a shell command and from a subagent.
@@ -136,7 +137,7 @@ The Tune tab holds the `settings.json` keys that change how Claude answers, on t
 
 - Updates no longer live here. The release channel, Update on its own and the run history moved to Settings, under the [Claude Code updates](how-it-works.md#surviving-claude-code-updates) switch.
 
-Each row says where its value comes from, `settings.json` or `Claude Code default`, and a control returned to its default deletes the key rather than writing a `false`. Writes go through the same `PUT /dsh-oh-my-claude/settings` route as the editor, with its `.bak` and atomic rename, and re-read the file first, so an edit that landed since the tab was opened is shown rather than overwritten. Every row takes effect the next time Claude spawns, which the tab says.
+Each row says where its value comes from, `settings.json` or `Claude Code default`, and a control returned to its default deletes the key rather than writing a `false`. Writes go through the same `PUT /dsh-oh-my-claude/settings` route as the editor, with its `.bak` and atomic rename, and re-read the file first, so an edit that landed since the tab was opened is shown rather than overwritten. Every row except Thinking budget takes effect the next time Claude starts, which the tab says.
 
 A Permissions block closes the tab with the three rule lists the CLI answers tool requests from, `allow`, `deny` and `ask`. Each list is a row per rule with a Remove button, an add form, and a chip per tool call this session stopped to ask about, already written as the rule that would have answered it (`Bash(npm run:*)` for `npm run build`, the path itself for anything carrying one). Clicking a chip fills the box, so a rule that is too broad is edited before it is saved, and a chip disappears once its rule is in a list. A rule that is not a tool name with an optional specifier is refused here rather than written and ignored at spawn. The suggestions live in memory for the life of the process, ten per session, and are served by `GET /dsh-oh-my-claude/permission-asks?session=`.
 
@@ -216,7 +217,7 @@ Switching it off keeps the choices for next time and stops applying them. The ch
 
 ## Run a snippet
 
-Every shell code block Claude writes (`bash`, `sh`, `zsh`, `shell`, `console`, `shellsession`) gets a Run button beside dsh's own wrap and copy actions. It writes the snippet into the composer as a prompt, fenced under "Run this:", and focuses the box; Enter sends it, so the command runs through Claude's own Bash tool and dsh's approval flow, and the output lands in the transcript as any tool result does. Nothing runs on the box from the click, and nothing is sent by it either: a button that sent at once was too easy to hit for something that tells Claude to run a command. The button needs a composer on screen, so it draws only in a Claude session with the chat open.
+Every shell code block Claude writes (`bash`, `sh`, `zsh`, `shell`) gets a Run button beside dsh's own wrap and copy actions. It adds the snippet to the composer as a prompt, under anything you have typed there, fenced under "Run this:", and focuses the box; Enter sends it, so the command runs through Claude's own Bash tool and dsh's approval flow, and the output lands in the transcript as any tool result does. Nothing runs on the box from the click, and nothing is sent by it either: a button that sent at once was too easy to hit for something that tells Claude to run a command. The button needs a composer on screen, so it draws only in a Claude session with the chat open.
 
 ## Session notices
 
@@ -299,7 +300,7 @@ The meter has no extension slot, so the client watches for its dialog and toolti
 
 ## Session browser
 
-Settings → Oh My Claude opens with a runtime line (which `claude`, which account, which box) and one list of every Claude Code transcript in reach: all workspaces of this box (`~/.claude/projects/*`) plus each reachable saved box, fetched box-side over the same login the probe uses. Its nav row carries the spark in the row's own text colour. dsh picks nav glyphs by section id and gives every other id its gear, so a registrant in the `settings.action` list slot, which mounts with the dialog, swaps the gear for the spark.
+In Settings → Oh My Claude, open the Session browser card, under the switches. It lists every Claude Code transcript in reach: all workspaces of this box (`~/.claude/projects/*`) plus each reachable saved box, fetched box-side over the same login the probe uses. Its nav row carries the spark in the row's own text colour. dsh picks nav glyphs by section id and gives every other id its gear, so a registrant in the `settings.action` list slot, which mounts with the dialog, swaps the gear for the spark.
 
 Chips filter by box (an unreachable box shows as offline and stays disabled), selects filter by workspace and origin, and a search box narrows to rows whose title, id or path contain every typed word, in any order (`matchesQuery`, checked in `pageSessions.test.ts`). Rows are grouped by box, newest first, each tagged `dsh`, `archived` or `terminal` with its workspace.
 
@@ -311,7 +312,7 @@ What a search reads it keeps: the searchable text of each transcript, about 1% o
 
 On this box, Open opens the dsh session, Restore unarchives it first, and a terminal transcript is imported. Importing converts it to dsh events (prompts, replies, thinking, tool calls and results) so the history renders, with the dsh session taking the Claude session id as its own id, so the next prompt resumes that very Claude session with its full context. The transcript is only read. Claude Code keeps appending to the same file, so the session can be continued from either side. Claude's own subagent sidechains and an unanswered trailing prompt are left out of the copy. A row from another box says "Open on <box>" and sends the browser there with `#claude-session=<id>&cwd=<path>`. That box's panel picks the link up once dsh is ready and opens the session the same way.
 
-Each archived session row has a menu: download the raw transcript, export it as Markdown, or copy the `claude --resume` command. Below the list, Boxes, Changelog and Report a problem are collapsed cards with a one-line summary each. The browser half is `src/client/` (the entry is `src/client/index.tsx`, the archive and Boxes cards are `sessions-tab.tsx` and `boxes.tsx`), built into `lib/client.js` by `bun run build`.
+Each archived session row has a menu: download the raw transcript, export it as Markdown, or copy the `claude --resume` command. Below it, Boxes starts open, and Changelog and Report a problem start collapsed with a one-line summary each. The first row in Boxes is this box. The browser half is `src/client/` (the entry is `src/client/index.tsx`, the archive and Boxes cards are `sessions-tab.tsx` and `boxes.tsx`), built into `lib/client.js` by `bun run build`.
 
 ## Remember model per workspace
 
@@ -324,6 +325,10 @@ Under it, Default for new Claude sessions picks a model and an effort for a blan
 Only for a box that sets `ANTHROPIC_BASE_URL` to a proxy in front of api.anthropic.com (a local cache, a logging relay). Claude Code does not treat such a host as Anthropic, so it assumes 200,000 tokens for models that hold a million. Opus 5, Sonnet 5 and Opus 4.8 then compact at about 167,000, and Fable stops compacting at all and grows until the API refuses. When a session is in that state, the context popover says so under its first line and names this switch.
 
 Proxy reaches Anthropic, in Settings → Oh My Claude, is Auto, On or Off. On starts each Claude process with `_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL=1`, Claude Code's own flag for this case. Sessions then run 1M models at 1M and compact against it. A process's environment is fixed when it starts, so a session already running is replaced on its next message and resumes the same conversation. Auto, the default, asks the base URL at most once a minute, with no key attached, and turns the flag on when the answer is Anthropic's own; a proxy that does not answer is left alone. Nothing changes on a box with no base URL, where the CLI already treats the API as Anthropic. Choose Off for a gateway that routes somewhere else (Bedrock, Vertex), because the CLI would then send requests larger than that gateway takes. It reaches sessions that run on this box, not ones on a remote box, whose own environment decides.
+
+## Folder trust
+
+**Ask before using a folder's own files** in Settings → Oh My Claude is off by default, and every folder then loads as usual. With it on, Claude starts in a folder you have not trusted without that folder's CLAUDE.md, hooks, MCP servers, skills and settings, and a card above the composer offers to trust it. A folder trusted in the Claude Code terminal counts too. A change applies from the session's next message.
 
 ## Wait for free memory
 
