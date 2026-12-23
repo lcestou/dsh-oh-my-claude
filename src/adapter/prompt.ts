@@ -388,10 +388,11 @@ export function withoutNativeInstructions(text: string): string {
 /** What Claude Code adds of its own that dsh's turn may carry a copy of: the CLAUDE.md files it
  *  loads, and the body of a skill it expands from a `/name` line. Each `true` means the CLI adds it,
  *  so dsh's copy is left out; `isolate` turns CLAUDE.md loading off and `verbatimPrompts` turns
- *  slash expansion off, and then dsh's copy is the only one and stays. */
+ *  slash expansion off, and then dsh's copy is the only one and stays. For `skills` a list names
+ *  the ones this session's CLI has, and `true` goes by the box-wide list (`cliCommands`). */
 export interface NativeCopies {
   claudeMd: boolean;
-  skills: boolean;
+  skills: boolean | ReadonlyArray<string>;
 }
 
 /** Claude Code as it runs by default: it adds both. */
@@ -468,11 +469,9 @@ export const promptTextOf = (
     return "";
   }
 
-  if (
-    copies.skills &&
-    m.source?.kind === "skill-invocation" &&
-    cliCommands()?.includes(m.source?.name ?? "")
-  ) {
+  const expanded = copies.skills === true ? cliCommands() : copies.skills || undefined;
+
+  if (m.source?.kind === "skill-invocation" && expanded?.includes(m.source?.name ?? "")) {
     return "";
   }
 

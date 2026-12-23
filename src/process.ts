@@ -2055,7 +2055,7 @@ export interface TurnPrep {
   drops?: ReadonlySet<ContextSource>;
   /** What Claude Code adds of its own this turn, so dsh's copies of it are left out (`NativeCopies`
    *  in adapter/prompt.ts; absent means both). */
-  copies?: { claudeMd: boolean; skills: boolean };
+  copies?: { claudeMd: boolean; skills: boolean | ReadonlyArray<string> };
   /** What each of those blocks cost this turn in characters, before any of them were withheld.
    *  Absent on a side call, which has no workspace to record a number against. */
   sizes?: ContextSizes;
