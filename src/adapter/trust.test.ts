@@ -48,6 +48,24 @@ assert.equal(tildePath("/home/user2/x", "/home/u"), "/home/user2/x");
 
 assert.equal(tildePath("/tmp/x", "/home/u"), "/tmp/x");
 
+// A Windows PC's own paths take backslashes; a box's stay as above.
+const winHome = String.raw`C:\Users\u`;
+
+assert.equal(tildePath(String.raw`C:\Users\u\Projects\x`, winHome), String.raw`~\Projects\x`);
+
+assert.equal(tildePath(String.raw`C:\Users\user2\x`, winHome), String.raw`C:\Users\user2\x`);
+
+assert.equal(shortPath(String.raw`C:\r\.mcp.json`, String.raw`C:\r`, winHome), ".mcp.json");
+
+assert.equal(
+  shortPath(String.raw`C:\Users\u\CLAUDE.md`, String.raw`C:\r`, winHome),
+  String.raw`~\CLAUDE.md`,
+);
+
+assert.equal(shortPath("/srv/r/.mcp.json", "/srv/r", "/home/u"), ".mcp.json");
+
+assert.equal(shortPath("/home/u/CLAUDE.md", "/srv/r", "/home/u"), "~/CLAUDE.md");
+
 const tmp = await realpath(await mkdtemp(join(tmpdir(), "omc-trust-")));
 
 try {

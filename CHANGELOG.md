@@ -153,6 +153,8 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - In Chinese, the errors for skills, instructions, settings, marketplaces and an imported file are in Chinese too.
 - Right after a dsh restart, a save in a remote workspace no longer goes to the placeholder folder on this computer.
 - On Windows, a session with a long system prompt no longer fails to start with `spawn ENAMETOOLONG`; dsh 0.3's computer use instructions alone take about half of the limit. A prompt over 16 KB now goes to Claude Code in a file. An SSH box or remote workspace still gets the prompt on the command line. Thanks to @magalz (#431)
+- On Windows, a session of a remote workspace you removed now says the workspace was removed, instead of ending with `claude exited -1: no output`. Thanks to @magalz (#432)
+- On Windows, the folder trust card writes your home folder as `~` and lists what the folder ships relative to it, instead of showing whole paths. Thanks to @magalz (#432)
 
 ## [1.8.1] - 2026-12-20
 
