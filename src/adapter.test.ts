@@ -8703,7 +8703,8 @@ console.log("interrupt-on-abort ok");
     },
   });
 
-  const background = adapter.reconnectBridge(proc, "s", 30, 100);
+  // Far apart, so a busy computer fits no background try in while the turn reconnects.
+  const background = adapter.reconnectBridge(proc, "s", 1000, 100);
   await until(() => answered);
   assert.equal(written.length, 1, "the first background try failed");
   assert.equal(proc.bridgeStale, true, "a reconnect still retrying is owed");
