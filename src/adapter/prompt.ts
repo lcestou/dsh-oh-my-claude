@@ -621,7 +621,7 @@ export function attachmentNotes(
 
       const ref = b.attachment;
       const path = pathOf.get(ref.attachmentId);
-      const label = `[Image ${ref.name ? `"${ref.name}" ` : ""}(${ref.attachmentId})`;
+      const label = `[Image ${ref.name ? `${JSON.stringify(ref.name)} ` : ""}(${ref.attachmentId})`;
 
       if (!sent.has(ref.attachmentId)) {
         notes.push(
