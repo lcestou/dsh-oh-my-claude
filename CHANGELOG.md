@@ -43,6 +43,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - A connection that is cut between dsh and a running Claude Code process no longer raises an uncaught exception in dsh.
 - A message or a subagent's report during a usage limit no longer cancels the wait for the reset. The session was refused again and then never went on by itself.
 - After a usage limit resets, waiting sessions go on one every five seconds. They all started in the same second.
+- A session whose continue notice was queued when dsh went down again, before its turn began, goes on after the next start. It stayed idle until somebody typed.
 - After a usage limit resets, a lead is told which of its subagents go on by themselves, so it does not hand out their work again.
 - A usage limit lifted before its time is noticed within ten minutes, and the waiting sessions go on.
 - A full weekly limit of another model no longer holds up a session, and with usage credits used up a session waits for the plan's reset, which can be days before the credits renew.

@@ -503,7 +503,7 @@ import type {
   TurnsReply,
   UltracodeState,
 } from "./turn.js";
-import { subagentLinkOf } from "./wake-subagent.js";
+import { CONTINUATIONS, startQueuedNotice, subagentLinkOf } from "./wake-subagent.js";
 import type { SubagentLink } from "./wake-subagent.js";
 import { mcpAllowSettings, mcpPluginIds, withPluginsOff } from "./mcp-allow.js";
 import { subagentIdleMs, subagentLimitsFrom } from "../subagent-hints.js";
@@ -7229,6 +7229,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
   }
 
+  /** Mark a session whose notice was just sent, as its turn will: dsh can go down before that turn
+   *  starts, and then only the mark makes the next dsh look at the session again. */
+  private markWaiting(sessionId: string): void {
+    markBusy(sessionId, true, join(this.stateDir, "busy.json")).catch((cause: unknown) =>
+      this.log("warn", `busy.json: ${errorText(cause)}`),
+    );
+  }
+
   /** Take a session's mark out of the busy file: no turn of it is running. */
   private markIdle(sessionId: string): void {
     markBusy(sessionId, false, join(this.stateDir, "busy.json")).catch((cause: unknown) =>
@@ -11760,10 +11768,17 @@ export class ClaudeCodeAdapter extends LlmAdapter {
           hasPendingNotice(
             session.snapshotEvents(),
             text === LIMIT_TEXT ? "" : "dsh-oh-my-claude",
-            [RESTART_TEXT, RECONNECT_TEXT, RELOAD_TEXT, LIMIT_TEXT],
+            CONTINUATIONS,
           )
         ) {
-          await trace(`wake ${sessionId}: restart notice already pending, not stacking another`);
+          const again = startQueuedNotice(agent);
+          await trace(
+            `wake ${sessionId}: restart notice already pending, ${again ? "sent again" : "not stacking another"}`,
+          );
+
+          if (again) {
+            this.markWaiting(sessionId);
+          }
 
           return true;
         }
@@ -11809,6 +11824,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       });
 
       agent.followup(notice);
+
+      if (isContinuation(text)) {
+        this.markWaiting(sessionId);
+      }
 
       if (text === WAKE_TEXT || text === RECONNECT_TEXT) {
         const ids = ClaudeCodeAdapter.drainNotices.get(sessionId) ?? new Set<string>();
@@ -11955,7 +11974,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return true;
     }
 
-    if (continuation && child.noticePending) {
+    const running = () => this.ctx?.agents?.get?.(asSessionId(sessionId))?.status === "running";
+
+    if (continuation && child.noticePending && running()) {
       await note("restart notice already pending, not stacking another");
 
       return true;
@@ -11967,6 +11988,16 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const named = this.currentLimitWaits().isNamed(sessionId);
     const blocks = extra ? [text, extra] : [text];
     const sent = await this.sendThroughParent(sessionId, child.parentId, blocks, note);
+
+    // The message only had to start the subagent: the notice still in its inbox is the one it reads.
+    if (sent && continuation && child.noticePending) {
+      this.ctx?.agents?.get?.(asSessionId(sessionId))?.inbox?.remove(sent);
+      await note("restart notice already pending, started it");
+    }
+
+    if (sent && continuation) {
+      this.markWaiting(sessionId);
+    }
 
     if (!sent) {
       waking.delete(sessionId);
@@ -11988,20 +12019,20 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   }
 
   /** Send `texts` to a subagent's session as a message from its parent, one text block each,
-   *  loading the parent first when dsh had dropped it. False, with the reason noted, when it could
-   *  not be sent. */
+   *  loading the parent first when dsh had dropped it. Answers the message's id, or undefined, with
+   *  the reason noted, when it could not be sent. */
   async sendThroughParent(
     sessionId: string,
     parentId: string,
     texts: ReadonlyArray<string>,
     note: (line: string) => Promise<void>,
-  ): Promise<boolean> {
+  ): Promise<string | undefined> {
     const subagents = this.ctx?.get?.("subagents");
 
     if (!subagents) {
       await note("no subagent service to reach a subagent's session through");
 
-      return false;
+      return undefined;
     }
 
     let parent: Agent | undefined;
@@ -12017,27 +12048,26 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // own parent reaches it, one level deeper than this wake goes.
       await note(`parent ${parentId} unavailable: ${errorText(error)}`);
 
-      return false;
+      return undefined;
     }
 
     if (!parent) {
       await this.noteNoAgent(note, sessionId, `no agent for parent ${parentId}`);
 
-      return false;
+      return undefined;
     }
 
     try {
       const content = texts.map((text) => ({ type: "text" as const, text }));
-      await subagents.sendMessage(parent, asSessionId(sessionId), content, {
+
+      return await subagents.sendMessage(parent, asSessionId(sessionId), content, {
         signal: AbortSignal.timeout(30_000),
       });
-
-      return true;
     } catch (error) {
       this.log("warn", `wake through parent failed: ${errorText(error)}`);
       await note(`message through parent ${parentId} failed: ${errorText(error)}`);
 
-      return false;
+      return undefined;
     }
   }
 

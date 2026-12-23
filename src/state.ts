@@ -696,7 +696,7 @@ interface LooseEvent {
 }
 
 /** Whether an inbox message is a notice of `plugin`, or carries one of `texts` as a block. */
-function isNoticeOf(m: unknown, plugin: string, texts: ReadonlyArray<string>): boolean {
+export function isNoticeOf(m: unknown, plugin: string, texts: ReadonlyArray<string>): boolean {
   if (!isRec(m)) {
     return false;
   }

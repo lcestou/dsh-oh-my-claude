@@ -5,6 +5,7 @@
 import { strict as assert } from "node:assert";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
+import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import { asSessionId } from "../dsh.js";
 import type { Agent, OptionalServices, SessionEvent } from "../dsh.js";
 import {
@@ -13,17 +14,19 @@ import {
   fakePluginContext,
   fakeSessionController,
 } from "../test-context.js";
-import { markBusy } from "../state.js";
+import { markBusy, takeInterrupted } from "../state.js";
 import { ClaudeCodeAdapter } from "./class.js";
 import { Config } from "./config.js";
 import {
   childrenContinuedText,
-  LIMIT_TEXT,
   finishedTasksText,
+  LIMIT_TEXT,
+  noticeSource,
   RESTART_TEXT,
   WAKE_TEXT,
   wakeOnlyTurn,
 } from "./turn.js";
+import { startQueuedNotice } from "./wake-subagent.js";
 
 interface Sent {
   sender: string;
@@ -35,6 +38,7 @@ interface Sent {
 function world(
   options: {
     parentLive?: boolean;
+    childRunning?: boolean;
     childEvents?: Array<SessionEvent>;
     subagents?: boolean;
     headers?: Record<string, { parentSession?: string; origin?: string }>;
@@ -43,6 +47,18 @@ function world(
   const sent: Array<Sent> = [];
   const followups: Array<{ id: string; content: Array<string | undefined> }> = [];
   const resolved: Array<string> = [];
+  /** What was taken back out of the child's inbox. */
+  const removed: Array<string> = [];
+
+  const child = fakeAgent({
+    id: asSessionId("c1"),
+    status: "running",
+    inbox: {
+      nextStep: [],
+      replace: () => false,
+      remove: (id) => removed.push(id) > 0,
+    },
+  });
 
   const headers: Record<string, { parentSession?: string; origin?: string }> = {
     p1: {},
@@ -61,6 +77,10 @@ function world(
     });
 
   const live = new Map<string, Agent>();
+
+  if (options.childRunning) {
+    live.set("c1", child);
+  }
 
   if (options.parentLive) {
     live.set("p1", agent("p1"));
@@ -98,6 +118,8 @@ function world(
           text: content.map((b) => ("text" in b ? b.text : "")).join(""),
         });
 
+        live.set(target, child);
+
         return "m1";
       },
     };
@@ -133,7 +155,7 @@ function world(
     },
   });
 
-  return { adapter, sent, followups, resolved };
+  return { adapter, sent, followups, resolved, removed };
 }
 
 {
@@ -151,6 +173,34 @@ function world(
     [[RESTART_TEXT, childrenContinuedText(["c1"])]],
   );
   assert.equal(ClaudeCodeAdapter.continuedChildren.has("p1"), false, "named once, then forgotten");
+}
+
+// dsh went down after a notice was queued and before its turn began. The next dsh brings the queue
+// back and starts nothing for it: the notice is taken out and sent again, unless a turn is running.
+for (const status of ["idle", "running"]) {
+  const queued = createUserMessage({
+    content: [{ type: "text", text: LIMIT_TEXT }],
+    source: noticeSource(LIMIT_TEXT, false),
+  });
+
+  const queue = [queued];
+  const again: Array<string> = [];
+
+  const agent = fakeAgent({
+    id: asSessionId("s"),
+    status,
+    followup: (m) => void again.push(JSON.stringify(m.content)),
+    inbox: {
+      nextStep: [],
+      nextTurn: queue,
+      replace: () => false,
+      remove: (id) => queue.some((m) => m.id === id) && queue.splice(0, 1).length === 1,
+    },
+  });
+
+  assert.equal(startQueuedNotice(agent), status === "idle");
+  assert.deepEqual(again, status === "idle" ? [JSON.stringify(queued.content)] : []);
+  assert.equal(queue.length, status === "idle" ? 0 : 1);
 }
 
 // After a usage limit a lead that was written to first already heard of the subagents in line: the
@@ -232,9 +282,15 @@ for (const told of [false, true]) {
     },
   };
 
+  const busy = world({ childEvents: [pending], childRunning: true });
+  assert.equal(await busy.adapter.wake("c1", undefined, RESTART_TEXT), true);
+  assert.equal(busy.sent.length, 0, "a child at work takes it by itself");
+
+  // Not at work, nothing would start it: a message does, and is taken back for the one that waits.
   const w = world({ childEvents: [pending] });
   assert.equal(await w.adapter.wake("c1", undefined, RESTART_TEXT), true);
-  assert.equal(w.sent.length, 0, "nothing sent on top of the pending notice");
+  assert.equal(w.sent.length, 1);
+  assert.deepEqual(w.removed, ["m1"]);
 }
 
 {
@@ -264,6 +320,8 @@ for (const told of [false, true]) {
   const w = world();
   const busyPath = join(w.adapter.stateDir, "busy.json");
   rmSync(join(w.adapter.stateDir, "boot.json"), { force: true });
+  // The notices above marked their sessions too.
+  assert.ok((await takeInterrupted(busyPath)).includes("f1"), "marked until its turn");
   await markBusy("p1", true, busyPath);
   await markBusy("c1", true, busyPath);
   await w.adapter.resumeInterrupted(busyPath);

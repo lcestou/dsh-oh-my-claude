@@ -1,8 +1,33 @@
-import type { SessionEvent } from "../dsh.js";
-import { hasPendingNotice } from "../state.js";
+import { createUserMessage } from "@deepseek-ai/dsh-llm";
+import type { Agent, SessionEvent } from "../dsh.js";
+import { hasPendingNotice, isNoticeOf } from "../state.js";
 import { endedJobs } from "./lost-jobs.js";
 import { stoppedSince } from "./waiting-messages.js";
 import { LIMIT_TEXT, RECONNECT_TEXT, RELOAD_TEXT, RESTART_TEXT } from "./turn.js";
+
+/** The notices that ask a session to go on. */
+export const CONTINUATIONS = [RESTART_TEXT, RECONNECT_TEXT, RELOAD_TEXT, LIMIT_TEXT];
+
+/** Start the turn of a notice that an earlier dsh queued and did not live to run. dsh brings the
+ *  queue back but starts nothing for it, so the notice is taken out and sent again. False when the
+ *  agent is at work, which takes the notice by itself, or holds none. */
+export function startQueuedNotice(agent: Agent): boolean {
+  if (agent.status !== "idle") {
+    return false;
+  }
+
+  const queued = agent.inbox?.nextTurn?.find((m) =>
+    isNoticeOf(m, "dsh-oh-my-claude", CONTINUATIONS),
+  );
+
+  if (!queued || !agent.inbox?.remove(queued.id)) {
+    return false;
+  }
+
+  agent.followup(createUserMessage({ content: queued.content, source: queued.source }));
+
+  return true;
+}
 
 /** What a wake has to know of a subagent's session. */
 export interface SubagentLink {
@@ -32,11 +57,6 @@ export function subagentLinkOf(
     parentId: header.parentSession,
     stopped: stoppedSince(log, 0),
     endedJobs: endedJobs(log, true),
-    noticePending: hasPendingNotice(log, "dsh-oh-my-claude", [
-      RESTART_TEXT,
-      RECONNECT_TEXT,
-      RELOAD_TEXT,
-      LIMIT_TEXT,
-    ]),
+    noticePending: hasPendingNotice(log, "dsh-oh-my-claude", CONTINUATIONS),
   };
 }
