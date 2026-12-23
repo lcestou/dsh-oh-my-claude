@@ -1622,7 +1622,7 @@ const typeOf = (def: Record<string, JsonValue>): string | undefined => {
 
 /** A field's schema with "or null" taken out, in either form a server writes it: a `type` list, or
  *  an `anyOf` / `oneOf` entry of its own beside the real schema. Any other schema comes back as it
- *  is; an unanswered field is left out of the reply, so the null itself is never needed. */
+ *  is; an unanswered field is left out of the reply. A null among the listed choices is not touched. */
 function withoutNull(def: Record<string, JsonValue>): Record<string, JsonValue> {
   const type = typeOf(def);
 
@@ -1780,7 +1780,13 @@ export function elicitationResult(
 
   for (const p of props ?? []) {
     const raw = given(p.key);
-    const valueOf = (word: string) => p.choices.find((c) => c.label === word)?.value ?? word;
+
+    /** The value behind a picked label, which may be null; a typed word stands for itself. */
+    const valueOf = (word: string) => {
+      const choice = p.choices.find((c) => c.label === word);
+
+      return choice ? choice.value : word;
+    };
 
     if (raw === "") {
       continue;
@@ -1793,7 +1799,7 @@ export function elicitationResult(
       const values = [...words].flatMap((w) => (w ? [valueOf(w)] : []));
 
       const fit = isNumeric(p.itemType)
-        ? values.flatMap((v) => (Number.isFinite(Number(v)) ? [Number(v)] : []))
+        ? values.flatMap((v) => (v === null ? [v] : Number.isFinite(Number(v)) ? [Number(v)] : []))
         : values;
 
       if (fit.length > 0) {
@@ -1806,9 +1812,12 @@ export function elicitationResult(
         content[p.key] = said;
       }
     } else if (isNumeric(p.type)) {
-      const n = Number(valueOf(raw));
+      const value = valueOf(raw);
+      const n = Number(value);
 
-      if (Number.isFinite(n)) {
+      if (value === null) {
+        content[p.key] = value;
+      } else if (Number.isFinite(n)) {
         content[p.key] = n;
       }
     } else {

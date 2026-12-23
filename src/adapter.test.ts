@@ -11941,6 +11941,40 @@ const noticeHarness = () => {
     },
   );
 
+  // A choice whose value is null is an answer too, also when it is the only one.
+  const nulls: ElicitationRequest = {
+    message: "Pick",
+    requested_schema: {
+      type: "object",
+      properties: {
+        plain: { type: ["integer", "null"], enum: [1, 2, null] },
+        titled: {
+          type: ["string", "null"],
+          oneOf: [{ const: "a" }, { const: null, title: "None" }],
+        },
+        list: { type: "array", items: { type: ["integer", "null"], enum: [1, null] } },
+      },
+    },
+  };
+
+  assert.deepEqual(
+    elicitationResult(nulls, { answers: [{ id: "r7:plain", selected: ["null"] }] }, "r7"),
+    { action: "accept", content: { plain: null } },
+  );
+  assert.deepEqual(
+    elicitationResult(
+      nulls,
+      {
+        answers: [
+          { id: "r7:titled", selected: ["None"] },
+          { id: "r7:list", selected: ["1", "null"] },
+        ],
+      },
+      "r7",
+    ),
+    { action: "accept", content: { titled: null, list: [1, null] } },
+  );
+
   // A form with no fields asks only for a yes; it used to be declined with nobody asked.
   const confirm = { message: "Delete it?", requested_schema: { type: "object", properties: {} } };
   const [only] = elicitationQuestions(confirm, "r5") ?? [];
