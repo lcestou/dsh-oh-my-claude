@@ -78,6 +78,10 @@ export const WAITING_SWEPT = Symbol.for("dsh-oh-my-claude.waiting-swept");
 /** Sessions being told about their lost jobs right now, shared by both copies across a hot reload. */
 export const TELLING_JOBS = Symbol.for("dsh-oh-my-claude.telling-jobs");
 
+/** Messages by session that a Stop took back before Claude began them, on globalThis: they wait for
+ *  the person's next message, and the plugin can be reloaded before that comes. */
+export const TAKEN_BACK = Symbol.for("dsh-oh-my-claude.taken-back");
+
 /** The agents whose agent-scoped `/compact` is mounted, on globalThis: the registration lives under the agent, so it outlasts the adapter instance that made it and a reloaded instance must find it there instead of mounting a second. */
 export const COMPACT_OWNED = Symbol.for("dsh-oh-my-claude.compact-owned");
 

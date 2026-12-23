@@ -65,6 +65,7 @@ import {
   interruptLine,
   controlRequestLine,
   decodeRewindResult,
+  trackPrompt,
   decodeCancelled,
   decodeContextUsage,
   turnDelta,
@@ -111,6 +112,7 @@ import type {
 } from "../dsh.js";
 import {
   ACCESS_MODES,
+  TAKEN_BACK,
   TELLING_JOBS,
   WAITING_SWEPT,
   ADAPTER_CURRENT,
@@ -434,6 +436,7 @@ import {
   hasPendingTodo,
   idleFor,
   INTERRUPT_GRACE_MS,
+  NO_RESULT_MS,
   interruptOnAbort,
   isLoginFailure,
   resultMessage,
@@ -531,6 +534,14 @@ const restoreQuietly = (work: () => Promise<void>): void => {
 const steerUuidFor = (m: LooseMessage): string | undefined =>
   m.source?.kind === "user" ? typedSteerUuid() : undefined;
 
+/** The one map of messages a Stop took back, shared by every instance and kept across a reload. */
+function takenBackMessages(): Map<string, ReadonlySet<string>> {
+  const shared: typeof globalThis & { [TAKEN_BACK]?: Map<string, ReadonlySet<string>> } =
+    globalThis;
+
+  return (shared[TAKEN_BACK] ??= new Map<string, ReadonlySet<string>>());
+}
+
 /** The LlmAdapter that drives the logged-in Claude Code CLI: it owns the live `claude` processes, bridges dsh's commands and routes into them, and mirrors their transcript back into dsh. */
 export class ClaudeCodeAdapter extends LlmAdapter {
   /** The context `apply` mounted this instance with. Read it through `ctx`. */
@@ -570,6 +581,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** The abort signal of each session's running dsh turn, also while it waits on a dsh tool and no
    *  step of it is streaming here: aborted before the turn has ended means it was stopped. */
   turnSignals = new Map<string, AbortSignal>();
+  /** Messages (`steerKey`) by session that a Stop took back before Claude began them. They go out
+   *  with the next prompt, also through a new process: the person may write again an hour later. */
+  takenBack = takenBackMessages();
   /** Per session cut by a restart, the wait for the notice that continues it. */
   reattaching = new Map<string, Promise<boolean>>();
   processes: Map<string, ClaudeProcess>;
@@ -9217,9 +9231,32 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    *  whatever comes next, and an aside or a terminal's turn must not start that work again. */
   private withoutStopped(sessionId: string, messages: SessionOptions["messages"]) {
     return dropSent(
-      messages,
+      dropSent(messages, this.takenBack.get(sessionId)),
       this.processes.get(registryKey(this.providerId, sessionId))?.stoppedPrompt,
     );
+  }
+
+  /** `messages` with what a Stop took back placed after the last reply, where the next prompt is
+   *  read from: Claude's own turn may have spoken before the Stop, and dsh logs that as a reply to
+   *  them. A turn dsh opened only to show Claude's output leaves them out, so it does not start the
+   *  stopped work. A message no longer in the session (rewound) stays gone. */
+  private withTakenBack(sessionId: string, messages: SessionOptions["messages"]) {
+    const keys = this.takenBack.get(sessionId);
+
+    if (!keys) {
+      return messages;
+    }
+
+    const rest = dropSent(messages, keys);
+
+    if (wakeOnlyTurn(rest, {})) {
+      return rest;
+    }
+
+    const back = (messages ?? []).filter((m) => !rest.includes(m));
+    const fresh = afterLastAssistant(rest).length;
+
+    return [...rest.slice(0, rest.length - fresh), ...back, ...rest.slice(rest.length - fresh)];
   }
 
   /**
@@ -9284,8 +9321,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return { mode: "steer", proc: live, options };
     }
 
-    const messages =
-      (held?.sent.size ?? 0) > 0 ? dropSent(options.messages, held?.sent) : options.messages;
+    const messages = this.withTakenBack(
+      options.sessionId,
+      (held?.sent.size ?? 0) > 0 ? dropSent(options.messages, held?.sent) : options.messages,
+    );
 
     // A fresh turn: a steer flag left by the last turn's final tool call would park this one at
     // its first tool result for nothing, and re-read the batch after the last assistant message.
@@ -9577,8 +9616,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       });
     }
 
-    proc.promptId = prep.promptId;
-    proc.promptQueued = false;
+    trackPrompt(
+      proc,
+      prep.promptId,
+      new Set(afterLastAssistant(cont.options.messages).flatMap((m) => steerKey(m) ?? [])),
+    );
+    this.takenBack.delete(cont.options.sessionId);
     proc.promptSentAt = Date.now();
     notifier.cancel(cont.options.sessionId);
     // The guess was for the prompt that just went out; the result that follows brings a new one,
@@ -9711,6 +9754,35 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     return true;
+  }
+
+  /** On a Stop: ask the CLI for this turn's prompt back when Claude has not begun it. An interrupt
+   *  stops only what runs, so a prompt just written, or behind a turn of Claude's own, outlived it
+   *  and was answered after the Stop (probed on 2.1.250 and 2.1.357). Given up by the CLI, its
+   *  messages go out with the next prompt. Nothing happens on a CLI that keeps the prompt: the
+   *  interrupt then ends it like any other. */
+  private takeBackPrompt(sessionId: string, proc: ClaudeProcess): void {
+    const { promptId, promptKeys } = proc;
+
+    if (!promptId || proc.promptStarted) {
+      return;
+    }
+
+    proc.onPromptDropped = () => {
+      proc.stoppedPrompt = undefined;
+      this.takenBack.set(sessionId, promptKeys);
+
+      // With no turn of its own running, the CLI has nothing left to end and sends no result: the
+      // next prompt would wait out the whole grace for one. A turn of its own that has yet to print
+      // anything ends within this time.
+      setTimeout(() => {
+        if (proc.promptId === promptId && !proc.turnOpen) {
+          proc.interruptOwed = false;
+        }
+      }, NO_RESULT_MS).unref?.();
+    };
+
+    void this.control(proc, { subtype: "cancel_async_message", message_uuid: promptId }, 5000);
   }
 
   /** Why a turn that neither finished nor parked ended. */
@@ -9850,6 +9922,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       }
     }
 
+    // First of all, the CLI's answer to the last Stop: it says whether that prompt was taken back,
+    // which decides what this one carries. A step that answers a relayed call has no Stop behind it.
+    const last = this.processes.get(registryKey(this.providerId, options.sessionId));
+
+    if (!last?.relays.size) {
+      await stopSettled(last, options.signal);
+    }
+
     const cont = this.continuationFor(options, forceFresh);
     options = cont.options;
     // The usage this request reports is what dsh prices next, so a compaction before it is spent.
@@ -9874,13 +9954,6 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       yield* this.turn(options, true);
 
       return;
-    }
-
-    if (cont.mode === "prompt") {
-      await stopSettled(
-        this.processes.get(registryKey(this.providerId, options.sessionId)),
-        options.signal,
-      );
     }
 
     const { prep, proc } = cont.proc
@@ -10363,22 +10436,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // that result is queued behind the ones the turn still has to skip.
       const over = !opened || tr.finished || (proc.countStaleResults?.() ?? 0) > proc.staleResults;
 
-      // Still behind a turn Claude runs by itself, the prompt would outlive the interrupt, which
-      // stops only that turn, and be answered after the Stop (probed on 2.1.357). Taken back, it was
-      // never Claude's, so it goes out with the next message.
-      if (proc.promptQueued && proc.promptId) {
-        void this.control(
-          proc,
-          { subtype: "cancel_async_message", message_uuid: proc.promptId },
-          5000,
-        ).then((reply) => {
-          if (reply.ok && decodeCancelled(reply.response)) {
-            proc.stoppedPrompt = undefined;
-          }
-
-          return undefined;
-        });
-      }
+      this.takeBackPrompt(options.sessionId, proc);
 
       if (!this.interruptCli(proc, over)) {
         proc.stoppedByPerson = byPerson;
@@ -10388,9 +10446,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
       // From the write on, the prompt is Claude's; one held back by this Stop goes out next time.
       if (cont.mode === "prompt" && opened && !wakeOnly) {
-        proc.stoppedPrompt = new Set(
-          afterLastAssistant(options.messages).flatMap((m) => steerKey(m) ?? []),
-        );
+        proc.stoppedPrompt = proc.promptKeys;
       }
 
       // A process that ignores the interrupt is killed after a grace period, except under a keeper:
@@ -10497,6 +10553,16 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
       if (event.type === "timeout") {
         return "continue";
+      }
+
+      // The stopped prompt was given up before Claude began it: no result may follow.
+      if (
+        event.type === "command_lifecycle" &&
+        event.state === "cancelled" &&
+        event.command_uuid === proc.promptId &&
+        tr.aborting
+      ) {
+        return "ended";
       }
 
       if (isStaleResume(event) && proc.resuming && !forceFresh) {
@@ -10764,8 +10830,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     try {
       // A relay dsh never answered would otherwise hand its figures to the next turn.
       if (cont.mode === "prompt") {
-        proc.promptId = undefined;
-        proc.promptQueued = false;
+        trackPrompt(proc, undefined);
         this.liveTurn.delete(options.sessionId);
         hub.flush(`live-turn:${options.sessionId}`, {
           kind: "live-turn",
