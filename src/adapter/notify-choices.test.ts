@@ -280,6 +280,17 @@ const req = (id: string, event: NotifyRequest["event"]): NotifyRequest => ({
     `https://hook.example/t ${basic}`,
     `https://hook.example/moved ${basic}`,
   ]);
+
+  // A bare `%` is a password people really have; it is no escape, so it goes out as written.
+  await writeNotifyConfig(dir, {
+    webhookUrl: "https://m%C3%A9:100%pw@hook.example/t",
+    openUrl: null,
+  });
+  assert.equal((await deliver(dir, note, () => {}, fake)).webhook, "ok");
+  assert.equal(
+    seen.at(-1),
+    `https://hook.example/t Basic ${Buffer.from("mé:100%pw").toString("base64")}`,
+  );
 }
 
 // What leaves the box has tokens masked, whatever `redactSecrets` says: the title and the detail

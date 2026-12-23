@@ -203,6 +203,16 @@ const topicOf = (session: string | null): string =>
 const shownText = (note: Note): string =>
   note.detail === undefined ? note.message : `${note.message}\n${note.detail}`;
 
+/** A user or password out of an address, its `%40` style escapes undone. One with a `%` that is no
+ *  escape is taken as written: a URL keeps such a password as it was typed. */
+const decoded = (part: string): string => {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+};
+
 /** POST `note` to the webhook as JSON; resolves `ok`, or the failure as text (after one `warn`
  *  line). Never rejects. Redirects are followed by hand, at most WEBHOOK_HOPS, and only to the
  *  saved URL's own host and port (an `http:` to `https:` upgrade on default ports, a moved path;
@@ -241,7 +251,7 @@ async function sendWebhook(
 
     // fetch refuses an address with a user and password in it, and its error quotes them.
     if (hook.username !== "" || hook.password !== "") {
-      const pair = `${decodeURIComponent(hook.username)}:${decodeURIComponent(hook.password)}`;
+      const pair = `${decoded(hook.username)}:${decoded(hook.password)}`;
       headers.set("authorization", `Basic ${Buffer.from(pair).toString("base64")}`);
       hook.username = "";
       hook.password = "";
