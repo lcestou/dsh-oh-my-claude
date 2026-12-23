@@ -7209,7 +7209,8 @@ console.log("command-catalog-live ok");
 // saved before the stamps counts as seen now, and a restore re-bridges names without stamping them.
 {
   const dir = tempDir("omc-catalog-age-");
-  const now = 1_800_000_000_000;
+  // The real clock: `loadCommandCatalog` ages the names against it.
+  const now = Date.now();
 
   await writeFile(joinPath(dir, "commands.json"), JSON.stringify(["gone-repo-cmd", "llama"]));
   await saveCommandCatalog(dir, ["llama"], now);
