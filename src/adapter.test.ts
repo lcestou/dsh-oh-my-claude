@@ -6476,7 +6476,26 @@ console.log("pending-notice ok");
       HOME_URL: "http://h:8080/a",
     })("postgres://app:db-value-1@db:5432/x PW=db-value-1 http://h:8080/a"),
     "postgres://app:[redacted:DATABASE_URL]@db:5432/x PW=[redacted:DATABASE_URL] http://h:8080/a",
-  ); // One that is an ordinary word is masked where it stands in an address and nowhere else, or every
+  );
+
+  // Letters alone do not make a word: a random password is masked wherever it shows up.
+  for (const pw of ["qXvTzRbNmKpL", "kfjwqzxhbtrm", "XKCDabcd1234"]) {
+    assert.equal(
+      buildRedactor({ DATABASE_URL: `postgres://app:${pw}@db/x` })(`PGPASSWORD=${pw} psql`),
+      "PGPASSWORD=[redacted:DATABASE_URL] psql",
+      pw,
+    );
+  }
+
+  // The database's own name and a stock password with a number behind it count as words.
+  assert.equal(
+    buildRedactor({
+      A_URL: "postgres://app:storefront@db:5432/storefront?ssl=1",
+      B_URL: "mysql://root:Changeme2024@db/x",
+    })("storefront Changeme2024 :storefront@db :Changeme2024@db"),
+    "storefront Changeme2024 :[redacted:A_URL]@db :[redacted:B_URL]@db",
+  );
+  // One that is an ordinary word is masked where it stands in an address and nowhere else, or every
   // "postgresql" and "password" in the output would be altered for good.
   assert.equal(
     buildRedactor({
