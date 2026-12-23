@@ -110,6 +110,9 @@ const call = (id: string, name = "Bash"): string =>
     assert.equal((await stat(dest)).mode & 0o077, 0, "nobody else can read the copy");
   }
 
+  // What a copy left behind when dsh ended in the middle of it goes with the next one.
+  await writeFile(`${dest}.tmp`, "x".repeat(100_000));
+  await check("over a cut-off copy", text, 0, lines.length);
   assert.deepEqual(readdirSync(join(dir, "made")), ["NEW.jsonl"], "no temp file is left");
 
   const other = join(dir, "none", "NEW.jsonl");

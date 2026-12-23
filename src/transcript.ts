@@ -4,7 +4,6 @@
 import type { CronResult } from "./cron-time.js";
 import { TYPED_META, isTypedSteerUuid } from "./typed-steers.js";
 import { stringOf, isJsonValue } from "./decode.js";
-import { randomUUID } from "node:crypto";
 import { mkdir, open, readdir, rename, rm, stat } from "node:fs/promises";
 import type { Stats } from "node:fs";
 import { eachLineAt, sizeAt } from "./remote-fs.js";
@@ -1851,8 +1850,8 @@ export async function readTranscript(
   const dir = subagentsDir(path);
   const texts = new Map<string, string>();
 
-  // One file at a time: 26 at once held 240 MB more than the transcript itself (2026-12-23).
-  for (const [callId, agentId] of folded.agents) {
+  /** Reads one subagent's file and keeps what it said. */
+  const read = async ([callId, agentId]: [string, string]): Promise<void> => {
     const rows: Array<Rec> = [];
 
     // A subagent file that is not there is normal: the directory is a 2.1 addition, and a run the
@@ -1867,6 +1866,16 @@ export async function readTranscript(
 
     if (found) {
       texts.set(callId, subagentText(rows));
+    }
+  };
+
+  // Here one at a time: 26 at once held 240 MB more than the transcript itself (2026-12-23). Over ssh
+  // the files are small and each is a round trip, or a timeout when the box went away.
+  if (box.sshHost) {
+    await Promise.all([...folded.agents].map(read));
+  } else {
+    for (const agent of folded.agents) {
+      await read(agent);
     }
   }
 
@@ -2082,8 +2091,9 @@ export async function forkTranscriptTo(
   }
 
   await mkdir(dirname(dest), { recursive: true });
-  const tmp = `${dest}.tmp-${randomUUID()}`;
-  const file = await open(tmp, "wx", 0o600);
+  // Always the same name: a copy that dsh's end cut short is written over by the next try.
+  const tmp = `${dest}.tmp`;
+  const file = await open(tmp, "w", 0o600);
 
   try {
     let copied = 0;
