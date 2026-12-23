@@ -268,8 +268,8 @@ if (process.platform !== "win32") {
     ["a.ts", 'const auth = "http://localhost8080x";'],
     ["a.sh", 'echo "$REGISTRY" | docker login --password-stdin'],
     ["conf/a.yml", manifest("ConfigMap", "postgres-main")],
-    ["conf/a.yml", manifest("Secret", "{{ .Values.db | b64enc }}")],
-    ["conf/a.yml", manifest("Secret", "$DB_VALUE")],
+    ["conf/a.yml", "data:\n  db: {{ .Values.db | b64enc }}\nkind: Secret\n"],
+    ["conf/a.yml", "data:\n  db: $DB_VALUE\nkind: Secret\n"],
   ];
 
   for (const [path, text] of held) {
