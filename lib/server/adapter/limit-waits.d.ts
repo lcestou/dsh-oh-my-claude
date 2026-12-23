@@ -8,7 +8,7 @@ export type LimitOutcome = "sent" | "gone" | "waits" | "unsent";
 export interface LimitHost {
     /** False once a reload replaced this adapter: the new one has read the same waits from disk. */
     active: () => boolean;
-    /** Whether the session runs on another mount, which keeps its own copy of the wait. */
+    /** Whether the session was moved to another mount: its wait here is over. */
     elsewhere: (sessionId: string) => boolean;
     parentOf: (sessionId: string) => Promise<string | undefined>;
     proceed: (sessionId: string) => Promise<LimitOutcome>;
@@ -42,6 +42,9 @@ export declare class LimitWaits {
     private waits;
     /** Refusals in a row that named no time, by session. */
     private blindTries;
+    /** The time a session was let go on for, until its turn begins: refused after all, with no time
+     *  named, it waits for that one again. */
+    private wentFor;
     private running;
     private look;
     /** Holds nothing yet: the adapter arms what the last dsh left on disk. */
@@ -52,7 +55,9 @@ export declare class LimitWaits {
      *  turn replaced) still holds when it is ahead, and otherwise the session tries again after a
      *  while, later each time. */
     refused(sessionId: string, resetAt: number | undefined, before: number | undefined): void;
-    /** Forget the session's wait and answer the time it was for. */
+    /** The time the session waits for, or was just let go on for; undefined when it does neither. */
+    until(sessionId: string): number | undefined;
+    /** Forget the session's wait and answer the time it was for, as `until` does. */
     clear(sessionId: string): number | undefined;
     /** The session's turn was answered: the next refusal without a time starts from the first try. */
     answered(sessionId: string): void;

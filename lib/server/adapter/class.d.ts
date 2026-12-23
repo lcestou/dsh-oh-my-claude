@@ -1839,12 +1839,15 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  session events, across a restart too. Source-agnostic: works for dsh's own todo tool.
      *  Scans from the tail and stops at the newest list, so a long session pays a few events, not all. */
     restoreTodos(sessionId: string): void;
+    /** The waits of the instance mounted now. A step can outlive a reload, and a wait armed on the
+     *  replaced instance would never end. */
+    private currentLimitWaits;
     /** What the waits for a usage reset ask of this adapter (`LimitWaits`). */
     private limitHost;
     /** The plan usage of the box a session runs on, read at most once a minute for all of them. */
     private usageForLimit;
-    /** When the limit that holds this session resets, by `reply`; undefined when none does. */
-    private limitedUntil;
+    /** The model the session's next request runs on; undefined when dsh has not loaded it. */
+    private limitModel;
     /** The wait fired. Two things may have changed meanwhile: the session may have been rerouted
      *  to another provider (then the notice would reach a model the limit never touched), and the
      *  account may still be capped (another window, another login, a moved reset). Check both
