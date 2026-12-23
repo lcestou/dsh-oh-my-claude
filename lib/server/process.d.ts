@@ -575,6 +575,10 @@ export interface RewindResult {
     insertions?: number;
     deletions?: number;
 }
+/** Make `id`, written from the messages `keys`, the prompt of the turn on `proc`, and forget where the
+ *  last one stood. With no `id` the turn has written none. Not a method: a process outlives a hot
+ *  reload of the plugin, and one started by the build before has only that build's methods. */
+export declare function trackPrompt(proc: Pick<ClaudeProcess, "promptId" | "promptKeys" | "promptQueued" | "promptStarted" | "onPromptDropped">, id: string | undefined, keys?: ReadonlySet<string>): void;
 /** Whether a `cancel_async_message` reply says the CLI gave the message back. False for anything
  *  else, including a reply shape a newer CLI changed, so a doubt reads as "already sent". */
 export declare function decodeCancelled(v: JsonValue | undefined): boolean;
@@ -1217,6 +1221,8 @@ export declare class ClaudeProcess {
     /** The uuid of the prompt this turn wrote (`TurnPrep.promptId`); undefined on a turn that wrote
      *  none. Kept across the steps of a turn, whose result can come several steps later. */
     promptId: string | undefined;
+    /** The messages (`steerKey`) that prompt was written from. */
+    promptKeys: ReadonlySet<string>;
     /**
      * That prompt waits in the CLI behind a turn the CLI runs by itself: resumed with a background
      * command left over, it answers that notice first. A `result` marked with an `origin` then ends
@@ -1225,6 +1231,11 @@ export declare class ClaudeProcess {
      * 2026-12-23 on 2.1.250, 2.1.299 and 2.1.357; 2.1.200 sends no such frames, and nothing is skipped).
      */
     promptQueued: boolean;
+    /** The CLI has begun to answer that prompt. Noted as the frame arrives, read by a turn or not. */
+    promptStarted: boolean;
+    /** Called once when the CLI gives that prompt up before beginning it: it is in neither Claude's
+     *  memory nor its transcript. Set by a Stop, forgotten with the next prompt. */
+    onPromptDropped: (() => void) | undefined;
     /** When this turn's prompt was written, for time-to-first-token; 0 once a result has read it. */
     promptSentAt: number;
     /** `total_cost_usd` and `duration_api_ms` as of the last result frame. Both are running totals
@@ -1309,6 +1320,11 @@ export declare class ClaudeProcess {
     private release;
     /** Terminate the child while it is alive, so killing an already-dead process is a no-op. */
     kill(): void;
+    /** Follow this turn's prompt through its `command_lifecycle` frames. `cancelled` also ends a prompt
+     *  that was stopped while Claude answered it, so it means "given up" only with no `started` before.
+     *  The reply to `cancel_async_message` does not tell: 2.1.357 answers `cancelled: false` and drops
+     *  the prompt all the same (probed 2026-12-23). A line that is not JSON is left to the queue. */
+    private notePromptState;
     /** Queue a synthetic event for the turn loop (the MCP bridge relaying a dsh tool call). */
     inject(event: ClaudeEvent): void;
     /** True when `line` is a `prompt_suggestion` frame, which is then consumed; it is stored on

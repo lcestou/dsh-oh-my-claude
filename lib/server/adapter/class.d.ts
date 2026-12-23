@@ -66,6 +66,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** The abort signal of each session's running dsh turn, also while it waits on a dsh tool and no
      *  step of it is streaming here: aborted before the turn has ended means it was stopped. */
     turnSignals: Map<string, AbortSignal>;
+    /** Messages (`steerKey`) by session that a Stop took back before Claude began them. They go out
+     *  with the next prompt, also through a new process: the person may write again an hour later. */
+    takenBack: Map<string, ReadonlySet<string>>;
     /** Per session cut by a restart, the wait for the notice that continues it. */
     reattaching: Map<string, Promise<boolean>>;
     processes: Map<string, ClaudeProcess>;
@@ -1748,6 +1751,11 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** `messages` without a prompt that was stopped before it drew a reply. dsh lists it again beside
      *  whatever comes next, and an aside or a terminal's turn must not start that work again. */
     private withoutStopped;
+    /** `messages` with what a Stop took back placed after the last reply, where the next prompt is
+     *  read from: Claude's own turn may have spoken before the Stop, and dsh logs that as a reply to
+     *  them. A turn dsh opened only to show Claude's output leaves them out, so it does not start the
+     *  stopped work. A message no longer in the session (rewound) stays gone. */
+    private withTakenBack;
     /**
      * How this dsh request continues the session's Claude process, if at all:
      * - `relay`: parked on relayed tool call(s) and dsh brought every result: answer them, keep going.
@@ -1809,6 +1817,12 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  idle CLI answers an interrupt with no result at all (probed on 2.1.355), so none is owed, and
      *  waiting for one swallowed the next background reply's wake. */
     private interruptCli;
+    /** On a Stop: ask the CLI for this turn's prompt back when Claude has not begun it. An interrupt
+     *  stops only what runs, so a prompt just written, or behind a turn of Claude's own, outlived it
+     *  and was answered after the Stop (probed on 2.1.250 and 2.1.357). Given up by the CLI, its
+     *  messages go out with the next prompt. Nothing happens on a CLI that keeps the prompt: the
+     *  interrupt then ends it like any other. */
+    private takeBackPrompt;
     /** Why a turn that neither finished nor parked ended. */
     endReason(proc: ClaudeProcess, options: SessionOptions, idle: boolean): FinishReason;
     /** The persistent turn loop: drive one session's turn end to end. Stream the chunks, relay

@@ -49,6 +49,9 @@ export declare const ACCESS_MODES: unique symbol;
 export declare const WAITING_SWEPT: unique symbol;
 /** Sessions being told about their lost jobs right now, shared by both copies across a hot reload. */
 export declare const TELLING_JOBS: unique symbol;
+/** Messages by session that a Stop took back before Claude began them, on globalThis: they wait for
+ *  the person's next message, and the plugin can be reloaded before that comes. */
+export declare const TAKEN_BACK: unique symbol;
 /** The agents whose agent-scoped `/compact` is mounted, on globalThis: the registration lives under the agent, so it outlasts the adapter instance that made it and a reloaded instance must find it there instead of mounting a second. */
 export declare const COMPACT_OWNED: unique symbol;
 /** The same brand dsh-llm puts on GenerateOptions.sessionId, so ids flow through without casts. */
