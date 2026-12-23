@@ -15,8 +15,8 @@ export interface LimitHost {
     parentOf: (sessionId: string) => Promise<string | undefined>;
     proceed: (sessionId: string) => Promise<LimitOutcome>;
     /** The reset of a window that still holds the session, `open` when none does, or `unknown`.
-     *  `resetAt` is the reset the session waits for. */
-    standing: (sessionId: string, resetAt: number) => Promise<number | "open" | "unknown">;
+     *  With `named`, the reset a refusal named, figures a little behind it count as full. */
+    standing: (sessionId: string, named?: number) => Promise<number | "open" | "unknown">;
     /** Keep the wait for the next dsh, or forget it. */
     save: (sessionId: string, wait: StoredWait | undefined) => void;
     note: (line: string) => void;
@@ -29,6 +29,8 @@ interface Wait {
     /** The limit was seen to stand, so a later look that finds it gone means it was lifted. A wait
      *  whose limit the usage figures never show is left to its own time. */
     seen: boolean;
+    /** The figures showed the limit at its cap, so from then on less than that means it was lifted. */
+    full: boolean;
     /** `resetAt` is a guess: the refusal named no time. */
     blind: boolean;
     tries: number;
@@ -60,7 +62,7 @@ export declare class LimitWaits {
     private look;
     /** When the planned look comes; Infinity with none planned. */
     private lookAt;
-    /** Looks in a row without an answer about a limit not seen yet. */
+    /** Looks in a row that did not show a limit not seen yet. */
     private misses;
     /** Holds nothing yet: the adapter arms what the last dsh left on disk. */
     constructor(host: LimitHost);
@@ -84,6 +86,8 @@ export declare class LimitWaits {
     refused(sessionId: string, resetAt: number | undefined, before: number | undefined): void;
     /** The time the session waits for, or was just let go on for; undefined when it does neither. */
     until(sessionId: string): number | undefined;
+    /** The reset the session waits for while the usage figures have not shown it at its cap yet. */
+    lagging(sessionId: string): number | undefined;
     /** Forget the session's wait and answer the time it was for, as `until` does. */
     clear(sessionId: string): number | undefined;
     /** The subagents of `leadId` that are in line to go on, or go on soon after a throttled turn, and
@@ -108,7 +112,7 @@ export declare class LimitWaits {
     /** Look at the usage and plan the next look while a session still waits. Never rejects. */
     private lookAndPlan;
     /** Let sessions go on whose limit was lifted before its time, and give a guessed wait the real
-     *  time once the usage figures name it. True when a limit not seen yet got no answer. */
+     *  time once the usage figures name it. True when a limit not seen yet was not shown. */
     private lookNow;
 }
 export {};
