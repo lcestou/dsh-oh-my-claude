@@ -12,15 +12,11 @@ import { fileURLToPath } from "node:url";
 const SRC = fileURLToPath(new URL("..", import.meta.url));
 
 /** Files whose `error:` texts are not checked, each with the reason. */
-const SKIP = new Map([
-  ["mcp.ts", "the bridge's answers, read by Claude"],
-  ["routes/files.ts", "not moved to serverText yet"],
-  ["routes/settings.ts", "not moved to serverText yet"],
-]);
+const SKIP = new Map([["mcp.ts", "the bridge's answers, read by Claude"]]);
 
 /** What a refusal says when only a broken caller can meet it. */
 const GUARD =
-  /\b(?:required|must be|not available|not allowed|not found|scope is|transport is|unknown (?:mode|action|session))\b/;
+  /\b(?:required|must be|not available|not allowed|not found|scope is|transport is|unknown (?:mode|action|session|settings scope))\b/;
 
 /** Other English texts that stay, each with the reason. */
 const ALLOWED = new Map([
