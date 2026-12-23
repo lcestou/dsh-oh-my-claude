@@ -8226,10 +8226,21 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     clear();
   }
 
+  /** Wait until the boot pass has found the Claudes that outlived dsh. A Stop ends the wait and
+   *  throws as an aborted turn does. Called only while a pass runs: an await with nothing to wait
+   *  for would let a revive slip in between a turn's look at its process and its spawn. */
+  async pickedUp(pass: Promise<void>, signal?: AbortSignal): Promise<void> {
+    try {
+      await untilAbort(pass, signal);
+    } catch {
+      throw new LlmError("aborted", "ABORTED");
+    }
+  }
+
   /** Reuse the session's process when its spec still matches; otherwise replace it. */
   async acquire(options: SessionOptions, forceFresh?: boolean): Promise<Acquired> {
     if (this.pickingUp) {
-      await this.pickingUp;
+      await this.pickedUp(this.pickingUp, options.signal);
     }
 
     // The turn's abort signal is dropped: a revive long after this turn must not inherit its abort.
@@ -10108,6 +10119,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     if (options.signal) {
       this.turnSignals.set(options.sessionId, options.signal);
+    }
+
+    // Before anything reads the session's process: what this turn sends depends on what the Claude
+    // from before a restart already has, and that one is not registered until it is picked up.
+    if (this.pickingUp) {
+      await this.pickedUp(this.pickingUp, options.signal);
     }
 
     const asides = sideQuestionsIn(options.messages).filter(

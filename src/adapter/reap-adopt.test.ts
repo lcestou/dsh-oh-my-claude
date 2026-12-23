@@ -4,6 +4,7 @@
 import { strict as assert } from "node:assert";
 import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { asSessionId } from "../dsh.js";
 import { markBusy, takeInterrupted } from "../state.js";
 import type { LiveTask } from "../translator.js";
 import { ClaudeCodeAdapter } from "./class.js";
@@ -283,10 +284,50 @@ const WEB = "/home/u/.dsh/profiles/web";
 
   const pass = adapter.adoptKeepers();
   assert.ok(adapter.pickingUp, "turns wait from the first moment");
+
+  // A message typed meanwhile looks at the lead only once it is registered, or the prompt the
+  // restart cut would go out again beside it; a Stop ends that wait.
+  const plan = adapter.continuationFor;
+  let foundFirst: boolean | undefined;
+  adapter.continuationFor = () => {
+    foundFirst = adapter.processes.has(registryKey(adapter.providerId, "s-old-lead"));
+    throw new Error("seen enough");
+  };
+
+  const typed = assert.rejects(
+    adapter
+      .turn({
+        provider: "claude-code",
+        model: "m",
+        sessionId: asSessionId("s-old-lead"),
+        messages: [],
+      })
+      .next(),
+    /seen enough/,
+  );
+
+  const stop = new AbortController();
+
+  const cut = adapter
+    .turn({
+      provider: "claude-code",
+      model: "m",
+      sessionId: asSessionId("s-gone-0"),
+      messages: [],
+      signal: stop.signal,
+    })
+    .next();
+
+  stop.abort();
+  await assert.rejects(cut, /aborted/);
+  assert.ok(adapter.pickingUp, "the Stop did not have to wait for the pass");
   const uncleared = adapter.pickingUp.then(() => gone.filter((dir) => existsSync(dir)).length);
   await adapter.resumeInterrupted(busyPath);
   assert.equal(nudged, 0, "the old lead is found before the notices go out");
   assert.equal(await uncleared, gone.length, "ended ones are cleared after it");
+  await typed;
+  assert.equal(foundFirst, true, "the turn waited for its Claude");
+  adapter.continuationFor = plan;
   await pass;
   assert.equal(adapter.pickingUp, undefined);
   assert.ok(existsSync(lead) && !gone.some((dir) => existsSync(dir)));
