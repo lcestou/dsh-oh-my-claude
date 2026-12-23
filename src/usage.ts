@@ -542,6 +542,33 @@ export const SAME_RESET_MS = 10 * 60_000;
  *  this share on they still show that limit. */
 const NAMED_FULL_PERCENT = 90;
 
+/** Whether a window is at its cap, or near enough when a refusal named its reset. */
+function isFull(w: { usedPercent: number; resetsAt: number | null }, named?: number): boolean {
+  const isNamed =
+    named !== undefined && w.resetsAt !== null && Math.abs(w.resetsAt - named) <= SAME_RESET_MS;
+
+  return w.usedPercent >= (isNamed ? NAMED_FULL_PERCENT : 100);
+}
+
+/** What the usage figures say about a waiting session on `model`: the reset of the window that holds
+ *  it, `open` when none does, `unknown` when they cannot tell. */
+export function limitStanding(
+  reply: UsageReply,
+  model: string | undefined,
+  named?: number,
+): number | "open" | "unknown" {
+  // Extra usage switched on lets Claude go on for money: the person's message starts that.
+  if (!reply.ok || reply.extraUsage) {
+    return "unknown";
+  }
+
+  // A session dsh has not loaded names no model, and a full window of one may be its own.
+  const unsure =
+    model === undefined && reply.windows.some((w) => w.model !== undefined && isFull(w, named));
+
+  return stillLimitedUntil(reply, Date.now(), model, named) ?? (unsure ? "unknown" : "open");
+}
+
 /** The reset instant of a window still at its cap, or undefined when nothing blocks a request of a
  *  session on `model`: a full week of another model does not hold it up. A reply that could not be read answers undefined too: the wake then finds out by trying.
  *  `named` is the reset a refusal named, for a caller that watches that limit. */
@@ -560,9 +587,7 @@ export function stillLimitedUntil(
       return [];
     }
 
-    const isNamed = named !== undefined && Math.abs(w.resetsAt - named) <= SAME_RESET_MS;
-
-    return w.usedPercent >= (isNamed ? NAMED_FULL_PERCENT : 100) ? [w.resetsAt] : [];
+    return isFull(w, named) ? [w.resetsAt] : [];
   });
 
   return resets.length > 0 ? Math.max(...resets) : undefined;

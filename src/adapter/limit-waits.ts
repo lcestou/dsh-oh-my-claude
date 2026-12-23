@@ -49,7 +49,7 @@ const LOOK_FIRST_MS = 10_000;
 
 const LOOK_EVERY_MS = 10 * 60_000;
 
-/** The next look after one that got no answer about a limit not seen yet, and how many in a row come
+/** The next look after one that did not show a limit not seen yet, and how many in a row come
  *  that soon: a limit lifted before it was seen is not noticed. */
 const LOOK_AGAIN_MS = 3 * 60_000;
 
@@ -69,8 +69,8 @@ export interface LimitHost {
   parentOf: (sessionId: string) => Promise<string | undefined>;
   proceed: (sessionId: string) => Promise<LimitOutcome>;
   /** The reset of a window that still holds the session, `open` when none does, or `unknown`.
-   *  `resetAt` is the reset the session waits for. */
-  standing: (sessionId: string, resetAt: number) => Promise<number | "open" | "unknown">;
+   *  With `named`, the reset a refusal named, figures a little behind it count as full. */
+  standing: (sessionId: string, named?: number) => Promise<number | "open" | "unknown">;
   /** Keep the wait for the next dsh, or forget it. */
   save: (sessionId: string, wait: StoredWait | undefined) => void;
   note: (line: string) => void;
@@ -84,6 +84,8 @@ interface Wait {
   /** The limit was seen to stand, so a later look that finds it gone means it was lifted. A wait
    *  whose limit the usage figures never show is left to its own time. */
   seen: boolean;
+  /** The figures showed the limit at its cap, so from then on less than that means it was lifted. */
+  full: boolean;
   /** `resetAt` is a guess: the refusal named no time. */
   blind: boolean;
   tries: number;
@@ -146,7 +148,7 @@ export class LimitWaits {
   private look: NodeJS.Timeout | undefined;
   /** When the planned look comes; Infinity with none planned. */
   private lookAt = Infinity;
-  /** Looks in a row without an answer about a limit not seen yet. */
+  /** Looks in a row that did not show a limit not seen yet. */
   private misses = 0;
 
   /** Holds nothing yet: the adapter arms what the last dsh left on disk. */
@@ -171,7 +173,19 @@ export class LimitWaits {
     );
 
     timer.unref?.();
-    const wait: Wait = { resetAt, timer, due: false, seen, blind, tries, named, throttled };
+
+    const wait: Wait = {
+      resetAt,
+      timer,
+      due: false,
+      seen,
+      full: false,
+      blind,
+      tries,
+      named,
+      throttled,
+    };
+
     this.waits.set(sessionId, wait);
     this.keep(sessionId, wait);
 
@@ -242,6 +256,8 @@ export class LimitWaits {
    *  turn replaced) still holds when it is ahead, and otherwise the session tries again after a
    *  while, later each time. */
   refused(sessionId: string, resetAt: number | undefined, before: number | undefined): void {
+    // Refusals close together share one failed reading: each session gets its own quick looks.
+    this.misses = 0;
     const known = resetAt ?? (before !== undefined && before > Date.now() ? before : undefined);
 
     if (known !== undefined) {
@@ -267,6 +283,15 @@ export class LimitWaits {
   /** The time the session waits for, or was just let go on for; undefined when it does neither. */
   until(sessionId: string): number | undefined {
     return this.waits.get(sessionId)?.resetAt ?? this.wentFor.get(sessionId);
+  }
+
+  /** The reset the session waits for while the usage figures have not shown it at its cap yet. */
+  lagging(sessionId: string): number | undefined {
+    const wait = this.waits.get(sessionId);
+
+    return wait === undefined || wait.full || wait.blind || wait.throttled > 0
+      ? undefined
+      : wait.resetAt;
   }
 
   /** Forget the session's wait and answer the time it was for, as `until` does. */
@@ -457,7 +482,7 @@ export class LimitWaits {
   }
 
   /** Let sessions go on whose limit was lifted before its time, and give a guessed wait the real
-   *  time once the usage figures name it. True when a limit not seen yet got no answer. */
+   *  time once the usage figures name it. True when a limit not seen yet was not shown. */
   private async lookNow(): Promise<boolean> {
     let missed = false;
 
@@ -471,14 +496,21 @@ export class LimitWaits {
         continue;
       }
 
-      const standing = await this.host.standing(id, wait.resetAt);
+      const atCap = await this.host.standing(id);
+
+      if (atCap !== "open" && atCap !== "unknown" && atCap > wait.resetAt - SAME_RESET_MS) {
+        wait.full = true;
+      }
+
+      const standing = wait.full ? atCap : await this.host.standing(id, this.lagging(id));
 
       if (this.waits.get(id) !== wait || wait.due) {
         continue;
       }
 
+      missed ||= !wait.seen && (standing === "open" || standing === "unknown");
+
       if (standing === "unknown") {
-        missed ||= !wait.seen;
         continue;
       }
 
