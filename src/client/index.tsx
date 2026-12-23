@@ -47,7 +47,7 @@ import { DockStatus, RowMark, watchEventStream, watchTurnStatus } from "./turn-s
 import { Boxes, Card, useBoxList } from "./boxes.js";
 import { Accounts } from "./accounts.js";
 import { Sessions } from "./sessions-tab.js";
-import { CostLine } from "./cost.js";
+import { CostLine, watchPlanLogin } from "./cost.js";
 import {
   ClaudeUpdateSwitch,
   CompactNudgeSwitch,
@@ -209,6 +209,7 @@ export function apply(ctx: ClientCtx) {
   reapplyTheme();
   window.addEventListener(HINTS_EVENT, reapplyTheme);
   whenContextGone(() => window.removeEventListener(HINTS_EVENT, reapplyTheme));
+  watchPlanLogin();
   // Each box's colour on its Claude model names, picked or automatic.
   whenContextGone(startBoxColours());
 
