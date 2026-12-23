@@ -1895,7 +1895,7 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  before the notice goes out; a probe that cannot answer lets the wake try. Extra usage turned
      *  on meanwhile needs no detection: a prompt cancels the wait, and once Claude runs, its own
      *  rate_limit_event says whether credits cover the overflow. */
-    continueAfterLimit(sessionId: string, probe?: () => Promise<UsageReply>): Promise<LimitOutcome>;
+    continueAfterLimit(sessionId: string, probe?: () => Promise<UsageReply>, holds?: () => boolean): Promise<LimitOutcome>;
     /** The provider a session runs on, resolved the way dsh's session controller does: the newest
      *  pick in its log, else the provider its last request ran on, else the box's default model.
      *  Undefined when the session cannot be read; the default is not guessed then, because
