@@ -309,6 +309,7 @@ export function apply(ctx: PluginContext, config: Schemastery.TypeT<typeof Confi
     // SAFETY: cordis hands services untyped; dsh's subprocess seam is what this key holds
     adapter.subprocess = host.subprocess;
   });
+
   // Each of the two services that tell the shield may come last, and the account and box mounts read
   // them through this one.
   const followAll = () => {
