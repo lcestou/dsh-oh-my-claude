@@ -15,7 +15,7 @@ import type { PluginContext } from "../dsh.js";
 import type { WorkspaceDiff } from "../process.js";
 import type { WorkspaceDiffReply } from "./types.js";
 import type { OpinionFinding } from "../prompts.js";
-import { secretName, secretText, valuesIn, WITHHELD_NOTE } from "./opinion-secrets.js";
+import { PROMPT, secretName, secretText, valuesIn, WITHHELD_NOTE } from "./opinion-secrets.js";
 import type { Withheld } from "./opinion-secrets.js";
 
 /** The model that reviews, and whether it runs on its own after every turn that changed files.
@@ -154,9 +154,6 @@ export function changedPaths(before: TreeMarks | undefined, after: TreeMarks): A
   return [...after].flatMap(([path, mark]) => (before.get(path) === mark ? [] : [path]));
 }
 
-/** What the person typed is read for secrets as a page of prose is. */
-const PROMPT = "prompt.md";
-
 /** The user message the reviewer reads: the request, then each changed file in diff order until
  *  the cap: a tracked file as its diff hunks, a new file whole. The first file always goes, cut at the cap if it alone is over, because a review
  *  with no diff in it is worthless. `reviewed` counts the files that went in. */
@@ -166,6 +163,7 @@ export function reviewInput(
   paths: ReadonlyArray<string>,
   texts: ReadonlyMap<string, string>,
   withheld: ReadonlyMap<string, Withheld> = new Map(),
+  values: ReadonlyArray<string> = [],
 ) {
   const wanted = new Set(paths);
   const parts: Array<string> = [];
@@ -178,7 +176,11 @@ export function reviewInput(
 
     let part: string;
     const kept = withheld.get(f.path);
-    const name = secretText(f.path) ? "(a file whose name looks like a secret)" : f.path;
+
+    // Each folder and name by itself: `src/password.ts => token2.ts` sets nothing.
+    const name = f.path.split(/[/\\{}]| => /).some((word) => secretText(word))
+      ? "(a file whose name looks like a secret)"
+      : f.path;
 
     if (kept !== undefined) {
       part = `--- ${name} (${f.untracked ? "new file, " : ""}${WITHHELD_NOTE[kept]})`;
@@ -214,9 +216,10 @@ export function reviewInput(
   }
 
   // Judged whole, before the cut could halve a secret into something that no longer looks like one.
-  const req = secretText(request, PROMPT)
-    ? "(not sent: it seems to hold a secret)"
-    : request.trim().slice(0, REQUEST_CAP) || "(no request text)";
+  const req =
+    secretText(request, PROMPT) || values.some((v) => request.includes(v))
+      ? "(not sent: it seems to hold a secret)"
+      : request.trim().slice(0, REQUEST_CAP) || "(no request text)";
 
   return { text: `Request:\n${req}\n\nDiff:\n${parts.join("\n\n")}`, reviewed };
 }
@@ -332,6 +335,8 @@ interface Row {
 interface NewFiles {
   texts: Map<string, string>;
   withheld: Map<string, Withheld>;
+  /** What the held-back files set, looked for in the prompt too. */
+  values: Array<string>;
 }
 
 /** The text of a tracked file's diff as it was and as it is now, without the marks in front. Apart,
@@ -350,13 +355,17 @@ const sidesOf = (f: WorkspaceDiff["files"][number]): Array<string> =>
  *  file's hunks, removed and unchanged lines included. */
 export function withheldIn(diff: WorkspaceDiff): Map<string, Withheld> {
   const withheld = new Map<string, Withheld>();
-  const values = heldValues(diff);
 
   for (const f of diff.files) {
-    if (
-      secretName(f.path) ||
-      sidesOf(f).some((text) => secretText(text, f.path) || values.some((v) => text.includes(v)))
-    ) {
+    if (secretName(f.path) || sidesOf(f).some((text) => secretText(text, f.path))) {
+      withheld.set(f.path, "secret");
+    }
+  }
+
+  const values = heldValues(diff, withheld);
+
+  for (const f of diff.files) {
+    if (sidesOf(f).some((text) => values.some((v) => text.includes(v)))) {
       withheld.set(f.path, "secret");
     }
   }
@@ -364,9 +373,17 @@ export function withheldIn(diff: WorkspaceDiff): Map<string, Withheld> {
   return withheld;
 }
 
-/** What the files with a secret-looking name set, as far as the diff shows it. */
-const heldValues = (diff: WorkspaceDiff): Array<string> =>
-  diff.files.flatMap((f) => (secretName(f.path) ? sidesOf(f).flatMap(valuesIn) : []));
+/** How many values of held-back files are looked for elsewhere: each costs a search of every file. */
+const HELD_VALUES = 300;
+
+/** What the held-back files of a diff set, as far as it shows it. */
+function heldValues(diff: WorkspaceDiff, withheld: ReadonlyMap<string, Withheld>): Array<string> {
+  const values = diff.files.flatMap((f) =>
+    withheld.has(f.path) ? sidesOf(f).flatMap((text) => valuesIn(text, secretName(f.path))) : [],
+  );
+
+  return [...new Set(values)].slice(0, HELD_VALUES);
+}
 
 /** Reads the text of up to `NEW_FILES_READ` new files in the diff, each cut to `NEW_FILE_CAP`. One
  *  with a secret-looking name is never read; a link, a path out of the checkout or a text that seems
@@ -375,7 +392,7 @@ const heldValues = (diff: WorkspaceDiff): Array<string> =>
 async function readNewFiles(diff: WorkspaceDiff, read: TurnDeps["read"]): Promise<NewFiles> {
   const texts = new Map<string, string>();
   const withheld = withheldIn(diff);
-  const values = heldValues(diff);
+  const values = heldValues(diff, withheld);
   const readable = diff.files.filter((f) => f.untracked && !f.binary && !withheld.has(f.path));
   await Promise.all(
     readable.slice(0, NEW_FILES_READ).map(async (f) => {
@@ -395,7 +412,7 @@ async function readNewFiles(diff: WorkspaceDiff, read: TurnDeps["read"]): Promis
     }),
   );
 
-  return { texts, withheld };
+  return { texts, withheld, values };
 }
 
 /** The withheld files among `files`, in their order; undefined when none, so the card stays as it
@@ -586,7 +603,7 @@ class SecondOpinions {
       const startedAt = Date.now();
       row.card = { ...kept, state: "running", at, files, model, startedAt };
       this.publish(sessionId);
-      const input = reviewInput(row.request, end.diff, files, end.texts, end.withheld);
+      const input = reviewInput(row.request, end.diff, files, end.texts, end.withheld, end.values);
 
       const call = await prepare(
         { provider: setting.provider, model, maxTokens: REVIEW_MAX_TOKENS },

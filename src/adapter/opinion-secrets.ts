@@ -16,7 +16,7 @@ export type Withheld = "secret" | "symlink" | "outside";
  *  `prod.env.bak`). */
 const SECRET_FILE = new RegExp(
   [
-    String.raw`^\.env(?!ironment)`,
+    String.raw`^\.env(?!ironment|.*\.d\.ts$)`,
     String.raw`(?:^|\.)env\.(?:local|prod\w*|dev\w*|stag\w*|test)$`,
     String.raw`^\.(?:npmrc|netrc|pgpass|pypirc|dockercfg|htpasswd|git-credentials|my\.cnf|s3cfg|boto|yarnrc\.yml)`,
     String.raw`^_netrc$`,
@@ -29,15 +29,7 @@ const SECRET_FILE = new RegExp(
 );
 
 /** Folders whose every file is about credentials. */
-const SECRET_FOLDERS = new Set([
-  ".ssh",
-  ".aws",
-  ".gnupg",
-  ".kube",
-  ".docker",
-  "secrets",
-  "credentials",
-]);
+const SECRET_FOLDERS = new Set([".ssh", ".aws", ".gnupg", ".kube", "secrets", "credentials"]);
 
 /** A name that says the file holds credentials (`secrets.yaml`, `api_tokens.json`, `dbPassword.txt`). */
 const SECRET_WORD =
@@ -46,7 +38,11 @@ const SECRET_WORD =
 /** Source files and pages, which carry such a name for what they do (`credentials.ts`,
  *  `tokens.css`): their text alone decides. */
 const SOURCE =
-  /\.(?:[cm]?[jt]sx?|py|go|rs|rb|java|kt|swift|c|h|cc|cpp|hpp|cs|php|lua|dart|ex|exs|scala|vue|svelte|astro|css|scss|less|html)$/;
+  /\.(?:[cm]?[jt]sx?|py|go|rs|rb|java|kt|swift|c|h|cc|cpp|hpp|cs|php|lua|dart|ex|exs|scala|vue|svelte|astro|css|scss|less|html|twig|hbs|liquid|erb|ejs)$/;
+
+/** Files with such a name that hold no text of their own to keep: pictures, a page's words in other
+ *  languages, a design's colours. Their text is still read. */
+const NAMED_ONLY = /\.(?:svg|png|jpe?g|gif|webp|ico|graphql|tf|po|pot|lock)$|^design[-_.]tokens/;
 
 /** Scripts and queries: code by their name, but their values stand bare as in a data file. */
 const SCRIPT = /\.(?:sh|bash|zsh|fish|ps1|sql)$/;
@@ -65,7 +61,7 @@ function secretFile(name: string): boolean {
 
   return (
     SECRET_FILE.test(name) ||
-    (SECRET_WORD.test(name) && !SOURCE.test(name) && !PROSE.test(name) && !SCRIPT.test(name))
+    (SECRET_WORD.test(name) && ![SOURCE, PROSE, SCRIPT, NAMED_ONLY].some((re) => re.test(name)))
   );
 }
 
@@ -87,8 +83,14 @@ export function secretName(path: string): boolean {
     const parts = one.replaceAll('"', "").trim().split(/[\\/]/);
     const name = parts.pop() ?? "";
 
+    // `locales/en/password.json` holds a page's words.
+    if (parts.some((dir) => /^(?:locales?|i18n|lang|languages|translations|messages)$/.test(dir))) {
+      return SECRET_FILE.test(name);
+    }
+
     return (
       secretFile(name) ||
+      one.endsWith(".docker/config.json") ||
       // A folder of source files may be called after what they do; its data files stay here.
       parts.some((dir) => SECRET_FOLDERS.has(dir) && (dir.startsWith(".") || !SOURCE.test(name)))
     );
@@ -98,15 +100,25 @@ export function secretName(path: string): boolean {
 /** A name that says its value is a secret, also inside a longer one (`DB_PASSWORD`,
  *  `clientSecret`), with the rest of that name. */
 const KEY =
-  /(?:(?<!by|com|sur|tres)pass(?!e[ds]|ing|age|ive|ion|es\b|port|through)(?:word|wd|phrase)?|contrase(?:ñ|n)a|\bclave|pwd|(?<![a-z])pw(?![a-z])|secret|token(?!iz)|credential|identified\s+by|\bx-auth\b|\bpin\b|\bsalt\b|(?:api|access|private|secret|auth|account|signing|encryption|jwt|client|session|master|deploy|license|storage|shared)[_-]?key)[\w-]{0,40}/gi;
+  /(?:(?<!by|com|sur|tres)pass(?!e[ds]|ing|age|ive|ion|es\b|port|through)(?:word|wd|phrase)?|contrase(?:ñ|n)a|\bclave|pwd|(?<![a-z])pw(?![a-z])|secret|(?<!web)token(?!iz)|credential|identified\s+by|\bx-auth\b|\bpin\b|\bsalt\b|(?:api|access|private|secret|auth|account|signing|encryption|jwt|client|session|master|deploy|license|shared)[_ -]?key)[\w-]{0,40}/gi;
 
-/** A name about a secret, not of one: how many, how long, where it is. */
-const ABOUT =
-  /(?:tokens|counts?|limits?|length|size|type|name|ids?|url|uri|path|file|dir|field|input|label|hint|aria|title|placeholder|expir\w*|endpoint|usage|budget|total|regex|pattern|_re)$/i;
+/** Last words of a name about a secret, not of one: how many, how long, where it is. */
+const ABOUT = new Set(
+  "tokens count counts limit limits length size type types name id ids url uri path file dir field input label hint aria title placeholder expiry expires expiration endpoint usage budget total regex pattern re ref refs hash".split(
+    " ",
+  ),
+);
+
+/** Whether `name` only speaks about a secret. A list of tokens (`rest` opens one) holds them. */
+const about = (name: string, rest: string): boolean => {
+  const word = name.split(/[_-]|(?<=[a-z\d])(?=[A-Z])/).pop() ?? "";
+
+  return ABOUT.has(word.toLowerCase()) && !/^\s*["']?\s*[:=]\s*\[/.test(rest);
+};
 
 /** Values that say there is none, and types. */
 const EMPTY =
-  /^(?:true|false|null|none|nil|undefined|yes|no|string|str|text|bytes|boolean|bool|number|int|required|optional|varchar.*|<.*>|\*+|x+|\.+|-+)$/i;
+  /^(?:true|false|null|none|nil|undefined|yes|no|string!?|str|text|bytes|boolean|bool|number|int|required|optional|(?:var)?char\w*(?:\(.*)?|character|varying.*|@db\..*|write|read|inherit|object|<.*>|\*+|x+|\.+|-+)$/i;
 
 /** A quoted literal; the other quote marks and spaces may stand inside. */
 const LITERAL = /(["'`])((?:(?!\1)[^\\\n]|\\.){4,200})\1/g;
@@ -115,14 +127,47 @@ const LITERAL = /(["'`])((?:(?!\1)[^\\\n]|\\.){4,200})\1/g;
  *  of megabytes costs its length and not its square. */
 const REACH = 300;
 
-/** Whether a quoted literal can be the secret. Not a template around a variable, a name of one
- *  (`"DB_PASSWORD"`, `"secondOpinion.token"`), or a sentence for people. */
-const literalSecret = (value: string): boolean =>
-  !EMPTY.test(value) &&
-  !/\$\{[^}]*\}|^\{\{.*\}\}$|^\}/.test(value) &&
-  !/^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(value) &&
-  !/^[a-z][A-Za-z]*(?:[.:/-][A-Za-z]+)+$/.test(value) &&
-  !(/^[A-Z][^\d]*\s[^\d]*$/.test(value) && value.length > 20);
+/** A label, a form field or a reference: it names a secret itself and has no digit. */
+const label = (value: string): boolean =>
+  !/\d/.test(value) && /passw|contrase|secret|token|credential|api[ _-]?key/i.test(value);
+
+/** A version number, as a package called after tokens or passwords has behind its name. */
+const VERSION = /^[\^~<>=v]*\d+\.\d+[\w.+-]*$/;
+
+/** Whether `value` mixes letters and digits, as a made-up password does and a word does not. */
+const mixed = (value: string): boolean => /\d/.test(value) && /[a-z]/i.test(value);
+
+/** Whether a name is of something people make up from plain words. The value of another one, a token
+ *  or a key, is random: a short word behind it is a kind or a setting. */
+const madeUp = (name: string): boolean =>
+  /pass|pwd|^pw|contrase|clave|secret|identified/i.test(name);
+
+/** Whether a quoted literal can be the value of `name`. Not a template around a variable, a name of
+ *  one (`"DB_PASSWORD"`, `"secondOpinion.token"`), or a sentence for people; `set` says that the
+ *  value is given to the name directly, where a password may be words too. */
+const literalSecret = (value: string, name: string, set: boolean): boolean => {
+  if (
+    EMPTY.test(value) ||
+    label(value) ||
+    VERSION.test(value) ||
+    /\$\{[^}]*\}|^\{\{.*\}\}$|^\}|^\$[A-Z_]+$/.test(value) ||
+    /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(value)
+  ) {
+    return false;
+  }
+
+  if (!madeUp(name)) {
+    return mixed(value) || (value.length >= 16 && !/\s/.test(value) && !DOTTED.test(value));
+  }
+
+  return (
+    (set && /pass|pwd|contrase|clave/i.test(name)) ||
+    (!DOTTED.test(value) && !(/^[A-Z][^\d]*\s[^\d]*$/.test(value) && value.length > 20))
+  );
+};
+
+/** A key of a word list, a module or a path. */
+const DOTTED = /^[a-z@.][A-Za-z]*(?:[.:/-][A-Za-z]+)+$/;
 
 /** Whether a bare value is code in place of the secret: a call, a member, a type, a variable. */
 const codeValue = (value: string): boolean =>
@@ -136,27 +181,28 @@ const elsewhere = (value: string): boolean =>
 /** Shapes that are a secret by themselves: a login in an address or a command, an Authorization
  *  value, and tokens that `maskSecretText` may not know. */
 const KNOWN_SECRETS: ReadonlyArray<RegExp> = [
-  /:\/\/[^\s/:@"'`]{0,200}:[^\s/@"'`]{1,200}@/,
+  /:\/\/[^\s/:@"'`{]{0,200}:[^\s/@"'`]{1,200}@/,
   /:\/\/[\w-]{16,200}@/,
   /\b(?:basic|bearer)\s+(?=[^\s\d]{0,200}\d)[a-z0-9._~+/-]{12,}/i,
-  /\beyJ[\w-]{8,}\.eyJ[\w-]{8,}/,
+  /(?<![\w-])eyJ[\w-]{8,}\.eyJ[\w-]{8,}/,
   /\b(?:glpat-|xapp-|AIza|[sr]k_(?:live|test)_|hf_|tskey-|shpat_|dop_v1_|SG\.|whsec_|AGE-SECRET-KEY-)[\w-]{16,}/,
   /discord(?:app)?\.com\/api\/webhooks\/\d+\/[\w-]{20,}|hooks\.slack\.com\/services\/\w+\/\w+\/\w+/,
   /\b\d{8,10}:[\w-]{35}\b/,
   /PuTTY-User-Key-File|LS0tLS1CRUdJTi/,
   /\bkey["']?\s*[:=]\s*["'][0-9a-f]{32,}["']/i,
-  /\bvalue:\s*["']?[^\s"'$]{4,}["']?\r?\n\s*name:\s*["']?\w*(?:PASS|SECRET|TOKEN|_KEY)/,
+  /\bvalue:\s*["']?[^\s"'$]{4,200}["']?\n\s{0,40}name:\s*["']?\w*(?:PASS|SECRET|TOKEN|_KEY)/,
   /\brequirepass\s+\S{4,}|\blogin\s+\S{1,100}\s+password\s+\S{4,}/,
-  /^\s*ENV\s+\w*(?:PASS|SECRET|TOKEN|KEY)\w*\s+[^\s=$]{4,}/m,
+  /^[ \t]{0,40}ENV[ \t]+(?=\w{0,60}(?:PASS|SECRET|TOKEN|KEY))\w+[ \t]+[^\s=$]{4,}/m,
+  /<(?:input|meta)\b(?=[^>\n]{0,300}(?:passw|secret|token|api[_-]?key))[^>\n]{0,300}\s(?:value|content)=["'](?=[^"'\n]*\d)[^"'{$<\n]{6,}/i,
   /\s--(?:password|token|secret|api-key)(?:=|\s+)["']?(?![-<$["'])[^\s"'`|]{6,}/,
   /\bcurl\b[^\n]{0,200}\s(?:-u|--user)[\s=]*["']?[^\s:"'$]{1,100}:[^\s"'$]{3,}/,
-  /\b(?:mysql|mysqldump|mariadb)\b[^\n]{0,200}\s-p[^\s"'$]{3,}|\bsshpass\s+-p\s*["']?[^\s"'$]{3,}/,
+  /\b(?:mysql|mysqldump|mariadb)\b[^\n]{0,200}\s-p["']?[^\s"'$]{3,}|\bsshpass\s+-p\s*["']?[^\s"'$]{3,}/,
   /"auth"\s*:\s*"[\w+/=]{8,}"/,
   /\bcookie\b["']?\s*[:=]\s*["']?[\w.-]{1,60}=[\w%.+/-]{8,}/i,
 ];
 
 /** A long random run: a line of a private key whose header is outside the diff, or a bare token. */
-const RUN = /(?<![\w+/=-])[A-Za-z0-9+/_]{40,}={0,2}(?![\w+/-])/g;
+const RUN = /(?<![\w+/=-]|h1:)[A-Za-z0-9+/_]{40,}={0,2}(?![\w+/-])/g;
 
 /** Whether a run mixes cases and digits as random text does; a path or a long name does not, and a
  *  commit id is in one case. At 40 characters it is an AWS secret key's own length. */
@@ -168,6 +214,10 @@ const random = (run: string): boolean =>
 /** A 64-digit hex key, unless its line calls it a checksum. */
 const hexKey = (line: string): boolean =>
   /(?<![\w-])[0-9a-f]{64}(?![\w-])/i.test(line) && !/sha-?\d|sum|digest|hash|integrity/i.test(line);
+
+/** Names looked at in one text. No file people write has more; one that does stays here, so that the
+ *  look never holds dsh up. */
+const NAMES = 5000;
 
 /** What stands behind a secret's name on its own line, or on the next ones when the line ends
  *  there: `password: |`, `name: DB_PASSWORD` with its `value:` below. Comments between are passed. */
@@ -190,15 +240,38 @@ function behind(text: string, from: number): { rest: string; next: string } {
 }
 
 /** What kind of text a secret is looked for in: code, where a bare word is a variable; a page of
- *  prose, where the name is often just a word; or data, where whatever follows the name counts. */
-type Kind = "code" | "prose" | "data";
+ *  prose, where the name is often just a word; the prompt, prose in which people hand a password
+ *  over; or data, where whatever follows the name counts. */
+type Kind = "code" | "prose" | "prompt" | "data";
+
+/** The path to read what the person typed under. */
+export const PROMPT = "(prompt)";
+
+/** The kind of a file, by its name. */
+function kindOf(path: string): Kind {
+  const name = path.toLowerCase();
+
+  if (path === PROMPT) {
+    return "prompt";
+  }
+
+  if (SOURCE.test(name)) {
+    return "code";
+  }
+
+  return PROSE.test(name) ? "prose" : "data";
+}
+
+/** What may stand between a name and a quoted value in prose. */
+const SPOKEN = /^["'`*\s]*(?:[:=|]|is\b|es\b|to\b)?["'`*\s|]*$/;
 
 /** What may stand between a name and a quoted value. In code the value is set, passed next to its
  *  name, or the fallback for a missing one. */
 const JOINS: Record<Kind, RegExp> = {
-  code: /^["'`\]\\]*\s*(?:(?:[:=(]|\?\?=)[^)};]*|,\s*)$/,
-  prose: /^["'`*\s]*(?:[:=|]|is\b|es\b|to\b)?["'`*\s|]*$/,
-  data: /^/,
+  code: /^["'`\]\\]*\s*(?:(?:[:=(]|\?\?=)[^,)};]*(?:\([^)};]*|\([^};]*\)\s*(?:\?\?|\|\||\?:|or)\s*)?|\)\s*(?:\?\?|\|\||\?:|or)\s*|,\s*)$/,
+  prose: SPOKEN,
+  prompt: SPOKEN,
+  data: /^[^;&]*$/,
 };
 
 /** The value a bare text begins with, behind whatever joins it to its name. */
@@ -206,39 +279,63 @@ const VALUE =
   /^[\s"'`*\])\\]*(?:(?::=|=>|[:=>|])[\s*\\"]*)+(?:-\s+|!!\w+\s+|&\w+\s+|<!\[CDATA\[)?([^\s"'`]{4,})/;
 
 /** Values further on, where a digit has to show that they are no plain word: behind a space or a
- *  sign in data, behind a verb in prose. */
+ *  sign in data, behind a verb in prose, a few words on in the prompt. */
 const LOOSE: Record<Exclude<Kind, "code">, RegExp> = {
   data: /[=>|\s]([^\s"'`<>|,;]{6,})/g,
   prose: /\b(?:is|es)\s+["'`*]*([^\s"'`<>|,;]{4,})/g,
+  prompt: /(?<=^[^\n]{0,40})[\s"'`*]([^\s"'`<>|,;/]{6,})(?![^\s"'`,;]*\/)/g,
 };
 
-/** Whether `value` mixes letters and digits, as a made-up password does and a word does not. */
-const mixed = (value: string): boolean => /\d/.test(value) && /[a-z]/i.test(value);
+/** Settings whose value looks made up and is not: an address without a login, a region, a colour, a
+ *  number, a version. */
+const SETTING =
+  /^(?:https?:\/\/[^@]*|localhost.*|[a-z]{2}-[a-z]+-\d|#?[0-9a-f]{3,8}|[\d.,:]+|v?\d+\.\d.*|.*[/\\].*)$/i;
 
-/** Whether the value behind one secret's name is there to be read. */
-function valueShown(text: string, from: number, kind: Kind): boolean {
+/** Versions, files and dates, which mix letters and digits like a password. */
+const ORDINARY = /^[^\w]*v?\d+(?:[.:-]\d+)+|\.[a-z]{1,4}\d?(?::\d+)*[.)]?$/i;
+
+/** Whether the value of `name`, which ends at `from`, is there to be read. */
+function valueShown(text: string, name: string, from: number, kind: Kind): boolean {
   const { rest, next } = behind(text, from);
+
+  if (about(name, rest)) {
+    return false;
+  }
 
   /** Whether a bare value stands for the secret itself. */
   const shown = (value: string | undefined): boolean =>
     value !== undefined &&
     !EMPTY.test(value) &&
+    !label(value) &&
+    !VERSION.test(value) &&
+    !/^(?:type|name|key|kind|format|specifier|version):/.test(value) &&
     !elsewhere(value) &&
     !(kind === "code" && codeValue(value)) &&
-    !(kind === "prose" && /^[[(]/.test(value));
+    !((kind === "prose" || kind === "prompt") && /^[[(]/.test(value));
 
-  // `token === "word"` compares, it does not set.
-  const line = rest.replaceAll(/[!=]==?\s*(["'`])[^"'`]*\1/g, "");
+  // `token === "word"` compares, it does not set; a quote right behind the name closes the name's.
+  const line = rest.replaceAll(/[!=]==?\s*(["'`])[^"'`]*\1/g, "").replace(/^\\?["'`]/, "");
 
   for (const m of line.matchAll(LITERAL)) {
     const value = m[2] ?? "";
+    const gap = line.slice(0, m.index);
+    const set = /^\]?\s*(?::\s*\w+\s*)?(?:[:=]|:=|=>)\s*$/.test(gap);
+
+    // Inside a call the value may be any argument, unless the call takes the secret itself.
+    const argument = /[([]\s*$/.test(gap) && !/^\s*\($/.test(gap);
+    const plain = kind === "code" ? value.length > 4 && !argument : kind === "prompt" && set;
 
     if (
-      JOINS[kind].test(line.slice(0, m.index)) &&
-      literalSecret(value) &&
-      (kind === "data" || (kind === "code" ? value.length > 4 : mixed(value)))
+      JOINS[kind].test(gap) &&
+      literalSecret(value, name, set) &&
+      (kind === "data" || plain || mixed(value))
     ) {
       return true;
+    }
+
+    // This one was the value; what follows belongs to other names.
+    if (set) {
+      break;
     }
   }
 
@@ -251,25 +348,55 @@ function valueShown(text: string, from: number, kind: Kind): boolean {
       next,
     );
 
-  if (below) {
-    const value = below[2] ?? "";
-    // In code a quoted value below counts when the line above it is left open: `password =`.
-    const open = below[1] !== "" && (kind === "data" || /[:=(]\s*$/.test(rest));
-
-    if (open ? literalSecret(value) : (kind === "data" || mixed(value)) && shown(value)) {
-      return true;
-    }
+  if (
+    below &&
+    valueBelow(below[2] ?? "", below[1] !== "", name, rest, kind) &&
+    (kind === "code" || shown(below[2]))
+  ) {
+    return true;
   }
 
   return (
-    kind !== "code" && [...rest.matchAll(LOOSE[kind])].some((m) => mixed(m[1] ?? "") && shown(m[1]))
+    kind !== "code" &&
+    [...rest.matchAll(LOOSE[kind])].some(
+      (m) =>
+        mixed(m[1] ?? "") &&
+        shown(m[1]) &&
+        !SETTING.test(m[1] ?? "") &&
+        !(kind === "prompt" && ORDINARY.test(m[1] ?? "")),
+    )
   );
+}
+
+/** Whether a line under a name can hold its value. In code only a quoted one, and only when the line
+ *  above is left open (`password =`): what follows a function's head is its body. In prose only a
+ *  single word. */
+function valueBelow(
+  value: string,
+  quoted: boolean,
+  name: string,
+  rest: string,
+  kind: Kind,
+): boolean {
+  if (kind === "code") {
+    return quoted && /[:=(]\s*$/.test(rest) && literalSecret(value, name, true);
+  }
+
+  if (kind === "data") {
+    return !quoted || literalSecret(value, name, true);
+  }
+
+  return !/\s/.test(value.trim()) && mixed(value);
 }
 
 /** Whether `written` seems to hold a secret, whatever its file is called. `path` only says how to
  *  read it (`Kind`); without one it is data. */
 export function secretText(written: string, path = ""): boolean {
-  const text = written.replaceAll("\r\n", "\n");
+  // Runs of spaces say nothing and would cost time; a picture's data looks like one long key.
+  const text = written
+    .replaceAll("\r\n", "\n")
+    .replaceAll(/[ \t]{2,}/g, " ")
+    .replaceAll(/data:[a-z]+\/[^,\s]{1,60},[\w+/=]+/g, "");
 
   if (privateKeyText(text) || maskSecretText(text) !== text) {
     return true;
@@ -283,11 +410,12 @@ export function secretText(written: string, path = ""): boolean {
     return true;
   }
 
-  const name = path.toLowerCase();
-  const kind = SOURCE.test(name) ? "code" : PROSE.test(name) ? "prose" : "data";
+  const kind = kindOf(path);
+
+  let names = 0;
 
   for (const m of text.matchAll(KEY)) {
-    if (!ABOUT.test(m[0]) && valueShown(text, m.index + m[0].length, kind)) {
+    if (++names > NAMES || valueShown(text, m[0], m.index + m[0].length, kind)) {
       return true;
     }
   }
@@ -295,13 +423,28 @@ export function secretText(written: string, path = ""): boolean {
   return false;
 }
 
-/** The values a held-back file sets, to know them again in another file: a `.env` moved to a new
- *  name leaves as one deleted file and one new one. Short and plain words are not worth it. */
-export function valuesIn(text: string): Array<string> {
-  return [...text.matchAll(/[:=]\s*["'`]?([^\s"'`]{8,200})/g)].flatMap((m) => {
-    const value = m[1] ?? "";
+/** The values a held-back file sets, to know them again in another file or in the prompt: a `.env`
+ *  moved to a new name leaves as one deleted file and one new one, and a test signs in with the
+ *  password the config sets. `all` takes every setting that looks made up, for a file held back by
+ *  its name; else only what a secret's name is given. */
+export function valuesIn(text: string, all: boolean): Array<string> {
+  return [
+    ...text.matchAll(/([\w.-]{1,60})["'\]]?\s{0,4}[:=]\s{0,4}(["'`]?)([^\s"'`,;]{6,200})/g),
+  ].flatMap((m) => {
+    const value = m[3] ?? "";
+    const named = new RegExp(KEY.source, "i").test(m[1] ?? "");
 
-    return /\d/.test(value) && /[a-z]/i.test(value) ? [value] : [];
+    if (EMPTY.test(value) || label(value) || SETTING.test(value) || elsewhere(value)) {
+      return [];
+    }
+
+    return named
+      ? mixed(value)
+        ? [value]
+        : []
+      : all && value.length >= 8 && mixed(value)
+        ? [value]
+        : [];
   });
 }
 
