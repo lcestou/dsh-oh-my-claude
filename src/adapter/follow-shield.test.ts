@@ -49,6 +49,9 @@ adapter.sandboxPolicy = { resolve: () => ({ mode: shield.mode }) };
 /** Every mode written to the CLI, in order. */
 const sent: Array<string> = [];
 
+/** While on, the CLI gives no yes to a mode, as when its answer comes after the wait. */
+let refusing = false;
+
 const proc = fakeClaudeProcess({
   spec: { mode: "bypassPermissions" },
   liveMode: "bypassPermissions",
@@ -60,6 +63,17 @@ proc.child.stdin.write = (line: string | Uint8Array) => {
 
   if (request?.subtype === "set_permission_mode") {
     sent.push(request.mode);
+
+    if (refusing) {
+      proc.controlListener?.({
+        type: "control_response",
+        request_id,
+        response: { subtype: "error", request_id, error: "too late" },
+      });
+
+      return true;
+    }
+
     proc.controlListener?.({
       type: "control_response",
       request_id,
@@ -220,6 +234,79 @@ assert.deepEqual(sent, ["acceptEdits"], "the plan is approved: not back to the o
   adapter.permissionPresets = next.permissionPresets;
   adapter.sandboxPolicy = next.sandboxPolicy;
 }
+
+// A widening got no yes in time and lands after all. The narrowing that follows it is sent, though
+// it is the mode Claude was in before, and so is the one a turn brings.
+await pick(full);
+
+await pick(write);
+
+refusing = true;
+
+assert.deepEqual((await pick(full))[0], "bypassPermissions");
+
+refusing = false;
+
+assert.deepEqual(await pick(write), ["acceptEdits"]);
+
+refusing = true;
+
+await pick(full);
+
+shield = write;
+
+refusing = false;
+
+sent.length = 0;
+
+assert.equal(await adapter.retarget(proc, { ...proc.spec, mode: "acceptEdits" }), true);
+
+assert.deepEqual(sent, ["acceptEdits"], "the turn asks again");
+
+proc.spec.mode = "bypassPermissions";
+
+// The late widening can land behind the narrowing too: the CLI's report of it is answered.
+await pick(full);
+
+await pick(write);
+
+sent.length = 0;
+
+await claudeMoves("bypassPermissions");
+
+assert.deepEqual(sent, ["acceptEdits"]);
+
+assert.equal(proc.liveMode, "acceptEdits");
+
+await claudeMoves("default");
+
+assert.deepEqual(sent, ["acceptEdits"], "a narrower mode is Claude's own business");
+
+// A pick in the panel that got no yes leaves the same doubt.
+refusing = true;
+
+assert.ok((await adapter.setPermissionMode("s", "plan")).error);
+
+refusing = false;
+
+await adapter.setPermissionMode("s", null);
+
+assert.equal(sent.at(-1), "acceptEdits");
+
+// Launched in bypass, narrowed, then dsh restarted: a pick before the session is loaded is kept.
+loaded = false;
+
+adapter.accessModes.set("s", "danger-full-access");
+
+sent.length = 0;
+
+assert.equal((await adapter.setPermissionMode("s", "acceptEdits")).live, false);
+
+assert.deepEqual(sent, []);
+
+loaded = true;
+
+await adapter.setPermissionMode("s", null);
 
 // A process launched below bypass cannot be moved up to it; its next turn is a new launch.
 proc.spec.mode = "acceptEdits";

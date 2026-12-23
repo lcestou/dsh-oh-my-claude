@@ -3722,30 +3722,40 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return { ...info, live: false };
     }
 
-    // Until dsh has loaded the session, `info` rests on what its last turn ran under. That may
-    // narrow a running Claude, never widen it; the pick is stored and the next turn applies it.
-    const widens =
-      !isPermissionMode(proc.askedMode) || !modesUpTo(proc.askedMode).some((m) => m === info.mode);
-
-    if (widens && this.liveAccess(sessionId) === undefined) {
+    // Until dsh has loaded the session, `info` rests on what its last turn ran under, and Claude may
+    // have been narrowed since. Only plan is sure not to widen it; any other pick is stored, and
+    // `session/created` or the next turn applies it.
+    if (info.mode !== "plan" && this.liveAccess(sessionId) === undefined) {
       return { ...info, live: false };
     }
 
-    // 5 s: the CLI answers at once when it reads stdin; a longer wait would only stall the chip.
-    const reply = await this.control(
-      proc,
-      { subtype: "set_permission_mode", mode: info.mode },
-      5000,
-    );
+    const reply = await this.askMode(proc, info.mode);
 
     if (!reply.ok) {
       return { ...info, live: true, error: reply.error };
     }
 
-    proc.liveMode = info.mode;
-    proc.askedMode = info.mode;
-
     return { ...this.permissionModeInfo(sessionId), live: true };
+  }
+
+  /** Ask a running Claude for a mode. Without its yes nobody knows where it is, since a late answer
+   *  may still move it: `askedMode` is emptied then, so the next pick, report or turn asks again
+   *  whatever it wants. One that asked meanwhile has the last word. */
+  private async askMode(proc: ControlledProcess, mode: string) {
+    proc.askedMode = mode;
+
+    // 5 s: the CLI answers at once when it reads stdin; a longer wait would only stall the chip.
+    const reply = await this.control(proc, { subtype: "set_permission_mode", mode }, 5000);
+
+    if (proc.askedMode === mode) {
+      if (reply.ok) {
+        proc.liveMode = mode;
+      } else {
+        proc.askedMode = "";
+      }
+    }
+
+    return reply;
   }
 
   /**
@@ -3778,19 +3788,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return;
     }
 
-    const before = proc.askedMode;
-    proc.askedMode = mode;
-    const reply = await this.control(proc, { subtype: "set_permission_mode", mode }, 5000);
+    const reply = await this.askMode(proc, mode);
 
-    if (reply.ok) {
-      proc.liveMode = mode;
-    } else {
+    if (!reply.ok) {
       this.log("warn", `permission mode ${mode} not taken by ${sessionId}: ${reply.error}`);
-
-      // Asked again at the CLI's next report or the next pick, unless one has asked since.
-      if (proc.askedMode === mode) {
-        proc.askedMode = before;
-      }
     }
 
     this.publishPermissionMode(sessionId);
@@ -3845,16 +3846,13 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
       // Usually there already: `followShield` told it when the shield moved.
       if (proc.askedMode !== mode) {
-        const reply = await this.control(proc, { subtype: "set_permission_mode", mode }, 5000);
+        const reply = await this.askMode(proc, mode);
 
         if (!reply.ok) {
           this.log("warn", `permission mode ${mode} refused: ${reply.error}; respawning`);
 
           return false;
         }
-
-        proc.liveMode = mode;
-        proc.askedMode = mode;
       }
     }
 
@@ -5601,7 +5599,16 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   hookProcess(proc: ClaudeProcess, sessionId: string): void {
     const mounted = () => mountedInstance(this.providerId) ?? this;
 
-    proc.onMode = () => void mounted().followShield(sessionId);
+    proc.onMode = () => {
+      const { askedMode, liveMode } = proc;
+
+      // Wider than what was asked for: an older request landed after it. Ask again.
+      if (isPermissionMode(askedMode) && !modesUpTo(askedMode).some((m) => m === liveMode)) {
+        proc.askedMode = "";
+      }
+
+      void mounted().followShield(sessionId);
+    };
 
     proc.onSuggestionDropped = (reason) => {
       void trace(join(this.stateDir, "resume.log"), `suggestion ${sessionId}: dropped, ${reason}`);

@@ -309,8 +309,17 @@ export function apply(ctx: PluginContext, config: Schemastery.TypeT<typeof Confi
     // SAFETY: cordis hands services untyped; dsh's subprocess seam is what this key holds
     adapter.subprocess = host.subprocess;
   });
+  // Each of the two services that tell the shield may come last, and the account and box mounts read
+  // them through this one.
+  const followAll = () => {
+    for (const inst of g[ADAPTER_CURRENT]?.values() ?? []) {
+      inst.followShields();
+    }
+  };
+
   ctx.inject?.(["permissionPresets"], (host) => {
     adapter.permissionPresets = host.permissionPresets;
+    followAll();
   });
 
   if (ctx.inject) {
@@ -318,11 +327,7 @@ export function apply(ctx: PluginContext, config: Schemastery.TypeT<typeof Confi
       ctx.inject?.(["sandboxPolicy"], (host) => {
         adapter.sandboxPolicy = host.sandboxPolicy;
         resolve();
-
-        // From here the shield can be read, for the account and box mounts too.
-        for (const inst of g[ADAPTER_CURRENT]?.values() ?? []) {
-          inst.followShields();
-        }
+        followAll();
       });
     });
   }

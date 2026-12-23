@@ -3005,7 +3005,8 @@ export class ClaudeProcess {
    *  host itself sent costs no second write. */
   title?: string;
   /** The mode dsh last chose for this process: the one it was launched in, or the last one sent to
-   *  it. `liveMode` differs while Claude is in plan mode by itself. */
+   *  it; empty while the last one sent has no yes. `liveMode` differs while Claude is in plan mode by
+   *  itself. */
   askedMode: string;
   /** Fires each time the CLI reports its permission mode, after `liveMode` took it. */
   onMode?: () => void;
