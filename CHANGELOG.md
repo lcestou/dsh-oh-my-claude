@@ -54,6 +54,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - A session whose continue notice was queued when dsh went down again, before its turn began, goes on after the next start. It stayed idle until somebody typed.
 - After a usage limit resets, a lead is told which of its subagents go on by themselves, so it does not hand out their work again.
 - A usage limit lifted before its time is noticed within ten minutes, and the waiting sessions go on. That now also works when it was lifted while dsh was down; the sessions used to wait until the old time, which can be days.
+- Stop now also reaches Claude when it works on its own, after a background task for example, and waits for a dsh tool. Claude used to keep that turn open, other tools it had started ran on, and a message waiting behind it was answered after the Stop.
 - A turn that ends because the API is overloaded or "temporarily limiting requests" is tried again by itself after 2 minutes, then later each time, up to six times in a row. The session used to stand still until somebody wrote in it. The failed turn says how long it waits, and turning off `continueAfterLimit` turns this off too.
 - A full weekly limit of another model no longer holds up a session, and with usage credits used up a session waits for the plan's reset, which can be days before the credits renew.
 - A plugin reload while sessions wait for a usage reset no longer sends each of them the continue notice twice, and a notice that finds dsh still starting goes out a minute later.

@@ -9876,6 +9876,35 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     });
   }
 
+  /** Pass a Stop on to Claude while dsh runs a tool for a turn Claude began on its own: no step reads
+   *  then, so `onAbort` is not there to hear it. In a prompt's own turn nothing is sent: Claude waits
+   *  for the tool's answer, and the next message brings it. A CLI that does not report where the
+   *  prompt stands counts as in the prompt's turn. */
+  private stopDuringTool({ sessionId, signal }: SessionOptions, proc: ClaudeProcess): void {
+    const onStop = () => {
+      const own = proc.promptId === undefined || proc.promptQueued;
+
+      if (!own || proc.relays.size === 0 || abortKind(signal) === "disposed") {
+        return;
+      }
+
+      this.takeBackPrompt(sessionId, proc);
+
+      if (!this.interruptCli(proc)) {
+        return;
+      }
+
+      // Given up by the CLI, the prompt goes out with the next one (`takeBackPrompt`).
+      proc.stoppedPrompt = proc.promptId === undefined ? undefined : proc.promptKeys;
+      // The CLI hangs up on the calls as it stops, and that settles them. Left here, the next
+      // message would go out as their answer.
+      proc.relays.clear();
+      this.publishAsides(sessionId);
+    };
+
+    signal?.addEventListener("abort", onStop, { once: true });
+  }
+
   /** Why a turn that neither finished nor parked ended. */
   endReason(proc: ClaudeProcess, options: SessionOptions, idle: boolean): FinishReason {
     if (options.signal?.aborted) {
@@ -11048,6 +11077,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       }
 
       if (outcome === "relayed") {
+        this.stopDuringTool(options, proc);
         yield { type: "finish", reason: { kind: "tool-calls" } };
       } else if (outcome === "parked") {
         yield { type: "finish", reason: { kind: "stop" } };
