@@ -148,6 +148,10 @@ export declare function foldTranscript(text: string): FoldedTranscript;
  *  whole, a 308 MB transcript held the event loop for 2.6 s (2026-12-22). Throws what `readAt`
  *  throws. */
 export declare function foldTranscriptAt(box: FsBox, path: string): Promise<FoldedTranscript | undefined>;
+/** Only the calls that make or cancel a schedule and their results, folded as one turn. Every other
+ *  line is passed over unparsed: a dsh start reads this for each session whose Claude is still
+ *  running, and whole transcripts of a busy day are gigabytes. */
+export declare function foldScheduleCalls(box: FsBox, path: string): Promise<FoldedTranscript | undefined>;
 /** One dsh session event as the seed writes it: the shapes dsh persists itself. */
 export interface SeedEvent {
     type: string;

@@ -65,6 +65,11 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** Sessions whose live keeper or hold belongs to the other dsh on this box, found at adoption;
      *  the boot nudge leaves them to that dsh. */
     foreignSessions: Set<string>;
+    /** Set while the boot pass is still picking up the Claudes that outlived dsh. A turn or a restart
+     *  notice before its end would start a second Claude on a session whose first one still works. */
+    pickingUp?: Promise<void>;
+    /** The transcript reads of `seedSchedules`, one after the other. */
+    private scheduleReads;
     /** dsh's permission preset service, when mounted: the shield's current preset per session. */
     permissionPresets?: PluginContext["permissionPresets"];
     /** dsh's sandbox policy service, when mounted: the file policy it enforces per session. */
@@ -1511,6 +1516,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * in case the holder was a dsh still shutting down for a restart.
      */
     adoptKeepers(only?: Set<string>): Promise<Set<string>>;
+    /** The pass itself. `picked` runs once only folders of ended Claudes are left: a busy day leaves
+     *  hundreds, and clearing them can take a minute on a loaded computer. */
+    private adoptPass;
     /** Every `everyMs` for `tries` looks, adopt the keepers a boot pass left to another live dsh once
      *  that dsh has exited: a restart whose old server was still shutting down when this one booted.
      *  Stops when this instance's scope is disposed, so a short-lived second dsh (`dsh web --help`)
