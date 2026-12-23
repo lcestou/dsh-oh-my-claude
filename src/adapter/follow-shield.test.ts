@@ -18,13 +18,20 @@ let shield = { preset: "danger-full-access", mode: "danger-full-access", policy:
 
 const listeners: Array<(...args: Array<unknown>) => void> = [];
 
+/** Whether dsh holds the session yet; after a restart a kept Claude is there first. */
+let loaded = false;
+
+const created: Array<(...args: Array<unknown>) => void> = [];
+
 const ctx = fakePluginContext({
   on: (event: string, listener: (...args: Array<unknown>) => void) => {
     if (event === "session/event") {
       listeners.push(listener);
+    } else if (event === "session/created") {
+      created.push(listener);
     }
   },
-  sessions: { get: () => session },
+  sessions: { get: () => (loaded ? session : undefined) },
   approval: {
     request: async () => "rejected",
     overrideOf: () => (shield.policy === "never" ? "never" : "ask"),
@@ -99,6 +106,49 @@ const claudeMoves = async (mode: string) => {
 const full = { preset: "danger-full-access", mode: "danger-full-access", policy: "never" };
 
 const write = { preset: "workspace-write", mode: "workspace-write", policy: "ask" };
+
+/** dsh loads the session, as it does some seconds after a restart. */
+const load = async () => {
+  loaded = true;
+  sent.length = 0;
+
+  for (const listener of created) {
+    listener(session);
+  }
+
+  await tick();
+  await tick();
+
+  return [...sent];
+};
+
+// After a restart the kept Claude reports its mode before dsh has loaded the session. Nobody knows
+// the shield then, so nothing is sent, neither narrower nor wider.
+await claudeMoves("bypassPermissions");
+
+assert.deepEqual(sent, []);
+
+// A pick in the panel at that moment may narrow Claude, on what its last turn ran under, not widen it.
+adapter.accessModes.set("s", "danger-full-access");
+
+assert.equal((await adapter.setPermissionMode("s", "plan")).live, true);
+
+assert.equal((await adapter.setPermissionMode("s", null)).live, false, "kept for the next turn");
+
+assert.deepEqual(sent, ["plan"]);
+
+assert.deepEqual(await load(), ["bypassPermissions"], "dsh has said so now");
+
+assert.deepEqual(await load(), [], "already there");
+
+// Narrowed while dsh was down: Claude hears it as soon as dsh can say it.
+loaded = false;
+
+assert.deepEqual(await pick(write), []);
+
+assert.deepEqual(await load(), ["acceptEdits"]);
+
+assert.deepEqual(await pick(full), ["bypassPermissions"]);
 
 assert.deepEqual(await pick(write), ["acceptEdits"], "told once, not once per setting");
 

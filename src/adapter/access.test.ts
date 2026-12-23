@@ -162,6 +162,15 @@ assert.equal(await modeAfterRestart("full"), "bypassPermissions", "full access s
   assert.match(answer.message, /nobody was asked/);
 }
 
+// A title or a compaction runs beside the session: it names no access, and what the session's own
+// turn found is what the next answer falls back on.
+{
+  await adapter.prepare({ ...userTurn("full"), messages: [context, prompt] });
+  await adapter.prepare({ ...userTurn("full"), purpose: "session-title" });
+  assert.equal(adapter.accessModes.get("full"), "danger-full-access");
+  assert.ok(adapter.approvalsOff.has("full"));
+}
+
 // Narrowed while dsh was down: the messages, had they come along, would still say full access.
 shields.set("narrowed", { mode: "read-only", policy: "ask", preset: "read-only" });
 

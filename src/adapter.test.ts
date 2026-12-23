@@ -1831,7 +1831,12 @@ assert.ok(switched.join(" ").includes("--permission-mode bypassPermissions"));
 // it, and Bypass on a process launched below bypass is stored for the next spawn, never sent (the
 // CLI refuses it on any process not launched in bypass).
 {
-  const a = new ClaudeCodeAdapter(bareCtx(), Config({}));
+  const a = new ClaudeCodeAdapter(
+    bareCtx({ sessions: { get: (id) => fakeSession({ id }) } }),
+    Config({}),
+  );
+
+  a.permissionPresets = { current: () => "danger-full-access" };
   const sent: Array<string> = [];
 
   const proc = fakeProc({
@@ -1839,6 +1844,7 @@ assert.ok(switched.join(" ").includes("--permission-mode bypassPermissions"));
     busy: false,
     spec: { ...emptySpec, mode: "default" },
     liveMode: "default",
+    askedMode: "default",
     controlListener: undefined,
     write(line: string) {
       const req = JSON.parse(line);

@@ -827,6 +827,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       proc.onIdleResult = () => this.wake(sessionId, proc);
     }
 
+    // dsh loaded a session: from here it can say what the shield is, for a Claude that was kept.
+    ctx.on?.("session/created", (session) => {
+      setImmediate(() => void this.followShield(idOf(session) ?? ""));
+    });
+
     // Steers: dsh only delivers them at step boundaries, and a Claude turn has none of its own.
     // Forward them to Claude's stdin as they arrive; the CLI injects them at its next tool call.
     // Everything dsh splices mid-step goes the same way, whoever sent it: a typed steer, a child's
@@ -2663,7 +2668,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     const accessMode = await this.turnAccess(options);
 
-    if (options.sessionId) {
+    // A side call (a title, a compaction) names no access; what the session's turn found stands.
+    if (options.sessionId && !options.purpose) {
       this.accessModes.set(options.sessionId, accessMode);
 
       if (approvalsDisabled(options.messages)) {
@@ -3556,6 +3562,19 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     );
   }
 
+  /** What dsh's services say this session may do now, undefined while they cannot say: the session
+   *  is not loaded, or the sandbox policy is not mounted yet. A running Claude is only ever moved
+   *  on this answer, never on the access its last turn ran under. */
+  private liveAccess(sessionId: string): string | undefined {
+    const mounts = [...ClaudeCodeAdapter.mounts(this)];
+
+    if (mounts.some((m) => m.shieldReady !== undefined) && !mounts.some((m) => m.sandboxPolicy)) {
+      return undefined;
+    }
+
+    return accessOf(this.shieldOf(sessionId));
+  }
+
   /** Whether dsh answers this session's approvals itself, with nobody asked. */
   private asksNobody(sessionId: string): boolean {
     const { approval } = this.shieldOf(sessionId);
@@ -3663,6 +3682,15 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return { ...info, live: false };
     }
 
+    // Until dsh has loaded the session, `info` rests on what its last turn ran under. That may
+    // narrow a running Claude, never widen it; the pick is stored and the next turn applies it.
+    const widens =
+      !isPermissionMode(proc.askedMode) || !modesUpTo(proc.askedMode).some((m) => m === info.mode);
+
+    if (widens && this.liveAccess(sessionId) === undefined) {
+      return { ...info, live: false };
+    }
+
     // 5 s: the CLI answers at once when it reads stdin; a longer wait would only stall the chip.
     const reply = await this.control(
       proc,
@@ -3691,11 +3719,15 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   private async followShield(sessionId: string): Promise<void> {
     const proc = this.processes.get(registryKey(this.providerId, sessionId));
 
-    if (!proc?.alive) {
+    const allowed = this.liveAccess(sessionId);
+
+    // Before dsh has loaded the session (a kept Claude reports its mode sooner than that after a
+    // restart) nobody knows the shield; `session/created` comes back here.
+    if (!proc?.alive || allowed === undefined) {
       return;
     }
 
-    const { mode } = this.permissionModeInfo(sessionId);
+    const mode = this.getPermissionMode(sessionId, allowed);
     const ownPlan = proc.liveMode === "plan" && proc.askedMode !== "plan";
 
     if (
