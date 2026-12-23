@@ -147,10 +147,11 @@ interface LooseEvent {
     data?: unknown;
 }
 /**
- * True when the session log already holds a next-turn inbox message from `plugin` that no turn
- * has consumed yet (an `agent/inbox/spliced` after the last `turn/start`). dsh restores the inbox
- * from the log on resume, so nudging again would queue a duplicate notice (14 of them on
- * 2026-09-05 after a crash loop).
+ * True when the session's next-turn inbox still holds a notice from `plugin`, or one of `texts`.
+ * dsh restores the inbox from the log on resume, so nudging again would queue a duplicate notice
+ * (14 of them on 2026-09-05 after a crash loop). The queue is replayed as dsh does it: a turn takes
+ * its message out with a splice, and so does a notice the plugin withdrew, which counted as waiting
+ * for good and kept a session from ever being continued after a usage limit (2026-12-23).
  */
 export declare function hasPendingNotice(events: Iterable<LooseEvent>, plugin: string, texts?: ReadonlyArray<string>): boolean;
 /** Claude Code permission modes the CLI accepts for `--permission-mode` and `set_permission_mode`. */

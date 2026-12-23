@@ -46,6 +46,8 @@ export declare class LimitWaits {
     /** The time a session was let go on for, until its turn begins: refused after all, with no time
      *  named, it waits for that one again. */
     private wentFor;
+    /** The lead of each subagent met in the line, until it goes on. */
+    private parents;
     private running;
     private look;
     /** Holds nothing yet: the adapter arms what the last dsh left on disk. */
@@ -60,6 +62,8 @@ export declare class LimitWaits {
     until(sessionId: string): number | undefined;
     /** Forget the session's wait and answer the time it was for, as `until` does. */
     clear(sessionId: string): number | undefined;
+    /** The subagents of `leadId` that are in line to go on. */
+    childrenInLine(leadId: string): Array<string>;
     /** The session's turn was answered: the next refusal without a time starts from the first try. */
     answered(sessionId: string): void;
     /** The session is due: put it in line. */
