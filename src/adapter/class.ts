@@ -2859,6 +2859,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       session,
       spec,
       accessMode,
+      preset: options.sessionId ? this.livePreset(options.sessionId) : undefined,
       input: stdin
         ? buildInput(prompt, images, undefined, this.composedFor(options.sessionId, prompt))
         : null,
@@ -3436,12 +3437,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
   }
 
-  /** The effective mode for a session and the stored override, for the header chip. */
-  /**
-   * The session's dsh access mode right now: the shield's current preset from dsh's own service
-   * when it is mounted (a pick there is live at once), else the last runtime-context snapshot.
-   */
-  currentAccessMode(sessionId: string): string | null {
+  /** The name of the access preset dsh's shield shows for a session: one of the built-in three,
+   *  `auto`, a configured one, or `custom` when the policy matches none. Undefined when dsh's
+   *  service is not mounted or does not know the session. */
+  private livePreset(sessionId: string): string | undefined {
     try {
       const session = this.ctx.sessions.get(asSessionId(sessionId));
 
@@ -3451,16 +3450,24 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         this.permissionPresets ??
         [...ClaudeCodeAdapter.mounts(this)].find((m) => m.permissionPresets)?.permissionPresets;
 
-      const preset = session ? presets?.current(session) : undefined;
-
-      if (preset && modeForAccess(preset) !== undefined) {
-        return preset;
-      }
+      return (session ? presets?.current(session) : undefined) || undefined;
     } catch {
-      // no session yet, or the service is not mounted: fall through
+      // no session yet, or the service is not mounted
+      return undefined;
     }
+  }
 
-    return this.accessModes.get(sessionId) ?? null;
+  /** The effective mode for a session and the stored override, for the header chip. */
+  /**
+   * The session's dsh access mode right now: the shield's current preset from dsh's own service
+   * when it is mounted (a pick there is live at once), else the last runtime-context snapshot.
+   */
+  currentAccessMode(sessionId: string): string | null {
+    const preset = this.livePreset(sessionId);
+
+    return preset !== undefined && modeForAccess(preset) !== undefined
+      ? preset
+      : (this.accessModes.get(sessionId) ?? null);
   }
 
   /** The permission mode a session may use now: its stored override on top of the shield's access mode, with the config default as the floor and every mode up to the ceiling allowed. */
@@ -11318,6 +11325,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       agent,
       signal,
       accessMode: prep.accessMode,
+      preset: prep.preset,
       liveMode: proc.liveMode,
     })
       .then((result) => reply(controlResponseLine(requestId, result)))
@@ -11418,12 +11426,21 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   }
 
   /** Whether the shield has left full access since the running turn recorded its own mode. A pick
-   *  there is live at once, so a full access turn has to ask from then on. With no session or no
-   *  preset service there is nothing newer than the turn's mode, and that is not narrowed. */
-  private narrowedSince(sessionId: string | undefined): boolean {
-    const now = sessionId === undefined ? null : this.currentAccessMode(sessionId);
+   *  there is live at once, so a full access turn has to ask from then on. Any preset but full
+   *  access and `auto` counts, a configured one and `custom` too, except one of those two that the
+   *  turn itself began under (`atStart`): dsh had already called that full access. Without the
+   *  preset service the last recorded mode answers, and with no session nothing is narrowed. */
+  private narrowedSince(sessionId: string | undefined, atStart: string | undefined): boolean {
+    const preset =
+      sessionId === undefined
+        ? undefined
+        : (this.livePreset(sessionId) ?? this.accessModes.get(sessionId));
 
-    return now !== null && now !== "danger-full-access";
+    if (preset === undefined || preset === "danger-full-access" || preset === "auto") {
+      return false;
+    }
+
+    return preset !== atStart || modeForAccess(preset) !== undefined;
   }
 
   /** Answer one of Claude's tool permission requests. AskUserQuestion and ExitPlanMode go to dsh's
@@ -11437,6 +11454,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     agent,
     signal,
     accessMode,
+    preset,
     liveMode,
   }: Decision) {
     if (toolName === "AskUserQuestion") {
@@ -11516,7 +11534,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       }
     }
 
-    if (accessMode === "danger-full-access" && !this.narrowedSince(agent?.session?.id)) {
+    if (accessMode === "danger-full-access" && !this.narrowedSince(agent?.session?.id, preset)) {
       // Since 2.1.337 auto mode asks, where it used to refuse, about an action its safety check
       // could not judge. Full access allowing that ask would run exactly the unchecked actions, and
       // full access never asks, so it is refused as before 2.1.337. Bypass mode never asks at all.

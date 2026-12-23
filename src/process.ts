@@ -2050,6 +2050,8 @@ export interface TurnPrep {
   session?: { id: string; resuming: boolean };
   spec: ClaudeProcessSpec;
   accessMode?: string;
+  /** dsh's own name for the access preset when the turn was prepared, for the permission asks. */
+  preset?: string | undefined;
   input: string | null;
   /** The context blocks the Settings switches withhold, read once when this turn was assembled. */
   drops?: ReadonlySet<ContextSource>;

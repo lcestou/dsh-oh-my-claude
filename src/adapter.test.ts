@@ -6746,6 +6746,29 @@ console.log("auto on full access ok");
 
   await adapter.decide({ ...base, accessMode: "workspace-write" });
   assert.equal(asked.length, 2, "a turn that started narrower keeps asking");
+
+  // Presets are configurable, and dsh reads "custom" when the policy matches none: a name this
+  // plugin does not know is not full access. Auto runs on full access, so it is no narrowing.
+  for (const name of ["custom", "my-careful-one"]) {
+    live = name;
+    assert.equal((await adapter.decide(base)).behavior, "deny", `${name} asks`);
+  }
+
+  assert.equal(asked.length, 4);
+  live = "auto";
+  assert.equal((await adapter.decide(base)).behavior, "allow", "auto does not ask");
+
+  // A full access turn that began under such a preset has not been narrowed by it.
+  live = "my-open-one";
+  assert.equal((await adapter.decide({ ...base, preset: live })).behavior, "allow");
+  live = "my-careful-one";
+  assert.equal((await adapter.decide({ ...base, preset: "my-open-one" })).behavior, "deny");
+  live = "workspace-write";
+  assert.equal(
+    (await adapter.decide({ ...base, preset: live })).behavior,
+    "deny",
+    "a strict preset counts even when it was picked before the turn was ready",
+  );
 }
 
 console.log("narrowed mid-turn ok");
