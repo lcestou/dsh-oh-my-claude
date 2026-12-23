@@ -458,7 +458,13 @@ export type ClaudeEvent =
       /** Set when the frame belongs to a nested agent, as on `assistant` and `user` frames. */
       parent_tool_use_id?: string | null;
     }
-  | { type: "assistant"; message?: ClaudeAssistantMessage; parent_tool_use_id?: string | null }
+  | {
+      type: "assistant";
+      message?: ClaudeAssistantMessage;
+      parent_tool_use_id?: string | null;
+      /** The CLI's own sentence about a failed request, which the `result` frame repeats. */
+      is_api_error_message?: boolean;
+    }
   | {
       type: "user";
       /** Blocks for a tool result. A plain string for text the CLI wrote itself: a slash

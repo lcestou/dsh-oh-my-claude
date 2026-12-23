@@ -787,6 +787,12 @@ export class Translator {
   /** The result said a usage limit refused the turn. The CLI names the reset only when it changes, so
    *  a second refusal in the same process leaves `limitResetAt` empty. */
   limitRefused = false;
+  /** Text Claude wrote went out in this step, so a failure has something to keep. The CLI's own
+   *  sentence about the failure does not count. */
+  saidText = false;
+  /** That sentence, when it came after text: the failure says it again, so it is drawn only if the
+   *  turn does not fail after all. */
+  private failureText = "";
   /** A limit's failure, held back until the CLI's own message and result frame have gone by. */
   limitFailure: (LlmFailure & { providerRetryAfterMs?: number }) | undefined;
   /** Report a refused reply as a failure (`refusalAsFailure`), not as the turn's normal end. */
@@ -1095,6 +1101,7 @@ export class Translator {
     }
 
     block.text += text;
+    this.saidText ||= block.blockType === "text" && text.trim() !== "";
     const events: Array<StreamChunk> = [];
 
     // Blocks are opened with "text", "reasoning" or "tool-call"; hidden ones never announce.
@@ -1753,6 +1760,10 @@ export class Translator {
           }
         }
 
+        if (event.is_api_error_message === true && !event.parent_tool_use_id) {
+          return this.failureSentence(event.message?.content ?? [], event.message?.id);
+        }
+
         return this.assistant(
           event.message?.content ?? [],
           event.parent_tool_use_id,
@@ -1817,6 +1828,10 @@ export class Translator {
         this.heartbeatBlocks.clear();
         events.push(...this.endThinking());
         this.closeThinking();
+
+        if (this.failureText && !event.is_error) {
+          events.push(...this.wholeBlock("text", this.failureText));
+        }
 
         if (this.denied > 0 && !event.is_error) {
           const n = this.denied;
@@ -1987,7 +2002,8 @@ export class Translator {
         // Right after this frame the CLI sends its own sentence as a synthetic assistant message
         // ("You've reached your Fable limit. Switch to another model, or manage usage credits at
         // …"), then the result frame. That message is the only authority on what went wrong, so
-        // the turn does not end here: it is relayed as text, and this failure rides the result
+        // the turn does not end here: it is relayed as text when the step has no other
+        // (`failureSentence`), and this failure rides the result.
         // The cause may be a cap, an org setting or an outage, but the user reads the CLI's
         // own words, and this row adds only which window it was and when it reopens.
         const name = serverText(LIMIT_NAMES.get(info.rateLimitType ?? "") ?? "limitUsage");
@@ -2369,6 +2385,21 @@ export class Translator {
     this.open.set(apiIndex, opened.block);
 
     return opened.events;
+  }
+
+  /** The CLI's sentence about a failed request: kept back after text (`failureText`), drawn at once
+   *  when it is all the step has, without making it Claude's text. */
+  private failureSentence(content: Array<ClaudeContentBlock>, id?: string): Array<StreamChunk> {
+    if (this.saidText) {
+      this.failureText = content.flatMap((b) => (b.type === "text" ? [b.text ?? ""] : [])).join("");
+
+      return [];
+    }
+
+    const events = this.assistant(content, undefined, id);
+    this.saidText = false;
+
+    return events;
   }
 
   /** A whole assistant message as chunks. A subagent's message folds into one reasoning row, and

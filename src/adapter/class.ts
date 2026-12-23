@@ -49,6 +49,8 @@ import { gateHookFor } from "./test-gate.js";
 import { managedDir } from "../instructions.js";
 import { readUsage, stillLimitedUntil } from "../usage.js";
 import type { UsageReply } from "../usage.js";
+import { endStep, takeFailure } from "./failed-step.js";
+import type { RetryRule } from "./failed-step.js";
 import { LimitWaits } from "./limit-waits.js";
 import type { LimitHost, LimitOutcome } from "./limit-waits.js";
 import { MCP_PATH } from "../mcp.js";
@@ -909,6 +911,20 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       }
     });
 
+    // The failure of a step whose text was kept (`failed-step.ts`). `global`, so that no scope dsh
+    // gives an agent keeps it from this listener: unheard, the turn would read as completed.
+    ctx.on?.(
+      "agent/turn-stopping",
+      (payload) => {
+        const failure = takeFailure((isRec(payload) ? idOf(payload.agent) : undefined) ?? "");
+
+        if (failure !== undefined) {
+          throw LlmError.fromFailure(failure);
+        }
+      },
+      { global: true },
+    );
+
     // Steers: dsh only delivers them at step boundaries, and a Claude turn has none of its own.
     // Forward them to Claude's stdin as they arrive; the CLI injects them at its next tool call.
     // Everything dsh splices mid-step goes the same way, whoever sent it: a typed steer, a child's
@@ -950,6 +966,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         }
 
         this.turnSignals.delete(sessionId);
+        takeFailure(sessionId);
       }
 
       if (
@@ -9837,6 +9854,25 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     void this.control(proc, { subtype: "cancel_async_message", message_uuid: promptId }, 5000);
   }
 
+  /** The finish a step sends: a failure after text is held for the turn's end (`failed-step.ts`). A
+   *  refusal reported as a failure is not: that text is never to be shown to a model. */
+  private finishOf(options: SessionOptions, tr: Translator, reason: FinishReason): FinishReason {
+    let rule: RetryRule | undefined;
+
+    try {
+      rule = this.ctx?.llm?.providerRetryPolicy?.(options.provider);
+    } catch {
+      // The mount was taken away while the turn ran: with no rule the failure goes out as it is.
+    }
+
+    return endStep(reason, {
+      sessionId: options.sessionId,
+      saidText: tr.saidText && !tr.refusalEnded,
+      waiting: this.ctx?.agents?.get?.(asSessionId(options.sessionId))?.inbox?.nextStep.length,
+      rule,
+    });
+  }
+
   /** Why a turn that neither finished nor parked ended. */
   endReason(proc: ClaudeProcess, options: SessionOptions, idle: boolean): FinishReason {
     if (options.signal?.aborted) {
@@ -10592,6 +10628,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return summary;
     };
 
+    /** The event's chunks, with the finish of a failed turn put as `finishOf` says. */
+    const translated = (event: ClaudeEvent) =>
+      tr
+        .translate(event)
+        .map((c) =>
+          c.type === "finish" ? { ...c, reason: this.finishOf(options, tr, c.reason) } : c,
+        );
+
     const dispatch = async function* (event: ClaudeEvent) {
       if (event.type === "idle_warning") {
         yield* tr.wholeBlock(
@@ -10654,7 +10698,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         }
 
         if (wakeOnly && proc.staleResults === 0) {
-          yield* tr.translate(event);
+          yield* translated(event);
 
           return "finished";
         }
@@ -10674,7 +10718,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         firstChunkAt = Date.now();
       }
 
-      yield* tr.translate(event);
+      yield* translated(event);
 
       // The CLI's compaction summary never rides the stream; it is in the transcript by the time
       // the boundary frame lands, or a moment after. Folded under the ✓ line the way dsh's own
@@ -11021,7 +11065,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
           await rememberStarted(prep.session.id, false);
         }
       } else {
-        yield { type: "finish", reason: this.endReason(proc, options, proc.idleKilled) };
+        const reason = this.endReason(proc, options, proc.idleKilled);
+        yield { type: "finish", reason: this.finishOf(options, tr, reason) };
       }
     } finally {
       // The step is over, whichever way it ended, and dsh writes step/end the moment this
