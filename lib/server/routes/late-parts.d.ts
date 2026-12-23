@@ -4,7 +4,7 @@ import type { RouteCtx } from "../sessions.js";
 import type { FeatureSwitches } from "../switches.js";
 /** The `GET /feature-switches` body for `cwd` (null: no project scope) on the box `url` names;
  *  `settingsPath` is this box's user settings file, which the route also requires. */
-export declare function featureSwitchesReply(c: RouteCtx, url: URL, cwd: string | null, settingsPath: string): Promise<{
+export declare function featureSwitchesReply(c: RouteCtx, url: URL, cwd: string | null, settingsPath: string, session: string | null): Promise<{
     ok: true;
 } & FeatureSwitches>;
 /** The Claude update card `GET /side-questions` carries for session `sid` and the box `url`

@@ -1128,6 +1128,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** Takes a session's trust card down, without reading anything: the switch went off, or the
      *  session now runs where the check does not apply. */
     private dropTrustCard;
+    /** Whether the session's Claude runs without the person's settings (`isolate`); false for a
+     *  session whose folder is not known, which has no engine config to read. */
+    isolatedSession(sessionId: string): Promise<boolean>;
     /** The session's trust state as the dock asks for it when the session opens, before any turn,
      *  so a Trust there lets the first turn load everything. Runs the same check a spawn would,
      *  from the session's cwd and engine config, without spawning; with the switch off, or under
@@ -1649,6 +1652,10 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * is cleared, since no turn started to clear it.
      */
     admitSpawn(id: string, signal?: AbortSignal): Promise<void>;
+    /** Wait until the boot pass has found the Claudes that outlived dsh. A Stop ends the wait and
+     *  throws as an aborted turn does. Called only while a pass runs: an await with nothing to wait
+     *  for would let a revive slip in between a turn's look at its process and its spawn. */
+    pickedUp(pass: Promise<void>, signal?: AbortSignal): Promise<void>;
     /** Reuse the session's process when its spec still matches; otherwise replace it. */
     acquire(options: SessionOptions, forceFresh?: boolean): Promise<Acquired>;
     /**

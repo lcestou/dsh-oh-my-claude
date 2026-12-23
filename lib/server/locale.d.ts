@@ -22,7 +22,7 @@ declare const EN: {
     readonly planApproveDetail: "Leave plan mode and carry the plan out.";
     readonly planKeep: "Keep planning";
     readonly planKeepDetail: "Stay in plan mode; your feedback goes to Claude.";
-    readonly loginFailure: "Claude Code is not logged in on {host}. Use Log in above the composer, or run `claude auth login` in a terminal there, then send your message again. ({detail})";
+    readonly loginFailure: "Claude Code is not logged in on {host}. Use Log in above the composer or under Settings, Oh My Claude, Boxes, then send your message again. ({detail})";
     readonly loggedOutError: "not logged in on {host}. Log in under Settings, Oh My Claude, Boxes";
     readonly notInstalled: "Claude Code not found";
     readonly cliBroken: "Claude Code cannot start";
@@ -142,8 +142,8 @@ declare const EN: {
     readonly listSep: ", ";
     readonly deniedCallsOne: "Claude Code denied {n} tool call that needed approval. Switch Access mode to Full access to allow them.";
     readonly deniedCallsOther: "Claude Code denied {n} tool calls that needed approval. Switch Access mode to Full access to allow them.";
-    readonly autoBlockedOne: "Auto mode blocked {n} tool call ({reasons}). A Bash permission rule in Claude Code's settings allows such a call; permissionMode bypassPermissions skips the classifier.";
-    readonly autoBlockedOther: "Auto mode blocked {n} tool calls ({reasons}). A Bash permission rule in Claude Code's settings allows such a call; permissionMode bypassPermissions skips the classifier.";
+    readonly autoBlockedOne: "Auto mode blocked {n} tool call ({reasons}). To allow such a call, add a rule for its tool in the Tune tab; Bypass mode skips this check.";
+    readonly autoBlockedOther: "Auto mode blocked {n} tool calls ({reasons}). To allow such calls, add a rule for their tool in the Tune tab; Bypass mode skips this check.";
     readonly continuingAtReset: "continuing automatically when it resets";
     readonly continuingIn: "continuing automatically in about {min} min";
     readonly hitLimit: "You've hit your {name}";
@@ -268,7 +268,7 @@ declare const EN: {
     readonly usageNeedsLogin: "needs a Claude Code login";
     readonly usageLoginRanOut: "Claude's login has to be renewed first. Claude does that with your next message";
     readonly usageBoxSilent: "the box did not answer";
-    readonly usageLoginExpired: "login expired: run claude auth login";
+    readonly usageLoginExpired: "login expired: log in again under Settings, Oh My Claude, Boxes";
     readonly usageLimited: "Anthropic limits how often usage can be read. Try again in a few minutes";
     readonly usageStatus: "Anthropic answered with an error (HTTP {status})";
     readonly usageBreakdownNone: "usage breakdown unavailable";
