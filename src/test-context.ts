@@ -145,7 +145,8 @@ export function fakePluginContext(overrides: PluginContextOverrides = {}): Plugi
         register: notFaked("agents.register"),
         enter: notFaked("agents.enter"),
         get: notFaked("agents.get"),
-        list: notFaked("agents.list"),
+        // Every adapter reads it as it loads: a dsh with no live agent.
+        list: () => [],
       },
       agents,
     ),

@@ -162,7 +162,8 @@ declare const EN: {
     readonly compactSent: "/compact sent to Claude Code";
     readonly bridgeQueued: "{line} added to the queue, for when this turn ends";
     readonly compactSummaryHead: "Claude Code's compaction summary:";
-    readonly compactNoArgs: "/compact takes no arguments";
+    readonly compactHint: "[instructions for the summary]";
+    readonly compactNoArgs: "/compact takes instructions only on Claude models. Send it with nothing after it to compact this session.";
     readonly compactUnavailable: "dsh has no compaction backend mounted";
     readonly compactNothing: "No compactable history yet.";
     readonly compactDone: "Compacted {items} history items (~{tokens} tokens).";
