@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { projectDirName } from "./adapter/transcript-watch.js";
-import { serverText } from "./locale.js";
+import { serverText, setClientLocale } from "./locale.js";
 import { fakeDsh } from "./test-dsh.js";
 import { tempDir } from "./test-tmp.js";
 
@@ -35,6 +35,10 @@ chmodSync(join(bin, "ssh"), 0o755);
 
 process.env.PATH = `${bin}${delimiter}${process.env.PATH ?? ""}`;
 
+/** Makes the workspace list slow to read, so the first request below arrives before it is in: a
+ *  route has to wait for the list, or the save goes to the placeholder on this computer. */
+const LIST_PADDING = 16 * 1024 * 1024;
+
 const remoteWorkspacesPath = join(root, "remote-workspaces.json");
 
 writeFileSync(
@@ -42,7 +46,7 @@ writeFileSync(
   JSON.stringify([
     { name: "gone", host: "far", remoteCwd: gone, path: "/stand-in", workspaceId: "w1" },
     { name: "app", host: "far", remoteCwd: farApp, path: "/stand-in-2", workspaceId: "w2" },
-  ]),
+  ]) + " ".repeat(LIST_PADDING),
 );
 
 const dsh = fakeDsh(join(root, "dsh"));
@@ -89,6 +93,11 @@ const save = (cwd: string, scope: string) =>
     assert.equal(answer.status, 400, JSON.stringify(answer.body));
     assert.equal(answer.body.error, refused);
   }
+
+  setClientLocale("zh");
+  const chinese = await save("/stand-in", "project");
+  setClientLocale(undefined);
+  assert.match(String(chinese.body.error), /上没有/, "the refusal follows the language on screen");
 
   assert.ok(!existsSync(join(farHome, ".claude")), "nothing among the user's own files");
   assert.ok(!existsSync(gone), "nor was the folder made");

@@ -3257,9 +3257,13 @@ export function registerSessionRoutes(
     return p;
   };
 
+  /** Settled once the list above holds what is on disk. Until then a remote workspace reads as a
+   *  local folder, and a save for its box would land in the placeholder here. Never rejects. */
+  let workspacesRead: Promise<void> = Promise.resolve();
+
   if (remoteWorkspacesPath !== undefined) {
     const seedPath = remoteWorkspacesPath;
-    void withRwFile(async () => {
+    workspacesRead = withRwFile(async () => {
       // The adapter's redirect map is fed from here and nowhere else, in the chain's order: a
       // second read of its own could land after a reconcile and put a dropped row back.
       remoteWorkspaces = await readRemoteWorkspaces(seedPath);
@@ -3825,6 +3829,8 @@ export function registerSessionRoutes(
         path: ROUTE_PREFIX,
         handler: async (req: IncomingMessage, res: ServerResponse) => {
           const url = new URL(req.url ?? "/", "http://dsh");
+
+          await workspacesRead;
 
           try {
             for (const route of beforeBoxes) {
