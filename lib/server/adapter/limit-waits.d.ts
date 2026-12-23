@@ -81,7 +81,8 @@ export declare class LimitWaits {
     until(sessionId: string): number | undefined;
     /** Forget the session's wait and answer the time it was for, as `until` does. */
     clear(sessionId: string): number | undefined;
-    /** The subagents of `leadId` that are in line to go on, or go on soon after a throttled turn. */
+    /** The subagents of `leadId` that are in line to go on, or go on soon after a throttled turn, and
+     *  that it has not been told of (`name`). */
     childrenInLine(leadId: string): Array<string>;
     /** The lead of this subagent in line has been told that it goes on. */
     name(sessionId: string): void;
