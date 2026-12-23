@@ -301,8 +301,8 @@ await onFakeClock(async (pass) => {
   let looks = 0;
 
   const { waits, went } = waitsOf({
-    standing: async () => {
-      looks++;
+    standing: async (_id, named) => {
+      looks += named === undefined ? 1 : 0;
 
       return standing;
     },
@@ -321,6 +321,82 @@ await onFakeClock(async (pass) => {
   waits.arm("t", reset);
   await pass(10 * HOUR);
   assert.ok(looks > 55 && looks < 70, `${looks} looks in ten hours`);
+});
+
+/** The usage figures of a test: `at` answers what stands at its cap, `near` what does with the lag allowed. */
+const figures =
+  (at: () => number | "open", near = at): LimitHost["standing"] =>
+  async (_id, named) =>
+    named === undefined ? at() : near();
+
+// Another window with the same reset stays nearly full: the lift is noticed all the same.
+await onFakeClock(async (pass) => {
+  const reset = Date.now() + 100 * HOUR;
+  let at: number | "open" = reset;
+
+  const { waits, went } = waitsOf({
+    standing: figures(
+      () => at,
+      () => reset,
+    ),
+  });
+
+  waits.arm("s", reset);
+  await pass(MINUTE);
+  at = "open";
+  await pass(11 * MINUTE);
+  assert.equal(went.length, 1);
+});
+
+// Figures that stay a little under the cap hold the session as long as they do.
+await onFakeClock(async (pass) => {
+  const reset = Date.now() + 100 * HOUR;
+  let near: number | "open" = reset;
+
+  const { waits, went } = waitsOf({
+    standing: figures(
+      () => "open",
+      () => near,
+    ),
+  });
+
+  waits.arm("s", reset);
+  await pass(5 * HOUR);
+  assert.deepEqual(went, []);
+  assert.equal(waits.lagging("s"), reset);
+  near = "open";
+  await pass(11 * MINUTE);
+  assert.equal(went.length, 1);
+});
+
+// Refused one after the other while the reading fails: every one is looked at again soon.
+await onFakeClock(async (pass) => {
+  const from = Date.now();
+  const reset = from + 100 * HOUR;
+  const lifted = () => Date.now() - from > 8 * MINUTE;
+
+  const { waits, went } = waitsOf({
+    standing: async () => (Date.now() - from < 2 * MINUTE ? "unknown" : lifted() ? "open" : reset),
+  });
+
+  for (let i = 0; i < 8; i++) {
+    waits.refused(`s${i}`, reset, undefined);
+    await pass(11_000);
+  }
+
+  await pass(20 * MINUTE);
+  assert.equal(went.length, 8);
+});
+
+// The first look shows figures from before the refusal: the limit is looked for again soon.
+await onFakeClock(async (pass) => {
+  const from = Date.now();
+  const reset = from + 100 * HOUR;
+  const shown = () => Date.now() - from > MINUTE && Date.now() - from < 9 * MINUTE;
+  const { waits, went } = waitsOf({ standing: async () => (shown() ? reset : "open") });
+  waits.refused("s", reset, undefined);
+  await pass(20 * MINUTE);
+  assert.equal(went.length, 1);
 });
 
 // Let go on too early and refused again with no time named: it waits for the time it had.

@@ -54,7 +54,7 @@ import { hub } from "../events.js";
 import type { OmcEvent } from "../events.js";
 import { gateHookFor } from "./test-gate.js";
 import { managedDir } from "../instructions.js";
-import { readUsage, stillLimitedUntil } from "../usage.js";
+import { limitStanding, readUsage, stillLimitedUntil } from "../usage.js";
 import type { UsageReply } from "../usage.js";
 import { endStep, takeFailure } from "./failed-step.js";
 import type { RetryRule } from "./failed-step.js";
@@ -11433,24 +11433,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       },
       parentOf: async (sessionId) => (await this.subagentLink(sessionId))?.parentId,
       proceed: (sessionId) => this.continueAfterLimit(sessionId),
-      standing: async (sessionId, resetAt) => {
-        const reply = await this.usageForLimit(sessionId);
-
-        // Extra usage switched on lets Claude go on for money: the person's message starts that.
-        if (!reply.ok || reply.extraUsage) {
-          return "unknown";
-        }
-
-        const model = this.limitModel(sessionId);
-        const until = stillLimitedUntil(reply, Date.now(), model, resetAt);
-
-        // A session dsh has not loaded names no model, and a full window of one may be its own.
-        const unsure =
-          model === undefined &&
-          reply.windows.some((w) => w.model !== undefined && w.usedPercent >= 100);
-
-        return until ?? (unsure ? "unknown" : "open");
-      },
+      standing: async (sessionId, named) =>
+        limitStanding(await this.usageForLimit(sessionId), this.limitModel(sessionId), named),
       save: (sessionId, wait) => {
         saveLimitWait(this.stateDir, sessionId, wait).catch(() => {});
       },
@@ -11465,7 +11449,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const host = this.hostLabelFor(sessionId);
     const kept = this.limitUsage.get(host ?? "");
 
-    if (kept && Date.now() - kept.at < 60_000) {
+    // Either way round: a clock set back must not keep an old answer.
+    if (kept && Math.abs(Date.now() - kept.at) < 60_000) {
       return kept.reply;
     }
 
@@ -11526,7 +11511,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return "gone";
     }
 
-    const until = stillLimitedUntil(await probe(), Date.now(), this.limitModel(sessionId));
+    const until = stillLimitedUntil(
+      await probe(),
+      Date.now(),
+      this.limitModel(sessionId),
+      this.limitWaits.lagging(sessionId),
+    );
 
     if (until !== undefined) {
       await trace(log, `limit wait ${sessionId}: still at the cap, re-armed`);
