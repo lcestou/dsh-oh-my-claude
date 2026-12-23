@@ -3562,6 +3562,18 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     );
   }
 
+  /** `followShield` for every Claude of this mount: one that outlived a hot reload missed what
+   *  moved while no instance was listening. */
+  followShields(): void {
+    const own = `${this.providerId}:`;
+
+    for (const key of this.processes.keys()) {
+      if (key.startsWith(own)) {
+        void this.followShield(key.slice(own.length));
+      }
+    }
+  }
+
   /** What dsh's services say this session may do now, undefined while they cannot say: the session
    *  is not loaded, or the sandbox policy is not mounted yet. A running Claude is only ever moved
    *  on this answer, never on the access its last turn ran under. */
@@ -3716,7 +3728,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * than any shield but read-only and is left alone; the CLI's report that it left (`onMode`) comes
    * back here. Bypass cannot be given to a process not launched in it: the next turn respawns.
    */
-  private async followShield(sessionId: string): Promise<void> {
+  async followShield(sessionId: string): Promise<void> {
     const proc = this.processes.get(registryKey(this.providerId, sessionId));
 
     const allowed = this.liveAccess(sessionId);
@@ -5528,9 +5540,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * Wire the per-process hooks that outlive any one turn: the suggestion traces and the CLI's
    * session name following into dsh. One place for the spawn, adopt and reattach sites, which
    * carried three copies of the suggestion pair before the title hook made it three triples.
+   * Not every process is hooked again after a hot reload (an SSH hold, a child of dsh), so each
+   * hook asks for the instance mounted at that moment: the one that set it may be gone, and what
+   * it remembers of the session is old.
    */
   hookProcess(proc: ClaudeProcess, sessionId: string): void {
-    proc.onMode = () => void this.followShield(sessionId);
+    const mounted = () => mountedInstance(this.providerId) ?? this;
+
+    proc.onMode = () => void mounted().followShield(sessionId);
 
     proc.onSuggestionDropped = (reason) => {
       void trace(join(this.stateDir, "resume.log"), `suggestion ${sessionId}: dropped, ${reason}`);
@@ -5541,12 +5558,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         join(this.stateDir, "resume.log"),
         `suggestion ${sessionId}: ${proc.suggestion?.text ?? ""}`,
       );
-      this.publishAsides(sessionId);
+      mounted().publishAsides(sessionId);
     };
 
     proc.onTitle = (title) => {
       void trace(join(this.stateDir, "resume.log"), `title ${sessionId}: Claude says ${title}`);
-      this.renameDshSession(sessionId, title);
+      mounted().renameDshSession(sessionId, title);
     };
   }
 

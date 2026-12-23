@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate as tick } from "node:timers/promises";
-import { asSessionId } from "../dsh.js";
+import { ADAPTER_CURRENT, asSessionId } from "../dsh.js";
 import { fakeClaudeProcess, fakePluginContext, fakeSession } from "../test-context.js";
 import { ClaudeCodeAdapter } from "./class.js";
 import { Config } from "./config.js";
@@ -188,6 +188,38 @@ assert.equal(proc.liveMode, "plan");
 await claudeMoves("bypassPermissions");
 
 assert.deepEqual(sent, ["acceptEdits"], "the plan is approved: not back to the old shield");
+
+// The plugin is hot-reloaded under a Claude nobody hooks again. The instance that hooked it still
+// holds services that answer as they did; the narrowing is the mounted instance's to follow.
+{
+  await pick(full);
+
+  const before = shield;
+  adapter.permissionPresets = { current: () => before.preset };
+  adapter.sandboxPolicy = { resolve: () => ({ mode: before.mode }) };
+
+  const titles: Array<string> = [];
+  const next = new ClaudeCodeAdapter(ctx, Config({}));
+  next.stateDir = adapter.stateDir;
+  next.permissionPresets = { current: () => shield.preset };
+  next.sandboxPolicy = { resolve: () => ({ mode: shield.mode }) };
+  next.renameDshSession = (_sessionId, title) => titles.push(title);
+  Object.assign(globalThis, { [ADAPTER_CURRENT]: new Map([[next.providerId, next]]) });
+
+  shield = write;
+  sent.length = 0;
+  next.followShields();
+  await tick();
+  await claudeMoves("acceptEdits");
+  assert.deepEqual(sent, ["acceptEdits"], "narrowed, and not widened again by the old instance");
+
+  proc.onTitle?.("new name");
+  assert.deepEqual(titles, ["new name"]);
+
+  Reflect.deleteProperty(globalThis, ADAPTER_CURRENT);
+  adapter.permissionPresets = next.permissionPresets;
+  adapter.sandboxPolicy = next.sandboxPolicy;
+}
 
 // A process launched below bypass cannot be moved up to it; its next turn is a new launch.
 proc.spec.mode = "acceptEdits";

@@ -318,6 +318,11 @@ export function apply(ctx: PluginContext, config: Schemastery.TypeT<typeof Confi
       ctx.inject?.(["sandboxPolicy"], (host) => {
         adapter.sandboxPolicy = host.sandboxPolicy;
         resolve();
+
+        // From here the shield can be read, for the account and box mounts too.
+        for (const inst of g[ADAPTER_CURRENT]?.values() ?? []) {
+          inst.followShields();
+        }
       });
     });
   }
