@@ -853,7 +853,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // Waits armed before a restart: re-arm them, no earlier than the boot resume nudge.
     restoreQuietly(async () => {
       for (const [id, { at, ...kept }] of await loadLimitWaits(this.stateDir)) {
-        this.limitWaits.arm(id, at, { ...kept, atLeastMs: RESUME_DELAY_MS + LIMIT_GRACE_MS });
+        this.limitWaits.arm(id, at, {
+          since: 0,
+          ...kept,
+          atLeastMs: RESUME_DELAY_MS + LIMIT_GRACE_MS,
+        });
       }
     });
     // What each session asked for before a restart: unconfirmed again until a process says.
@@ -11432,9 +11436,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         );
       },
       parentOf: async (sessionId) => (await this.subagentLink(sessionId))?.parentId,
-      proceed: (sessionId) => this.continueAfterLimit(sessionId),
-      standing: async (sessionId, named) =>
-        limitStanding(await this.usageForLimit(sessionId), this.limitModel(sessionId), named),
+      proceed: (sessionId, holds) => this.continueAfterLimit(sessionId, undefined, holds),
+      standing: async (sessionId, model, near) =>
+        limitStanding(
+          await this.usageForLimit(sessionId),
+          this.limitModel(sessionId) ?? model,
+          near,
+        ),
+      modelOf: (sessionId) => this.limitModel(sessionId),
       save: (sessionId, wait) => {
         saveLimitWait(this.stateDir, sessionId, wait).catch(() => {});
       },
@@ -11480,6 +11489,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   async continueAfterLimit(
     sessionId: string,
     probe: () => Promise<UsageReply> = () => this.usageForLimit(sessionId),
+    holds: () => boolean = () => true,
   ): Promise<LimitOutcome> {
     const log = join(this.stateDir, "resume.log");
 
@@ -11511,16 +11521,23 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return "gone";
     }
 
+    const usage = await probe();
+
+    // A message was typed and answered while the figures were read.
+    if (!holds()) {
+      return "gone";
+    }
+
     const until = stillLimitedUntil(
-      await probe(),
+      usage,
       Date.now(),
       this.limitModel(sessionId),
-      this.limitWaits.lagging(sessionId),
+      this.limitWaits.near(sessionId),
     );
 
     if (until !== undefined) {
       await trace(log, `limit wait ${sessionId}: still at the cap, re-armed`);
-      this.limitWaits.arm(sessionId, until, { seen: true });
+      this.limitWaits.arm(sessionId, until);
 
       return "waits";
     }
