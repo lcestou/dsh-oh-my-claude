@@ -68,8 +68,6 @@ export interface Decision {
   agent: Agent | undefined;
   signal: AbortSignal;
   accessMode: string | undefined;
-  /** dsh's own name for the access preset when the turn was prepared (`livePreset`). */
-  preset?: string | undefined;
   /** The CLI permission mode the process is in now (`ClaudeProcess.liveMode`). */
   liveMode?: string | undefined;
 }

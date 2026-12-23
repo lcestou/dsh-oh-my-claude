@@ -222,6 +222,8 @@ import { forkTranscriptText } from "../transcript.js";
 import { buildMirror } from "../claude-home.js";
 import { anthropicStatus, degradedNote, peekStatus } from "../anthropic-status.js";
 import { Translator, HOOK_RUNS_KEPT, applyTaskPatch } from "../translator.js";
+import { accessOf, SHIELD_WAIT_MS } from "./access.js";
+import type { Shield } from "./access.js";
 import { keysOfTurnBefore } from "./cut-turn.js";
 import { stopSettled } from "./stop-settle.js";
 import { mergeStopped, stopLiveTasks } from "./stopped-tasks.js";
@@ -390,7 +392,6 @@ import {
   denyCliFlag,
   dshToolsGuidance,
   mcpToolsByServer,
-  modeForAccess,
   permissionModeFor,
   defaultModesFor,
   missingFlags,
@@ -539,6 +540,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   foreignSessions = new Set<string>();
   /** dsh's permission preset service, when mounted: the shield's current preset per session. */
   permissionPresets?: PluginContext["permissionPresets"];
+  /** dsh's sandbox policy service, when mounted: the file policy it enforces per session. */
+  sandboxPolicy?: PluginContext["sandboxPolicy"];
+  /** Settles once `sandboxPolicy` is set, on the instance dsh hands it to; undefined elsewhere. */
+  shieldReady?: Promise<void>;
   processes: Map<string, ClaudeProcess>;
   /** Per session, the timer that continues the task once its usage limit resets. */
   limitTimers: Map<string, ReturnType<typeof setTimeout>>;
@@ -2639,7 +2644,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const model =
       options.purpose === "session-title" ? this.config.titleModel || options.model : options.model;
 
-    const accessMode = accessModeOf(options.messages);
+    const accessMode = await this.turnAccess(options);
 
     if (options.sessionId) {
       this.accessModes.set(options.sessionId, accessMode);
@@ -2859,7 +2864,6 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       session,
       spec,
       accessMode,
-      preset: options.sessionId ? this.livePreset(options.sessionId) : undefined,
       input: stdin
         ? buildInput(prompt, images, undefined, this.composedFor(options.sessionId, prompt))
         : null,
@@ -3473,37 +3477,82 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
   }
 
-  /** The name of the access preset dsh's shield shows for a session: one of the built-in three,
-   *  `auto`, a configured one, or `custom` when the policy matches none. Undefined when dsh's
-   *  service is not mounted or does not know the session. */
-  private livePreset(sessionId: string): string | undefined {
+  /** What dsh's own services say about a session's access at this moment. Empty when dsh does not
+   *  hold the session or mounts none of them. */
+  private shieldOf(sessionId: string): Shield {
+    const shield: Shield = {};
+
     try {
       const session = this.ctx.sessions.get(asSessionId(sessionId));
 
-      // Only the default mount is handed dsh's service; an account or box mount borrows it, or it
-      // answered from its last turn's snapshot while dsh had moved on (#409).
-      const presets =
-        this.permissionPresets ??
-        [...ClaudeCodeAdapter.mounts(this)].find((m) => m.permissionPresets)?.permissionPresets;
+      if (!session) {
+        return shield;
+      }
 
-      return (session ? presets?.current(session) : undefined) || undefined;
+      // Only the default mount is handed dsh's services; an account or box mount borrows them, or
+      // it answered from its last turn's snapshot while dsh had moved on (#409).
+      const mounts = [...ClaudeCodeAdapter.mounts(this)];
+      const presets = mounts.find((m) => m.permissionPresets)?.permissionPresets;
+      const sandbox = mounts.find((m) => m.sandboxPolicy)?.sandboxPolicy;
+      const approval = this.ctx.approval;
+
+      shield.preset = presets?.current(session) || undefined;
+      shield.approval = approval?.overrideOf?.(session) ?? approval?.config?.policy;
+      // Last: it throws for a session whose folder dsh cannot use, and the rest still counts.
+      shield.sandbox = sandbox?.resolve({ session }).mode;
     } catch {
-      // no session yet, or the service is not mounted
-      return undefined;
+      // no session yet, or a service is not mounted: what was read so far stands
     }
+
+    return shield;
+  }
+
+  /**
+   * The access mode a turn runs under. dsh's services answer first: the same line in the messages
+   * is a copy of theirs, and a turn after a restart may not carry it, since the context of the turn
+   * that was cut is Claude's already and is left out. Before they are mounted a turn waits for
+   * them, for at most `SHIELD_WAIT_MS`. A session nobody can answer for then runs read-only.
+   */
+  private async turnAccess(options: GenerateOptions<string>): Promise<string | undefined> {
+    const { sessionId } = options;
+
+    if (sessionId === undefined || options.purpose) {
+      return accessModeOf(options.messages);
+    }
+
+    const ready = [...ClaudeCodeAdapter.mounts(this)].flatMap((m) => m.shieldReady ?? [])[0];
+
+    if (ready) {
+      const waited = new AbortController();
+
+      await Promise.race([
+        ready,
+        sleep(SHIELD_WAIT_MS, undefined, { ref: false, signal: waited.signal }).catch(() => {}),
+      ]);
+      waited.abort();
+    }
+
+    return (
+      accessOf(this.shieldOf(sessionId)) ??
+      accessModeOf(options.messages) ??
+      (ready ? "read-only" : undefined)
+    );
+  }
+
+  /** Whether dsh answers this session's approvals itself, with nobody asked. */
+  private asksNobody(sessionId: string): boolean {
+    const { approval } = this.shieldOf(sessionId);
+
+    return approval === undefined ? this.approvalsOff.has(sessionId) : approval === "never";
   }
 
   /** The effective mode for a session and the stored override, for the header chip. */
   /**
-   * The session's dsh access mode right now: the shield's current preset from dsh's own service
-   * when it is mounted (a pick there is live at once), else the last runtime-context snapshot.
+   * The session's dsh access mode right now, from dsh's own services when they are mounted (a pick
+   * there is live at once), else the one its last turn ran under.
    */
   currentAccessMode(sessionId: string): string | null {
-    const preset = this.livePreset(sessionId);
-
-    return preset !== undefined && modeForAccess(preset) !== undefined
-      ? preset
-      : (this.accessModes.get(sessionId) ?? null);
+    return accessOf(this.shieldOf(sessionId)) ?? this.accessModes.get(sessionId) ?? null;
   }
 
   /** The permission mode a session may use now: its stored override on top of the shield's access mode, with the config default as the floor and every mode up to the ceiling allowed. */
@@ -11361,7 +11410,6 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       agent,
       signal,
       accessMode: prep.accessMode,
-      preset: prep.preset,
       liveMode: proc.liveMode,
     })
       .then((result) => reply(controlResponseLine(requestId, result)))
@@ -11461,24 +11509,6 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       });
   }
 
-  /** Whether the shield has left full access since the running turn recorded its own mode. A pick
-   *  there is live at once, so a full access turn has to ask from then on. Any preset but full
-   *  access and `auto` counts, a configured one and `custom` too, except one of those two that the
-   *  turn itself began under (`atStart`): dsh had already called that full access. Without the
-   *  preset service the last recorded mode answers, and with no session nothing is narrowed. */
-  private narrowedSince(sessionId: string | undefined, atStart: string | undefined): boolean {
-    const preset =
-      sessionId === undefined
-        ? undefined
-        : (this.livePreset(sessionId) ?? this.accessModes.get(sessionId));
-
-    if (preset === undefined || preset === "danger-full-access" || preset === "auto") {
-      return false;
-    }
-
-    return preset !== atStart || modeForAccess(preset) !== undefined;
-  }
-
   /** Answer one of Claude's tool permission requests. AskUserQuestion and ExitPlanMode go to dsh's
    *  question dialog, full access allows everything else (but refuses what auto mode could not
    *  check), and the rest go to dsh's approval prompt. A dialog that cannot be shown, or is cancelled, answers deny with the reason. */
@@ -11490,7 +11520,6 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     agent,
     signal,
     accessMode,
-    preset,
     liveMode,
   }: Decision) {
     if (toolName === "AskUserQuestion") {
@@ -11570,7 +11599,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       }
     }
 
-    if (accessMode === "danger-full-access" && !this.narrowedSince(agent?.session?.id, preset)) {
+    // A pick on the shield is live at once, so a turn that began on full access asks from the moment
+    // the shield leaves it; one that began narrower keeps asking until its next turn.
+    const askedFor = agent?.session?.id;
+    const shield = askedFor === undefined ? null : this.currentAccessMode(askedFor);
+
+    if (accessMode === "danger-full-access" && (shield ?? accessMode) === accessMode) {
       // Since 2.1.337 auto mode asks, where it used to refuse, about an action its safety check
       // could not judge. Full access allowing that ask would run exactly the unchecked actions, and
       // full access never asks, so it is refused as before 2.1.337. Bypass mode never asks at all.
@@ -11630,7 +11664,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     // Under dsh's "never" policy every ask comes back rejected without anyone seeing it, and "the
     // user denied" would send Claude arguing with a person who was never asked.
-    if (outcome === "rejected" && sessionId !== undefined && this.approvalsOff.has(sessionId)) {
+    if (outcome === "rejected" && sessionId !== undefined && this.asksNobody(sessionId)) {
       return denyResult(
         toolUseId,
         "dsh auto-denied this action: approval prompts are disabled in this session, so nobody was asked. The user can re-enable approvals in dsh or pick the Bypass permission mode.",

@@ -312,6 +312,15 @@ export function apply(ctx: PluginContext, config: Schemastery.TypeT<typeof Confi
     adapter.permissionPresets = host.permissionPresets;
   });
 
+  if (ctx.inject) {
+    adapter.shieldReady = new Promise((resolve) => {
+      ctx.inject?.(["sandboxPolicy"], (host) => {
+        adapter.sandboxPolicy = host.sandboxPolicy;
+        resolve();
+      });
+    });
+  }
+
   // Routes, MCP bridge, usage route and the client panel are registered once per process: only
   // the default instance owns them. A non-default mount logs an info line and skips registration.
   if (adapter.providerId !== "claude-code") {

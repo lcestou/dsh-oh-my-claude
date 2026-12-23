@@ -655,6 +655,9 @@ export interface PluginContext {
   /** Mirrors: @deepseek-ai/dsh-permission-presets `PermissionPresetService.current`, the shield's
    *  preset name for a session. Optional: a host without the service still mounts the plugin. */
   permissionPresets?: { current(session: Session): string };
+  /** Mirrors: @deepseek-ai/dsh-sandbox-policy `SandboxPolicyService.resolve`, narrowed to the mode:
+   *  the file policy dsh enforces for a session, and what its context message to the model names. */
+  sandboxPolicy?: { resolve(request: { session: Session }): { readonly mode: string } };
   /** Mirrors: @deepseek-ai/dsh-goal `GoalService.get`, narrowed to the phase read. Optional: some
    *  profiles mount no goal service. */
   goals?: { get(agent: Agent): { readonly phase: string } | undefined };
