@@ -721,6 +721,12 @@ export async function removeDirAt(box: FsBox, dir: string): Promise<void> {
   }
 }
 
+/** Shell: closes the plugin's folder in the far `$HOME` to other accounts. What Claude printed and the
+ *  files a person attached are in there, and `mkdir` follows a umask that often lets everyone read.
+ *  Never fails: a box that refuses it still works as before. */
+export const CLOSE_FAR_STATE =
+  'chmod 700 "$HOME"/.local/state/dsh-oh-my-claude 2>/dev/null || true';
+
 /** Where an attachment lands on a box: under the far `$HOME`, beside the hold dir this plugin
  *  already keeps there. Unquoted in the script so the far shell expands it. */
 const FAR_ATTACHMENTS = '"$HOME"/.local/state/dsh-oh-my-claude/attachments';
@@ -744,7 +750,7 @@ const isSegment = (name: string): boolean =>
  * cost a second connection per new file, and the caller remembers what it has copied.
  */
 export const copyScript = (name: string, bytes: number): string =>
-  `d=${FAR_ATTACHMENTS} && mkdir -p "$d" && p="$d"/${shq(name)} && ` +
+  `d=${FAR_ATTACHMENTS} && mkdir -p "$d" && { ${CLOSE_FAR_STATE}; } && p="$d"/${shq(name)} && ` +
   `if [ -e "$p" ]; then cat >/dev/null; else t="$p.tmp.$$"; cat > "$t" && ` +
   `[ "$(($(wc -c < "$t")))" -eq ${Math.trunc(bytes)} ] && mv -- "$t" "$p" || ` +
   `{ rm -f -- "$t"; echo "short copy of ${Math.trunc(bytes)} bytes" >&2; exit 1; }; fi && ` +

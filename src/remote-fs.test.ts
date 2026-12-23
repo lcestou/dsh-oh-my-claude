@@ -233,6 +233,22 @@ import { tempDir } from "./test-tmp.js";
   assert.equal(await homeAt({}), homedir());
 }
 
+// A copied attachment is out of reach of the box's other accounts, whatever its umask says.
+{
+  const HOME = tempDir("omc-far-home-");
+
+  const r = spawnSync("sh", ["-c", `umask 022; ${copyScript("a.txt", 2)}`], {
+    input: "hi",
+    encoding: "utf8",
+    env: { ...process.env, HOME },
+  });
+
+  const state = join(HOME, ".local", "state", "dsh-oh-my-claude");
+  assert.equal(r.stdout, join(state, "attachments", "a.txt"), "only the path is printed");
+  assert.equal(await readFile(r.stdout, "utf8"), "hi");
+  assert.equal((await stat(state)).mode & 0o777, 0o700, "the plugin's folder is closed");
+}
+
 // copyToAt streams a local file to a box over stdin and answers the far path. No host here: the
 // runner is a fake that records what it was handed and plays the far shell's part.
 {
