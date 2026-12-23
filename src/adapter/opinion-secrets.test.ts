@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { secretName } from "./opinion-secrets.js";
+import { secretName, secretText } from "./opinion-secrets.js";
 import { privateKeyText } from "../secret-text.js";
 import { plainSizeAt, plainSizeScript } from "../remote-fs.js";
 import { spawnSync } from "node:child_process";
@@ -29,8 +29,65 @@ for (const p of [
   ".pgpass",
   "gcp/credentials.json",
   "kubeconfig",
+  ".envrc",
+  ".env-prod",
+  "prod.env",
+  ".env => settings.txt",
+  "app/{.env => settings.txt}",
+  "app/{id_rsa => key.txt}",
+  '".env"',
+  "config/secrets.yaml",
+  "db-credentials.ini",
+  "api_tokens.json",
+  "passwords.txt",
+  "token",
+  ".ssh/config",
+  ".aws/credentials",
+  "infra/prod.tfvars",
+  "infra/terraform.tfstate",
+  "vault.kdbx",
+  "app.jks",
+  ".git-credentials",
+  ".pypirc",
+  ".htpasswd",
 ]) {
   assert.ok(secretName(p), `${p} looks like a secret`);
+}
+
+// Text that holds a secret, whatever the file is called.
+for (const text of [
+  "DB_PASSWORD=correcthorse",
+  "export API_KEY='abc123def456'",
+  "password: hunter2hunter2",
+  '{"clientSecret": "Zx81kPq0Lm77"}',
+  'const authToken = "Zx81kPq0Lm77";',
+  "<password>hunter2hunter2</password>",
+  "- name: DB_PASSWORD\n  value: hunter2hunter2",
+  "password:\n  hunter2hunter2",
+  "mysql --password hunter2hunter2",
+  "postgres://bob:s3cretpw@host/db",
+  "Authorization: Basic Ym9iOnMzY3JldHB3",
+  "Authorization: Bearer abcdefghijklmnop1234",
+  "aws AKIAIOSFODNN7EXAMPLE",
+  "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9P",
+  `glpat-${"a1B2".repeat(6)}`,
+  "MIIEpAIBAAKCAQEA3Tz2mr7SZiAMfQyuvBjM9Oi8Z2XkQ1BjP5CEr0aQqYkzGmA9",
+]) {
+  assert.ok(secretText(text), `${text} holds a secret`);
+}
+
+for (const text of [
+  "const token = readToken(input);",
+  "password: string;",
+  "const apiKey = process.env.API_KEY;",
+  "API_KEY=${API_KEY}",
+  "tokens += usage.outputTokens;",
+  "maxTokens: 4096,",
+  "if (token === undefined) {",
+  "see https://example.com/a:b@c",
+  "uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8",
+]) {
+  assert.ok(!secretText(text), `${text} goes out`);
 }
 
 // The look-alikes people commit on purpose go out.
