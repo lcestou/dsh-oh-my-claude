@@ -96,7 +96,7 @@ export declare function changedPaths(before: TreeMarks | undefined, after: TreeM
 /** The user message the reviewer reads: the request, then each changed file in diff order until
  *  the cap: a tracked file as its diff hunks, a new file whole. The first file always goes, cut at the cap if it alone is over, because a review
  *  with no diff in it is worthless. `reviewed` counts the files that went in. */
-export declare function reviewInput(request: string, diff: WorkspaceDiff, paths: ReadonlyArray<string>, texts: ReadonlyMap<string, string>, withheld?: ReadonlyMap<string, Withheld>): {
+export declare function reviewInput(request: string, diff: WorkspaceDiff, paths: ReadonlyArray<string>, texts: ReadonlyMap<string, string>, withheld?: ReadonlyMap<string, Withheld>, values?: ReadonlyArray<string>): {
     text: string;
     reviewed: number;
 };
