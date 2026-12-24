@@ -145,4 +145,30 @@ assert.equal(
   assert.ok(took < 1000, `took ${Math.round(took)} ms`);
 }
 
+// A JWT that carries its certificates has a first part of any length, and one may stand behind a
+// name, a dash or another dotted part.
+for (const [text, want] of [
+  [`eyJ${"a".repeat(6000)}.eyJ${"b".repeat(60)}.${"c".repeat(60)} end`, "<token> end"],
+  [`SSO_eyJ${"a".repeat(20)}.eyJ${"b".repeat(20)}.${"c".repeat(20)}`, "SSO_<token>"],
+  [`v1.x-eyJ${"a".repeat(20)}.eyJ${"b".repeat(20)}.${"c".repeat(20)}`, "v1.x-<token>"],
+  [
+    "keyJar_settings_x.eyJsonParserx.somethingelse",
+    "keyJar_settings_x.eyJsonParserx.somethingelse",
+  ],
+] as const) {
+  assert.equal(maskSecretText(text), want, want);
+}
+
+// Long runs that almost are one stay fast as well.
+for (const run of [
+  `${"-eyJaaaaaaaaaa".repeat(20_000)}.eyJ${"b".repeat(200_000)}`,
+  "eyJaaaaaaaaaa.x.".repeat(20_000),
+  "_".repeat(300_000),
+]) {
+  const started = performance.now();
+  maskSecretText(run);
+  const took = performance.now() - started;
+  assert.ok(took < 1000, `took ${Math.round(took)} ms`);
+}
+
 console.log("secret-text: ok");

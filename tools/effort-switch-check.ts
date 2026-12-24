@@ -57,6 +57,8 @@ const proc: ControlledProcess = {
   key: JSON.stringify(spec),
   // Unset until the adapter installs its listener on the first control request.
   controlListener: undefined,
+  liveMode: "default",
+  askedMode: "default",
   write: (line: string) => child.stdin.write(line),
 };
 

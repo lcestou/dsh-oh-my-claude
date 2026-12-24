@@ -50,8 +50,6 @@ export interface Decision {
     agent: Agent | undefined;
     signal: AbortSignal;
     accessMode: string | undefined;
-    /** dsh's own name for the access preset when the turn was prepared (`livePreset`). */
-    preset?: string | undefined;
     /** The CLI permission mode the process is in now (`ClaudeProcess.liveMode`). */
     liveMode?: string | undefined;
 }
@@ -337,4 +335,4 @@ export interface PermissionModeState extends PermissionModeInfo {
 export declare function registryKey(providerId: string, sessionId: string): string;
 /** The part of a Claude process the control channel touches (`control`, `retarget`): its spec and
  *  key, the control_response listener, and stdin. A check can hand in a bridge with just these. */
-export type ControlledProcess = Pick<ClaudeProcess, "spec" | "key" | "controlListener" | "write">;
+export type ControlledProcess = Pick<ClaudeProcess, "spec" | "key" | "controlListener" | "write" | "liveMode" | "askedMode">;

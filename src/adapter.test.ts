@@ -1831,7 +1831,12 @@ assert.ok(switched.join(" ").includes("--permission-mode bypassPermissions"));
 // it, and Bypass on a process launched below bypass is stored for the next spawn, never sent (the
 // CLI refuses it on any process not launched in bypass).
 {
-  const a = new ClaudeCodeAdapter(bareCtx(), Config({}));
+  const a = new ClaudeCodeAdapter(
+    bareCtx({ sessions: { get: (id) => fakeSession({ id }) } }),
+    Config({}),
+  );
+
+  a.permissionPresets = { current: () => "danger-full-access" };
   const sent: Array<string> = [];
 
   const proc = fakeProc({
@@ -1839,6 +1844,7 @@ assert.ok(switched.join(" ").includes("--permission-mode bypassPermissions"));
     busy: false,
     spec: { ...emptySpec, mode: "default" },
     liveMode: "default",
+    askedMode: "default",
     controlListener: undefined,
     write(line: string) {
       const req = JSON.parse(line);
@@ -6476,7 +6482,26 @@ console.log("pending-notice ok");
       HOME_URL: "http://h:8080/a",
     })("postgres://app:db-value-1@db:5432/x PW=db-value-1 http://h:8080/a"),
     "postgres://app:[redacted:DATABASE_URL]@db:5432/x PW=[redacted:DATABASE_URL] http://h:8080/a",
-  ); // One that is an ordinary word is masked where it stands in an address and nowhere else, or every
+  );
+
+  // Letters alone do not make a word: a random password is masked wherever it shows up.
+  for (const pw of ["qXvTzRbNmKpL", "kfjwqzxhbtrm", "XKCDabcd1234"]) {
+    assert.equal(
+      buildRedactor({ DATABASE_URL: `postgres://app:${pw}@db/x` })(`PGPASSWORD=${pw} psql`),
+      "PGPASSWORD=[redacted:DATABASE_URL] psql",
+      pw,
+    );
+  }
+
+  // The database's own name and a stock password with a number behind it count as words.
+  assert.equal(
+    buildRedactor({
+      A_URL: "postgres://app:storefront@db:5432/storefront?ssl=1",
+      B_URL: "mysql://root:Changeme2024@db/x",
+    })("storefront Changeme2024 :storefront@db :Changeme2024@db"),
+    "storefront Changeme2024 :[redacted:A_URL]@db :[redacted:B_URL]@db",
+  );
+  // One that is an ordinary word is masked where it stands in an address and nowhere else, or every
   // "postgresql" and "password" in the output would be altered for good.
   assert.equal(
     buildRedactor({
@@ -6759,17 +6784,14 @@ console.log("auto on full access ok");
   live = "auto";
   assert.equal((await adapter.decide(base)).behavior, "allow", "auto does not ask");
 
-  // A full access turn that began under such a preset has not been narrowed by it.
+  // Its two settings decide, not its name: one that is full access and never asks is no narrowing.
+  let policy: "ask" | "never" = "never";
+  adapter.sandboxPolicy = { resolve: () => ({ mode: "danger-full-access" }) };
+  ctx.approval.overrideOf = () => policy;
   live = "my-open-one";
-  assert.equal((await adapter.decide({ ...base, preset: live })).behavior, "allow");
-  live = "my-careful-one";
-  assert.equal((await adapter.decide({ ...base, preset: "my-open-one" })).behavior, "deny");
-  live = "workspace-write";
-  assert.equal(
-    (await adapter.decide({ ...base, preset: live })).behavior,
-    "deny",
-    "a strict preset counts even when it was picked before the turn was ready",
-  );
+  assert.equal((await adapter.decide(base)).behavior, "allow");
+  policy = "ask";
+  assert.equal((await adapter.decide(base)).behavior, "deny", "a preset that wants to be asked");
 }
 
 console.log("narrowed mid-turn ok");
@@ -7054,11 +7076,11 @@ console.log("narrowed mid-turn ok");
 
   /** True once the background catalog save holds every name both frames bridged. */
   const saved = async () =>
-    (await loadCommandCatalog(dir)).filter((n) => bridged.includes(n)).length === bridged.length;
+    loadCommandCatalog(dir).filter((n) => bridged.includes(n)).length === bridged.length;
 
   await until(saved);
   assert.deepEqual(
-    (await loadCommandCatalog(dir)).filter((n) => bridged.includes(n)),
+    loadCommandCatalog(dir).filter((n) => bridged.includes(n)),
     bridged,
     "every bridged name, not the last frame",
   );
@@ -7067,8 +7089,8 @@ console.log("narrowed mid-turn ok");
   const b = new ClaudeCodeAdapter(fakePluginContext(base), Config({ commandBridge: true }));
   b.stateDir = dir;
   await b.bridgeCommands(["review", "btw"], undefined);
-  await until(async () => (await loadCommandCatalog(dir)).includes("review"));
-  const after = await loadCommandCatalog(dir);
+  await until(() => loadCommandCatalog(dir).includes("review"));
+  const after = loadCommandCatalog(dir);
   assert.ok(
     after.includes("review") && after.includes("llama") && after.includes("mint"),
     `kept the earlier names: ${after.join(",")}`,
@@ -7089,13 +7111,13 @@ console.log("command-catalog-live ok");
 
   await writeFile(joinPath(dir, "commands.json"), JSON.stringify(["gone-repo-cmd", "llama"]));
   await saveCommandCatalog(dir, ["llama"], now);
-  assert.deepEqual(await loadCommandCatalog(dir), ["gone-repo-cmd", "llama"], "the old list kept");
+  assert.deepEqual(loadCommandCatalog(dir), ["gone-repo-cmd", "llama"], "the old list kept");
 
   await saveCommandCatalog(dir, ["llama"], now + COMMAND_UNSEEN_MS - 1);
-  assert.deepEqual(await loadCommandCatalog(dir), ["gone-repo-cmd", "llama"], "not yet a month");
+  assert.deepEqual(loadCommandCatalog(dir), ["gone-repo-cmd", "llama"], "not yet a month");
 
   await saveCommandCatalog(dir, ["llama"], now + COMMAND_UNSEEN_MS);
-  assert.deepEqual(await loadCommandCatalog(dir), ["llama"], "a month unseen, dropped");
+  assert.deepEqual(loadCommandCatalog(dir), ["llama"], "a month unseen, dropped");
 
   const restored = tempDir("omc-catalog-restore-");
 
@@ -7111,8 +7133,8 @@ console.log("command-catalog-live ok");
   a.stateDir = restored;
   await a.bridgeCommands(["from-disk"], undefined, false);
   await a.bridgeCommands(["from-frame"], undefined);
-  await until(async () => (await loadCommandCatalog(restored)).length > 0);
-  assert.deepEqual(await loadCommandCatalog(restored), ["from-frame"], "only a frame stamps");
+  await until(() => loadCommandCatalog(restored).length > 0);
+  assert.deepEqual(loadCommandCatalog(restored), ["from-frame"], "only a frame stamps");
 
   // A restart restores from the file without a frame, so the load itself leaves out a name no
   // frame has named for COMMAND_UNSEEN_MS.
@@ -7123,7 +7145,7 @@ console.log("command-catalog-live ok");
     joinPath(stale, "commands-seen.json"),
     JSON.stringify({ old: Date.now() - COMMAND_UNSEEN_MS - 1000, fresh: Date.now() }),
   );
-  assert.deepEqual(await loadCommandCatalog(stale), ["fresh"], "a restore skips a stale name");
+  assert.deepEqual(loadCommandCatalog(stale), ["fresh"], "a restore skips a stale name");
 
   // commands.json stays the plain list of names, the shape every released version reads, so a
   // downgraded plugin still restores the menu at boot.
@@ -7138,7 +7160,7 @@ console.log("command-catalog-live ok");
     saveCommandCatalog(both, ["from-b"], now),
   ]);
   assert.deepEqual(
-    (await loadCommandCatalog(both, now)).toSorted(),
+    loadCommandCatalog(both, now).toSorted(),
     ["from-a", "from-b"],
     "neither concurrent save drops the other's name",
   );
@@ -7309,11 +7331,11 @@ console.log("native-rows ok");
 // menu until the next cold start.
 {
   const dir = tempDir("omc-commands-");
-  assert.deepEqual(await loadCommandCatalog(dir), [], "no file reads as no catalog");
+  assert.deepEqual(loadCommandCatalog(dir), [], "no file reads as no catalog");
   await saveCommandCatalog(dir, ["compact", "llama"]);
-  assert.deepEqual(await loadCommandCatalog(dir), ["compact", "llama"]);
+  assert.deepEqual(loadCommandCatalog(dir), ["compact", "llama"]);
   await writeFile(joinPath(dir, "commands.json"), "{ not json", "utf8");
-  assert.deepEqual(await loadCommandCatalog(dir), [], "a damaged file reads as no catalog");
+  assert.deepEqual(loadCommandCatalog(dir), [], "a damaged file reads as no catalog");
 }
 
 console.log("command-catalog ok");
@@ -11920,6 +11942,40 @@ const noticeHarness = () => {
         either: "5",
       },
     },
+  );
+
+  // A choice whose value is null is an answer too, also when it is the only one.
+  const nulls: ElicitationRequest = {
+    message: "Pick",
+    requested_schema: {
+      type: "object",
+      properties: {
+        plain: { type: ["integer", "null"], enum: [1, 2, null] },
+        titled: {
+          type: ["string", "null"],
+          oneOf: [{ const: "a" }, { const: null, title: "None" }],
+        },
+        list: { type: "array", items: { type: ["integer", "null"], enum: [1, null] } },
+      },
+    },
+  };
+
+  assert.deepEqual(
+    elicitationResult(nulls, { answers: [{ id: "r7:plain", selected: ["null"] }] }, "r7"),
+    { action: "accept", content: { plain: null } },
+  );
+  assert.deepEqual(
+    elicitationResult(
+      nulls,
+      {
+        answers: [
+          { id: "r7:titled", selected: ["None"] },
+          { id: "r7:list", selected: ["1", "null"] },
+        ],
+      },
+      "r7",
+    ),
+    { action: "accept", content: { titled: null, list: [1, null] } },
   );
 
   // A form with no fields asks only for a yes; it used to be declined with nobody asked.

@@ -44,6 +44,9 @@ export declare const PERMISSION_MODE_OVERRIDES: unique symbol;
 /** Each session's dsh access mode from its last turn, on globalThis for the same reason: the mount a
  * session's turn ran on records it, and whichever mount answers the shield's route reads it. */
 export declare const ACCESS_MODES: unique symbol;
+/** The mounts whose boot pass over the waiting messages has begun, kept across hot reloads: from then
+ *  on a session's messages go back as soon as dsh loads it. */
+export declare const WAITING_SWEPT: unique symbol;
 /** The agents whose agent-scoped `/compact` is mounted, on globalThis: the registration lives under the agent, so it outlasts the adapter instance that made it and a reloaded instance must find it there instead of mounting a second. */
 export declare const COMPACT_OWNED: unique symbol;
 /** The same brand dsh-llm puts on GenerateOptions.sessionId, so ids flow through without casts. */
@@ -202,7 +205,13 @@ export interface Agent {
         readonly nextTurn?: ReadonlyArray<Message>;
         replace(messageId: string, message: Message): boolean;
         remove(messageId: string): boolean;
+        /** Put a message at the end of a list without waking the agent. */
+        append?(target: "next-turn" | "next-step", message: Message): void;
     };
+    /** Aborted once dsh closes this agent, before it empties the queue. dsh's types call it private,
+     *  and nothing public says it: the log line of that emptying reads the same as a person's delete.
+     *  Without it nothing is written down and the queue is lost, as it is on dsh alone. */
+    readonly lifetimeSignal?: AbortSignal;
 }
 /** Mirrors: @deepseek-ai/dsh-agent/lib/types/index.d.ts */
 export interface AgentRegistry {
@@ -552,6 +561,12 @@ export interface OptionalServices {
     profileContext: {
         readonly dir: string;
     };
+    /** Mirrors: the launcher's readiness signal (`dsh/profile-boot`), which commits once every plugin
+     *  has mounted. dsh-api-gateway admits no page's WebSocket before it. A listener added after the
+     *  commit runs inside the call. Absent under a launcher that provides none. */
+    appReady: {
+        onReady(listener: () => void): () => void;
+    };
     /** Mirrors: @deepseek-ai/dsh-session-query `SessionQueryEngine.observeSession`, narrowed to the
      *  header and events a wake reads. Works for a session dsh has not loaded, without loading it. */
     sessionQuery: SessionQueryReader;
@@ -695,6 +710,15 @@ export interface PluginContext {
      *  preset name for a session. Optional: a host without the service still mounts the plugin. */
     permissionPresets?: {
         current(session: Session): string;
+    };
+    /** Mirrors: @deepseek-ai/dsh-sandbox-policy `SandboxPolicyService.resolve`, narrowed to the mode:
+     *  the file policy dsh enforces for a session, and what its context message to the model names. */
+    sandboxPolicy?: {
+        resolve(request: {
+            session: Session;
+        }): {
+            readonly mode: string;
+        };
     };
     /** Mirrors: @deepseek-ai/dsh-goal `GoalService.get`, narrowed to the phase read. Optional: some
      *  profiles mount no goal service. */

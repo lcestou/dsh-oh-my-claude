@@ -6,7 +6,7 @@ import { isRec } from "./decode.js";
 import { execFile } from "node:child_process";
 import { appendFile, copyFile, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
 import type { AsideEntry } from "./adapter/types.js";
@@ -312,9 +312,9 @@ export const COMMAND_UNSEEN_MS = 30 * 24 * 60 * 60 * 1000;
 const COMMANDS_SEEN_FILE = (dir: string) => join(dir, "commands-seen.json");
 
 /** The names saved in `commands.json`, or none when it is missing, unreadable or not a list. */
-async function savedCommandNames(dir: string): Promise<Array<string>> {
+function savedCommandNames(dir: string): Array<string> {
   try {
-    const parsed: unknown = JSON.parse(await readFile(COMMANDS_FILE(dir), "utf8"));
+    const parsed: unknown = JSON.parse(readFileSync(COMMANDS_FILE(dir), "utf8"));
 
     return Array.isArray(parsed) ? parsed.filter((n): n is string => typeof n === "string") : [];
   } catch {
@@ -323,15 +323,15 @@ async function savedCommandNames(dir: string): Promise<Array<string>> {
 }
 
 /** The stamps saved in `commands-seen.json`, or none when it is missing or unreadable. */
-async function savedCommandStamps(dir: string): Promise<Map<string, number>> {
+function savedCommandStamps(dir: string): Map<string, number> {
   try {
-    const parsed: unknown = JSON.parse(await readFile(COMMANDS_SEEN_FILE(dir), "utf8"));
+    const parsed: unknown = JSON.parse(readFileSync(COMMANDS_SEEN_FILE(dir), "utf8"));
 
     return isRec(parsed)
       ? new Map(
           Object.entries(parsed).flatMap(([n, at]) => (typeof at === "number" ? [[n, at]] : [])),
         )
-      : new Map();
+      : new Map<string, number>();
   } catch {
     return new Map();
   }
@@ -340,17 +340,18 @@ async function savedCommandStamps(dir: string): Promise<Map<string, number>> {
 /** The saved catalog as name to the time (ms) an init frame last named it. A name with no stamp
  *  (a list saved before the stamps, or by an older version) counts as seen at `now`, so its first
  *  prune is a month out. Empty when `commands.json` is missing or unreadable. Never throws. */
-async function commandStamps(dir: string, now: number): Promise<Map<string, number>> {
-  const seen = await savedCommandStamps(dir);
+function commandStamps(dir: string, now: number): Map<string, number> {
+  const seen = savedCommandStamps(dir);
 
-  return new Map((await savedCommandNames(dir)).map((n) => [n, seen.get(n) ?? now]));
+  return new Map(savedCommandNames(dir).map((n) => [n, seen.get(n) ?? now]));
 }
 
 /** The bridged slash-command names a frame named within `COMMAND_UNSEEN_MS` of `now`, or an empty
  *  list when the file is missing or unreadable. A restart restores from here without a frame, so
- *  the age filter is what drops a gone name from the menu. Never throws. */
-export async function loadCommandCatalog(dir: string, now = Date.now()): Promise<Array<string>> {
-  return [...(await commandStamps(dir, now))].flatMap(([name, at]) =>
+ *  the age filter is what drops a gone name from the menu. Never throws. Read synchronously: the
+ *  restore has to register every name inside dsh's boot signal, before a page can connect. */
+export function loadCommandCatalog(dir: string, now = Date.now()): Array<string> {
+  return [...commandStamps(dir, now)].flatMap(([name, at]) =>
     now - at < COMMAND_UNSEEN_MS ? [name] : [],
   );
 }
@@ -369,7 +370,7 @@ export function saveCommandCatalog(
   now = Date.now(),
 ): Promise<void> {
   return catalogQueue(async () => {
-    const stamps = await commandStamps(dir, now);
+    const stamps = commandStamps(dir, now);
 
     for (const name of names) {
       stamps.set(name, now);
@@ -1664,19 +1665,28 @@ export function saveContextSizes(
 const SECRET_NAME =
   /(KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|(?<![A-Z])PASS|CREDENTIALS?)(_|$)/i;
 
-/** The user and password of an address such as `postgres://user:password@host`. */
-const URL_LOGIN = /:\/\/([^\s/:@]*):([^\s/@]+)@/;
+/** The user, password and database of an address such as `postgres://user:password@host/database`. */
+const URL_LOGIN = /:\/\/([^\s/:@]*):([^\s/@]+)@(?:[^\s/]*\/([^\s/?#]+))?/;
 
-/** Whether an address's password also turns up as plain text: the user's own name, fewer than eight
- *  characters, or a word with at most a short number behind it (`postgres`, `password1`). */
-const isWordy = (user: string, password: string): boolean =>
-  password === user || password.length < 8 || /^[a-z]{1,15}\d{0,4}$/i.test(password);
+/** Stock passwords that are also plain words in a developer's output. */
+const STOCK_PASSWORD =
+  /^(?:administrator|admin|changeme|database|default|development|elasticsearch|example|guest|localhost|mariadb|minioadmin|mongodb|mysql|passw(?:or)?d|postgres|postgresql|production|rabbitmq|redis|root|secret|staging|test|testing|user|username|welcome)\d{0,4}$/i;
+
+/** Whether an address's password also turns up as plain text: the user's or the database's own name,
+ *  fewer than eight characters, or a stock one with at most a short number behind it. A list and
+ *  not a shape: a random password can be all letters, and one that leaks costs more than a word
+ *  that is masked by mistake. */
+const isWordy = (password: string, user: string, database: string | undefined): boolean =>
+  password === user ||
+  password === database ||
+  password.length < 8 ||
+  STOCK_PASSWORD.test(password);
 
 /**
  * A replacer that masks the values of secret-looking environment variables (`*KEY`, `*TOKEN`,
  * `*SECRET`, `*PASSWORD`, `*_PASS`, `*PASSPHRASE`, `*CREDENTIAL`, eight characters or longer) as
- * `[redacted:NAME]`, and the password inside an address whatever the variable is called. A password
- * that is an ordinary word is masked only as `:password@`: anywhere else it is likely just the word.
+ * `[redacted:NAME]`, and the password inside an address whatever the variable is called. One that is
+ * also a plain word (`isWordy`) is masked only as `:password@`: elsewhere it is likely just the word.
  * Built once per adapter from its own environment; the Claude CLI inherits that environment, so a
  * `cat .env` or an echoed header would otherwise land verbatim in the session log.
  */
@@ -1696,10 +1706,12 @@ export function buildRedactor(env: Record<string, string | undefined>): (s: stri
       continue;
     }
 
-    const [, user = "", password] = URL_LOGIN.exec(value) ?? [];
+    const [, user = "", password, database] = URL_LOGIN.exec(value) ?? [];
 
     if (password !== undefined) {
-      secrets.push(isWordy(user, password) ? [`:${password}@`, `:${mask}@`] : [password, mask]);
+      secrets.push(
+        isWordy(password, user, database) ? [`:${password}@`, `:${mask}@`] : [password, mask],
+      );
     }
   }
 

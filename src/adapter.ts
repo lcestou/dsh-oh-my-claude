@@ -296,6 +296,7 @@ export function apply(ctx: PluginContext, config: Schemastery.TypeT<typeof Confi
       for (const inst of g[ADAPTER_CURRENT]?.values() ?? []) {
         inst
           .resumeInterrupted(join(inst.stateDir, "busy.json"))
+          .then(() => inst.restoreWaiting())
           .catch((cause: unknown) => trace(`resume after restart failed: ${errorText(cause)}`));
       }
     }, RESUME_DELAY_MS);
@@ -308,9 +309,29 @@ export function apply(ctx: PluginContext, config: Schemastery.TypeT<typeof Confi
     // SAFETY: cordis hands services untyped; dsh's subprocess seam is what this key holds
     adapter.subprocess = host.subprocess;
   });
+
+  // Each of the two services that tell the shield may come last, and the account and box mounts read
+  // them through this one.
+  const followAll = () => {
+    for (const inst of g[ADAPTER_CURRENT]?.values() ?? []) {
+      inst.followShields();
+    }
+  };
+
   ctx.inject?.(["permissionPresets"], (host) => {
     adapter.permissionPresets = host.permissionPresets;
+    followAll();
   });
+
+  if (ctx.inject) {
+    adapter.shieldReady = new Promise((resolve) => {
+      ctx.inject?.(["sandboxPolicy"], (host) => {
+        adapter.sandboxPolicy = host.sandboxPolicy;
+        resolve();
+        followAll();
+      });
+    });
+  }
 
   // Routes, MCP bridge, usage route and the client panel are registered once per process: only
   // the default instance owns them. A non-default mount logs an info line and skips registration.

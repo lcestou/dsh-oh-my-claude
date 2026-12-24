@@ -1363,6 +1363,8 @@ assert.equal(
   assert.equal(typedPrompt(typed), typed, "a tag a person typed is not the block");
   const pasted = `What is this?\n\n${review.replaceAll("Current runtime context.", "x")}`;
   assert.equal(typedPrompt(pasted), pasted, "nor is a whole one with no /review line");
+  const path = `Look at src/reviewers.ts and /review/x, why is this sent?\n\n${block("review", "Read it.")}`;
+  assert.equal(typedPrompt(path), path, "a path that holds /review is not that line");
 }
 
 assert.equal(typedPrompt("  Plain question?  "), "Plain question?", "plain text only trimmed");

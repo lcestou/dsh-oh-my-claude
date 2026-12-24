@@ -43,6 +43,13 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - A usage limit hit by a subagent no longer marks a turn that finished as stopped by the limit, and a limit that resets in more than 24 days is waited for in full.
 - A failed turn that came with no message names the kind of failure Claude Code reported.
 - A tab no longer misses an update that arrives while a large one is still being sent.
+- The first turn after a dsh restart runs with the session's own access, and the restart no longer ends a Claude that is still working.
+- Messages that waited in a session's queue when dsh was restarted are delivered after the restart, once each. dsh drops them when it stops.
+- Messages queued behind a Stop are still in the queue after a dsh restart, and wait for you to go on.
+- Narrowing a session's access no longer starts a new Claude on the next turn.
+- Changing a session's access reaches a running Claude at once, wherever you change it: the shield, `/permission` or another tab.
+- When dsh's approval policy refuses a command without asking anyone, Claude is no longer told that you denied it.
+- After a dsh restart, the saved slash commands are back in the menu at once. An open tab no longer sends over a thousand requests in the first ten seconds to rebuild it.
 - Starting many subagents no longer makes every open page ask for all its sessions' slash commands again, twice per subagent. With 20 subagents and six sessions open that was 240 requests, and the page's other requests waited about two seconds behind them.
 - While Claude works, the plugin no longer makes the browser style the whole page again each time a new running line is drawn.
 - Switching back to a long session is faster on a phone, and its cost and permission mode are there at once. They used to be blank for up to a second, and every panel asked for its data again while the page was still drawing.

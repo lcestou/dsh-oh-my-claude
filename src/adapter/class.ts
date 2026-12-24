@@ -111,6 +111,7 @@ import type {
 } from "../dsh.js";
 import {
   ACCESS_MODES,
+  WAITING_SWEPT,
   ADAPTER_CURRENT,
   COMMAND_CATALOG,
   COMPACT_OWNED,
@@ -222,7 +223,16 @@ import { forkTranscriptText } from "../transcript.js";
 import { buildMirror } from "../claude-home.js";
 import { anthropicStatus, degradedNote, peekStatus } from "../anthropic-status.js";
 import { Translator, HOOK_RUNS_KEPT, applyTaskPatch } from "../translator.js";
+import { accessOf, SHIELD_EVENTS, SHIELD_WAIT_MS } from "./access.js";
+import type { Shield } from "./access.js";
 import { keysOfTurnBefore } from "./cut-turn.js";
+import {
+  canceledMessages,
+  forgetWaiting,
+  noteWaiting,
+  readWaiting,
+  stoppedSince,
+} from "./waiting-messages.js";
 import { stopSettled } from "./stop-settle.js";
 import { mergeStopped, stopLiveTasks } from "./stopped-tasks.js";
 import { addTrusted, folderTrust, shippedConfig, shortPath, tildePath } from "./trust.js";
@@ -462,6 +472,7 @@ import {
   wantedUltracode,
   WATCH_LOOKBACK_BYTES,
   isSpliceEvent,
+  isOwnSource,
 } from "./turn.js";
 import { relayedNotTyped, typedSteerUuid } from "../typed-steers.js";
 import type {
@@ -539,6 +550,15 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   foreignSessions = new Set<string>();
   /** dsh's permission preset service, when mounted: the shield's current preset per session. */
   permissionPresets?: PluginContext["permissionPresets"];
+  /** dsh's sandbox policy service, when mounted: the file policy it enforces per session. */
+  sandboxPolicy?: PluginContext["sandboxPolicy"];
+  /** Settles once `sandboxPolicy` is set, on the instance dsh hands it to; undefined elsewhere. */
+  shieldReady?: Promise<void>;
+  /** The abort signal of each session's running dsh turn, also while it waits on a dsh tool and no
+   *  step of it is streaming here: aborted before the turn has ended means it was stopped. */
+  turnSignals = new Map<string, AbortSignal>();
+  /** Per session cut by a restart, the wait for the notice that continues it. */
+  reattaching = new Map<string, Promise<boolean>>();
   processes: Map<string, ClaudeProcess>;
   /** Per session, the timer that continues the task once its usage limit resets. */
   limitTimers: Map<string, ReturnType<typeof setTimeout>>;
@@ -613,6 +633,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   permissionModes: Map<string, string | null>;
   /** dsh access mode seen on each session's last turn, so the effective mode can be reported. */
   accessModes: Map<string, string | undefined>;
+  /** Provider ids whose boot pass over the waiting messages has begun (`WAITING_SWEPT`). */
+  waitingSwept: Set<string>;
   /** Sessions whose last runtime snapshot said dsh auto-denies every approval ask. */
   approvalsOff: Set<string>;
   /** Callers waiting for the CLI's `control_response` to a request this plugin sent, by request id. */
@@ -790,6 +812,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       [COMPACT_OWNED]?: WeakSet<Agent>;
       [PERMISSION_MODE_OVERRIDES]?: Map<string, string | null>;
       [ACCESS_MODES]?: Map<string, string | undefined>;
+      [WAITING_SWEPT]?: Set<string>;
     } = globalThis;
 
     this.processes = registry[PROCESS_REGISTRY] ??= new Map<string, ClaudeProcess>(); // providerId:sessionId → ClaudeProcess
@@ -801,6 +824,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // Shared too: a session whose turns moved to another account still had its old mount answer the
     // shield with the access mode of that mount's last turn, and a pick matching it sent nothing (#409).
     this.accessModes = registry[ACCESS_MODES] ??= new Map<string, string | undefined>();
+    this.waitingSwept = registry[WAITING_SWEPT] ??= new Set<string>();
     this.turnBuffer = registry[TURN_RECORDS] ??= new Map<string, Array<TurnRecord>>();
     this.temporary = registry[TEMPORARY_SESSIONS] ??= new Set<string>();
     this.compactOwned = registry[COMPACT_OWNED] ??= new WeakSet<Agent>();
@@ -814,6 +838,25 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       const sessionId = key.slice(this.providerId.length + 1);
       proc.onIdleResult = () => this.wake(sessionId, proc);
     }
+
+    // dsh loaded a session: from here it can say what the shield is, for a Claude that was kept.
+    ctx.on?.("session/created", (session) => {
+      setImmediate(() => void this.followShield(idOf(session) ?? ""));
+    });
+
+    // The next load of a session dsh had closed on its own. At boot the pass over all of them does
+    // it, behind the notices that continue cut turns.
+    ctx.on?.("agent/created", (payload) => {
+      const sessionId = isRec(payload) ? idOf(payload.agent) : undefined;
+
+      if (
+        sessionId !== undefined &&
+        this.waitingSwept.has(this.providerId) &&
+        readWaiting(this.stateDir)[sessionId]
+      ) {
+        setImmediate(() => void this.restoreWaitingIn(sessionId, 0, 1));
+      }
+    });
 
     // Steers: dsh only delivers them at step boundaries, and a Claude turn has none of its own.
     // Forward them to Claude's stdin as they arrive; the CLI injects them at its next tool call.
@@ -843,8 +886,21 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         }
       }
 
+      if (isRec(event) && SHIELD_EVENTS.has(String(event.type))) {
+        // dsh writes one event per setting; read once all of them are in.
+        setImmediate(() => void this.followShield(sessionId));
+      }
+
+      if (isRec(event) && event.type === "turn/end") {
+        this.turnSignals.delete(sessionId);
+      }
+
       if (!isSpliceEvent(event)) {
         return undefined;
+      }
+
+      if (event.data?.outcome === "canceled" && !event.data.inserted?.length) {
+        this.keepWaiting(sessionId, event.seq);
       }
 
       if (event.data?.target === "next-turn") {
@@ -2639,9 +2695,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const model =
       options.purpose === "session-title" ? this.config.titleModel || options.model : options.model;
 
-    const accessMode = accessModeOf(options.messages);
+    const accessMode = await this.turnAccess(options);
 
-    if (options.sessionId) {
+    // A side call (a title, a compaction) names no access; what the session's turn found stands.
+    if (options.sessionId && !options.purpose) {
       this.accessModes.set(options.sessionId, accessMode);
 
       if (approvalsDisabled(options.messages)) {
@@ -2859,7 +2916,6 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       session,
       spec,
       accessMode,
-      preset: options.sessionId ? this.livePreset(options.sessionId) : undefined,
       input: stdin
         ? buildInput(prompt, images, undefined, this.composedFor(options.sessionId, prompt))
         : null,
@@ -3192,14 +3248,37 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * three, then the catalog saved on disk. A box where Claude never ran has no catalog and still
    * needs the three: `/temporary` typed before the first turn went to Claude as a message. The
    * load answers `[]` on any failure; a failed bridge rejects.
+   *
+   * The catalog goes in from dsh's boot signal, in one tick. dsh lets no page open its event stream
+   * before that signal, so the hundreds of `commands/change` reach nobody, and a tab that was open
+   * across the restart asks for each session's commands once, when it connects again. Not earlier:
+   * every plugin has mounted by then, so a name one of them owns is still seen as taken. A signal
+   * that has already fired (the plugin switched on in a running dsh) means a page may be connected,
+   * and the names go in spaced.
    */
-  async restoreCommands(): Promise<void> {
+  restoreCommands(): Promise<void> {
     this.registerOwnCommands();
-    const names = await loadCommandCatalog(this.stateDir);
 
-    if (names.length > 0) {
-      await this.bridgeCommands(names, undefined, false);
+    const restore = async (atOnce: boolean) => {
+      const names = loadCommandCatalog(this.stateDir);
+
+      if (names.length > 0) {
+        await this.bridgeCommands(names, undefined, false, atOnce);
+      }
+    };
+
+    const appReady = this.ctx?.get("appReady");
+
+    if (!appReady) {
+      return restore(false);
     }
+
+    return new Promise((resolve) => {
+      let booting = false;
+      // dsh calls the listener inside this very call when the signal has already fired.
+      appReady.onReady(() => resolve(restore(booting)));
+      booting = true;
+    });
   }
 
   /** Register the plugin's own three commands, each once, and answer dsh's command service;
@@ -3234,12 +3313,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * a `commands_changed` bridging at once cannot both claim a name.
    *
    * `fromFrame` is false for a restore (the saved file, or the catalog a hot reload carried): those
-   * names are bridged but not stamped as seen in the saved catalog.
+   * names are bridged but not stamped as seen in the saved catalog. `atOnce` drops the spacing, for
+   * a caller that knows no page is connected.
    */
   async bridgeCommands(
     names: Array<string>,
     agent: Agent | undefined,
     fromFrame = true,
+    atOnce = false,
   ): Promise<void> {
     // The plugin's own three first: three registrations cannot overrun the tab, and spaced behind
     // a full catalog they would reach the menu seconds after a restart.
@@ -3278,7 +3359,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         continue;
       }
 
-      await sleep(25);
+      if (!atOnce) {
+        await sleep(25);
+      }
 
       // A reload or toggle during the wait leaves this instance dead: its registrations would
       // throw on the inactive scope, and the instance mounted now bridges for itself.
@@ -3446,37 +3529,107 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
   }
 
-  /** The name of the access preset dsh's shield shows for a session: one of the built-in three,
-   *  `auto`, a configured one, or `custom` when the policy matches none. Undefined when dsh's
-   *  service is not mounted or does not know the session. */
-  private livePreset(sessionId: string): string | undefined {
+  /** What dsh's own services say about a session's access at this moment. Empty when dsh does not
+   *  hold the session or mounts none of them. */
+  private shieldOf(sessionId: string): Shield {
+    const shield: Shield = {};
+
     try {
       const session = this.ctx.sessions.get(asSessionId(sessionId));
 
-      // Only the default mount is handed dsh's service; an account or box mount borrows it, or it
-      // answered from its last turn's snapshot while dsh had moved on (#409).
-      const presets =
-        this.permissionPresets ??
-        [...ClaudeCodeAdapter.mounts(this)].find((m) => m.permissionPresets)?.permissionPresets;
+      if (!session) {
+        return shield;
+      }
 
-      return (session ? presets?.current(session) : undefined) || undefined;
+      // Only the default mount is handed dsh's services; an account or box mount borrows them, or
+      // it answered from its last turn's snapshot while dsh had moved on (#409).
+      const mounts = [...ClaudeCodeAdapter.mounts(this)];
+      const presets = mounts.find((m) => m.permissionPresets)?.permissionPresets;
+      const sandbox = mounts.find((m) => m.sandboxPolicy)?.sandboxPolicy;
+      const approval = this.ctx.approval;
+
+      shield.preset = presets?.current(session) || undefined;
+      shield.approval = approval?.overrideOf?.(session) ?? approval?.config?.policy;
+      // Last: it throws for a session whose folder dsh cannot use, and the rest still counts.
+      shield.sandbox = sandbox?.resolve({ session }).mode;
     } catch {
-      // no session yet, or the service is not mounted
+      // no session yet, or a service is not mounted: what was read so far stands
+    }
+
+    return shield;
+  }
+
+  /**
+   * The access mode a turn runs under. dsh's services answer first: the same line in the messages
+   * is a copy of theirs, and a turn after a restart may not carry it, since the context of the turn
+   * that was cut is Claude's already and is left out. Before they are mounted a turn waits for
+   * them, for at most `SHIELD_WAIT_MS`. A session nobody can answer for then runs read-only.
+   */
+  private async turnAccess(options: GenerateOptions<string>): Promise<string | undefined> {
+    const { sessionId } = options;
+
+    if (sessionId === undefined || options.purpose) {
+      return accessModeOf(options.messages);
+    }
+
+    const ready = [...ClaudeCodeAdapter.mounts(this)].flatMap((m) => m.shieldReady ?? [])[0];
+
+    if (ready) {
+      const waited = new AbortController();
+
+      await Promise.race([
+        ready,
+        sleep(SHIELD_WAIT_MS, undefined, { ref: false, signal: waited.signal }).catch(() => {}),
+      ]);
+      waited.abort();
+    }
+
+    return (
+      accessOf(this.shieldOf(sessionId)) ??
+      accessModeOf(options.messages) ??
+      (ready ? "read-only" : undefined)
+    );
+  }
+
+  /** `followShield` for every Claude of this mount: one that outlived a hot reload missed what
+   *  moved while no instance was listening. */
+  followShields(): void {
+    const own = `${this.providerId}:`;
+
+    for (const key of this.processes.keys()) {
+      if (key.startsWith(own)) {
+        void this.followShield(key.slice(own.length));
+      }
+    }
+  }
+
+  /** What dsh's services say this session may do now, undefined while they cannot say: the session
+   *  is not loaded, or the sandbox policy is not mounted yet. A running Claude is only ever moved
+   *  on this answer, never on the access its last turn ran under. */
+  private liveAccess(sessionId: string): string | undefined {
+    const mounts = [...ClaudeCodeAdapter.mounts(this)];
+
+    if (mounts.some((m) => m.shieldReady !== undefined) && !mounts.some((m) => m.sandboxPolicy)) {
       return undefined;
     }
+
+    return accessOf(this.shieldOf(sessionId));
+  }
+
+  /** Whether dsh answers this session's approvals itself, with nobody asked. */
+  private asksNobody(sessionId: string): boolean {
+    const { approval } = this.shieldOf(sessionId);
+
+    return approval === undefined ? this.approvalsOff.has(sessionId) : approval === "never";
   }
 
   /** The effective mode for a session and the stored override, for the header chip. */
   /**
-   * The session's dsh access mode right now: the shield's current preset from dsh's own service
-   * when it is mounted (a pick there is live at once), else the last runtime-context snapshot.
+   * The session's dsh access mode right now, from dsh's own services when they are mounted (a pick
+   * there is live at once), else the one its last turn ran under.
    */
   currentAccessMode(sessionId: string): string | null {
-    const preset = this.livePreset(sessionId);
-
-    return preset !== undefined && modeForAccess(preset) !== undefined
-      ? preset
-      : (this.accessModes.get(sessionId) ?? null);
+    return accessOf(this.shieldOf(sessionId)) ?? this.accessModes.get(sessionId) ?? null;
   }
 
   /** The permission mode a session may use now: its stored override on top of the shield's access mode, with the config default as the floor and every mode up to the ceiling allowed. */
@@ -3570,20 +3723,79 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return { ...info, live: false };
     }
 
-    // 5 s: the CLI answers at once when it reads stdin; a longer wait would only stall the chip.
-    const reply = await this.control(
-      proc,
-      { subtype: "set_permission_mode", mode: info.mode },
-      5000,
-    );
+    // Until dsh has loaded the session, `info` rests on what its last turn ran under, and Claude may
+    // have been narrowed since. Only plan is sure not to widen it; any other pick is stored, and
+    // `session/created` or the next turn applies it.
+    if (info.mode !== "plan" && this.liveAccess(sessionId) === undefined) {
+      return { ...info, live: false };
+    }
+
+    const reply = await this.askMode(proc, info.mode);
 
     if (!reply.ok) {
       return { ...info, live: true, error: reply.error };
     }
 
-    proc.liveMode = info.mode;
-
     return { ...this.permissionModeInfo(sessionId), live: true };
+  }
+
+  /** Ask a running Claude for a mode. Without its yes nobody knows where it is, since a late answer
+   *  may still move it: `askedMode` is emptied then, so the next pick, report or turn asks again
+   *  whatever it wants. One that asked meanwhile has the last word. */
+  private async askMode(proc: ControlledProcess, mode: string) {
+    proc.askedMode = mode;
+
+    // 5 s: the CLI answers at once when it reads stdin; a longer wait would only stall the chip.
+    const reply = await this.control(proc, { subtype: "set_permission_mode", mode }, 5000);
+
+    if (proc.askedMode === mode) {
+      if (reply.ok) {
+        proc.liveMode = mode;
+      } else {
+        proc.askedMode = "";
+      }
+    }
+
+    return reply;
+  }
+
+  /**
+   * Move a running Claude to the mode the shield stands for now, for a pick made anywhere in dsh:
+   * a turn in bypassPermissions asks for nothing, so `decide` never sees that the shield moved.
+   * Sent only when the mode dsh wants differs from the one it last asked for, so an event that
+   * changes nothing leaves Claude where it is. A plan mode Claude entered by itself is stricter
+   * than any shield but read-only and is left alone; the CLI's report that it left (`onMode`) comes
+   * back here. Bypass cannot be given to a process not launched in it: the next turn respawns.
+   */
+  async followShield(sessionId: string): Promise<void> {
+    const proc = this.processes.get(registryKey(this.providerId, sessionId));
+
+    const allowed = this.liveAccess(sessionId);
+
+    // Before dsh has loaded the session (a kept Claude reports its mode sooner than that after a
+    // restart) nobody knows the shield; `session/created` comes back here.
+    if (!proc?.alive || allowed === undefined) {
+      return;
+    }
+
+    const mode = this.getPermissionMode(sessionId, allowed);
+    const ownPlan = proc.liveMode === "plan" && proc.askedMode !== "plan";
+
+    if (
+      mode === proc.askedMode ||
+      ownPlan ||
+      (mode === "bypassPermissions" && proc.spec.mode !== "bypassPermissions")
+    ) {
+      return;
+    }
+
+    const reply = await this.askMode(proc, mode);
+
+    if (!reply.ok) {
+      this.log("warn", `permission mode ${mode} not taken by ${sessionId}: ${reply.error}`);
+    }
+
+    this.publishPermissionMode(sessionId);
   }
 
   /**
@@ -3603,9 +3815,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   }
 
   /**
-   * A spec that differs from the live process only by model, effort or both is switched in place,
+   * A spec that differs from the live process only by model, effort or mode is switched in place,
    * so the change keeps the process and its MCP bridge instead of a kill and `--resume`: the model
-   * with `set_model`, the effort with `apply_flag_settings`. Anything else (cwd, mode, session
+   * with `set_model`, the effort with `apply_flag_settings`, the mode with `set_permission_mode`
+   * unless it is bypass, which only a launch gives. Anything else (cwd, session
    * flags) still respawns, and so does a switch the CLI did not make. On success the process
    * carries the new spec and key.
    *
@@ -3618,8 +3831,30 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * mismatch and respawns with the new flags, which is correct, only one spawn later than ideal.
    */
   async retarget(proc: ControlledProcess, spec: ClaudeProcessSpec): Promise<boolean> {
-    if (specKey({ ...proc.spec, model: spec.model, effort: spec.effort }) !== specKey(spec)) {
+    const { model, effort, mode } = spec;
+
+    if (specKey({ ...proc.spec, model, effort, mode }) !== specKey(spec)) {
       return false;
+    }
+
+    if (proc.spec.mode !== mode) {
+      // A Claude planning by itself goes back to its launch mode when it is done planning.
+      const ownPlan = proc.liveMode === "plan" && proc.askedMode !== "plan";
+
+      if (mode === "bypassPermissions" || ownPlan) {
+        return false;
+      }
+
+      // Usually there already: `followShield` told it when the shield moved.
+      if (proc.askedMode !== mode) {
+        const reply = await this.askMode(proc, mode);
+
+        if (!reply.ok) {
+          this.log("warn", `permission mode ${mode} refused: ${reply.error}; respawning`);
+
+          return false;
+        }
+      }
     }
 
     if (proc.spec.model !== spec.model) {
@@ -5358,8 +5593,33 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * Wire the per-process hooks that outlive any one turn: the suggestion traces and the CLI's
    * session name following into dsh. One place for the spawn, adopt and reattach sites, which
    * carried three copies of the suggestion pair before the title hook made it three triples.
+   * Not every process is hooked again after a hot reload (an SSH hold, a child of dsh), so each
+   * hook asks for the instance mounted at that moment: the one that set it may be gone, and what
+   * it remembers of the session is old.
    */
   hookProcess(proc: ClaudeProcess, sessionId: string): void {
+    const mounted = () => mountedInstance(this.providerId) ?? this;
+
+    proc.onMode = () => {
+      const { askedMode, liveMode } = proc;
+
+      const upTo = (mode: string) =>
+        isPermissionMode(mode) && modesUpTo(mode).some((m) => m === liveMode);
+
+      // An approved plan ends plan mode, for a mode dsh allows or the one that asks for everything.
+      const planDone =
+        askedMode === "plan" &&
+        (liveMode === "default" ||
+          upTo(modeForAccess(mounted().liveAccess(sessionId) ?? "") ?? ""));
+
+      // Wider than what was asked for: an older request landed after it. Ask again.
+      if (!upTo(askedMode) && !planDone) {
+        proc.askedMode = "";
+      }
+
+      void mounted().followShield(sessionId);
+    };
+
     proc.onSuggestionDropped = (reason) => {
       void trace(join(this.stateDir, "resume.log"), `suggestion ${sessionId}: dropped, ${reason}`);
     };
@@ -5369,12 +5629,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         join(this.stateDir, "resume.log"),
         `suggestion ${sessionId}: ${proc.suggestion?.text ?? ""}`,
       );
-      this.publishAsides(sessionId);
+      mounted().publishAsides(sessionId);
     };
 
     proc.onTitle = (title) => {
       void trace(join(this.stateDir, "resume.log"), `title ${sessionId}: Claude says ${title}`);
-      this.renameDshSession(sessionId, title);
+      mounted().renameDshSession(sessionId, title);
     };
   }
 
@@ -5725,6 +5985,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     try {
       const { proc, claimedBefore } = await this.acquire({
         ...options,
+        // The access an old turn named says nothing about now: dsh answers, or it is read-only.
+        messages: options.messages.filter((m) => accessModeOf([m]) === undefined),
         signal: signal ?? AbortSignal.timeout(REVIVE_WAIT_MS),
       });
 
@@ -6919,7 +7181,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   reattachWake(proc: ClaudeProcess, sessionId: string, interrupted: ReadonlySet<string>): void {
     if (interrupted.has(sessionId)) {
       proc.cutTurn = true;
-      void this.drainAdopted(proc, sessionId);
+      this.reattaching.set(sessionId, this.drainAdopted(proc, sessionId));
 
       return;
     }
@@ -6931,6 +7193,120 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     void this.drainAdopted(proc, sessionId, undefined, undefined, WAKE_TEXT, () =>
       proc.hasIdleReply(),
     );
+  }
+
+  /**
+   * dsh threw a session's waiting messages away. When it did so because it is closing the session's
+   * agent, on its way down or to unload it, write down which, for the next load. A row a person
+   * deleted, or a cancel that means the queue too, finds the agent open and stays thrown away. A
+   * steer Claude was handed already is not waiting, and this plugin's own notices are said anew.
+   *
+   * Messages behind a running turn or a compaction would have run by themselves. Behind a Stop
+   * they would not: those are `parked`, and go back without starting anything.
+   */
+  private keepWaiting(sessionId: string, seq: number | undefined): void {
+    try {
+      const agent = this.ctx.agents.get(asSessionId(sessionId));
+      const proc = this.processes.get(registryKey(this.providerId, sessionId));
+
+      // Another provider's session: its mount, if it is ours at all, writes this down.
+      if (
+        !agent?.lifetimeSignal?.aborted ||
+        (!proc && this.sessionProvider(sessionId) !== this.providerId)
+      ) {
+        return;
+      }
+
+      const running =
+        proc?.compacting === true ||
+        (agent.status === "running" && !this.turnSignals.get(sessionId)?.aborted);
+
+      const events = this.ctx.sessions.get(asSessionId(sessionId))?.snapshotEvents() ?? [];
+
+      const ids = canceledMessages(events).flatMap(({ message, seq: at }) =>
+        at === seq && !isOwnSource(message.source) && !proc?.sent.has(steerKey(message) ?? "")
+          ? [String(message.id)]
+          : [],
+      );
+
+      if (ids.length > 0) {
+        noteWaiting(this.stateDir, sessionId, ids, !running);
+      }
+    } catch (error) {
+      this.log("warn", `messages waiting for ${sessionId} not kept: ${errorText(error)}`);
+    }
+  }
+
+  /** At boot: put back what waited in each session when dsh went down (`keepWaiting`). */
+  async restoreWaiting(everyMs = 5000, tries = 24): Promise<void> {
+    this.waitingSwept.add(this.providerId);
+    await Promise.all(
+      Object.keys(readWaiting(this.stateDir))
+        .filter((sessionId) => !this.foreignSessions.has(sessionId))
+        .map((sessionId) => this.restoreWaitingIn(sessionId, everyMs, tries)),
+    );
+  }
+
+  /** One session's share of `restoreWaiting`: behind the notice that continues its cut turn, once
+   *  dsh has its agent. After `tries` looks the entry is left where it is: the session may belong
+   *  to another dsh on this state folder, or be archived for now, and its age removes it. A
+   *  subagent's agent comes back only through its parent. */
+  private async restoreWaitingIn(sessionId: string, everyMs: number, tries: number): Promise<void> {
+    // Asking dsh for an archived session's agent would open it again.
+    if (this.isArchived(sessionId)) {
+      return;
+    }
+
+    await this.reattaching.get(sessionId);
+    const child = await this.subagentLink(sessionId);
+
+    for (let i = 0; i < tries; i++) {
+      const agent = child
+        ? this.ctx.agents.get(asSessionId(sessionId))
+        : (await this.agentFor(sessionId))?.agent;
+
+      const events = this.ctx.sessions.get(asSessionId(sessionId))?.snapshotEvents();
+
+      if (!agent || !events) {
+        await sleep(everyMs, undefined, { ref: false });
+        continue;
+      }
+
+      // Nothing awaits between this read of the log and the writes to it, so a second instance that
+      // comes here finds the messages queued.
+      const entry = readWaiting(this.stateDir)[sessionId];
+
+      // Put back meanwhile: the session's own load and the boot pass can both come here.
+      if (!entry) {
+        return;
+      }
+
+      const ids = new Set(entry.ids);
+      const back = canceledMessages(events).filter(({ message }) => ids.has(String(message.id)));
+
+      const parked =
+        entry.parked ||
+        this.turnSignals.get(sessionId)?.aborted === true ||
+        stoppedSince(events, back.at(-1)?.seq ?? 0);
+
+      for (const { message, target } of back) {
+        if (parked && agent.inbox?.append) {
+          agent.inbox.append(target, message);
+        } else {
+          agent.followup(message);
+        }
+      }
+
+      forgetWaiting(this.stateDir, sessionId);
+      await trace(
+        join(this.stateDir, "resume.log"),
+        `waiting ${sessionId}: put back ${back.length} of ${ids.size} message(s)${parked ? ", parked" : ""}`,
+      );
+
+      return;
+    }
+
+    await trace(join(this.stateDir, "resume.log"), `waiting ${sessionId}: left, no agent here`);
   }
 
   /** Every 2 s for a minute: a reply waiting in an adopted process's queue opens a dsh turn, and the
@@ -7636,6 +8012,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         this.publishProcesses();
         // Awaited: the write must precede the first prompt's (see sendInitialize).
         await this.sendInitialize(proc);
+        // The shield may have moved since `prepare` read it: a spawn can wait for memory.
+        void this.followShield(options.sessionId);
         // The spawn is where `liveMode` changes without a pick.
         this.publishPermissionMode(options.sessionId);
 
@@ -9145,6 +9523,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * tool calls, honor interrupts and usage limits, and yield the finish. */
   async *turn(options: SessionOptions, forceFresh?: boolean): AsyncGenerator<StreamChunk> {
     this.compactQueued.delete(options.sessionId);
+
+    if (options.signal) {
+      this.turnSignals.set(options.sessionId, options.signal);
+    }
 
     const asides = sideQuestionsIn(options.messages).filter(
       (a) => a.message.source?.rpcId === undefined || !this.asked.has(a.message.source.rpcId),
@@ -11334,7 +11716,6 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       agent,
       signal,
       accessMode: prep.accessMode,
-      preset: prep.preset,
       liveMode: proc.liveMode,
     })
       .then((result) => reply(controlResponseLine(requestId, result)))
@@ -11434,24 +11815,6 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       });
   }
 
-  /** Whether the shield has left full access since the running turn recorded its own mode. A pick
-   *  there is live at once, so a full access turn has to ask from then on. Any preset but full
-   *  access and `auto` counts, a configured one and `custom` too, except one of those two that the
-   *  turn itself began under (`atStart`): dsh had already called that full access. Without the
-   *  preset service the last recorded mode answers, and with no session nothing is narrowed. */
-  private narrowedSince(sessionId: string | undefined, atStart: string | undefined): boolean {
-    const preset =
-      sessionId === undefined
-        ? undefined
-        : (this.livePreset(sessionId) ?? this.accessModes.get(sessionId));
-
-    if (preset === undefined || preset === "danger-full-access" || preset === "auto") {
-      return false;
-    }
-
-    return preset !== atStart || modeForAccess(preset) !== undefined;
-  }
-
   /** Answer one of Claude's tool permission requests. AskUserQuestion and ExitPlanMode go to dsh's
    *  question dialog, full access allows everything else (but refuses what auto mode could not
    *  check), and the rest go to dsh's approval prompt. A dialog that cannot be shown, or is cancelled, answers deny with the reason. */
@@ -11463,7 +11826,6 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     agent,
     signal,
     accessMode,
-    preset,
     liveMode,
   }: Decision) {
     if (toolName === "AskUserQuestion") {
@@ -11543,7 +11905,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       }
     }
 
-    if (accessMode === "danger-full-access" && !this.narrowedSince(agent?.session?.id, preset)) {
+    // A pick on the shield is live at once, so a turn that began on full access asks from the moment
+    // the shield leaves it; one that began narrower keeps asking until its next turn.
+    const askedFor = agent?.session?.id;
+    const shield = askedFor === undefined ? null : this.currentAccessMode(askedFor);
+
+    if (accessMode === "danger-full-access" && (shield ?? accessMode) === accessMode) {
       // Since 2.1.337 auto mode asks, where it used to refuse, about an action its safety check
       // could not judge. Full access allowing that ask would run exactly the unchecked actions, and
       // full access never asks, so it is refused as before 2.1.337. Bypass mode never asks at all.
@@ -11603,7 +11970,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     // Under dsh's "never" policy every ask comes back rejected without anyone seeing it, and "the
     // user denied" would send Claude arguing with a person who was never asked.
-    if (outcome === "rejected" && sessionId !== undefined && this.approvalsOff.has(sessionId)) {
+    if (outcome === "rejected" && sessionId !== undefined && this.asksNobody(sessionId)) {
       return denyResult(
         toolUseId,
         "dsh auto-denied this action: approval prompts are disabled in this session, so nobody was asked. The user can re-enable approvals in dsh or pick the Bypass permission mode.",

@@ -72,7 +72,14 @@ export interface TurnRecord {
 /** dsh splicing messages into a session's inbox mid-turn; the steers this adapter forwards live. */
 export type SpliceEvent = {
   type?: string;
-  data?: { target?: string; inserted?: Array<LooseMessage>; removedCount?: number };
+  seq?: number;
+  data?: {
+    target?: string;
+    inserted?: Array<LooseMessage>;
+    removedCount?: number;
+    /** `canceled` when the rows were thrown away; absent when a turn took them. */
+    outcome?: string;
+  };
 };
 
 /**
