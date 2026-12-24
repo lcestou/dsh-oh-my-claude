@@ -63,6 +63,7 @@ const EN = {
     "Claude Code is not installed on {host}, or not where dsh can find it. Open Settings → Oh My Claude → Boxes, copy the install command shown there, run it once, then press Refresh there.",
   diskFull:
     "The disk of {host} is full and nothing can be saved. Free some space there, then try again. ({detail})",
+  modeNotSaved: "This mode is in force, but not saved yet; dsh keeps trying. {why}",
   loginNotStarted: "login did not start",
   loginNotCompleted: "login did not complete",
   loginNotRunning: "no login in progress; start again",
@@ -386,6 +387,7 @@ const ZH = {
   notInstalledError:
     "{host} 上没有安装 Claude Code，或者 dsh 找不到它。打开 设置 → Oh My Claude → 主机，复制那里显示的安装命令并运行一次，然后在那里点击刷新。",
   diskFull: "{host} 的磁盘已满，无法保存任何内容。请你在那里腾出一些空间，然后再试一次。({detail})",
+  modeNotSaved: "此模式已生效，但尚未保存；dsh 会继续尝试。{why}",
   loginNotStarted: "登录没有启动",
   loginNotCompleted: "登录没有完成",
   loginNotRunning: "没有正在进行的登录，请重新开始",

@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { hub } from "../events.js";
 import { loadPermissionModes, PERMISSION_MODES_FILE } from "../state.js";
 import { fakePluginContext } from "../test-context.js";
 import { ClaudeCodeAdapter } from "./class.js";
@@ -39,6 +40,36 @@ const block = (ms: number) => {
 adapter.accessModes.set("a", "danger-full-access");
 
 adapter.modeRetryMs = 20;
+
+fill();
+
+const reply = await adapter.setPermissionMode("a", "acceptEdits");
+
+// In force, and the person learns that it is not saved, in no field that reads as a refused pick.
+assert.equal(reply.mode, "acceptEdits");
+
+assert.equal(reply.error, undefined);
+
+assert.match(reply.unsaved ?? "", /^This mode is in force, but not saved yet.*EISDIR/);
+
+/** What the windows are told, event by event. */
+const told: Array<string | undefined> = [];
+
+const publish = hub.publish.bind(hub);
+
+hub.publish = (e) => {
+  if (e.kind === "permission-mode") {
+    told.push(adapter.permissionModeReply(e.session ?? "").unsaved);
+  }
+
+  publish(e);
+};
+
+free();
+
+await sleep(80);
+
+assert.deepEqual(told, [undefined], "the line goes away in every window once it is saved");
 
 fill();
 

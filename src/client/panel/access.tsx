@@ -147,6 +147,8 @@ export function AccessShield({ sessionId, ctx }: { sessionId: string; ctx: Clien
     // Everything below hangs off dsh's trigger: hide it, mirror it, and hand back one cleanup.
     const start = (trigger: HTMLButtonElement): (() => void) => {
       let currentMode = "";
+      // Why that mode is not on file yet, for the menu's last line.
+      let unsaved = "";
       // A settings file can refuse bypass mode while this trigger still reads "Full access". The
       // scope it is refused in, once known, marks the label and the menu row.
       let bypassRefusedIn = "";
@@ -237,6 +239,7 @@ export function AccessShield({ sessionId, ctx }: { sessionId: string; ctx: Clien
 
         if (snap) {
           currentMode = shownMode(snap);
+          unsaved = snap.unsaved ?? "";
           reapplyLabel();
         }
       })();
@@ -531,6 +534,7 @@ export function AccessShield({ sessionId, ctx }: { sessionId: string; ctx: Clien
 
                 if (next) {
                   currentMode = shownMode(next);
+                  unsaved = next.unsaved ?? "";
                 }
 
                 reapplyLabel();
@@ -599,6 +603,7 @@ export function AccessShield({ sessionId, ctx }: { sessionId: string; ctx: Clien
           const errWrap = document.createElement("div");
           errWrap.setAttribute("data-err", "1");
           errWrap.className = "omc-access-err";
+          errWrap.textContent = unsaved;
           Object.assign(errWrap.style, { ...meta, color: T.err });
           viewport.append(errWrap);
 
@@ -803,6 +808,8 @@ export function AccessTrigger({ sessionId, ctx }: { sessionId: string; ctx: Clie
 
   // The stored mode the next turn will spawn in when the running process could not take it live.
   const [pending, setPending] = useState("");
+  // Why the mode in force is not on file yet, from the server's state; it goes when it is saved.
+  const [unsaved, setUnsaved] = useState("");
   // The scope whose permissions.disableBypassPermissionsMode refused bypass, empty when allowed;
   // marks the bypass row and the trigger, and drives the full-access note.
   const [bypassRefusedIn, setBypassRefusedIn] = useState("");
@@ -817,6 +824,7 @@ export function AccessTrigger({ sessionId, ctx }: { sessionId: string; ctx: Clie
         (state) => {
           setMode(shownMode(state));
           setPending(pendingMode(state));
+          setUnsaved(state.unsaved ?? "");
         },
       ),
     [sessionId],
@@ -1031,6 +1039,7 @@ export function AccessTrigger({ sessionId, ctx }: { sessionId: string; ctx: Clie
           },
         ]
       : []),
+    ...(unsaved ? [{ type: "label" as const, id: "unsaved", text: unsaved }] : []),
     ...(error ? [{ type: "label" as const, id: "error", text: error }] : []),
   ];
 

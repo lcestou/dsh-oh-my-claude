@@ -197,7 +197,7 @@ import {
   spawnModeFor,
 } from "./spawn-mode.js";
 import type { SpawnModeInfo, SpawnSetting } from "./spawn-mode.js";
-import { serverText } from "../locale.js";
+import { failureShown, serverText } from "../locale.js";
 import { modeSaves } from "./mode-saves.js";
 import type { ModePick } from "./mode-saves.js";
 import {
@@ -3891,6 +3891,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const proc = this.processes.get(registryKey(this.providerId, sessionId));
     const mode = this.getPermissionMode(sessionId, accessMode ?? undefined);
 
+    const unsaved = modeSaves().why(sessionId);
+
     return {
       mode,
       override,
@@ -3904,6 +3906,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         proc?.alive === true &&
         mode === "bypassPermissions" &&
         proc.spec.mode !== "bypassPermissions",
+      ...(unsaved !== undefined && {
+        unsaved: serverText("modeNotSaved", { why: failureShown(unsaved, hostname()) }),
+      }),
     };
   }
 
@@ -4004,7 +4009,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
           this.permissionModes.set(sessionId, mode);
         }
       },
-      saved: () => {},
+      saved: () => (mountedInstance(this.providerId) ?? this).publishPermissionMode(sessionId),
       retryMs: this.modeRetryMs,
     };
   }
