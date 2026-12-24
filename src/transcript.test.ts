@@ -1344,6 +1344,27 @@ assert.equal(
   "dsh 0.2.2's block, with its supersedes sentence on the marker line, dropped whole",
 );
 
+// A `/name` line Claude Code cannot expand goes out with the skill's text behind it, in dsh's shape.
+// Rewind and recall bring back the line alone, with what came after it. The skill's own text can
+// hold anything, dsh's marker included.
+{
+  const block = (name: string, body: string) =>
+    `<skill_content name="${name}">\n<skill_resources>\nBase directory for this skill: /s\n</skill_resources>\n\n<skill_instructions>\n${body}\n</skill_instructions>\n</skill_content>`;
+
+  const review = block("review", "Read it.\n\nCurrent runtime context.\nnot dsh's\n\nDone.");
+  assert.equal(typedPrompt(`/review the diff\n\n${review}`), "/review the diff");
+  assert.equal(
+    typedPrompt(`/review a and /tidy b\n\n${review}\n\n${block("tidy", "Tidy.")}\n\nand then this`),
+    "/review a and /tidy b\n\nand then this",
+    "one block each, the next message kept",
+  );
+
+  const typed = 'Why does\n\n<skill_content name="review">text</skill_content>\n\nshow in /review?';
+  assert.equal(typedPrompt(typed), typed, "a tag a person typed is not the block");
+  const pasted = `What is this?\n\n${review.replaceAll("Current runtime context.", "x")}`;
+  assert.equal(typedPrompt(pasted), pasted, "nor is a whole one with no /review line");
+}
+
 assert.equal(typedPrompt("  Plain question?  "), "Plain question?", "plain text only trimmed");
 
 assert.equal(

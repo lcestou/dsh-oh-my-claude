@@ -131,6 +131,7 @@ import type {
   RelayEvent,
   RelayResult,
   SteerAttachment,
+  ElicitationRequest,
   TurnPrep,
   WaitingSteer,
 } from "./process.js";
@@ -1010,6 +1011,13 @@ assert.deepEqual(JSON.parse(bridged[bridged.indexOf("--mcp-config") + 1]!).mcpSe
   const keyed = new ClaudeCodeAdapter(bareCtx(), Config({}));
   keyed.mcp = fakeBridge({ base: "http://x", key: "secret" });
   assert.equal(keyed.localEnvOverride()?.DSH_OMC_MCP_KEY, "secret", "the key rides in the env");
+
+  // Claude's Bash inherits it, so what it prints is masked like the secrets dsh started with.
+  keyed.mcp = fakeBridge({ base: "http://x", key: "bridge-key-0001" });
+  assert.equal(
+    keyed.redact?.("DSH_OMC_MCP_KEY=bridge-key-0001"),
+    "DSH_OMC_MCP_KEY=[redacted:DSH_OMC_MCP_KEY]",
+  );
 }
 
 assert.ok(bridgedSystem.startsWith("sys\n\n"), "dsh system prompt comes first");
@@ -6452,6 +6460,34 @@ console.log("pending-notice ok");
     ),
     "[redacted:PGPASSWORD] [redacted:APIKEY] Jane Doe Jr",
   );
+  // The short form and a passphrase count, a word that only ends in it does not.
+  assert.equal(
+    buildRedactor({
+      SMTP_PASS: "smtp-value-1",
+      GPG_PASSPHRASE: "gpg-value-1",
+      COMPASS: "north-east",
+    })("smtp-value-1 gpg-value-1 north-east"),
+    "[redacted:SMTP_PASS] [redacted:GPG_PASSPHRASE] north-east",
+  );
+  // An address keeps its host and user; only the password in it is masked, wherever it shows up.
+  assert.equal(
+    buildRedactor({
+      DATABASE_URL: "postgres://app:db-value-1@db:5432/x",
+      HOME_URL: "http://h:8080/a",
+    })("postgres://app:db-value-1@db:5432/x PW=db-value-1 http://h:8080/a"),
+    "postgres://app:[redacted:DATABASE_URL]@db:5432/x PW=[redacted:DATABASE_URL] http://h:8080/a",
+  ); // One that is an ordinary word is masked where it stands in an address and nowhere else, or every
+  // "postgresql" and "password" in the output would be altered for good.
+  assert.equal(
+    buildRedactor({
+      DATABASE_URL: "postgres://postgres:postgres@db/x",
+      REDIS_URL: "redis://:password1@cache",
+      AMQP_URL: "amqp://svc:q7!@mq",
+    })(
+      "postgresql password1 q7! postgres://postgres:postgres@db/x redis://:password1@cache amqp://svc:q7!@mq",
+    ),
+    "postgresql password1 q7! postgres://postgres:[redacted:DATABASE_URL]@db/x redis://:[redacted:REDIS_URL]@cache amqp://svc:[redacted:AMQP_URL]@mq",
+  );
 
   const redact = buildRedactor({
     MY_API_KEY: "your-key-0001",
@@ -6674,6 +6710,69 @@ console.log("approval outcomes ok");
 }
 
 console.log("auto on full access ok");
+
+// decide() after the person narrows the shield in the middle of a full access turn: the turn's own
+// mode still says full access, dsh's live one does not, so the ask goes to dsh's approval. The
+// other way round nothing opens up before the next turn.
+{
+  const asked: Array<ApprovalRequest> = [];
+  const session = fakeSession({ id: asSessionId("s-narrow") });
+
+  const ctx = fakePluginContext({
+    on() {},
+    sessions: { get: () => session },
+    approval: { request: async (req: ApprovalRequest) => (asked.push(req), "rejected") },
+  });
+
+  const adapter = new ClaudeCodeAdapter(ctx, Config({}));
+  let live = "workspace-write";
+  adapter.permissionPresets = { current: () => live };
+
+  const base: Decision = {
+    toolName: "Bash",
+    input: { command: "ls" },
+    request: { subtype: "can_use_tool" },
+    toolUseId: "tu-narrow",
+    agent: fakeAgent({ session }),
+    signal: new AbortController().signal,
+    accessMode: "danger-full-access",
+  };
+
+  assert.equal((await adapter.decide(base)).behavior, "deny", "a narrowed turn asks");
+  assert.equal(asked.length, 1);
+
+  live = "danger-full-access";
+  assert.equal((await adapter.decide(base)).behavior, "allow", "still full access, no ask");
+  assert.equal(asked.length, 1);
+
+  await adapter.decide({ ...base, accessMode: "workspace-write" });
+  assert.equal(asked.length, 2, "a turn that started narrower keeps asking");
+
+  // Presets are configurable, and dsh reads "custom" when the policy matches none: a name this
+  // plugin does not know is not full access. Auto runs on full access, so it is no narrowing.
+  for (const name of ["custom", "my-careful-one"]) {
+    live = name;
+    assert.equal((await adapter.decide(base)).behavior, "deny", `${name} asks`);
+  }
+
+  assert.equal(asked.length, 4);
+  live = "auto";
+  assert.equal((await adapter.decide(base)).behavior, "allow", "auto does not ask");
+
+  // A full access turn that began under such a preset has not been narrowed by it.
+  live = "my-open-one";
+  assert.equal((await adapter.decide({ ...base, preset: live })).behavior, "allow");
+  live = "my-careful-one";
+  assert.equal((await adapter.decide({ ...base, preset: "my-open-one" })).behavior, "deny");
+  live = "workspace-write";
+  assert.equal(
+    (await adapter.decide({ ...base, preset: live })).behavior,
+    "deny",
+    "a strict preset counts even when it was picked before the turn was ready",
+  );
+}
+
+console.log("narrowed mid-turn ok");
 
 // commandNames keeps dsh-grammar names from the init frame; the Translator hands them to onInit.
 {
@@ -10384,7 +10483,12 @@ const noticeHarness = () => {
     prep,
   );
   assert.equal(writes.length, 1, "no attachment store: still one write");
-  assert.deepEqual(line(), [{ type: "text", text: "look" }], "no attachment store: the text alone");
+  assert.equal(line().length, 1, "no attachment store: the text alone");
+  assert.match(
+    line()[0]?.text ?? "",
+    /^look\n\n\[Image \(sha256:def\): not in this message/,
+    "no attachment store: and that its image is missing",
+  );
   assert.ok(proc.sent.has("r3"), "no attachment store: marked sent");
 
   // A dsh message left unsent at the boundary (it arrived while the process was not busy) goes
@@ -11161,7 +11265,12 @@ const noticeHarness = () => {
     prep,
   );
   assert.equal(turnWrites.length, 1, "steer mode, image alone: written, not skipped");
-  assert.deepEqual(blocksOf(0), [words("(see attached)")], "never an empty text block");
+  assert.equal(blocksOf(0).length, 1);
+  assert.match(
+    stdinLine(turnWrites[0]).blocks[0]?.text ?? "",
+    /^\[Image .*: not in this message/,
+    "never an empty text block",
+  );
   assert.ok(turnProc.sent.has("r-img"));
 
   turnWrites.length = 0;
@@ -11697,6 +11806,133 @@ const noticeHarness = () => {
     undefined,
   );
   assert.equal(elicitationQuestions({ mcp_server_name: "srv" }, "r3"), undefined, "no schema");
+
+  // Choices with titles, several choices at once, and a typed answer to a yes or no: the server gets
+  // the values and the types its schema names, not the words on the buttons.
+  const choices: Parameters<typeof elicitationQuestions>[0] = {
+    requested_schema: {
+      type: "object",
+      properties: {
+        color: {
+          type: "string",
+          oneOf: [
+            { const: "r", title: "Red" },
+            { const: "g", title: "Green" },
+          ],
+        },
+        tags: { type: "array", items: { type: "string", enum: ["a", "b", "c"] } },
+        sizes: {
+          type: "array",
+          items: { anyOf: [{ const: "x", title: "Extra" }, { const: "y" }] },
+        },
+        old: { type: "string", enum: ["1", "2"], enumNames: ["One", "Two"] },
+        ok: { type: "boolean" },
+        sure: { type: "boolean" },
+      },
+    },
+  };
+
+  const asked = elicitationQuestions(choices, "r4") ?? [];
+  assert.deepEqual(
+    asked.map((q) => [q.multiSelect, ...q.options.map((o) => o.label)]),
+    [
+      [false, "Red", "Green"],
+      [true, "a", "b", "c"],
+      [true, "Extra", "y"],
+      [false, "One", "Two"],
+      [false, "Yes", "No"],
+      [false, "Yes", "No"],
+    ],
+  );
+  assert.deepEqual(
+    elicitationResult(
+      choices,
+      {
+        answers: [
+          { id: "r4:color", selected: ["Green"] },
+          { id: "r4:tags", selected: ["a", "c"] },
+          { id: "r4:sizes", selected: ["Extra"], custom: "y" },
+          { id: "r4:old", selected: ["Two"] },
+          { id: "r4:ok", selected: [], custom: "yes" },
+          { id: "r4:sure", selected: [], custom: "what is this?" },
+        ],
+      },
+      "r4",
+    ),
+    {
+      action: "accept",
+      content: { color: "g", tags: ["a", "c"], sizes: ["x", "y"], old: "2", ok: true },
+    },
+    "words that are neither yes nor no are not sent as a no",
+  );
+
+  // Numbers go back as numbers in a list too, and in a field that may be left empty, in both ways a
+  // schema says so. A word that is no number is left out, for the server to refuse.
+  const numbers: ElicitationRequest = {
+    requested_schema: {
+      type: "object",
+      properties: {
+        ports: { type: "array", items: { type: "integer" } },
+        picks: { type: "array", items: { type: "integer", enum: [1, 2] } },
+        maybe: { type: ["integer", "null"] },
+        optional: { anyOf: [{ type: "number" }, { type: "null" }], title: "Ratio" },
+        list: { anyOf: [{ type: "array", items: { type: "integer" } }, { type: "null" }] },
+        flag: { type: ["boolean", "null"] },
+        either: { type: ["string", "integer"] },
+        none: { type: "array", items: { type: "integer" } },
+      },
+    },
+  };
+
+  const numeric = elicitationQuestions(numbers, "r6") ?? [];
+  assert.equal(numeric[3]?.question, "Ratio");
+  assert.equal(numeric[4]?.multiSelect, true);
+  assert.deepEqual(
+    numeric[5]?.options.map((o) => o.label),
+    ["Yes", "No"],
+  );
+  assert.deepEqual(
+    elicitationResult(
+      numbers,
+      {
+        answers: [
+          { id: "r6:ports", custom: "80, 443, web" },
+          { id: "r6:picks", selected: ["2"] },
+          { id: "r6:maybe", custom: "5" },
+          { id: "r6:optional", custom: "2.5" },
+          { id: "r6:list", custom: "7" },
+          { id: "r6:flag", selected: ["No"] },
+          { id: "r6:either", custom: "5" },
+          { id: "r6:none", custom: "web" },
+        ],
+      },
+      "r6",
+    ),
+    {
+      action: "accept",
+      content: {
+        ports: [80, 443],
+        picks: [2],
+        maybe: 5,
+        optional: 2.5,
+        list: [7],
+        flag: false,
+        either: "5",
+      },
+    },
+  );
+
+  // A form with no fields asks only for a yes; it used to be declined with nobody asked.
+  const confirm = { message: "Delete it?", requested_schema: { type: "object", properties: {} } };
+  const [only] = elicitationQuestions(confirm, "r5") ?? [];
+  assert.equal(only?.question, "Delete it?");
+
+  const say = (selected: Array<string>) =>
+    elicitationResult(confirm, { answers: [{ id: only?.id ?? "", selected }] }, "r5");
+
+  assert.deepEqual(say(["Yes"]), { action: "accept", content: {} });
+  assert.deepEqual(say(["No"]), { action: "decline" });
+  assert.deepEqual(say([]), { action: "cancel" });
   console.log("elicitation ok");
 }
 
@@ -11848,6 +12084,7 @@ const noticeHarness = () => {
       attachmentId: "sha256:abc",
       path: "/state/attachments/abc.png",
     },
+    { mediaType: "image/png", data: "aa", attachmentId: "sha256:def" },
   ]);
 
   assert.ok(notes.includes('"/state/attachments/abc.png"'), "the note names the kept copy");
@@ -11855,6 +12092,14 @@ const noticeHarness = () => {
   assert.ok(!notes.includes("sha256:def"), "an image with no copy gets no note");
   assert.ok(notes.includes("shown above"), "a small image was inlined, the note says so");
   assert.equal(attachmentNotes([{ role: "user", content: "plain" }], []), "");
+
+  // An image that did not load (deleted from dsh's store, or past the newest 20) is not in the
+  // message at all; Claude used to read "(see attached)" with nothing attached and no word of it.
+  const lost = attachmentNotes(turns, [
+    { mediaType: "image/png", data: "aa", attachmentId: "sha256:abc" },
+  ]);
+
+  assert.match(lost, /^\[Image \(sha256:def\): not in this message/);
 
   // Over 2000px on a side the image rides by path only: the stdin line carries no image block
   // (the API refuses it once the conversation holds many images) and the note says to Read it.

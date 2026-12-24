@@ -8,6 +8,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import {
   cancelSshLogin,
   deleteSshToken,
+  knownSshTokens,
   loginInvocation,
   pollSshLogin,
   readSshToken,
@@ -20,6 +21,22 @@ import { tempDir } from "./test-tmp.js";
 
 /** A whole token from the earlier setup-token flow: the ~100-char shape the store insists on. */
 const FULL = `sk-ant-oat01-${"A_b9".repeat(20)}`;
+
+// The mask's token list: what was on file at the first look, what is handed out later, and still a
+// token that was removed, since a Claude started with it may be running. A cut-short file is none.
+{
+  const dir = tempDir("omc-known-tokens-");
+  const later = `${FULL}later`;
+  mkdirSync(join(dir, "ssh-tokens"));
+  writeFileSync(sshTokenPath(dir, "a"), FULL);
+  writeFileSync(sshTokenPath(dir, "cut"), "sk-ant-oat01-short");
+  assert.deepEqual([...knownSshTokens(dir)], [FULL]);
+
+  writeFileSync(sshTokenPath(dir, THIS_BOX), later);
+  assert.equal(readSshToken(dir, THIS_BOX), later);
+  deleteSshToken(dir, "a");
+  assert.deepEqual([...knownSshTokens(dir)], [FULL, later]);
+}
 
 /** Polls `cond` every 5 ms for up to five seconds. */
 const until = async (cond: () => boolean) => {

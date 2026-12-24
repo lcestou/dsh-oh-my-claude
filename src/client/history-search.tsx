@@ -15,6 +15,7 @@ import {
   ROUTE,
   T,
   boxParam,
+  composing,
   inOwnComposer,
   isClaudeSession,
   meta,
@@ -324,7 +325,7 @@ export function HistorySearch({
     const onBlur = () => close();
 
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.isComposing) {
+      if (e.key !== "Escape" || composing(e)) {
         return;
       }
 
@@ -383,7 +384,7 @@ export function HistorySearch({
   };
 
   const onKey = (e: ReactKeyboardEvent<HTMLInputElement>) => {
-    if (e.nativeEvent.isComposing) {
+    if (composing(e.nativeEvent)) {
       return;
     }
 

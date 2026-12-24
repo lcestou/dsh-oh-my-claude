@@ -735,11 +735,12 @@ export interface ElicitationRequest {
 }
 /**
  * An MCP elicitation as dsh questions: one per top-level schema property. Enum and boolean
- * properties become choices, strings and numbers a custom answer. Undefined when the schema has
- * no usable properties, or the mode is not a form.
+ * properties become choices, strings and numbers a custom answer, and a form with no properties one
+ * yes or no. Undefined when the schema has no properties to read, or the mode is not a form.
  */
 export declare function elicitationQuestions(request: ElicitationRequest, requestId: string): Array<AskUserQuestionItem> | undefined;
-/** dsh's answers → the elicitation result the CLI relays: accept with content, or cancel. */
+/** dsh's answers → the elicitation result the CLI relays: accept with content, or cancel. Each
+ *  value goes back as its schema types it; one that cannot is left out, for the server to refuse. */
 export declare function elicitationResult(request: ElicitationRequest, response: {
     answers?: Array<{
         id: string;
@@ -826,6 +827,8 @@ export interface TurnPrep {
     };
     spec: ClaudeProcessSpec;
     accessMode?: string;
+    /** dsh's own name for the access preset when the turn was prepared, for the permission asks. */
+    preset?: string | undefined;
     input: string | null;
     /** The context blocks the Settings switches withhold, read once when this turn was assembled. */
     drops?: ReadonlySet<ContextSource>;
@@ -833,7 +836,7 @@ export interface TurnPrep {
      *  in adapter/prompt.ts; absent means both). */
     copies?: {
         claudeMd: boolean;
-        skills: boolean;
+        skills: boolean | ReadonlyArray<string>;
     };
     /** What each of those blocks cost this turn in characters, before any of them were withheld.
      *  Absent on a side call, which has no workspace to record a number against. */

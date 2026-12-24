@@ -18,6 +18,7 @@ import { join } from "node:path";
 import type { FetchLike, RouteHost } from "./sessions.js";
 import {
   dshSessionsFor,
+  failureText,
   openTranscriptOnce,
   createVersion,
   probeBox,
@@ -82,6 +83,26 @@ import type {
   SessionId,
   SessionPersistence,
 } from "./dsh.js";
+
+// A failed command is reported by program name: node's own message quotes the whole command line,
+// which for `tailscale up` holds the key and for `claude mcp add-json` the server's tokens.
+{
+  const line = "Command failed: sh -c tailscale up --auth-key 'k-1'";
+
+  assert.equal(
+    failureText("sh", { message: line, code: 1, killed: false }, ""),
+    "Command failed: sh",
+  );
+  assert.equal(
+    failureText("sh", { message: line, code: null, killed: true }, "\n"),
+    "Command failed: sh (timed out)",
+  );
+  assert.equal(failureText("sh", { message: line, code: 1 }, "bad key\n"), "bad key");
+  assert.equal(
+    failureText("nope", { message: "spawn nope ENOENT", code: "ENOENT" }, ""),
+    "spawn nope ENOENT",
+  );
+}
 
 // probeBox forwards init.method and init.body, plus content-type when body is set. Fake fetch, no network.
 {
@@ -923,6 +944,10 @@ import type {
     1,
     "the refused save left the file alone",
   );
+  // Settings can hold API keys: a file the person made private is still private after a save.
+  await chmod(userSettings, 0o600);
+  await writeFile(`${userSettings}.bak`, "{}");
+  await chmod(`${userSettings}.bak`, 0o644);
   r = await respond("GET", "/dsh-oh-my-claude/settings");
   r = await respond(
     "PUT",
@@ -931,6 +956,21 @@ import type {
   );
   assert.ok(r.mtime > 0, "the mtime the read answered is accepted");
   assert.equal(JSON.parse(await readFile(userSettings, "utf8")).a, 3);
+
+  if (process.platform !== "win32") {
+    for (const file of [userSettings, `${userSettings}.bak`]) {
+      assert.equal((await stat(file)).mode & 0o777, 0o600, `${file} is private`);
+    }
+
+    // A read-only backup, which a read-only file leaves behind, does not stop the next save.
+    await chmod(`${userSettings}.bak`, 0o400);
+    r = await respond(
+      "PUT",
+      "/dsh-oh-my-claude/settings",
+      JSON.stringify({ text: '{"a":3}\n', scope: "user" }),
+    );
+    assert.ok(r.mtime > 0, "saved over a read-only backup");
+  }
 
   // Below a repository's root the local file is the root's, where the CLI reads and writes it,
   // while the project file stays the session directory's own. A local save lands in the root.

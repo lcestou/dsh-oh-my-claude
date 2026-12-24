@@ -320,7 +320,11 @@ export function SessionRepairsNotice({
             {t("panel.repairs.reseed")}
           </button>
           {rowError?.id === r.id && (
-            <span data-omc-session-repairs-error="" style={{ ...errText, flexBasis: "100%" }}>
+            <span
+              role="alert"
+              data-omc-session-repairs-error=""
+              style={{ ...errText, flexBasis: "100%" }}
+            >
               {rowError.text}
             </span>
           )}

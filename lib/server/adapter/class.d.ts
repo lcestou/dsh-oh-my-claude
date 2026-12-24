@@ -86,7 +86,7 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** What a heal needs from dsh, handed over by the session routes; undefined until they load. */
     heal?: HealHost;
     /** Masks secret env values in tool results; undefined when `redactSecrets` is off. */
-    readonly redact: ((s: string) => string) | undefined;
+    readonly redact?: (s: string) => string;
     /** dsh sessions marked temporary with /temporary; on globalThis so a reload keeps them. */
     readonly temporary: Set<string>;
     /** Per-session turn accounting buffer (last 50 turns); keyed by dsh sessionId. Lives on
@@ -663,6 +663,14 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * find, a scope already disposed, or an unreadable hints store all read as engine mode off.
      */
     sessionConfigOf(sessionId: string | undefined): Promise<ClaudeCodeAdapter["config"]>;
+    /**
+     * What Claude Code adds of its own in this session, so dsh's copy is left out. It loads no
+     * CLAUDE.md under `isolate` and expands no `/skill` line under `verbatimPrompts`. Which skills it
+     * has is asked of this session's own list: the box-wide one is whatever session started last, and
+     * a skill that one had and this session's box or folder has not reached Claude as a bare `/name`.
+     * Before this session's list has come, only a plain local session goes by the box-wide one.
+     */
+    copiesFor(sessionId: string | undefined, cfg: Pick<Config, "isolate" | "verbatimPrompts">, onBox: boolean): NativeCopies;
     /** Whether a stdin line for `sessionId` goes marked as written (`verbatimPrompts`): never for a
      *  slash line naming one of the CLI's commands, which the mark would stop it dispatching. */
     composedFor(sessionId: string | undefined, text: string): boolean;
@@ -778,6 +786,10 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * names are bridged but not stamped as seen in the saved catalog.
      */
     bridgeCommands(names: Array<string>, agent: Agent | undefined, fromFrame?: boolean): Promise<void>;
+    /** The name of the access preset dsh's shield shows for a session: one of the built-in three,
+     *  `auto`, a configured one, or `custom` when the policy matches none. Undefined when dsh's
+     *  service is not mounted or does not know the session. */
+    private livePreset;
     /** The effective mode for a session and the stored override, for the header chip. */
     /**
      * The session's dsh access mode right now: the shield's current preset from dsh's own service
@@ -1306,7 +1318,8 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     askSideQuestion(sessionId: string, question: string, context?: string, quote?: string): void;
     /** Save (or clear, when the text is blank) an opening prompt for a session or for `default`. */
     setStarter(key: string, text: string | undefined): void;
-    /** Persist a session's aside ring to disk so an answer survives a restart, eviction or hot reload. */
+    /** An answer or a dismissal changed a session's aside ring: save it, so it survives a restart,
+     *  eviction or hot reload, and tell the session's tabs, whose own read is 30 s apart. */
     persistAsides(sessionId: string): void;
     /** Inline tool text unless the Settings switch, or failing that the config, asks for rows. */
     toolsInline(): boolean;
@@ -1376,6 +1389,11 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * keeps its own login, which is what a second instance is for.
      */
     localEnvOverride(firstParty?: boolean, window?: number, routed?: boolean, isolate?: boolean): Record<string, string> | undefined;
+    /** Masks the secrets this plugin itself puts in a Claude's environment, which dsh's own does not
+     *  hold. Looked up on every use: the bridge starts after the constructor, and a login can change
+     *  while a session runs. Every box's token counts, since a workspace on an SSH box runs under the
+     *  default mount with that box's login. */
+    private maskHanded;
     /** What a `claude` started on `host` is handed: the box's panel login, withheld from a turn
      *  proven to go to a router there (as `localEnvOverride` does here), and the spec's window. */
     private farEnv;
@@ -1810,10 +1828,16 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * a browser) and a schema dsh cannot present are declined with a reasoning line saying so.
      */
     elicit(request: NonNullable<ControlRequestEvent["request"]>, requestId: string, options: SessionOptions, proc: ClaudeProcess, pending: Map<string, AbortController>, tr: Translator): AsyncGenerator<StreamChunk, void, unknown>;
+    /** Whether the shield has left full access since the running turn recorded its own mode. A pick
+     *  there is live at once, so a full access turn has to ask from then on. Any preset but full
+     *  access and `auto` counts, a configured one and `custom` too, except one of those two that the
+     *  turn itself began under (`atStart`): dsh had already called that full access. Without the
+     *  preset service the last recorded mode answers, and with no session nothing is narrowed. */
+    private narrowedSince;
     /** Answer one of Claude's tool permission requests. AskUserQuestion and ExitPlanMode go to dsh's
      *  question dialog, full access allows everything else (but refuses what auto mode could not
      *  check), and the rest go to dsh's approval prompt. A dialog that cannot be shown, or is cancelled, answers deny with the reason. */
-    decide({ toolName, input, request, toolUseId, agent, signal, accessMode, liveMode, }: Decision): Promise<{
+    decide({ toolName, input, request, toolUseId, agent, signal, accessMode, preset, liveMode, }: Decision): Promise<{
         behavior: "allow";
         updatedInput: unknown;
         toolUseID: string;

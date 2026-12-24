@@ -312,7 +312,7 @@ export const Config = z.object({
     .boolean()
     .default(true)
     .description(
-      "Mask values of env vars named *KEY, *TOKEN, *SECRET, *PASSWORD or *CREDENTIAL in Claude's tool results before they reach dsh",
+      "Mask values of env vars named *KEY, *TOKEN, *SECRET, *PASSWORD, *_PASS, *PASSPHRASE or *CREDENTIAL, and passwords inside addresses, in Claude's tool results before they reach dsh",
     ),
   persistTodos: z
     .boolean()

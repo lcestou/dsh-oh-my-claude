@@ -17,6 +17,7 @@ import {
   openSessionId,
   numberOr,
   useNarrow,
+  whenContextGone,
 } from "./shared.js";
 import type { ClientCtx } from "./shared.js";
 import { lastTurns, pollEvery, seed, subscribe } from "./events.js";
@@ -205,12 +206,21 @@ export function newestOnly<T>(apply: (value: T) => void): (read: Promise<T>) => 
   };
 }
 
-// A login or logout, here or in another tab, arrives as BOXES_EVENT; drop the cached answer so the
-// next read asks again. Registered at import, so it runs before any pill's own listener re-reads.
-// Optional because a test imports this module where no window exists.
-globalThis.window?.addEventListener(BOXES_EVENT, () => {
+/** Forgets the shared answer; a read already out still settles for whoever waits on it. */
+const dropStatus = () => {
   statusOnce = undefined;
-});
+};
+
+/**
+ * Drops the cached plan answer on a login or logout, here or in another tab (BOXES_EVENT), so the
+ * next read asks again. Call it from `apply`, before any pill mounts: the drop has to run before a
+ * pill's own listener re-reads. It ends with the bundle; at import it stayed on `window` for good,
+ * and every hot reload left one more old bundle in memory.
+ */
+export function watchPlanLogin(): void {
+  window.addEventListener(BOXES_EVENT, dropStatus);
+  whenContextGone(() => window.removeEventListener(BOXES_EVENT, dropStatus));
+}
 
 /** The hashed half of a CSS-module class changes with every dsh build, the suffix does not. */
 const MODULE_ROOT = /(?:^|\s)[\w-]*_root(?:\s|$)/;

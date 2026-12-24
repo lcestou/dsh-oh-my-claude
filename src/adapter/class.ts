@@ -165,7 +165,7 @@ import {
 } from "../state.js";
 import { suggestRule } from "../permissions.js";
 import type { ToolMode, ToolModeInfo } from "../rows-probe.js";
-import { readSshToken, THIS_BOX } from "../ssh-login.js";
+import { knownSshTokens, readSshToken, THIS_BOX } from "../ssh-login.js";
 import { CHILD_ENV, SECURE_STORAGE_ENV, childEnv, errorText, windowEnvPairs } from "../process.js";
 import {
   KEEPER_OFF,
@@ -567,7 +567,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** What a heal needs from dsh, handed over by the session routes; undefined until they load. */
   heal?: HealHost;
   /** Masks secret env values in tool results; undefined when `redactSecrets` is off. */
-  readonly redact: ((s: string) => string) | undefined;
+  readonly redact?: (s: string) => string;
   /** dsh sessions marked temporary with /temporary; on globalThis so a reload keeps them. */
   readonly temporary: Set<string>;
   /** Per-session turn accounting buffer (last 50 turns); keyed by dsh sessionId. Lives on
@@ -690,7 +690,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     this.realClaudeHome = resolveClaudeHome(config.configDir);
     this.claudeHome = this.realClaudeHome;
-    this.redact = config.redactSecrets ? buildRedactor(process.env) : undefined;
+
+    if (config.redactSecrets) {
+      const inherited = buildRedactor(process.env);
+      this.redact = (text) => this.maskHanded(inherited(text));
+    }
+
     this.displayName =
       config.providerName ||
       (this.providerId === "claude-code"
@@ -2584,9 +2589,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const dshMode = cfg.systemPrompt === "dsh" && !options.purpose;
     // Under `systemPrompt: dsh` the prompt dsh wrote replaces Claude Code's (`buildArgs`).
     const dshSystem = dshMode ? dshSystemPrompt(options.messages, options.system) : undefined;
-    // Claude Code loads no CLAUDE.md under `isolate` and expands no `/skill` line under
-    // `verbatimPrompts`, so dsh's copies of those are then the only ones and are kept.
-    const copies = { claudeMd: !engineConfig.isolate, skills: !cfg.verbatimPrompts };
+    const copies = this.copiesFor(options.sessionId, engineConfig, targetHost !== undefined);
     // No transcript to resume: dsh's log becomes one, so the CLI resumes the conversation as turns
     // and only the new turn goes as the prompt. Every earlier reply then counts, whichever route
     // wrote it, so the prompt starts after the last of them.
@@ -2856,6 +2859,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       session,
       spec,
       accessMode,
+      preset: options.sessionId ? this.livePreset(options.sessionId) : undefined,
       input: stdin
         ? buildInput(prompt, images, undefined, this.composedFor(options.sessionId, prompt))
         : null,
@@ -2969,6 +2973,26 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     return cfg;
+  }
+
+  /**
+   * What Claude Code adds of its own in this session, so dsh's copy is left out. It loads no
+   * CLAUDE.md under `isolate` and expands no `/skill` line under `verbatimPrompts`. Which skills it
+   * has is asked of this session's own list: the box-wide one is whatever session started last, and
+   * a skill that one had and this session's box or folder has not reached Claude as a bare `/name`.
+   * Before this session's list has come, only a plain local session goes by the box-wide one.
+   */
+  copiesFor(
+    sessionId: string | undefined,
+    cfg: Pick<Config, "isolate" | "verbatimPrompts">,
+    onBox: boolean,
+  ): NativeCopies {
+    const own = sessionId ? this.sessionCommands.get(sessionId) : undefined;
+
+    return {
+      claudeMd: !cfg.isolate,
+      skills: !cfg.verbatimPrompts && (own ?? (!onBox && !cfg.isolate)),
+    };
   }
 
   /** Whether a stdin line for `sessionId` goes marked as written (`verbatimPrompts`): never for a
@@ -3413,12 +3437,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
   }
 
-  /** The effective mode for a session and the stored override, for the header chip. */
-  /**
-   * The session's dsh access mode right now: the shield's current preset from dsh's own service
-   * when it is mounted (a pick there is live at once), else the last runtime-context snapshot.
-   */
-  currentAccessMode(sessionId: string): string | null {
+  /** The name of the access preset dsh's shield shows for a session: one of the built-in three,
+   *  `auto`, a configured one, or `custom` when the policy matches none. Undefined when dsh's
+   *  service is not mounted or does not know the session. */
+  private livePreset(sessionId: string): string | undefined {
     try {
       const session = this.ctx.sessions.get(asSessionId(sessionId));
 
@@ -3428,16 +3450,24 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         this.permissionPresets ??
         [...ClaudeCodeAdapter.mounts(this)].find((m) => m.permissionPresets)?.permissionPresets;
 
-      const preset = session ? presets?.current(session) : undefined;
-
-      if (preset && modeForAccess(preset) !== undefined) {
-        return preset;
-      }
+      return (session ? presets?.current(session) : undefined) || undefined;
     } catch {
-      // no session yet, or the service is not mounted: fall through
+      // no session yet, or the service is not mounted
+      return undefined;
     }
+  }
 
-    return this.accessModes.get(sessionId) ?? null;
+  /** The effective mode for a session and the stored override, for the header chip. */
+  /**
+   * The session's dsh access mode right now: the shield's current preset from dsh's own service
+   * when it is mounted (a pick there is live at once), else the last runtime-context snapshot.
+   */
+  currentAccessMode(sessionId: string): string | null {
+    const preset = this.livePreset(sessionId);
+
+    return preset !== undefined && modeForAccess(preset) !== undefined
+      ? preset
+      : (this.accessModes.get(sessionId) ?? null);
   }
 
   /** The permission mode a session may use now: its stored override on top of the shield's access mode, with the config default as the floor and every mode up to the ceiling allowed. */
@@ -5946,11 +5976,13 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     void saveStarter(this.stateDir, key, text);
   }
 
-  /** Persist a session's aside ring to disk so an answer survives a restart, eviction or hot reload. */
+  /** An answer or a dismissal changed a session's aside ring: save it, so it survives a restart,
+   *  eviction or hot reload, and tell the session's tabs, whose own read is 30 s apart. */
   persistAsides(sessionId: string) {
     const ring = this.sideQuestions.get(sessionId);
 
     if (ring) {
+      this.publishAsides(sessionId);
       void saveAsides(this.stateDir, sessionId, ring);
     }
   }
@@ -6294,6 +6326,20 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     return Object.keys(over).length === 0 ? undefined : over;
+  }
+
+  /** Masks the secrets this plugin itself puts in a Claude's environment, which dsh's own does not
+   *  hold. Looked up on every use: the bridge starts after the constructor, and a login can change
+   *  while a session runs. Every box's token counts, since a workspace on an SSH box runs under the
+   *  default mount with that box's login. */
+  private maskHanded(text: string): string {
+    let out = this.mcp?.key ? text.replaceAll(this.mcp.key, `[redacted:${KEY_ENV}]`) : text;
+
+    for (const token of knownSshTokens(STATE_DIR)) {
+      out = out.replaceAll(token, "[redacted:CLAUDE_CODE_OAUTH_TOKEN]");
+    }
+
+    return out;
   }
 
   /** What a `claude` started on `host` is handed: the box's panel login, withheld from a turn
@@ -11279,6 +11325,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       agent,
       signal,
       accessMode: prep.accessMode,
+      preset: prep.preset,
       liveMode: proc.liveMode,
     })
       .then((result) => reply(controlResponseLine(requestId, result)))
@@ -11378,6 +11425,24 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       });
   }
 
+  /** Whether the shield has left full access since the running turn recorded its own mode. A pick
+   *  there is live at once, so a full access turn has to ask from then on. Any preset but full
+   *  access and `auto` counts, a configured one and `custom` too, except one of those two that the
+   *  turn itself began under (`atStart`): dsh had already called that full access. Without the
+   *  preset service the last recorded mode answers, and with no session nothing is narrowed. */
+  private narrowedSince(sessionId: string | undefined, atStart: string | undefined): boolean {
+    const preset =
+      sessionId === undefined
+        ? undefined
+        : (this.livePreset(sessionId) ?? this.accessModes.get(sessionId));
+
+    if (preset === undefined || preset === "danger-full-access" || preset === "auto") {
+      return false;
+    }
+
+    return preset !== atStart || modeForAccess(preset) !== undefined;
+  }
+
   /** Answer one of Claude's tool permission requests. AskUserQuestion and ExitPlanMode go to dsh's
    *  question dialog, full access allows everything else (but refuses what auto mode could not
    *  check), and the rest go to dsh's approval prompt. A dialog that cannot be shown, or is cancelled, answers deny with the reason. */
@@ -11389,6 +11454,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     agent,
     signal,
     accessMode,
+    preset,
     liveMode,
   }: Decision) {
     if (toolName === "AskUserQuestion") {
@@ -11468,7 +11534,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       }
     }
 
-    if (accessMode === "danger-full-access") {
+    if (accessMode === "danger-full-access" && !this.narrowedSince(agent?.session?.id, preset)) {
       // Since 2.1.337 auto mode asks, where it used to refuse, about an action its safety check
       // could not judge. Full access allowing that ask would run exactly the unchecked actions, and
       // full access never asks, so it is refused as before 2.1.337. Bypass mode never asks at all.

@@ -318,8 +318,8 @@ const until = async (cond: () => boolean) => {
 // script through `sh -c` and driven through the attach script, so the FIFO, setsid, tail --pid and
 // the exit file are exercised the way the far shell will run them. Skipped where `setsid` is absent.
 {
-  const { writeFileSync, chmodSync, existsSync, readFileSync } = await import("node:fs");
-  const { join } = await import("node:path");
+  const { writeFileSync, chmodSync, existsSync, readFileSync, statSync } = await import("node:fs");
+  const { dirname, join } = await import("node:path");
   const { execFileSync } = await import("node:child_process");
   const { nodeSpawner } = await import("./process.js");
   let hasSetsid = true;
@@ -359,6 +359,8 @@ const until = async (cond: () => boolean) => {
     });
     const dir = join(home, ".local", "state", "dsh-oh-my-claude", "hold", name);
     assert.ok(existsSync(join(dir, "in")) && existsSync(join(dir, "pid")), "far dir is laid out");
+    // Claude's whole output is in there: no other account on the box gets past the plugin's folder.
+    assert.equal(statSync(dirname(dirname(dir))).mode & 0o777, 0o700, "far state is private");
     // First attach: write, read, drop the ssh; second attach from the offset sees only what is new.
     const offsets: Array<number> = [];
     const seen: Array<string> = [];

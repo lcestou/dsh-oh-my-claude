@@ -13,6 +13,14 @@ for (const token of [
   `npm_${"b".repeat(36)}`,
   "AKIAABCDEFGHIJKLMNOP",
   "xoxb-1234567890-abcdefghij",
+  `xapp-1-A0${"B1".repeat(10)}`,
+  `glpat-${"aB3".repeat(8)}`,
+  `AIza${"aB3_x".repeat(7)}`,
+  `sk_live_${"aB3".repeat(8)}`,
+  `rk_test_${"aB3".repeat(8)}`,
+  `hf_${"aB".repeat(17)}`,
+  `tskey-auth-k${"A1".repeat(6)}-${"B2".repeat(12)}`,
+  `eyJ${"hbGc".repeat(5)}.eyJ${"zdWI".repeat(5)}.${"s1G-".repeat(8)}`,
 ]) {
   assert.equal(maskSecretText(`Set X=${token} in CI.`), "Set X=<token> in CI.", token);
 }
@@ -20,6 +28,18 @@ for (const token of [
 assert.equal(
   maskSecretText(`curl -H "Authorization: Bearer ${"t".repeat(20)}"`),
   'curl -H "Authorization: Bearer <token>"',
+);
+
+// The whole value goes, base64 characters and padding included, however the header is written.
+assert.equal(
+  maskSecretText(`authorization: bearer ${"ab1/".repeat(6)}+x== end`),
+  "authorization: Bearer <token> end",
+);
+
+// A password inside an address goes; the user, the host and an address without one stay.
+assert.equal(
+  maskSecretText("postgres://app:s3cr3t@db:5432/x and https://me:pw1@host/p"),
+  "postgres://app:<token>@db:5432/x and https://me:<token>@host/p",
 );
 
 // A whole block goes; the text after its END line stays.
@@ -40,6 +60,12 @@ for (const plain of [
   "-----BEGIN PUBLIC KEY-----\nAAA",
   "-----BEGIN CERTIFICATE-----\nAAA",
   "Bearer short",
+  "the bearer authentication/authorization header",
+  "the hf_ and sk_live_ prefixes",
+  "http://localhost:3000/a?mail=me@example.com",
+  "https://host:8080/@scope/package",
+  "ssh://git@github.com:22/x",
+  "https://a.example/ user: b@c",
 ]) {
   assert.equal(maskSecretText(plain), plain, plain);
 }
@@ -110,5 +136,13 @@ assert.equal(
   maskSecretText("-----BEGIN RSA PRIVATE KEY-----\nplugin: 1.7.5\nos: linux"),
   "<private key>\nplugin: 1.7.5\nos: linux",
 );
+
+// The same for a run of JWT openings: each one used to read on to the end of the text, 2 to 3 s here.
+{
+  const started = performance.now();
+  maskSecretText("-eyJaaaaaaaaaa".repeat(20_000));
+  const took = performance.now() - started;
+  assert.ok(took < 1000, `took ${Math.round(took)} ms`);
+}
 
 console.log("secret-text: ok");

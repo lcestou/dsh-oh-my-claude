@@ -5,3 +5,10 @@
  * ignored here, as every caller learns of the end from `input` itself.
  */
 export declare function readLines(input: NodeJS.ReadableStream, onLine: (line: string) => void): void;
+/**
+ * `value` as one line of JSON, newline included, that `readLines` hands over whole. `readline` also
+ * ends a line at U+2028 and U+2029, which JSON leaves as they are: a prompt with one in it, pasted
+ * from a web page, reached the keeper as two halves that did not parse and was dropped. Escaped by
+ * the sender, so a keeper started before this fix takes it too.
+ */
+export declare const jsonLine: (value: Record<string, string>) => string;
