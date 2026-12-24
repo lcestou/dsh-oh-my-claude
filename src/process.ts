@@ -427,15 +427,20 @@ export type ClaudeEvent =
       attempt?: number;
       max_retries?: number;
       retry_delay_ms?: number;
-      error?: {
-        message?: string;
-        status?: number;
-        formatted?: string;
-        rate_limits?: { resets_at?: number; rate_limit_type?: string } | null;
-        /** subtype "api_error": set when the failure was the connection itself, not a response. */
-        connection?: string;
-        is_network_down?: boolean;
-      };
+      /** CLI 2.1.357 writes `error` of "api_retry" as a word, such as "overloaded", and the HTTP
+       *  status stands here; null when no answer came at all. */
+      error_status?: number | null;
+      error?:
+        | string
+        | {
+            message?: string;
+            status?: number;
+            formatted?: string;
+            rate_limits?: { resets_at?: number; rate_limit_type?: string } | null;
+            /** subtype "api_error": set when the failure was the connection itself, not a response. */
+            connection?: string;
+            is_network_down?: boolean;
+          };
     }
   | {
       /** Top-level frame, not a `system` subtype: the CLI emits one per running tool call every 30

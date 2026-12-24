@@ -40,6 +40,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - The folder a finished Claude leaves in the plugin's state directory is removed after it ends, no longer only when dsh restarts. A busy day left about a thousand.
 - A prompt sent after Stop waits up to a minute for Claude to confirm the stop, no longer five seconds. On a loaded computer the new turn could show the stopped answer again and end as failed.
 - The session you have open gives its notice and the mark in the tab title too while you are in another browser tab, for a finished turn and for an approval or question. Only the other sessions did. When a safety check moves the open session to another model for good, the model picker follows.
+- While Claude Code retries a failed request, the line in the chat says why, such as `529 overloaded`, and what the status page of Anthropic reports. Since a change in the CLI it said only `API error`.
 - Run on a code block adds the command under the prompt you are typing. It used to replace it.
 - Report a problem keeps your edits when you switch the hostname on or off. The lines you had taken out came back.
 - Picking a colour for a box or the accent saves once, when you are done. Every step of a drag was saved, and an earlier shade could be the one that stayed.
