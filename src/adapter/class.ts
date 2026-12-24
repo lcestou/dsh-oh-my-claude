@@ -198,6 +198,8 @@ import {
 } from "./spawn-mode.js";
 import type { SpawnModeInfo, SpawnSetting } from "./spawn-mode.js";
 import { serverText } from "../locale.js";
+import { modeSaves } from "./mode-saves.js";
+import type { ModePick } from "./mode-saves.js";
 import {
   assistantMessageText,
   foreignTurns,
@@ -856,7 +858,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     restoreQuietly(async () => {
       // Merge rather than replace: another mount may have filled the shared map already.
       for (const [id, mode] of await loadPermissionModes(this.stateDir)) {
-        if (!this.permissionModes.has(id)) {
+        // Nor over a pick the disk has not taken: the file is behind it.
+        if (!this.permissionModes.has(id) && modeSaves().why(id) === undefined) {
           this.permissionModes.set(id, mode);
         }
       }
@@ -3949,24 +3952,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       };
     }
 
-    try {
-      await savePermissionMode(this.stateDir, sessionId, mode);
-    } catch (error) {
-      // A full disk must not keep a person from holding Claude back: a stricter pick counts now and
-      // is written down once the disk takes it. Any other pick is refused, as it was.
-      if (mode === null || !isPermissionMode(info.mode) || !modesUpTo(info.mode).includes(mode)) {
-        throw error;
-      }
-
-      this.log("warn", `permission mode of ${sessionId} not saved yet: ${errorText(error)}`);
-      this.saveModeLater(sessionId, mode);
-    }
-
-    if (mode === null) {
-      this.permissionModes.delete(sessionId);
-    } else {
-      this.permissionModes.set(sessionId, mode);
-    }
+    await modeSaves().pick(this.modePick(sessionId, mode));
 
     info = this.permissionModeInfo(sessionId);
     const proc = this.processes.get(registryKey(this.providerId, sessionId));
@@ -3998,18 +3984,28 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** How long until a permission mode the disk did not take is tried again. */
   modeRetryMs = 60_000;
 
-  /** Save a mode again until the disk takes it, or another pick or a reload has the word. */
-  private saveModeLater(sessionId: string, mode: string): void {
-    setTimeout(() => {
-      if (
-        this.permissionModes.get(sessionId) === mode &&
-        (mountedInstance(this.providerId) ?? this) === this
-      ) {
-        savePermissionMode(this.stateDir, sessionId, mode).catch(() =>
-          this.saveModeLater(sessionId, mode),
-        );
-      }
-    }, this.modeRetryMs).unref();
+  /** A pick as `modeSaves` takes it. A full disk must not keep a person from holding Claude back, so
+   *  one that is no wider than the mode in force counts without being saved. */
+  private modePick(sessionId: string, mode: string | null): ModePick {
+    return {
+      sessionId,
+      mode,
+      save: (id, wanted) => savePermissionMode(this.stateDir, id, wanted),
+      counts: () => {
+        const { mode: now } = this.permissionModeInfo(sessionId);
+
+        return mode !== null && isPermissionMode(now) && modesUpTo(now).some((m) => m === mode);
+      },
+      apply: () => {
+        if (mode === null) {
+          this.permissionModes.delete(sessionId);
+        } else {
+          this.permissionModes.set(sessionId, mode);
+        }
+      },
+      saved: () => {},
+      retryMs: this.modeRetryMs,
+    };
   }
 
   /** Ask a running Claude for a mode. Without its yes nobody knows where it is, since a late answer
@@ -4087,8 +4083,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return;
     }
 
-    await savePermissionMode(this.stateDir, sessionId, mode);
-    this.permissionModes.set(sessionId, mode);
+    await modeSaves().pick({ ...this.modePick(sessionId, mode), counts: () => false });
     this.publishPermissionMode(sessionId);
   }
 
