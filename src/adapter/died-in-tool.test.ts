@@ -78,6 +78,13 @@ const failureOf = async (options: GenerateOptions) => {
   return undefined;
 };
 
+// Held until the person writes again, which can be days: its answers' ids and the reason, not the
+// Claude itself with its last prompt and every line it wrote.
+assert.deepEqual(adapter.unheard.get("s"), {
+  calls: new Set(["call-1"]),
+  failure: { message: "claude exited 137: Killed", code: "PROVIDER_ERROR" },
+});
+
 assert.match((await failureOf(answered)) ?? "", /claude exited 137: Killed/);
 
 assert.equal(spawned, 0, "no new Claude by itself");

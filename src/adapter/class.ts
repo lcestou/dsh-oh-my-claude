@@ -290,7 +290,7 @@ import type {
   ToolResultMeta,
   TurnEnd,
 } from "../translator.js";
-import type { FinishReason, Message } from "@deepseek-ai/dsh-llm";
+import type { FinishReason, LlmFailure, Message } from "@deepseek-ai/dsh-llm";
 import type {
   ClaudeProcessSpec,
   RelayEvent,
@@ -658,9 +658,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** Messages (`steerKey`) by session that a Stop took back before Claude began them. They go out
    *  with the next prompt, also through a new process: the person may write again an hour later. */
   takenBack = takenBackMessages();
-  /** By session, the Claude that died while dsh ran tools for it, and the calls whose results it never
-   *  read. They go to the next Claude with the next prompt, or it would run those commands again. */
-  private unheard = new Map<string, ClaudeProcess>();
+  /** By session, the calls whose results its Claude never read, as it died while dsh ran them, and
+   *  how it ended. They go to the next Claude with the next prompt, or it would run those commands
+   *  again. Kept until then: dsh has no way to delete a session, and an archived one can come back. */
+  readonly unheard = new Map<string, { calls: ReadonlySet<string>; failure: LlmFailure }>();
   /** Per session cut by a restart, the wait for the notice that continues it. */
   reattaching = new Map<string, Promise<boolean>>();
   processes: Map<string, ClaudeProcess>;
@@ -2816,7 +2817,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       session?.resuming ?? false,
       seeded ? undefined : this.providerId,
       dshMode,
-      options.sessionId ? this.unheard.get(options.sessionId)?.unheardCalls : undefined,
+      options.sessionId ? this.unheard.get(options.sessionId)?.calls : undefined,
     );
 
     let prompt = buildPrompt(turns, drops, cfg.replayToolTextLimit, copies);
@@ -5283,7 +5284,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     if (current === p) {
       if (p.unheardCalls.size > 0) {
-        this.unheard.set(sessionId, p);
+        this.unheard.set(sessionId, {
+          calls: p.unheardCalls,
+          failure: { message: this.exitText(p, sessionId), code: "PROVIDER_ERROR" },
+        });
       }
 
       this.processes.delete(key);
@@ -10430,8 +10434,13 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     if (cont.mode === "prompt" && unheard && !hasPendingInput(options.messages)) {
       const fresh = afterLastAssistant(options.messages);
 
-      if ([...unheard.unheardCalls].some((id) => toolResultFor(fresh, id))) {
-        yield { type: "finish", reason: this.endReason(unheard, options, false) };
+      if ([...unheard.calls].some((id) => toolResultFor(fresh, id))) {
+        yield {
+          type: "finish",
+          reason: options.signal?.aborted
+            ? { kind: "aborted", failure: { message: "aborted", code: "ABORTED" } }
+            : { kind: "error", failure: unheard.failure },
+        };
 
         return;
       }
