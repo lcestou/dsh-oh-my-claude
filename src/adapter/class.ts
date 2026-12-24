@@ -50,7 +50,7 @@ import {
   readPickerSettings,
   settingsEnvAt,
 } from "../sessions.js";
-import type { PickerRow } from "../sessions.js";
+import type { PickerRow, SettingsEnv } from "../sessions.js";
 import { hub } from "../events.js";
 import type { OmcEvent } from "../events.js";
 import { gateHookFor } from "./test-gate.js";
@@ -1385,12 +1385,15 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * 2026-11-10: a proxy's address in the home folder's `settings.local.json` kept every
    * session opened there off the router that `settings.json` named).
    */
-  private async claudeEnv(cwd?: string): Promise<Record<string, string | undefined>> {
+  private async claudeEnv(
+    cwd?: string,
+    read: SettingsEnv | Promise<SettingsEnv> = this.settingsEnv(cwd),
+  ): Promise<Record<string, string | undefined>> {
     if (this.config.sshHost) {
       return {};
     }
 
-    return { ...process.env, ...(await this.settingsEnv(cwd)).env };
+    return { ...process.env, ...(await read).env };
   }
 
   /** The settings files' `env` for this mount, or for a session in `cwd`, with the scope that
@@ -1404,15 +1407,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   }
 
   /**
-   * Set when the key a turn in `cwd` sends comes from a settings file's `env`
+   * Set when the key a turn sends comes from a settings file's `env`
    * (`ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY`) and not from the Claude login: what a
    * router writes beside its address. A 401 on such a turn says nothing about the login, so it
    * must not log the box out or tell anyone to log in. `host` is where the request goes;
    * `split` is a sentence for the case where the address and the key were set by two different
    * files, which is how a router's key ends up at somebody else's endpoint.
    */
-  private async settingsKey(cwd?: string): Promise<SettingsKey | undefined> {
-    const { env, from } = await this.settingsEnv(cwd);
+  private settingsKey({ env, from }: SettingsEnv): SettingsKey | undefined {
     const keyFrom = from.ANTHROPIC_AUTH_TOKEN ?? from.ANTHROPIC_API_KEY;
 
     if (keyFrom === undefined) {
@@ -1556,7 +1558,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   }
 
   /**
-   * The window a session on `model` in `cwd` has to be started with, or undefined when the CLI's
+   * The window a session on `model` under `settings` has to be started with, or undefined when the CLI's
    * own figure stands: every model of Claude's, and every row whose entry states no size. Set
    * for a router's alias (the size kept in Settings, or the default) and for an added model with
    * a stated size. A window someone chose themselves outranks it and leaves this undefined:
@@ -1564,12 +1566,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * environment or a settings `env`; the CLI lets the variable beat the settings key, so setting
    * it here would overrule that choice.
    */
-  private async sizedWindow(model: string | undefined, cwd?: string): Promise<number | undefined> {
+  private async sizedWindow(
+    model: string | undefined,
+    settings: SettingsEnv,
+  ): Promise<number | undefined> {
     if (!model) {
       return undefined;
     }
 
-    const settings = await this.settingsEnv(cwd);
     const env = { ...process.env, ...settings.env };
 
     if (
@@ -2780,10 +2784,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     const settingsAt = untrusted ? undefined : here;
-    const inForce = routeEnvIn(await this.claudeEnv(settingsAt)).baseUrl;
+    // Read once: the address, the key and the window of one turn come from the same files.
+    const settings = await this.settingsEnv(settingsAt);
+    const inForce = routeEnvIn(await this.claudeEnv(settingsAt, settings)).baseUrl;
     const forwards = await detectFirstParty(inForce);
     this.proxyFirstParty = wantsFirstParty(hints, forwards);
-    const settingsKey = here === undefined ? undefined : await this.settingsKey(settingsAt);
+    const settingsKey = here === undefined ? undefined : this.settingsKey(settings);
     // Answered by something that is not Anthropic: the turn is tagged, so its record is kept
     // apart from Claude's in everything that adds up money (`TurnRecord.via`). Only when the
     // endpoint said so; one that did not answer, and one the owner vouched for, are not tagged.
@@ -3060,7 +3066,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     let sized: number | undefined;
 
     if (here !== undefined) {
-      sized = await this.sizedWindow(model, settingsAt);
+      sized = await this.sizedWindow(model, settings);
     } else if (this.config.sshHost && far && !far.ownWindow) {
       sized = await this.rowWindow(model);
     }
@@ -10521,11 +10527,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // The turn's only waits before it marks the process busy. acquire() claimed the process, and
     // the spawn cap and idle reaper skip a claimed one, so a failure here hands the claim back.
     let rowsOk: boolean;
-    let routerOnly: string | undefined;
 
     try {
       rowsOk = (await rowsSupported()).ok;
-      routerOnly = await this.routerOnly(prep.spec.model);
     } catch (error) {
       proc.claimed = false;
       throw error;
@@ -10662,7 +10666,6 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       dshCalls: proc.dshCalls,
       relayed: proc.relayed,
       hostLabel: this.hostLabelFor(options.sessionId),
-      routerOnly,
       settingsKey: prep.settingsKey,
       via: prep.via,
       // A 5xx or 529 asks the status page once a minute; the note lands on the next retry line.
@@ -11083,6 +11086,13 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     /** One CLI event. Returns what the loop should do next. */
     // The generator below is a plain function, so the adapter is reached through this closure.
     const noteLogin = (r: ResultFrame) => this.noteTurnLogin(options.sessionId, r);
+
+    /** Look up what `finishReason` says about a model only a router serves. Asked when a turn has
+     *  failed, since it reads files and a turn that works has no use for it. */
+    const noteRouterOnly = async () => {
+      tr.routerOnly = await this.routerOnly(prep.spec.model).catch(() => undefined);
+    };
+
     const publishAsidesFor = () => this.publishAsides(options.sessionId);
     /** Tell this session's tabs its context was just compacted (`publishCompacted`). */
     const publishCompacted = () => this.publishCompacted(options.sessionId);
@@ -11151,6 +11161,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
       if (isStaleResume(event) && proc.resuming && !forceFresh) {
         return "retry";
+      }
+
+      if (event.type === "result" && event.is_error) {
+        await noteRouterOnly();
       }
 
       const stale = proc.staleResults > 0;
