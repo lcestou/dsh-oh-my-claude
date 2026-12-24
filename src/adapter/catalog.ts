@@ -914,8 +914,9 @@ export async function getCatalog(
 /**
  * The rows to resolve `model` from, for a session that runs on it. dsh asks before every step of a
  * turn, so a list that already knows the model answers at once, however old, and the API is read
- * behind the caller for the next step. Waits for the API as `getCatalog` does when no row describes
- * the model, or when no list of the API's was ever read here.
+ * behind the caller for the next step. Waits for the API as `getCatalog` does when no row is the
+ * model itself, or when no list of the API's was ever read here: a longer id that begins with this
+ * one may be another model, with another name, window and efforts.
  */
 export async function catalogFor(
   model: string,
@@ -925,7 +926,7 @@ export async function catalogFor(
 ) {
   const rows = await catalogNow(cli, picker);
 
-  if (catalog.models === KNOWN_MODELS || !rowFor(model, [...rows, ...catalog.models])) {
+  if (catalog.models === KNOWN_MODELS || !exactRow(model, [...rows, ...catalog.models])) {
     return getCatalog(fetchImpl, cli, picker);
   }
 
@@ -1037,6 +1038,12 @@ export function modelInfo(
 const rowFor = (modelId: string, pool: Array<ReturnType<typeof M>>) =>
   pool.find((m) => m.id === modelId) ??
   pool.find((m) => m.id.startsWith(modelId)) ??
+  exactRow(modelId, pool);
+
+/** The row of this very model, its id as asked, undated or with the `claude-` prefix it was written
+ *  without. Unlike `rowFor`, no longer id stands in for it. */
+const exactRow = (modelId: string, pool: Array<ReturnType<typeof M>>) =>
+  pool.find((m) => m.id === modelId) ??
   pool.find((m) => m.id === stableModelId(modelId)) ??
   pool.find((m) => m.id === `claude-${modelId}`);
 

@@ -10,13 +10,16 @@ import { tempDir } from "../test-tmp.js";
 import { ClaudeCodeAdapter } from "./class.js";
 import { Config } from "./config.js";
 
+/** Stands in for dsh's store of the agent a turn runs for. */
+const turnOf = new AsyncLocalStorage<string>();
+
 const dir = tempDir("omc-watch-context-");
 
 const adapter = new ClaudeCodeAdapter(
   fakePluginContext({
     on() {},
     sessions: { get: () => undefined },
-    agents: { get: () => undefined },
+    agents: { get: () => undefined, withoutInitiator: (operation) => turnOf.exit(operation) },
   }),
   Config({}),
 );
@@ -34,9 +37,6 @@ assert.ok(loc);
 mkdirSync(dirname(loc.path), { recursive: true });
 
 writeFileSync(loc.path, "");
-
-/** Stands in for dsh's store of the agent a turn runs for. */
-const turnOf = new AsyncLocalStorage<string>();
 
 await turnOf.run("agent", () => adapter.watchTranscript("s1", "/w", "c1"));
 

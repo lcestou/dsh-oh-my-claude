@@ -37,7 +37,6 @@ import type {
   MessageSource,
 } from "@deepseek-ai/dsh-llm";
 import { repairStoredTurns } from "../turn-repair.js";
-import { outsideTurn } from "../outside-turn.js";
 import { firstPartyKnown, firstPartyMode, wantsFirstParty } from "../first-party.js";
 import { readCompactSummary } from "../compact-summary.js";
 import { CONTEXT_SIZE_KEYS, contextDrops } from "../context-sources.js";
@@ -8624,7 +8623,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         this.rememberChild(options.sessionId);
         const spawner = this.spawnerFor(options.sessionId, prep.spec);
         // Outside the turn: the Claude outlives it, and its handles would keep the session in memory.
-        proc = outsideTurn(
+        proc = this.outsideTurn(
           () =>
             new ClaudeProcess({
               args: prep.args,
@@ -8929,6 +8928,32 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
   }
 
+  /**
+   * Run `start` without the agent whose turn this is. Node hands a turn's async context to every
+   * watch, process and timer made in it, and one that outlives the turn then keeps the agent, and
+   * the session's whole log, in memory after dsh has closed the session. dsh refuses while its
+   * agents service shuts down: `start` runs all the same, as it does with no such service.
+   */
+  private outsideTurn<T>(start: () => T): T {
+    let started = false;
+
+    const run = () => {
+      started = true;
+
+      return start();
+    };
+
+    try {
+      return this.ctx.agents.withoutInitiator(run);
+    } catch (error) {
+      if (started) {
+        throw error;
+      }
+
+      return start();
+    }
+  }
+
   /** Watch the session's transcript from the end of this turn on, so a terminal that picks the
    *  session up (`claude /resume`) is noticed while dsh sits idle. One watcher per session; the
    *  baseline moves only by scans. */
@@ -9008,7 +9033,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
           w.timer.unref?.();
         };
 
-        fw = outsideTurn(() => watch(path, { persistent: false }, changed));
+        fw = this.outsideTurn(() => watch(path, { persistent: false }, changed));
         fw.on("error", (error) => this.log("warn", `transcript watch: ${errorText(error)}`));
       } catch (error) {
         // inotify is a finite resource: a box that has spent its watch budget answers ENOSPC here,
@@ -11172,7 +11197,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         return "retry";
       }
 
-      if (event.type === "result" && event.is_error) {
+      // The CLI's text for a failure comes just before that turn's result. Looked up here and not at
+      // the result: a Stop during a wait there found a turn neither running nor finished, and an
+      // interrupt no idle CLI answers was left owed.
+      if (
+        event.type === "assistant" &&
+        event.is_api_error_message === true &&
+        !event.parent_tool_use_id
+      ) {
         await noteRouterOnly();
       }
 
