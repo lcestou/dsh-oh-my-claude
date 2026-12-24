@@ -174,6 +174,9 @@ export declare class Translator {
     continueAfterLimit: boolean;
     /** Set when a usage limit ended the turn with a reset time in the future (ms since epoch). */
     limitResetAt: number | undefined;
+    /** The result said a usage limit refused the turn. The CLI names the reset only when it changes, so
+     *  a second refusal in the same process leaves `limitResetAt` empty. */
+    limitRefused: boolean;
     /** A limit's failure, held back until the CLI's own message and result frame have gone by. */
     limitFailure: (LlmFailure & {
         providerRetryAfterMs?: number;
@@ -366,10 +369,14 @@ export declare class Translator {
     /** Emit a whole block at once, block-start then delta then block-end, for text that arrives in one
      *  piece rather than streamed in fragments. */
     wholeBlock(blockType: ContentBlockType, text: string): Array<StreamChunk>;
+    /** `read`, for a frame whose fields may not be what this version knows: a Claude Code update that
+     *  gives a field another type costs that frame and one log line, not the turn and the answer
+     *  behind it. A `result` still throws, since a turn that skipped its end would wait for it. */
+    translate(event: ClaudeEvent): Array<StreamChunk>;
     /** Map one Claude Code stream-json event into the StreamChunks the client renders, or [] when the
      *  event carries nothing to show. Handshake and benign events return [], and the many system
      *  subtypes ride the reasoning lane so they read as model activity rather than as chat text. */
-    translate(event: ClaudeEvent): Array<StreamChunk>;
+    private read;
     /** One summed usage chunk for the step that is ending, or nothing when none can be proven.
      *
      *  Called once per `stream()` call, right before its `finish`. The result frame is only a
@@ -381,6 +388,11 @@ export declare class Translator {
      *  Only content_block frames open or append a block; message_delta feeds the running usage count
      *  the status row reads rather than drawing, and skips a nested agent so its tokens are not added. */
     partial(ev: ClaudeStreamPartial, subagent?: boolean): StreamChunk[];
+    /** Forget the calls whose blocks never closed although their message has: the connection was lost
+     *  while one was being written, and the CLI asks again in a new message instead of running it.
+     *  That message counts its blocks from 0, so the one closing at a kept index drew the cut call
+     *  with half its arguments, and a dsh call kept as outstanding held up every later relay batch. */
+    private dropCutCalls;
     /** Tracks content_block metadata for native-tool blocks whose input we collect via deltas. */
     readonly cbMeta: Map<number, {
         id?: string;

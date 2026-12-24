@@ -2,7 +2,7 @@
 // button, and the session, workspace, and path labels. This file imports no tab file.
 import { useEffect, useLayoutEffect, useState } from "react";
 import type { CSSProperties } from "react";
-import { btn, sectionHead, nested, readJson, ROUTE } from "../shared.js";
+import { btn, sectionHead, nested, readJson, ROUTE, PANEL_INSET } from "../shared.js";
 import { t, useLocale } from "../i18n.js";
 import { prefersReducedMotion } from "../reduced-motion.js";
 
@@ -216,6 +216,23 @@ export const shortPath = (path: string, cwd: string): string =>
   path.startsWith(`${cwd}/`) || path.startsWith(`${cwd}\\`)
     ? `./${path.slice(cwd.length + 1)}`
     : path.replace(/^\/home\/[^/]+\//, "~/");
+
+/**
+ * Spread on the line that says why an action was refused. Such a line sits at the end of a form or
+ * the top of a long tab, past the edge of the panel's scroller; this scrolls it into view as it
+ * appears and has a screen reader say it. Not for a list's own load error, which a poll can raise
+ * while the person reads something else.
+ */
+export const refusal = {
+  role: "alert",
+  ref: (el: HTMLElement | null) => {
+    if (el) {
+      // Clear of the scroller's edge, not flush against the tab strip's rule.
+      el.style.scrollMarginBlock = `${PANEL_INSET}px`;
+      el.scrollIntoView({ block: "nearest" });
+    }
+  },
+} as const;
 
 /** The body of an open fold: in behind the Settings rule, the line set under the marker. */
 export const FOLD_BODY: CSSProperties = { ...nested, marginLeft: 3 };

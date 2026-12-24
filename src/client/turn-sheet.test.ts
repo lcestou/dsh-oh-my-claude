@@ -1,0 +1,67 @@
+// Offline self-check: bun src/client/turn-sheet.test.ts. The running line's sheet goes into the
+// page once. dsh draws a new running row on every tool step and each one asks for the sheet; each
+// write of it made the browser style the whole page again, 740 to 1730 ms per sent message at phone
+// speed while Claude was working (2026-12-22).
+import { strict as assert } from "node:assert";
+
+let writes = 0;
+let appends = 0;
+
+/** A `<style>` that counts what is written to it. */
+class FakeStyle {
+  id = "";
+  tagName = "STYLE";
+  nodeType = 1;
+  namespaceURI = "http://www.w3.org/1999/xhtml";
+  #text = "";
+
+  get textContent(): string {
+    return this.#text;
+  }
+
+  set textContent(text: string) {
+    writes++;
+    this.#text = text;
+  }
+}
+
+let inHead: FakeStyle | null = null;
+
+Object.assign(globalThis, {
+  Node: { ELEMENT_NODE: 1 },
+  document: {
+    getElementById: () => inHead,
+    createElement: () => new FakeStyle(),
+    head: {
+      append: (el: FakeStyle) => {
+        appends++;
+        inHead = el;
+      },
+    },
+  },
+});
+
+const { ensureTurnStatusStyle } = await import("./turn-status.js");
+
+ensureTurnStatusStyle();
+
+assert.deepEqual([writes, appends], [1, 1], "the first call puts the sheet in the page");
+
+ensureTurnStatusStyle();
+
+ensureTurnStatusStyle();
+
+assert.deepEqual([writes, appends], [1, 1], "a later running row leaves the sheet alone");
+
+// A hot reload finds the last bundle's sheet: same element, other rules.
+const old = inHead as FakeStyle | null;
+
+if (old) {
+  old.textContent = "old rules";
+}
+
+ensureTurnStatusStyle();
+
+assert.deepEqual([writes, appends], [3, 1], "rules of an older bundle are replaced in place");
+
+console.log("turn-sheet.test.ts: all checks passed");

@@ -219,3 +219,5 @@ const relayEcho: ClaudeEvent = {
 rmSync(stateDir, { recursive: true, force: true });
 
 console.log("steer park ok");
+
+process.exit(0); // the fake never answers `list_models`, whose 10 s timer would hold the run open

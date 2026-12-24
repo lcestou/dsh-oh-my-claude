@@ -140,10 +140,9 @@ const noSubscribe = () => () => {};
  *  `t()` text; children re-render with it. */
 export function useLocale(): string {
   const rt = runtime;
-  useSyncExternalStore(
-    rt ? (fn) => rt.subscribe(fn) : noSubscribe,
-    () => runtime?.getSnapshot().revision ?? 0,
-  );
+  const revision = () => runtime?.getSnapshot().revision ?? 0;
+  // The third argument is for a component drawn to a string, as a test does.
+  useSyncExternalStore(rt ? (fn) => rt.subscribe(fn) : noSubscribe, revision, revision);
 
   return runtime?.getSnapshot().active ?? "en";
 }

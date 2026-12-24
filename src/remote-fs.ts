@@ -26,6 +26,8 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
+import { serverText } from "./locale.js";
+import { StringDecoder } from "node:string_decoder";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, relative, sep } from "node:path";
 import nodePath from "node:path";
@@ -143,12 +145,19 @@ export const childPath = (dir: string, name: string): string =>
  * `base64 -d` is in coreutils and busybox alike. It answers the mtime it left behind, which the
  * editor checks its next write against: reading it back in a second round trip would both cost a
  * connection and report on a file that may have moved on since.
+ *
+ * `cp -p` gives the backup and the temp file the mode of the file they stand in for: settings can
+ * hold API keys, and a new file would be open to whoever the box's umask lets in.
+ * The two copies are separate steps, so a backup that cannot be written does not cost the file its
+ * mode, and when the second copy fails the new file is made for its owner only.
  */
 export const writeScript = (path: string): string =>
   // `$$` is the remote shell's pid: two writes to one path at once would otherwise share a temp
   // name, and the second `mv` would find the file the first one already moved.
-  `mkdir -p ${shq(dirname(path))} && { [ -e ${shq(path)} ] && cp -- ${shq(path)} ${shq(`${path}.bak`)} || true; } && ` +
-  `t=${shq(`${path}.tmp`)}.$$ && base64 -d > "$t" && mv -- "$t" ${shq(path)} && ` +
+  `mkdir -p ${shq(dirname(path))} && t=${shq(`${path}.tmp`)}.$$ && ` +
+  `{ [ ! -e ${shq(path)} ] || { cp -pf -- ${shq(path)} ${shq(`${path}.bak`)} || true; ` +
+  `cp -p -- ${shq(path)} "$t" && chmod u+w "$t" || { rm -f -- "$t"; umask 077; }; }; } && ` +
+  `base64 -d > "$t" && mv -- "$t" ${shq(path)} && ` +
   `{ stat -c %Y -- ${shq(path)} 2>/dev/null || stat -f %m -- ${shq(path)} 2>/dev/null || echo 0; }`;
 
 /** Delete, and stay silent about a file that was already gone. */
@@ -184,7 +193,7 @@ interface Ran {
 /** ssh could not run the script at all (bad key, unknown host, timeout) rather than the file missing. */
 const transportError = (host: string, r: Ran): Error =>
   new Error(
-    `${host}: ${r.err || (r.code === 0 ? "the script printed no answer" : `ssh exited ${r.code}`)}`,
+    `${host}: ${r.err || (r.code === 0 ? serverText("boxNoScriptAnswer") : serverText("boxSshExited", { code: String(r.code) }))}`,
   );
 
 /**
@@ -284,6 +293,72 @@ export async function readAt(box: FsBox, path: string): Promise<FileRead | null>
   }
 
   return splitRead(r.out);
+}
+
+/** How much of a local file `eachLineAt` takes at a time: a few milliseconds of parsing. */
+const LINES_CHUNK_BYTES = 256 * 1024;
+
+/**
+ * Hands `onLine` every line of the file in order, a last one without a newline included, and
+ * answers false when there is no file. A local file is never held whole, and the event loop runs
+ * between its pieces, so the size of the file is not the length of a freeze. One on a box arrives
+ * whole over ssh and is small (`ssh`'s buffer cap). Throws when the box cannot be reached.
+ */
+export async function eachLineAt(
+  box: FsBox,
+  path: string,
+  onLine: (line: string) => void,
+): Promise<boolean> {
+  if (box.sshHost) {
+    const file = await readAt(box, path);
+    file?.text.split("\n").forEach((line) => onLine(line));
+
+    return file !== null;
+  }
+
+  const file = await open(path).catch((error: unknown) => {
+    if (!isEnoent(error)) {
+      throw error;
+    }
+
+    return null;
+  });
+
+  if (file === null) {
+    return false;
+  }
+
+  try {
+    const chunk = Buffer.allocUnsafe(LINES_CHUNK_BYTES);
+    const decoder = new StringDecoder("utf8"); // a character can be cut in two by a piece's end
+    let rest = "";
+
+    for (;;) {
+      const { bytesRead } = await file.read(chunk, 0, chunk.length, null);
+
+      if (bytesRead === 0) {
+        break;
+      }
+
+      const piece = decoder.write(chunk.subarray(0, bytesRead));
+      const cut = piece.lastIndexOf("\n");
+
+      // Only appended while a line runs on: splitting it again per piece would copy it each time.
+      if (cut === -1) {
+        rest += piece;
+        continue;
+      }
+
+      (rest + piece.slice(0, cut)).split("\n").forEach((line) => onLine(line));
+      rest = piece.slice(cut + 1);
+    }
+
+    onLine(rest + decoder.end());
+  } finally {
+    await file.close();
+  }
+
+  return true;
 }
 
 /** The file's size, or null when it does not exist. Throws when the box cannot be reached. */
@@ -649,6 +724,12 @@ export async function removeDirAt(box: FsBox, dir: string): Promise<void> {
   }
 }
 
+/** Shell: closes the plugin's folder in the far `$HOME` to other accounts. What Claude printed and the
+ *  files a person attached are in there, and `mkdir` follows a umask that often lets everyone read.
+ *  Never fails: a box that refuses it still works as before. */
+export const CLOSE_FAR_STATE =
+  'chmod 700 "$HOME"/.local/state/dsh-oh-my-claude 2>/dev/null || true';
+
 /** Where an attachment lands on a box: under the far `$HOME`, beside the hold dir this plugin
  *  already keeps there. Unquoted in the script so the far shell expands it. */
 const FAR_ATTACHMENTS = '"$HOME"/.local/state/dsh-oh-my-claude/attachments';
@@ -672,7 +753,7 @@ const isSegment = (name: string): boolean =>
  * cost a second connection per new file, and the caller remembers what it has copied.
  */
 export const copyScript = (name: string, bytes: number): string =>
-  `d=${FAR_ATTACHMENTS} && mkdir -p "$d" && p="$d"/${shq(name)} && ` +
+  `d=${FAR_ATTACHMENTS} && mkdir -p "$d" && { ${CLOSE_FAR_STATE}; } && p="$d"/${shq(name)} && ` +
   `if [ -e "$p" ]; then cat >/dev/null; else t="$p.tmp.$$"; cat > "$t" && ` +
   `[ "$(($(wc -c < "$t")))" -eq ${Math.trunc(bytes)} ] && mv -- "$t" "$p" || ` +
   `{ rm -f -- "$t"; echo "short copy of ${Math.trunc(bytes)} bytes" >&2; exit 1; }; fi && ` +

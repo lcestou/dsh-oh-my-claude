@@ -50,6 +50,16 @@ export type UpdateOffer = {
  *  `command` (DSH Desktop, whose profile the CLI refuses) the offer is the release alone, which
  *  the pill sends to dsh's Plugins page to install. */
 export declare function updateOffer(current: string, newest: LatestRelease | undefined, dsh: string | null | undefined, command: string | undefined): UpdateOffer | undefined;
+/**
+ * How a finished `claude update` ended, for the card and the Boxes button. Only "declined" has
+ * nothing to retry: the CLI answered and stayed on its version. No run on record, a command that
+ * failed, and a box that did not answer after it are all "failed".
+ */
+export declare const updateRunEnd: (run: {
+    ok: boolean;
+    to: string | null;
+    failed?: boolean;
+} | undefined) => "done" | "declined" | "failed";
 /** The newest published version of `name`; see `latestRelease`. */
 export declare function latestVersion(name: string, fetchFn?: FetchFn, now?: number, timeoutMs?: number): Promise<string | undefined>;
 /** Test seam: forget what was read. */

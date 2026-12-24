@@ -439,6 +439,8 @@ const BENIGN_EVENTS = new Set([
   "timeout",
   "dsh_relay",
   "keep_alive",
+  // Where a line that carries a uuid stands: queued, started, completed.
+  "command_lifecycle",
 ]);
 
 // stream_event sub-types with no renderable delta (SSE bookkeeping).
@@ -782,6 +784,9 @@ export class Translator {
   continueAfterLimit: boolean;
   /** Set when a usage limit ended the turn with a reset time in the future (ms since epoch). */
   limitResetAt: number | undefined;
+  /** The result said a usage limit refused the turn. The CLI names the reset only when it changes, so
+   *  a second refusal in the same process leaves `limitResetAt` empty. */
+  limitRefused = false;
   /** A limit's failure, held back until the CLI's own message and result frame have gone by. */
   limitFailure: (LlmFailure & { providerRetryAfterMs?: number }) | undefined;
   /** Report a refused reply as a failure (`refusalAsFailure`), not as the turn's normal end. */
@@ -1147,10 +1152,28 @@ export class Translator {
     return events;
   }
 
+  /** `read`, for a frame whose fields may not be what this version knows: a Claude Code update that
+   *  gives a field another type costs that frame and one log line, not the turn and the answer
+   *  behind it. A `result` still throws, since a turn that skipped its end would wait for it. */
+  translate(event: ClaudeEvent): Array<StreamChunk> {
+    try {
+      return this.read(event);
+    } catch (error) {
+      if (event.type === "result") {
+        throw error;
+      }
+
+      const subtype = event.type === "system" ? ` ${event.subtype}` : "";
+      this.noteUnknown(`event it could not read (${String(error)})`, `${event.type}${subtype}`);
+
+      return [];
+    }
+  }
+
   /** Map one Claude Code stream-json event into the StreamChunks the client renders, or [] when the
    *  event carries nothing to show. Handshake and benign events return [], and the many system
    *  subtypes ride the reasoning lane so they read as model activity rather than as chat text. */
-  translate(event: ClaudeEvent): Array<StreamChunk> {
+  private read(event: ClaudeEvent): Array<StreamChunk> {
     // Every frame of model output moves the stall clock the status row reads; the CLI's own line
     // watches its response length for the same purpose.
     if (event?.type === "stream_event" || event?.type === "assistant") {
@@ -1877,6 +1900,8 @@ export class Translator {
           });
         }
 
+        this.limitRefused = event.is_error === true && event.api_error === "usage_limit_reached";
+
         // What the last step spent, before the chunk that ends the stream: dsh fails a stream that
         // emits anything "after terminal finish", and this frame is what closes the final step of
         // every turn. The adapter's own call after this one then finds nothing left to spend.
@@ -1945,13 +1970,14 @@ export class Translator {
           return [];
         }
 
-        // Credits exhausted too: their own reset is the one that matters.
-        const resetsAt =
-          info.overageStatus === "rejected" && Number.isFinite(info.overageResetsAt)
-            ? info.overageResetsAt
-            : info.resetsAt;
+        // With credits used up too, either reset lets Claude go on: the plan's window reopens, or the
+        // credits renew. The CLI names the plan's, and the credits' can be a week later.
+        const resets = [
+          info.resetsAt,
+          info.overageStatus === "rejected" ? info.overageResetsAt : undefined,
+        ].flatMap((at) => (at !== undefined && at * 1000 > Date.now() ? [at * 1000] : []));
 
-        const resetAt = Number.isFinite(resetsAt) ? (resetsAt ?? 0) * 1000 : 0;
+        const resetAt = resets.length > 0 ? Math.min(...resets) : 0;
         const resetMs = resetAt - Date.now();
 
         if (resetMs > 0) {
@@ -2057,6 +2083,11 @@ export class Translator {
           this.calls.clear();
           this.dshBlocks.clear(); // block indexes restart per message; a nested one keeps the line's
           this.streaming = true;
+          // The API is answering this turn, so a limit seen before was not the turn's: a subagent on
+          // another model hit it, or a retry got through. Kept, it failed a turn that finished and
+          // armed a wait for a session with nothing to continue.
+          this.limitFailure = undefined;
+          this.limitResetAt = undefined;
         }
 
         // One whitespace token at the step's first message_start, the response's first byte. dsh
@@ -2221,6 +2252,7 @@ export class Translator {
         // setToolPending covers a relay step that exits before this frame is read.
         if (ev?.type === "message_stop" && !this.nested) {
           this.streaming = false;
+          this.dropCutCalls();
           this.onProgress?.({ mode: "tool-use" });
         }
 
@@ -2230,6 +2262,25 @@ export class Translator {
 
         return [];
     }
+  }
+
+  /** Forget the calls whose blocks never closed although their message has: the connection was lost
+   *  while one was being written, and the CLI asks again in a new message instead of running it.
+   *  That message counts its blocks from 0, so the one closing at a kept index drew the cut call
+   *  with half its arguments, and a dsh call kept as outstanding held up every later relay batch. */
+  private dropCutCalls(): void {
+    for (const { id } of this.cbMeta.values()) {
+      this.callInputs.delete(id ?? "");
+    }
+
+    this.cbMeta.clear();
+
+    for (const id of this.dshBlocks.values()) {
+      this.dshIds.delete(id);
+      this.dshCalls.delete(id);
+    }
+
+    this.dshBlocks.clear();
   }
 
   /** Tracks content_block metadata for native-tool blocks whose input we collect via deltas. */
@@ -2751,7 +2802,7 @@ export class Translator {
           const oldText = isRec(inp) ? stringOf(inp.old_string) : undefined;
           const newText = isRec(inp) ? stringOf(inp.new_string) : undefined;
 
-          if (path && oldText && newText) {
+          if (path && oldText !== undefined && newText !== undefined) {
             meta = { diffs: [{ path, oldText, newText }] };
           }
         } catch {

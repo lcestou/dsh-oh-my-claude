@@ -253,12 +253,19 @@ export type ClaudeEvent = {
     result?: unknown;
     errors?: Array<unknown>;
     api_error_status?: number;
+    /** Why the API refused the turn's last request, such as `usage_limit_reached`. */
+    api_error?: string;
     subtype?: string;
     /** The turn's accounting; an older CLI can leave any of these out. */
     total_cost_usd?: number;
     duration_ms?: number;
     duration_api_ms?: number;
     num_turns?: number;
+    /** What started the turn, when it was not a prompt: `task-notification` for a turn the CLI
+     *  ran by itself because a background task ended. A prompt's result has none (2.1.357). */
+    origin?: {
+        kind?: string;
+    };
     /** The tool calls the turn's permission checks refused; a member can be null. */
     permission_denials?: Array<{
         tool_name?: string;
@@ -318,6 +325,12 @@ export type ClaudeEvent = {
 /** A heartbeat the CLI (2.1.318) can send between turns; it carries nothing to draw. */
  | {
     type: "keep_alive";
+}
+/** Where a stdin line that carries a uuid stands: `queued`, `started`, `completed`, `cancelled`. */
+ | {
+    type: "command_lifecycle";
+    command_uuid?: string;
+    state?: string;
 }
 /** Queued by the adapter's idle watchdog shortly before it stops a silent process. */
  | {
@@ -564,6 +577,10 @@ export interface RewindResult {
     insertions?: number;
     deletions?: number;
 }
+/** Make `id`, written from the messages `keys`, the prompt of the turn on `proc`, and forget where the
+ *  last one stood. With no `id` the turn has written none. Not a method: a process outlives a hot
+ *  reload of the plugin, and one started by the build before has only that build's methods. */
+export declare function trackPrompt(proc: Pick<ClaudeProcess, "promptId" | "promptKeys" | "promptQueued" | "promptStarted" | "onPromptDropped">, id: string | undefined, keys?: ReadonlySet<string>): void;
 /** Whether a `cancel_async_message` reply says the CLI gave the message back. False for anything
  *  else, including a reply shape a newer CLI changed, so a doubt reads as "already sent". */
 export declare function decodeCancelled(v: JsonValue | undefined): boolean;
@@ -735,11 +752,12 @@ export interface ElicitationRequest {
 }
 /**
  * An MCP elicitation as dsh questions: one per top-level schema property. Enum and boolean
- * properties become choices, strings and numbers a custom answer. Undefined when the schema has
- * no usable properties, or the mode is not a form.
+ * properties become choices, strings and numbers a custom answer, and a form with no properties one
+ * yes or no. Undefined when the schema has no properties to read, or the mode is not a form.
  */
 export declare function elicitationQuestions(request: ElicitationRequest, requestId: string): Array<AskUserQuestionItem> | undefined;
-/** dsh's answers → the elicitation result the CLI relays: accept with content, or cancel. */
+/** dsh's answers → the elicitation result the CLI relays: accept with content, or cancel. Each
+ *  value goes back as its schema types it; one that cannot is left out, for the server to refuse. */
 export declare function elicitationResult(request: ElicitationRequest, response: {
     answers?: Array<{
         id: string;
@@ -747,8 +765,8 @@ export declare function elicitationResult(request: ElicitationRequest, response:
         selected?: Array<string>;
     }>;
 }, requestId: string): Record<string, JsonValue>;
-/** True for a `result` frame of any outcome; anything unparsable or of another type is false. */
-export declare function isResultLine(line: string): boolean;
+/** True for the CLI's notice that a background task ended; a text that mentions the name is not. */
+export declare function isTaskNotice(line: string): boolean;
 /** True for the CLI's `background_tasks_changed` frame, the snapshot of its live background tasks;
  *  a tool's text that merely mentions the name is another frame type and is false. */
 export declare function isBackgroundTasksFrame(line: string): boolean;
@@ -826,14 +844,18 @@ export interface TurnPrep {
     };
     spec: ClaudeProcessSpec;
     accessMode?: string;
+    /** dsh's own name for the access preset when the turn was prepared, for the permission asks. */
+    preset?: string | undefined;
     input: string | null;
+    /** The uuid on `input`'s line, which the CLI's `command_lifecycle` frames name. */
+    promptId?: string;
     /** The context blocks the Settings switches withhold, read once when this turn was assembled. */
     drops?: ReadonlySet<ContextSource>;
     /** What Claude Code adds of its own this turn, so dsh's copies of it are left out (`NativeCopies`
      *  in adapter/prompt.ts; absent means both). */
     copies?: {
         claudeMd: boolean;
-        skills: boolean;
+        skills: boolean | ReadonlyArray<string>;
     };
     /** What each of those blocks cost this turn in characters, before any of them were withheld.
      *  Absent on a side call, which has no workspace to record a number against. */
@@ -944,6 +966,9 @@ export interface KeeperInfo {
     /** Who ended Claude: a kill message from dsh, Claude itself, the keeper crashing, or the keeper's
      *  orphan timer (nobody attached for orphanMs); null while it runs. */
     endedBy: "client" | "child" | "keeper-crash" | "orphan" | null;
+    /** Claude was given a prompt whose result no turn has used. False from a keeper that an older
+     *  plugin started, which does not say. */
+    prompted: boolean;
 }
 /** The keeper record in a spawn directory, or undefined when it is missing or damaged. */
 export declare function readKeeperInfo(dir: string): KeeperInfo | undefined;
@@ -1148,6 +1173,8 @@ export declare class ClaudeProcess {
      *  init frame and an `assistant` frame saying "Compaction canceled."), which the next turn would
      *  otherwise read as its own and draw. */
     interruptMark?: number;
+    /** The interrupt's answer, when it landed with a turn still attached (`dropStoppedTail`). */
+    interruptAnswer?: string;
     /** A `/compact` dsh asked for (`compactOnCli`) is running. It holds `busy` like a turn, but no
      *  turn is reading: a line written to stdin now would start a turn of its own after it. */
     compacting: boolean;
@@ -1170,6 +1197,19 @@ export declare class ClaudeProcess {
      *  no live agent for the session. The next turn, which implies one, reconnects before its prompt
      *  goes out. */
     bridgeStale: boolean;
+    /** Reattached with the last dsh's turn cut short: that turn's messages are in dsh's log without a
+     *  reply, so dsh sends them again. Cleared by the next turn, which marks them as sent. */
+    cutTurn: boolean;
+    /** Claude is in a turn: it has written output of one and no `result` yet, or was reattached in the
+     *  middle of one. Says so for a turn it runs by itself too, which `busy` does not. */
+    turnOpen: boolean;
+    /** With `cutTurn`: that turn's prompt is known to be Claude's, or on its way to the box again, so
+     *  no output is needed as proof. A hold's record says so, and a keeper's. */
+    cutPromptHanded: boolean;
+    /** The messages (`steerKey`) of a turn that a person stopped after they were written. dsh sends
+     *  them again when the turn drew no reply, but the CLI keeps a stopped prompt, in its memory and
+     *  in its transcript (probed on 2.1.356). Cleared by the next turn. */
+    stoppedPrompt: ReadonlySet<string> | undefined;
     /** Set by the idle watchdog when it kills the process. */
     idleKilled: boolean;
     /** The silence it was allowed before that kill: longer while a tool call is out. */
@@ -1180,6 +1220,24 @@ export declare class ClaudeProcess {
      *  does: both end when the process does, so nothing has to remember to clear it. */
     mcpAsking: Set<string>;
     staleResults: number;
+    /** The uuid of the prompt this turn wrote (`TurnPrep.promptId`); undefined on a turn that wrote
+     *  none. Kept across the steps of a turn, whose result can come several steps later. */
+    promptId: string | undefined;
+    /** The messages (`steerKey`) that prompt was written from. */
+    promptKeys: ReadonlySet<string>;
+    /**
+     * That prompt waits in the CLI behind a turn the CLI runs by itself: resumed with a background
+     * command left over, it answers that notice first. A `result` marked with an `origin` then ends
+     * only the CLI's own turn. The mark alone does not tell: a prompt written while such a turn runs a
+     * tool is taken into it, and its one result, marked the same, is the prompt's answer too (probed
+     * 2026-12-23 on 2.1.250, 2.1.299 and 2.1.357; 2.1.200 sends no such frames, and nothing is skipped).
+     */
+    promptQueued: boolean;
+    /** The CLI has begun to answer that prompt. Noted as the frame arrives, read by a turn or not. */
+    promptStarted: boolean;
+    /** Called once when the CLI gives that prompt up before beginning it: it is in neither Claude's
+     *  memory nor its transcript. Set by a Stop, forgotten with the next prompt. */
+    onPromptDropped: (() => void) | undefined;
     /** When this turn's prompt was written, for time-to-first-token; 0 once a result has read it. */
     promptSentAt: number;
     /** `total_cost_usd` and `duration_api_ms` as of the last result frame. Both are running totals
@@ -1223,6 +1281,12 @@ export declare class ClaudeProcess {
      *  the adapter compares against before sending dsh's rename back, so an echo of a rename the
      *  host itself sent costs no second write. */
     title?: string;
+    /** The mode dsh last chose for this process: the one it was launched in, or the last one sent to
+     *  it; empty while the last one sent has no yes. `liveMode` differs while Claude is in plan mode by
+     *  itself. */
+    askedMode: string;
+    /** Fires each time the CLI reports its permission mode, after `liveMode` took it. */
+    onMode?: () => void;
     /** Fires after `title` changes, so the adapter can rename dsh's session to match. */
     onTitle?: (title: string) => void;
     /** A result line passed since the last prompt went out. A suggestion is stored only then: the
@@ -1249,8 +1313,20 @@ export declare class ClaudeProcess {
     /** Write a stdin line to the child, returning false when it has exited, so a line to a dead
      *  process is not silently dropped. */
     write(line: string): boolean;
+    /** The stdout index of each request of the CLI's that has no answer yet, by request id. */
+    private readonly asked;
+    /** An answer went out: the request it names counts as used now. Until then the keeper keeps it,
+     *  so a dsh that goes down with the dialog open leaves it for the next one to show. */
+    private answered;
+    /** Mark one held request as used, if it is held: answered, or withdrawn by the CLI. */
+    private release;
     /** Terminate the child while it is alive, so killing an already-dead process is a no-op. */
     kill(): void;
+    /** Follow this turn's prompt through its `command_lifecycle` frames. `cancelled` also ends a prompt
+     *  that was stopped while Claude answered it, so it means "given up" only with no `started` before.
+     *  The reply to `cancel_async_message` does not tell: 2.1.357 answers `cancelled: false` and drops
+     *  the prompt all the same (probed 2026-12-23). A line that is not JSON is left to the queue. */
+    private notePromptState;
     /** Queue a synthetic event for the turn loop (the MCP bridge relaying a dsh tool call). */
     inject(event: ClaudeEvent): void;
     /** True when `line` is a `prompt_suggestion` frame, which is then consumed; it is stored on
@@ -1280,6 +1356,12 @@ export declare class ClaudeProcess {
      *  queued `result`. A turn that opens now has that turn's `result` still to come, and must read
      *  up to it before the queue is its own. */
     idleTurnOpen(): boolean;
+    /** Called as a turn closes. The answer to its Stop can land in that same moment: `busy` still set,
+     *  so `noteIdleResult` left it to the turn, which reads no more. What is unread up to and with
+     *  that answer is the stopped turn's, and the next turn would draw it as its own. Kept for that
+     *  next turn: the rest of a background reply the stopped turn had not read to its end
+     *  (`staleResults`), and the notice that a background task ended. */
+    dropStoppedTail(): void;
     /** Count buffered `result` events with no turn reading them, so the loop can tell a real reply
      *  from a stale background-task completion. */
     countStaleResults(): number;

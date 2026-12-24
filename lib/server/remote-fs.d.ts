@@ -64,6 +64,11 @@ export declare const childPath: (dir: string, name: string) => string;
  * `base64 -d` is in coreutils and busybox alike. It answers the mtime it left behind, which the
  * editor checks its next write against: reading it back in a second round trip would both cost a
  * connection and report on a file that may have moved on since.
+ *
+ * `cp -p` gives the backup and the temp file the mode of the file they stand in for: settings can
+ * hold API keys, and a new file would be open to whoever the box's umask lets in.
+ * The two copies are separate steps, so a backup that cannot be written does not cost the file its
+ * mode, and when the second copy fails the new file is made for its owner only.
  */
 export declare const writeScript: (path: string) => string;
 /** Delete, and stay silent about a file that was already gone. */
@@ -96,6 +101,13 @@ declare const ssh: (host: string, script: string, timeout?: number, input?: stri
 export declare function splitRead(out: string): FileRead;
 /** The file with its mtime, or null when it does not exist. Throws when the box cannot be reached. */
 export declare function readAt(box: FsBox, path: string): Promise<FileRead | null>;
+/**
+ * Hands `onLine` every line of the file in order, a last one without a newline included, and
+ * answers false when there is no file. A local file is never held whole, and the event loop runs
+ * between its pieces, so the size of the file is not the length of a freeze. One on a box arrives
+ * whole over ssh and is small (`ssh`'s buffer cap). Throws when the box cannot be reached.
+ */
+export declare function eachLineAt(box: FsBox, path: string, onLine: (line: string) => void): Promise<boolean>;
 /** The file's size, or null when it does not exist. Throws when the box cannot be reached. */
 export declare function sizeAt(box: FsBox, path: string): Promise<number | null>;
 /** A file's size when it is a plain file whose real location is under `root`; `"symlink"` for a
@@ -146,6 +158,10 @@ export declare function removeAt(box: FsBox, path: string): Promise<void>;
  *  passes a path it resolved from a trusted listing, never a raw client value, so the `rm -rf` target
  *  is always a skills directory this plugin computed. */
 export declare function removeDirAt(box: FsBox, dir: string): Promise<void>;
+/** Shell: closes the plugin's folder in the far `$HOME` to other accounts. What Claude printed and the
+ *  files a person attached are in there, and `mkdir` follows a umask that often lets everyone read.
+ *  Never fails: a box that refuses it still works as before. */
+export declare const CLOSE_FAR_STATE = "chmod 700 \"$HOME\"/.local/state/dsh-oh-my-claude 2>/dev/null || true";
 /**
  * Write stdin to `<attachments>/<name>` on the box and print the absolute path it has there. The
  * bytes go through a temp file that takes the real name only once it holds `bytes` bytes: a read

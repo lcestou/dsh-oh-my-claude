@@ -4,7 +4,16 @@
 // in for the browser's, since the test runner has none.
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
-import { OPEN_GRACE_MS, openStream, seed, streamHas, streamOpening } from "./events.js";
+import {
+  dispatch,
+  lastPermissionMode,
+  lastTurns,
+  OPEN_GRACE_MS,
+  openStream,
+  seed,
+  streamHas,
+  streamOpening,
+} from "./events.js";
 
 /** A stand-in EventSource the test opens, answers and fails by hand. */
 class FakeSource {
@@ -112,7 +121,11 @@ const counter = () => {
   openStream("c");
   const { c, read } = counter();
   seed("turns", "c", read, 30);
-  await sleep(60);
+
+  for (let i = 0; i < 400 && c.runs === 0; i++) {
+    await sleep(5);
+  }
+
   assert.equal(c.runs, 1, "no frame within the grace sends the read");
 }
 
@@ -160,6 +173,32 @@ const counter = () => {
   assert.equal(c.fresh(), true);
   FakeSource.last?.frame("idle", "g");
   assert.equal(c.fresh(), false, "a newer push wins over the read's answer");
+}
+
+// Opening a long session blocks a phone's page for longer than the whole grace. The frames arrived
+// meanwhile and are waiting for the page, so the grace must not run out before it can take them.
+{
+  openStream("busy");
+  const { c, read } = counter();
+  const cancel = seed("idle", "busy", read, 30);
+  const until = Date.now() + 60;
+
+  while (Date.now() < until) {
+    // the page is blocked
+  }
+
+  await sleep(5);
+  FakeSource.last?.frame("idle", "busy");
+  await sleep(60);
+  assert.equal(c.runs, 0, "a block longer than the grace does not send the read");
+  cancel();
+
+  openStream("busy-mount");
+  const now = Date.now;
+  Date.now = () => now() + OPEN_GRACE_MS * 2;
+  assert.equal(streamOpening("busy-mount"), true, "a widget mounted after the block still waits");
+  Date.now = now;
+  FakeSource.last?.frame("idle", "busy-mount");
 }
 
 // The cancel stops a waiting read.
@@ -211,6 +250,31 @@ const counter = () => {
   assert.equal(streamHas("trust-checked", "late"), false, "an undelivered one is not");
   assert.equal(streamHas("claude-update", "other"), false, "nor for another session");
   cancel();
+}
+
+// A session opened again draws from what the tab last heard, after the stream moved elsewhere. An
+// empty list says nothing, so it does not take the known records away.
+{
+  const total = {
+    costUsd: 1,
+    durationMs: 1,
+    input: 1,
+    output: 1,
+    cacheRead: 0,
+    cacheWrite: 0,
+    count: 1,
+  };
+
+  const record = { at: 1, apiMs: 1, turns: 1, ...total };
+  const mode = { mode: "plan", override: null, modes: [], accessMode: null, ceiling: "" };
+  openStream("again");
+  dispatch("turns", "again", { turns: [record], total });
+  dispatch("permission-mode", "again", mode);
+  openStream("elsewhere");
+  dispatch("turns", "again", { turns: [], total });
+  assert.deepEqual(lastTurns.get("again"), [record], "the records outlive the stream");
+  assert.equal(lastPermissionMode.get("again"), mode, "and so does the mode");
+  assert.equal(lastTurns.get("elsewhere"), undefined, "a session not heard of has none");
 }
 
 console.log("client events: seed ok");

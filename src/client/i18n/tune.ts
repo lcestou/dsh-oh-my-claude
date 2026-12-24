@@ -9,6 +9,7 @@ export const en = {
   "tune.errOutput": "output limit must be a whole number between {min} and {max}",
   "tune.errNotJson": "settings.json is not valid JSON",
   "tune.errNotObject": "settings.json must be a JSON object",
+  "tune.errRule": "a rule is a tool name, optionally with a specifier: Bash(npm run:*)",
   "tune.errChangedOnDisk":
     "settings.json changed on disk; the tab now shows the new values, try again",
   "tune.errFableUnread":
@@ -30,7 +31,7 @@ export const en = {
   "tune.rowsLocked":
     "Native rows are off: the rows this plugin writes are in a shape this dsh no longer loads ({reason}), so a session using them would not reopen. A plugin update fixes that, not a dsh one; the switch unlocks by itself once it lands.",
   "tune.toolHelp":
-    "Inline: text and tool calls show as text, live, in the order they happen. Native rows: dsh's own tool cards, with the text streaming live between them on dsh 0.1.7; on 0.1.6 the chat looks idle while a step runs and the text lands in one bubble under the cards when it settles. Each steer starts a new step in rows mode. Applies from your next message, no restart.",
+    "Inline: text and tool calls show as text, live, in the order they happen. Native rows: dsh's own tool cards, with the text streaming live between them. Each steer starts a new step in rows mode. Applies from your next message, no restart.",
   "tune.outputStyle": "Output style",
   "tune.default": "Default",
   "tune.styleConcise": "Concise",
@@ -121,6 +122,7 @@ export const zh = {
   "tune.errOutput": "输出上限必须是 {min} 到 {max} 之间的整数",
   "tune.errNotJson": "settings.json 不是有效的 JSON",
   "tune.errNotObject": "settings.json 必须是 JSON 对象",
+  "tune.errRule": "规则是一个工具名称，可以附带限定条件：Bash(npm run:*)",
   "tune.errChangedOnDisk": "settings.json 已在磁盘上更改；标签页现在显示新值，请重试",
   "tune.errFableUnread": "无法设置 Fable 顾问：无法读取用量额度状态（{error}）。",
   "tune.errFableCredits": "Fable 顾问会消耗用量额度。请先在终端运行 /model fable 启用。",
@@ -138,7 +140,7 @@ export const zh = {
   "tune.rowsLocked":
     "原生卡片已关闭：本插件写入的卡片格式此 dsh 已不再加载（{reason}），使用它们的会话将无法重新打开。这需要插件更新而不是 dsh 更新；更新到位后此开关会自动解锁。",
   "tune.toolHelp":
-    "内联：文本和工具调用以文本形式实时显示，按发生的顺序排列。原生卡片：使用 dsh 自己的工具卡片，在 dsh 0.1.7 上文本会在卡片之间实时流式显示；在 0.1.6 上，步骤运行时聊天看起来是空闲的，文本会在步骤结束后集中显示在卡片下方的一个气泡里。原生卡片模式下每次插话都会开始一个新步骤。从你的下一条消息起生效，无需重启。",
+    "内联：文本和工具调用以文本形式实时显示，按发生的顺序排列。原生卡片：使用 dsh 自己的工具卡片，文本会在卡片之间实时流式显示。原生卡片模式下每次插话都会开始一个新步骤。从你的下一条消息起生效，无需重启。",
   "tune.outputStyle": "输出风格",
   "tune.default": "默认",
   "tune.styleConcise": "简洁",

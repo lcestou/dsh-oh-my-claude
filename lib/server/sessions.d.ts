@@ -51,9 +51,9 @@ declare const SEARCH_LIMIT = 100;
  * The files among `files` that mention `word`, case-insensitively: what `grep -ilF` answers, for
  * a box that has no grep (a Windows host). A file that cannot be read is left out.
  *
- * ponytail: reads every listed transcript whole, one at a time, and the scan after it reads the
- * matches a second time. Fine for the hundreds of files a box holds; stream them if a Windows box
- * with thousands of transcripts makes search slow.
+ * shortcut: reads every listed transcript to its end, one at a time, and the scan after it reads
+ * the matches a second time. Fine for the hundreds of files a box holds; stop at the first match
+ * if a Windows box with thousands of transcripts makes search slow.
  */
 declare function filesMentioning(files: ReadonlyArray<string>, word: string): Promise<Array<string>>;
 /** Answer an HTTP request as JSON with a no-store cache header. Every route in this file replies
@@ -86,10 +86,17 @@ export type ParsedSettings = {
 };
 /** settings.json must be one JSON object; anything else Claude Code would reject or ignore. */
 export declare function parseSettingsText(text: unknown): ParsedSettings;
+/** Why a command failed, for the panel: what it printed on stderr, else node's own reason. Node
+ *  words a non-zero exit and a timeout as `Command failed:` plus the whole command line, and that
+ *  line can hold a key or an MCP server's token, so those two name only the program. */
+export declare function failureText(cmd: string, e: {
+    message: string;
+    code?: string | number | null;
+    killed?: boolean;
+}, stderr: string): string;
 /** Output of a probe command, or "" plus the failure text so the panel can show why. */
 /**
- * One command's stdout, and the failure text when it did not exit 0 (stderr, else the spawn error,
- * which for a timeout is a bare "Command failed"). Stdout is kept on a failure too: `claude auth
+ * One command's stdout, and the failure text when it did not exit 0 (`failureText`). Stdout is kept on a failure too: `claude auth
  * status` prints its JSON and exits 1 on a logged-out box, and an ssh script exits with its last
  * command's status, so a combined probe that ends in it used to lose every answer before it.
  * `exit` is the status the command exited with, and absent when it never exited on its own (killed
@@ -609,7 +616,7 @@ export interface RouteCtx {
     knownCwd: typeof knownCwd;
     listAllTranscripts: typeof listAllTranscripts;
     /** dsh's sessions from the kept index (`cachedSessionList`). */
-    sessionList: () => ReturnType<SessionPersistence["list"]>;
+    sessionList: () => ReturnType<typeof cachedSessionList>;
     liveCount: SessionRouteOptions["liveCount"];
     liveTasks: SessionRouteOptions["liveTasks"];
     taskTokens: SessionRouteOptions["taskTokens"];
@@ -626,7 +633,7 @@ export interface RouteCtx {
     modelsUpdated: SessionRouteOptions["modelsUpdated"];
     setCustomModels: SessionRouteOptions["setCustomModels"];
     mtimeOf: typeof mtimeOf;
-    notOnBox: (url: URL, what: string, cwd?: string | null) => string | undefined;
+    notOnBox: (url: URL, what: "plugin changes" | "MCP server changes", cwd?: string | null) => string | undefined;
     onLoginStatus: SessionRouteOptions["onLoginStatus"];
     openTranscript: typeof openTranscript;
     openTranscriptOnce: typeof openTranscriptOnce;
@@ -1176,7 +1183,9 @@ export declare function knownCwd(cwd: JsonValue | undefined | null, sessions: Se
 export declare function sessionCwd(session: JsonValue | undefined, sessions: SessionPersistence): Promise<string | null>;
 /** One `list()` of dsh's sessions as it answered, with the cwds they are in and each one's cwd. */
 interface SessionIndex {
-    entries: Awaited<ReturnType<SessionPersistence["list"]>>;
+    entries: ReadonlyArray<StoredHeader | {
+        header: StoredHeader;
+    }>;
     cwds: Set<string>;
     byId: Map<string, string>;
     /** When the `list()` behind it was asked for. */
@@ -1191,6 +1200,13 @@ export declare const SESSION_INDEX_MS = 30000;
 export declare function warmSessionLists(projectsDirs: Array<string>, importedDir: string | undefined, sessions: SessionPersistence): Promise<void>;
 /** dsh's `list()` answer from the kept index; see `sessionIndex`. Rejects when `list()` does. */
 export declare function cachedSessionList(sessions: SessionPersistence): Promise<SessionIndex["entries"]>;
+/** Puts a session dsh just announced into the kept index. Dropping the index instead made the next
+ *  lookup read every stored session: about 0.7 s of dsh's main thread for 4,800 sessions, after
+ *  every burst of subagents (2026-12-22). A `list()` in flight may lack the session, so its answer
+ *  is not kept. */
+export declare function addToSessionList(sessions: SessionPersistence, header: StoredHeader & {
+    cwd: string;
+}): void;
 /** Drops the kept index, so the next lookup reads dsh's sessions again: a session was made. */
 export declare function forgetSessionList(sessions: SessionPersistence): void;
 export {};

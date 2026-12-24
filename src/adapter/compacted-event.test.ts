@@ -107,3 +107,5 @@ try {
 }
 
 console.log("compacted event ok");
+
+process.exit(0); // the fake never answers `list_models`, whose 10 s timer would hold the run open

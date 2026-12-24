@@ -24,6 +24,8 @@ import {
   parseSkillCosts,
   sortSkillCosts,
   errorText,
+  stateText,
+  shownError,
 } from "../shared.js";
 import type { ClientCtx, SkillState, UsageBreakdownReply } from "../shared.js";
 import { t, useLocale } from "../i18n.js";
@@ -31,7 +33,7 @@ import type { OmcKey } from "../i18n.js";
 import { ConfirmButton } from "../tune.js";
 import { SearchField } from "../search-field.js";
 import type { PluginRoster, PluginLoadError } from "../../plugins.js";
-import { FOLD_BODY, FOLD_HEAD } from "./shared.js";
+import { FOLD_BODY, FOLD_HEAD, refusal } from "./shared.js";
 
 /** The panel's small row button (a skill's or plugin's on/off, Remove), at least 24 px tall: the
  *  WCAG 2.2 target size (2.5.8). They were 17 px. */
@@ -150,7 +152,7 @@ export function PluginManagerBlock({
       );
 
       if (!r.ok) {
-        setError(r.error ?? t("panel.plugins.actionFailed"));
+        setError(shownError(r.error ?? t("panel.plugins.actionFailed")));
 
         return false;
       }
@@ -160,7 +162,7 @@ export function PluginManagerBlock({
 
       return true;
     } catch (error_) {
-      setError(error_ instanceof Error ? error_.message : String(error_));
+      setError(errorText(error_));
 
       return false;
     } finally {
@@ -220,7 +222,9 @@ export function PluginManagerBlock({
           </div>
         )}
         {plugins.length === 0 && marketplaces.length === 0 && (
-          <span style={{ ...meta, fontSize: 12 }}>{t("panel.plugins.empty")}</span>
+          <span style={{ ...meta, fontSize: 12, whiteSpace: "normal" }}>
+            {t("panel.plugins.empty")}
+          </span>
         )}
         {plugins.map((p) => (
           <div key={p.key} style={{ display: "flex", gap: 8, alignItems: "center" }}>
@@ -276,7 +280,10 @@ export function PluginManagerBlock({
         {/* `meta` keeps a label on one line; these two are sentences, and on a phone the
             unwrapped one let the whole Instructions tab scroll 90 px sideways. */}
         {error !== "" && (
-          <span style={{ ...meta, display: "block", marginTop: 4, whiteSpace: "normal" }}>
+          <span
+            {...refusal}
+            style={{ ...meta, display: "block", marginTop: 4, whiteSpace: "normal" }}
+          >
             {error}
           </span>
         )}
@@ -397,6 +404,9 @@ export function SkillsBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
   const mounted = useRef(true);
   useEffect(() => () => void (mounted.current = false), []);
 
+  // The query the list on screen answers.
+  const listFor = useRef("");
+
   const refresh = useCallback(() => {
     if (!cwd) {
       return;
@@ -404,8 +414,27 @@ export function SkillsBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
 
     fetch(`${ROUTE}/skills?${q}`)
       .then((r) => readJson<{ skills?: Array<SkillRow> }>(r))
-      .then((b) => mounted.current && setSkills(b.skills ?? []))
-      .catch(() => mounted.current && setSkills([]));
+      .then((b) => {
+        if (mounted.current) {
+          listFor.current = q;
+          setSkills(b.skills ?? []);
+        }
+
+        return b;
+      })
+      .catch((cause: unknown) => {
+        if (!mounted.current) {
+          return;
+        }
+
+        // The list stays as it was: an empty one would say there are no skills, which nobody
+        // checked. One of another session goes, or its rows would pass for this one's.
+        if (listFor.current !== q) {
+          setSkills(null);
+        }
+
+        setErr(errorText(cause));
+      });
   }, [cwd, q]);
 
   useEffect(() => {
@@ -468,7 +497,7 @@ export function SkillsBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
       setSaved(body.text);
       setMtime(body.mtime);
     } catch (error) {
-      setErr(error instanceof Error ? error.message : String(error));
+      setErr(errorText(error));
     }
   };
 
@@ -495,7 +524,7 @@ export function SkillsBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
       note(r.live === true);
       refresh();
     } catch (error) {
-      setErr(error instanceof Error ? error.message : String(error));
+      setErr(errorText(error));
     } finally {
       setBusy("");
     }
@@ -530,7 +559,7 @@ export function SkillsBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
       await openEdit(r.path, name);
       setCreating(false);
     } catch (error) {
-      setErr(error instanceof Error ? error.message : String(error));
+      setErr(errorText(error));
     } finally {
       setBusy("");
     }
@@ -553,7 +582,7 @@ export function SkillsBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
       note(r.live === true);
       refresh();
     } catch (error) {
-      setErr(error instanceof Error ? error.message : String(error));
+      setErr(errorText(error));
     } finally {
       setBusy("");
     }
@@ -576,14 +605,34 @@ export function SkillsBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
       note(r.live === true);
       refresh();
     } catch (error) {
-      setErr(error instanceof Error ? error.message : String(error));
+      setErr(errorText(error));
     } finally {
       setBusy("");
     }
   };
 
   if (skills === null) {
-    return null;
+    // Without a directory no list is asked for, so there is nothing to wait on either.
+    return !cwd ? null : (
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <span aria-live="polite" style={err === "" ? stateText : errText}>
+          {err === "" ? t("loading") : err}
+        </span>
+        {err !== "" && (
+          <button
+            type="button"
+            style={SMALL_BTN}
+            data-omc-skill-retry=""
+            onClick={() => {
+              setErr("");
+              refresh();
+            }}
+          >
+            {t("main.update.retryShort")}
+          </button>
+        )}
+      </div>
+    );
   }
 
   const nameOk = /^[a-z0-9][a-z0-9-]{0,63}$/.test(newName);
@@ -701,7 +750,7 @@ export function SkillsBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
           </span>
         )}
         {err && (
-          <span data-omc-skill-error="" style={errText}>
+          <span {...refusal} data-omc-skill-error="" style={errText}>
             {err}
           </span>
         )}
@@ -744,6 +793,8 @@ export function SkillsBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
           <input
             type="text"
             data-omc-skill-name=""
+            // oxlint-disable-next-line jsx-a11y/no-autofocus -- opened by the person's own click, and the button they pressed is gone
+            autoFocus
             aria-label={t("panel.skills.nameLabel")}
             placeholder={t("panel.skills.namePlaceholder")}
             value={newName}
@@ -799,7 +850,7 @@ export function SkillsBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
           </div>
         </div>
       )}
-      {skills.length === 0 && (
+      {skills.length === 0 && err === "" && (
         <span
           data-omc-skills-none=""
           style={{ ...meta, padding: "2px 0", display: "block", whiteSpace: "normal" }}
@@ -853,7 +904,7 @@ export function SkillsBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
         </span>
       )}
       {err && (
-        <span data-omc-skill-error="" style={errText}>
+        <span {...refusal} data-omc-skill-error="" style={errText}>
           {err}
         </span>
       )}

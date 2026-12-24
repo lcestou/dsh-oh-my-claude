@@ -33,6 +33,8 @@ export declare function writeJson(file: string, value: unknown, opts?: {
     pretty?: boolean;
     mode?: number;
     ours?: boolean;
+    /** False for stored JSON this store's reader takes as empty; see `keepUnreadable`. */
+    fits?: (stored: unknown) => boolean;
 }): Promise<void>;
 /** Record (or clear) that a session's turn is running; serialized read-modify-write. */
 export declare function markBusy(id: string, on: boolean, path?: string): Promise<void>;
@@ -60,8 +62,9 @@ export declare function pendingSelection(events: ReadonlyArray<{
 export declare const COMMAND_UNSEEN_MS: number;
 /** The bridged slash-command names a frame named within `COMMAND_UNSEEN_MS` of `now`, or an empty
  *  list when the file is missing or unreadable. A restart restores from here without a frame, so
- *  the age filter is what drops a gone name from the menu. Never throws. */
-export declare function loadCommandCatalog(dir: string, now?: number): Promise<Array<string>>;
+ *  the age filter is what drops a gone name from the menu. Never throws. Read synchronously: the
+ *  restore has to register every name inside dsh's boot signal, before a page can connect. */
+export declare function loadCommandCatalog(dir: string, now?: number): Array<string>;
 /** Stamp `names` as named by an init frame at `now`, keep the other saved names, and drop every
  *  name no frame has named for `COMMAND_UNSEEN_MS`. Writes the names to `commands.json` and their
  *  stamps to `commands-seen.json`. A write that fails leaves the menu to the next init frame, not
@@ -143,13 +146,17 @@ interface LooseEvent {
     type: string;
     data?: unknown;
 }
+/** Whether an inbox message is a notice of `plugin`, or carries one of `texts` as a block. */
+export declare function isNoticeOf(m: unknown, plugin: string, texts: ReadonlyArray<string>): boolean;
 /**
- * True when the session log already holds a next-turn inbox message from `plugin` that no turn
- * has consumed yet (an `agent/inbox/spliced` after the last `turn/start`). dsh restores the inbox
- * from the log on resume, so nudging again would queue a duplicate notice (14 of them on
- * 2026-09-05 after a crash loop).
+ * True when the session's inbox still holds a notice from `plugin`, or one of `texts`: in the
+ * next-turn queue, or in `target`, since a message from a parent waits in a subagent's next step.
+ * dsh restores the inbox from the log on resume, so nudging again would queue a duplicate notice
+ * (14 of them on 2026-09-05 after a crash loop). The queue is replayed as dsh does it: a turn takes
+ * its message out with a splice, and so does a notice the plugin withdrew, which counted as waiting
+ * for good and kept a session from ever being continued after a usage limit (2026-12-23).
  */
-export declare function hasPendingNotice(events: Iterable<LooseEvent>, plugin: string, texts?: ReadonlyArray<string>): boolean;
+export declare function hasPendingNotice(events: Iterable<LooseEvent>, plugin: string, texts?: ReadonlyArray<string>, target?: "next-turn" | "next-step"): boolean;
 /** Claude Code permission modes the CLI accepts for `--permission-mode` and `set_permission_mode`. */
 export declare const PERMISSION_MODES: readonly ["default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"];
 export type PermissionMode = (typeof PERMISSION_MODES)[number];
@@ -238,9 +245,12 @@ export declare const SESSION_REPAIRS_FILE: (d: string) => string;
 export declare function loadSessionRepairs(dir: string): Promise<SessionRepairsFile>;
 /** Write the whole record; serialized behind the same chain as `recordRepair`. */
 export declare function saveSessionRepairs(dir: string, next: SessionRepairsFile): Promise<void>;
-/** Replace one session's entry: read, set, write, serialized so two heals cannot lose each
- *  other's verdict. */
+/** Replace one session's entry; see `recordRepairs`. */
 export declare function recordRepair(dir: string, id: string, record: SessionRepairRecord): Promise<void>;
+/** Replace the entries of `records`, keyed by session id: read, set, write, serialized so two heals
+ *  cannot lose each other's verdict. Each call reads and writes the whole record once, however many
+ *  entries it carries. */
+export declare function recordRepairs(dir: string, records: Record<string, SessionRepairRecord>): Promise<void>;
 /** Load the saved openers. A non-string or blank value is skipped, so a hand-edited file cannot put a
  *  card on screen with nothing in it. */
 export declare function loadStarters(dir: string): Promise<Map<string, string>>;
@@ -303,7 +313,9 @@ export declare function loadContextSizes(dir: string): Promise<Map<string, Works
 export declare function saveContextSizes(dir: string, cwd: string, sizes: Record<string, number> | undefined, at?: number): Promise<void>;
 /**
  * A replacer that masks the values of secret-looking environment variables (`*KEY`, `*TOKEN`,
- * `*SECRET`, `*PASSWORD`, `*CREDENTIAL`, eight characters or longer) as `[redacted:NAME]`.
+ * `*SECRET`, `*PASSWORD`, `*_PASS`, `*PASSPHRASE`, `*CREDENTIAL`, eight characters or longer) as
+ * `[redacted:NAME]`, and the password inside an address whatever the variable is called. One that is
+ * also a plain word (`isWordy`) is masked only as `:password@`: elsewhere it is likely just the word.
  * Built once per adapter from its own environment; the Claude CLI inherits that environment, so a
  * `cat .env` or an echoed header would otherwise land verbatim in the session log.
  */

@@ -131,6 +131,17 @@ assert.equal(
   writeFileSync(file, token);
   const a = adapterHere();
   assert.equal(a.localEnvOverride()?.CLAUDE_CODE_OAUTH_TOKEN, token, "direct: the token rides");
+  assert.equal(a.redact?.(`t=${token}`), "t=[redacted:CLAUDE_CODE_OAUTH_TOKEN]", "and is masked");
+
+  // A workspace on an SSH box runs under this same mount with that box's login: masked as well,
+  // whether the token was on file before this process started or arrived later.
+  for (const host of ["far-one", "far-two"]) {
+    const far = `sk-ant-oat01-${host}-${"b".repeat(60)}`;
+    writeFileSync(sshTokenPath(STATE_DIR, host), far);
+    assert.equal(a["farEnv"](host, false, undefined).token, far);
+    assert.equal(a.redact?.(`t=${far}`), "t=[redacted:CLAUDE_CODE_OAUTH_TOKEN]", host);
+  }
+
   assert.equal(
     a.localEnvOverride(false, undefined, true)?.CLAUDE_CODE_OAUTH_TOKEN,
     undefined,

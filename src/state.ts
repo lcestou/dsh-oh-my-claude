@@ -6,7 +6,7 @@ import { isRec } from "./decode.js";
 import { execFile } from "node:child_process";
 import { appendFile, copyFile, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
 import type { AsideEntry } from "./adapter/types.js";
@@ -113,17 +113,24 @@ export async function trace(fileOrLine: string, maybeLine?: string): Promise<voi
   }
 }
 
-/** Set a file aside as `<file>.corrupt-<ms>` when it holds text that is not JSON. Every store here
- *  reads a file it cannot parse as empty and then writes its next state over it, so one typo from
- *  a hand edit wiped every row (all switches, every workspace's model, all cost records). The
- *  write still goes ahead; the old text survives beside it to be mended by hand. A missing or empty
- *  file is nothing to keep. */
-async function keepUnreadable(file: string): Promise<void> {
+/** Set a file aside as `<file>.corrupt-<ms>` when it holds text that is not JSON, or JSON that `fits`
+ *  refuses. Every store here reads a file it cannot take as empty and then writes its next state
+ *  over it, so one typo from a hand edit wiped every row (all switches, every workspace's model, all
+ *  cost records). The write still goes ahead; the old text survives beside it to be mended by hand.
+ *  A file that may not be read is moved instead of copied. A missing or empty file is nothing to
+ *  keep. */
+async function keepUnreadable(file: string, fits?: (stored: unknown) => boolean): Promise<void> {
+  const aside = `${file}.corrupt-${Date.now()}`;
   let text: string;
 
   try {
     text = await readFile(file, "utf8");
-  } catch {
+  } catch (error) {
+    // No file yet, or a directory in its place, which the write then reports.
+    if (!isRec(error) || (error.code !== "ENOENT" && error.code !== "EISDIR")) {
+      await rename(file, aside).catch(() => {});
+    }
+
     return;
   }
 
@@ -131,10 +138,17 @@ async function keepUnreadable(file: string): Promise<void> {
     return;
   }
 
+  let taken = false;
+
   try {
-    JSON.parse(text);
+    const stored: unknown = JSON.parse(text);
+    taken = fits?.(stored) ?? true;
   } catch {
-    await copyFile(file, `${file}.corrupt-${Date.now()}`).catch(() => {});
+    // Not JSON.
+  }
+
+  if (!taken) {
+    await copyFile(file, aside).catch(() => {});
   }
 }
 
@@ -151,14 +165,20 @@ async function keepUnreadable(file: string): Promise<void> {
 export async function writeJson(
   file: string,
   value: unknown,
-  opts: { pretty?: boolean; mode?: number; ours?: boolean } = {},
+  opts: {
+    pretty?: boolean;
+    mode?: number;
+    ours?: boolean;
+    /** False for stored JSON this store's reader takes as empty; see `keepUnreadable`. */
+    fits?: (stored: unknown) => boolean;
+  } = {},
 ): Promise<void> {
   await mkdir(dirname(file), { recursive: true });
 
   // `ours`: this process wrote the file last, so its text is the JSON it wrote; parsing it again
   // costs a full read on every write of a large file.
   if (!opts.ours) {
-    await keepUnreadable(file);
+    await keepUnreadable(file, opts.fits);
   }
 
   const tmp = `${file}.tmp-${randomUUID()}`;
@@ -292,9 +312,9 @@ export const COMMAND_UNSEEN_MS = 30 * 24 * 60 * 60 * 1000;
 const COMMANDS_SEEN_FILE = (dir: string) => join(dir, "commands-seen.json");
 
 /** The names saved in `commands.json`, or none when it is missing, unreadable or not a list. */
-async function savedCommandNames(dir: string): Promise<Array<string>> {
+function savedCommandNames(dir: string): Array<string> {
   try {
-    const parsed: unknown = JSON.parse(await readFile(COMMANDS_FILE(dir), "utf8"));
+    const parsed: unknown = JSON.parse(readFileSync(COMMANDS_FILE(dir), "utf8"));
 
     return Array.isArray(parsed) ? parsed.filter((n): n is string => typeof n === "string") : [];
   } catch {
@@ -303,15 +323,15 @@ async function savedCommandNames(dir: string): Promise<Array<string>> {
 }
 
 /** The stamps saved in `commands-seen.json`, or none when it is missing or unreadable. */
-async function savedCommandStamps(dir: string): Promise<Map<string, number>> {
+function savedCommandStamps(dir: string): Map<string, number> {
   try {
-    const parsed: unknown = JSON.parse(await readFile(COMMANDS_SEEN_FILE(dir), "utf8"));
+    const parsed: unknown = JSON.parse(readFileSync(COMMANDS_SEEN_FILE(dir), "utf8"));
 
     return isRec(parsed)
       ? new Map(
           Object.entries(parsed).flatMap(([n, at]) => (typeof at === "number" ? [[n, at]] : [])),
         )
-      : new Map();
+      : new Map<string, number>();
   } catch {
     return new Map();
   }
@@ -320,17 +340,18 @@ async function savedCommandStamps(dir: string): Promise<Map<string, number>> {
 /** The saved catalog as name to the time (ms) an init frame last named it. A name with no stamp
  *  (a list saved before the stamps, or by an older version) counts as seen at `now`, so its first
  *  prune is a month out. Empty when `commands.json` is missing or unreadable. Never throws. */
-async function commandStamps(dir: string, now: number): Promise<Map<string, number>> {
-  const seen = await savedCommandStamps(dir);
+function commandStamps(dir: string, now: number): Map<string, number> {
+  const seen = savedCommandStamps(dir);
 
-  return new Map((await savedCommandNames(dir)).map((n) => [n, seen.get(n) ?? now]));
+  return new Map(savedCommandNames(dir).map((n) => [n, seen.get(n) ?? now]));
 }
 
 /** The bridged slash-command names a frame named within `COMMAND_UNSEEN_MS` of `now`, or an empty
  *  list when the file is missing or unreadable. A restart restores from here without a frame, so
- *  the age filter is what drops a gone name from the menu. Never throws. */
-export async function loadCommandCatalog(dir: string, now = Date.now()): Promise<Array<string>> {
-  return [...(await commandStamps(dir, now))].flatMap(([name, at]) =>
+ *  the age filter is what drops a gone name from the menu. Never throws. Read synchronously: the
+ *  restore has to register every name inside dsh's boot signal, before a page can connect. */
+export function loadCommandCatalog(dir: string, now = Date.now()): Array<string> {
+  return [...commandStamps(dir, now)].flatMap(([name, at]) =>
     now - at < COMMAND_UNSEEN_MS ? [name] : [],
   );
 }
@@ -349,7 +370,7 @@ export function saveCommandCatalog(
   now = Date.now(),
 ): Promise<void> {
   return catalogQueue(async () => {
-    const stamps = await commandStamps(dir, now);
+    const stamps = commandStamps(dir, now);
 
     for (const name of names) {
       stamps.set(name, now);
@@ -366,9 +387,10 @@ export function saveCommandCatalog(
 }
 
 /**
- * Holds: the Claude processes this instance left running on SSH boxes, keyed by dsh session id,
- * with the log offset each was read to. A restart reattaches from here (see `hold.ts`). The shape
+ * Holds: the Claude processes this instance left running on SSH boxes, keyed by dsh session id (one
+ * still being ended, by its own name), with how far turns have used each one's log. A restart reattaches from here (see `hold.ts`). The shape
  * is `hold.ts`'s `HoldRecord`; it is kept loose here so this module does not import the process one.
+ * A message the box has not confirmed is in there as typed, so only this user can read the file.
  */
 const HOLDS_FILE = (dir: string) => join(dir, "holds.json");
 const holdsQueue = serialQueue();
@@ -395,7 +417,7 @@ export function saveHold(dir: string, sessionId: string, record: unknown): Promi
   const run = holdsQueue(async () => {
     const all = await loadHolds(dir);
     all[sessionId] = record;
-    await writeJson(HOLDS_FILE(dir), all);
+    await writeJson(HOLDS_FILE(dir), all, { mode: 0o600 });
   });
 
   return run;
@@ -422,7 +444,7 @@ export function dropHold(dir: string, sessionId: string, name?: string): Promise
     }
 
     delete all[sessionId];
-    await writeJson(HOLDS_FILE(dir), all);
+    await writeJson(HOLDS_FILE(dir), all, { mode: 0o600 });
   });
 
   return run;
@@ -673,75 +695,55 @@ interface LooseEvent {
   data?: unknown;
 }
 
+/** Whether an inbox message is a notice of `plugin`, or carries one of `texts` as a block. */
+export function isNoticeOf(m: unknown, plugin: string, texts: ReadonlyArray<string>): boolean {
+  if (!isRec(m)) {
+    return false;
+  }
+
+  const src = m.source;
+
+  // v3 logs wrap the plugin name in `{ kind: "plugin", plugin }`; v4 logs carry it in the kind.
+  if (isRec(src) && (src.plugin === plugin || src.kind === `plugin:${plugin}`)) {
+    return true;
+  }
+
+  // Notices sent on the owner's behalf carry the user source; match them by their text.
+  const content: ReadonlyArray<unknown> = Array.isArray(m.content) ? m.content : [];
+
+  return content.some(
+    (block) => isRec(block) && typeof block.text === "string" && texts.includes(block.text),
+  );
+}
+
 /**
- * True when the session log already holds a next-turn inbox message from `plugin` that no turn
- * has consumed yet (an `agent/inbox/spliced` after the last `turn/start`). dsh restores the inbox
- * from the log on resume, so nudging again would queue a duplicate notice (14 of them on
- * 2026-09-05 after a crash loop).
+ * True when the session's inbox still holds a notice from `plugin`, or one of `texts`: in the
+ * next-turn queue, or in `target`, since a message from a parent waits in a subagent's next step.
+ * dsh restores the inbox from the log on resume, so nudging again would queue a duplicate notice
+ * (14 of them on 2026-09-05 after a crash loop). The queue is replayed as dsh does it: a turn takes
+ * its message out with a splice, and so does a notice the plugin withdrew, which counted as waiting
+ * for good and kept a session from ever being continued after a usage limit (2026-12-23).
  */
 export function hasPendingNotice(
   events: Iterable<LooseEvent>,
   plugin: string,
   texts: ReadonlyArray<string> = [],
+  target: "next-turn" | "next-step" = "next-turn",
 ): boolean {
-  let pending = false;
+  const queue: Array<unknown> = [];
 
-  for (const e of events) {
-    if (e.type === "turn/start") {
-      pending = false;
+  for (const { type, data } of events) {
+    if (type !== "agent/inbox/spliced" || !isRec(data) || data.target !== target) {
       continue;
     }
 
-    if (e.type !== "agent/inbox/spliced") {
-      continue;
-    }
-
-    const d = e.data;
-
-    if (!isRec(d) || !Array.isArray(d.inserted)) {
-      continue;
-    }
-
-    if (d.target !== "next-turn") {
-      continue;
-    }
-
-    const inserted: ReadonlyArray<unknown> = d.inserted;
-
-    for (const m of inserted) {
-      if (!isRec(m)) {
-        continue;
-      }
-
-      const src = m.source;
-
-      // v3 logs wrap the plugin name in `{ kind: "plugin", plugin }`; v4 logs carry it in the kind.
-      if (isRec(src)) {
-        if (src.plugin === plugin) {
-          pending = true;
-        }
-
-        if (src.kind === `plugin:${plugin}`) {
-          pending = true;
-        }
-      }
-
-      // Notices sent on the owner's behalf carry the user source; match them by their text.
-      const content: ReadonlyArray<unknown> = Array.isArray(m.content) ? m.content : [];
-
-      for (const block of content) {
-        if (!isRec(block)) {
-          continue;
-        }
-
-        if (typeof block.text === "string" && texts.includes(block.text)) {
-          pending = true;
-        }
-      }
-    }
+    const inserted: ReadonlyArray<unknown> = Array.isArray(data.inserted) ? data.inserted : [];
+    const start = typeof data.start === "number" ? data.start : queue.length;
+    const removed = typeof data.removedCount === "number" ? data.removedCount : 0;
+    queue.splice(start, removed, ...inserted);
   }
 
-  return pending;
+  return queue.some((m) => isNoticeOf(m, plugin, texts));
 }
 
 /** Claude Code permission modes the CLI accepts for `--permission-mode` and `set_permission_mode`. */
@@ -1294,12 +1296,21 @@ export function saveSessionRepairs(dir: string, next: SessionRepairsFile): Promi
   return run;
 }
 
-/** Replace one session's entry: read, set, write, serialized so two heals cannot lose each
- *  other's verdict. */
+/** Replace one session's entry; see `recordRepairs`. */
 export function recordRepair(dir: string, id: string, record: SessionRepairRecord): Promise<void> {
+  return recordRepairs(dir, { [id]: record });
+}
+
+/** Replace the entries of `records`, keyed by session id: read, set, write, serialized so two heals
+ *  cannot lose each other's verdict. Each call reads and writes the whole record once, however many
+ *  entries it carries. */
+export function recordRepairs(
+  dir: string,
+  records: Record<string, SessionRepairRecord>,
+): Promise<void> {
   const run = repairsQueue(async () => {
     const file = await loadSessionRepairs(dir);
-    file.logs[id] = record;
+    Object.assign(file.logs, records);
     await writeJson(SESSION_REPAIRS_FILE(dir), file);
   });
 
@@ -1629,34 +1640,69 @@ export function saveContextSizes(
   return run;
 }
 
-/** Whole name segments only: `GH_TOKEN`, `DB_PASSWORD`, `API_KEY` match; `SECRETARY` does not. */
-const SECRET_NAME = /(^|_)(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?)(_|$)/i;
+/** The word has to end a name segment: `GH_TOKEN`, `API_KEY` and `PGPASSWORD` match; `SECRETARY`
+ *  does not. `PASS` also has to start one: `SMTP_PASS` matches, `COMPASS` does not. */
+const SECRET_NAME =
+  /(KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|(?<![A-Z])PASS|CREDENTIALS?)(_|$)/i;
+
+/** The user, password and database of an address such as `postgres://user:password@host/database`. */
+const URL_LOGIN = /:\/\/([^\s/:@]*):([^\s/@]+)@(?:[^\s/]*\/([^\s/?#]+))?/;
+
+/** Stock passwords that are also plain words in a developer's output. */
+const STOCK_PASSWORD =
+  /^(?:administrator|admin|changeme|database|default|development|elasticsearch|example|guest|localhost|mariadb|minioadmin|mongodb|mysql|passw(?:or)?d|postgres|postgresql|production|rabbitmq|redis|root|secret|staging|test|testing|user|username|welcome)\d{0,4}$/i;
+
+/** Whether an address's password also turns up as plain text: the user's or the database's own name,
+ *  fewer than eight characters, or a stock one with at most a short number behind it. A list and
+ *  not a shape: a random password can be all letters, and one that leaks costs more than a word
+ *  that is masked by mistake. */
+const isWordy = (password: string, user: string, database: string | undefined): boolean =>
+  password === user ||
+  password === database ||
+  password.length < 8 ||
+  STOCK_PASSWORD.test(password);
 
 /**
  * A replacer that masks the values of secret-looking environment variables (`*KEY`, `*TOKEN`,
- * `*SECRET`, `*PASSWORD`, `*CREDENTIAL`, eight characters or longer) as `[redacted:NAME]`.
+ * `*SECRET`, `*PASSWORD`, `*_PASS`, `*PASSPHRASE`, `*CREDENTIAL`, eight characters or longer) as
+ * `[redacted:NAME]`, and the password inside an address whatever the variable is called. One that is
+ * also a plain word (`isWordy`) is masked only as `:password@`: elsewhere it is likely just the word.
  * Built once per adapter from its own environment; the Claude CLI inherits that environment, so a
  * `cat .env` or an echoed header would otherwise land verbatim in the session log.
  */
 export function buildRedactor(env: Record<string, string | undefined>): (s: string) => string {
+  /** What to look for, and what takes its place. */
   const secrets: Array<[string, string]> = [];
 
   for (const [name, value] of Object.entries(env)) {
-    if (typeof value !== "string" || value.length < 8 || !SECRET_NAME.test(name)) {
+    if (typeof value !== "string" || value.length < 8) {
       continue;
     }
 
-    secrets.push([name, value]);
+    const mask = `[redacted:${name}]`;
+
+    if (SECRET_NAME.test(name)) {
+      secrets.push([value, mask]);
+      continue;
+    }
+
+    const [, user = "", password, database] = URL_LOGIN.exec(value) ?? [];
+
+    if (password !== undefined) {
+      secrets.push(
+        isWordy(password, user, database) ? [`:${password}@`, `:${mask}@`] : [password, mask],
+      );
+    }
   }
 
-  secrets.sort((a, b) => b[1].length - a[1].length); // longest first, so a prefix never masks part
+  secrets.sort((a, b) => b[0].length - a[0].length); // longest first, so a prefix never masks part
 
   return (s: string) => {
     let out = s;
 
-    for (const [name, value] of secrets) {
-      if (out.includes(value)) {
-        out = out.split(value).join(`[redacted:${name}]`);
+    for (const [secret, mask] of secrets) {
+      if (out.includes(secret)) {
+        out = out.split(secret).join(mask);
       }
     }
 

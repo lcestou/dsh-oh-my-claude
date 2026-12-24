@@ -116,10 +116,12 @@ export function ClaudeProcesses() {
   const [error, setError] = useState("");
   const [confirming, setConfirming] = useState<string | null>(null);
   const [note, setNote] = useState("");
+  // An End is out: no second one until the list that shows its result is in.
+  const [ending, setEnding] = useState(false);
   const mounted = useRef(true);
 
   // The effect's own read, kept so an End re-reads at once instead of at the next tick.
-  const reload = useRef(() => {});
+  const reload = useRef(() => Promise.resolve());
 
   useEffect(() => {
     mounted.current = true;
@@ -143,7 +145,7 @@ export function ClaudeProcesses() {
       }
     };
 
-    reload.current = () => void load();
+    reload.current = load;
     void load();
 
     const timer = setInterval(() => {
@@ -178,6 +180,8 @@ export function ClaudeProcesses() {
     path: string,
     body: string,
   ): Promise<{ ok?: boolean; ended?: number; error?: string }> => {
+    setEnding(true);
+
     try {
       return await readJson(
         await fetch(`${ROUTE}/claude-processes/${path}`, {
@@ -189,17 +193,26 @@ export function ClaudeProcesses() {
     } catch (error_) {
       return { ok: false, error: errorText(error_) };
     } finally {
-      reload.current();
+      await reload.current();
+
+      if (mounted.current) {
+        setEnding(false);
+      }
     }
   };
 
-  /** Ends one row: idle at once, anything else only on the confirming second click. */
-  const end = async (row: LoadRow) => {
+  /** Ends one row: idle at once, anything else only on a separate, confirming second click;
+   *  `clicks` is the click's own count, 2 for the second half of a double click. */
+  const end = async (row: LoadRow, clicks: number) => {
     const force = row.state !== "idle";
 
     if (force && !confirmShown(confirming, row)) {
       setConfirming(confirmKey(row));
 
+      return;
+    }
+
+    if (force && clicks > 1) {
       return;
     }
 
@@ -256,6 +269,7 @@ export function ClaudeProcesses() {
             type="button"
             style={ghostBtn}
             data-omc-claude-processes-end-idle=""
+            disabled={ending}
             onClick={() => void endIdle()}
           >
             {t("panel.load.endAllIdle", { n: idle })}
@@ -336,7 +350,8 @@ export function ClaudeProcesses() {
                     aria-label={t(asking ? "panel.load.endConfirmLabel" : "panel.load.endLabel", {
                       title: row.title ?? `${title} ${id}`,
                     })}
-                    onClick={() => void end(row)}
+                    disabled={ending}
+                    onClick={(e) => void end(row, e.detail)}
                     onBlur={() => asking && setConfirming(null)}
                   >
                     <EndLabel asking={asking} />

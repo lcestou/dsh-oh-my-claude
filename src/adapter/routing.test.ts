@@ -25,6 +25,13 @@ import {
   watchSettingsIn,
 } from "./routing.js";
 
+/** Polls `cond` every 5 ms for up to five seconds. */
+const until = async (cond: () => boolean) => {
+  for (let i = 0; i < 1000 && !cond(); i++) {
+    await sleep(5);
+  }
+};
+
 // What CC Switch 4.0.29 wrote into settings.json `env` with routing on (2026-11-10), the token
 // left out. The alias ids stay Claude's; the names say where each really goes.
 const ccSwitch = {
@@ -551,6 +558,7 @@ assert.match(
     watchSettingsIn(dir, "claude-code", () => calls++);
     watchSettingsIn(dir, "claude-code-second", () => other++);
     const settle = () => sleep(SETTINGS_SETTLE_MS + 250);
+
     await sleep(50);
     writeFileSync(join(dir, "history.jsonl"), "{}\n");
     writeFileSync(join(dir, ".credentials.json"), "{}");
@@ -558,12 +566,12 @@ assert.match(
     assert.equal(calls, 0, "what the CLI writes on every start is not a settings change");
     writeFileSync(join(dir, "settings.json"), "{}");
     writeFileSync(join(dir, "settings.json"), '{"env":{}}');
-    await settle();
+    await until(() => calls > 0);
     assert.equal(calls, 1, "one call per burst");
     assert.equal(other, 1, "every mount watching the directory hears it");
     writeFileSync(join(dir, "settings.json.tmp"), '{"env":{"ANTHROPIC_BASE_URL":"http://x"}}');
     renameSync(join(dir, "settings.json.tmp"), join(dir, "settings.json"));
-    await settle();
+    await until(() => calls > 1);
     assert.equal(calls, 2, "a save by rename is seen");
     // A directory that is not there is skipped without a throw.
     watchSettingsIn(join(dir, "missing"), "claude-code", () => {});

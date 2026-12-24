@@ -1621,7 +1621,7 @@ export function ToolRowsSwitch() {
       wrote();
       setInfo(answer);
     } catch (error) {
-      setErr(error instanceof Error ? error.message : String(error));
+      setErr(errorText(error));
     }
   };
 
@@ -1962,6 +1962,7 @@ export function ModelsBlock() {
 
         setHiddenKeys((prev) => new Set([...prev].filter((k) => alive.has(k))));
         setBoxes(next);
+        setError("");
         // The rows now hold the list a save left behind, so the next save may go.
         setSaving(undefined);
       } catch (error_) {
@@ -2004,9 +2005,11 @@ export function ModelsBlock() {
       <summary style={{ cursor: "pointer" }}>
         {t("main.settingsUi.modelsTitle")}
         <span style={{ color: T.faint, fontSize: 12 }}>
-          {boxes === undefined
-            ? ` · ${t("loading")}`
-            : ` · ${modelsSummary(total, hiddenKeys.size, waiting)}`}
+          {boxes !== undefined
+            ? ` · ${modelsSummary(total, hiddenKeys.size, waiting)}`
+            : error
+              ? null
+              : ` · ${t("loading")}`}
         </span>
       </summary>
       <div style={{ padding: "8px 0 0 16px" }}>
@@ -2399,7 +2402,7 @@ export function TerminalSyncSwitch() {
       wrote();
       setOn(b.enabled);
     } catch (error) {
-      setErr(error instanceof Error ? error.message : String(error));
+      setErr(errorText(error));
     }
   };
 

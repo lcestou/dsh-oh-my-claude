@@ -114,10 +114,11 @@ export declare function withoutNativeInstructions(text: string): string;
 /** What Claude Code adds of its own that dsh's turn may carry a copy of: the CLAUDE.md files it
  *  loads, and the body of a skill it expands from a `/name` line. Each `true` means the CLI adds it,
  *  so dsh's copy is left out; `isolate` turns CLAUDE.md loading off and `verbatimPrompts` turns
- *  slash expansion off, and then dsh's copy is the only one and stays. */
+ *  slash expansion off, and then dsh's copy is the only one and stays. For `skills` a list names
+ *  the ones this session's CLI has, and `true` goes by the box-wide list (`cliCommands`). */
 export interface NativeCopies {
     claudeMd: boolean;
-    skills: boolean;
+    skills: boolean | ReadonlyArray<string>;
 }
 /** Claude Code as it runs by default: it adds both. */
 export declare const CLI_COPIES: NativeCopies;
@@ -176,7 +177,9 @@ export declare const IMAGE_EXT: Map<string, string>;
  * inline on the stdin line, which lets Claude see it and nothing more: no path, so no Read, no
  * edit, no handing it to a subagent. dsh's own store names an image by hash with no extension, so
  * the note points at the copy `keepImageCopy` wrote. Files need nothing here: dsh replaces a file
- * block with a line naming its stored path before any provider sees the turn.
+ * block with a line naming its stored path before any provider sees the turn. An image of the turn
+ * that is not in `images` never loaded, and its note says it is missing: without one Claude read
+ * "(see attached)" with nothing attached.
  */
 export declare function attachmentNotes(turns: Array<LooseMessage>, images: ReadonlyArray<LoadedImage>): string;
 /** How long one attachment may take to reach a box: before a prompt, and at a step boundary,

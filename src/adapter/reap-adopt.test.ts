@@ -82,7 +82,13 @@ const WEB = "/home/u/.dsh/profiles/web";
 
   // A live keeper record (this test's own pid stands in for the keeper and for its Claude, so both
   // read as alive) in a directory of its own.
-  const keeper = (name: string, sessionId: string, owner?: string, startedAt = Date.now()) => {
+  const keeper = (
+    name: string,
+    sessionId: string,
+    owner?: string,
+    startedAt = Date.now(),
+    prompted?: boolean,
+  ) => {
     const dir = join(adapter.stateDir, "keepers", name);
     mkdirSync(dir, { recursive: true });
     writeFileSync(
@@ -94,6 +100,7 @@ const WEB = "/home/u/.dsh/profiles/web";
         startedAt,
         exit: null,
         endedBy: null,
+        prompted,
       }),
     );
     writeFileSync(
@@ -147,7 +154,7 @@ const WEB = "/home/u/.dsh/profiles/web";
   // Stop, an abort) has no busy mark and stays idle, however long its keeper kept running. These
   // keepers are found by a readopt pass after the boot resume emptied the file, so the mark comes
   // from what the first adoption read.
-  const running = keeper("1111111111111111-c", "s-running");
+  const running = keeper("1111111111111111-c", "s-running", undefined, Date.now(), true);
   const stopped = keeper("2222222222222222-d", "s-stopped");
   const drained: Array<[string, string | undefined, boolean | undefined]> = [];
   adapter.drainAdopted = async (_proc, id, _every, _tries, text, ready) => {
@@ -158,6 +165,13 @@ const WEB = "/home/u/.dsh/profiles/web";
 
   await adapter.adoptKeepers();
   assert.ok(adapter.processes.has(registryKey("claude-code", "s-stopped")), "still attached");
+  assert.deepEqual(
+    ["s-running", "s-stopped"].map(
+      (id) => adapter.processes.get(registryKey("claude-code", id))?.cutPromptHanded,
+    ),
+    [true, false],
+    "a keeper's word that Claude has the prompt is taken; an older one's silence proves nothing",
+  );
   assert.deepEqual(
     drained
       .map(([id, text]) => [id, text])

@@ -7,7 +7,7 @@ import { registerUsageRoute } from "./usage.js";
 import { registerMcpBridge } from "./mcp.js";
 import type { PluginContext } from "./dsh.js";
 import { ADAPTER_CURRENT, COMMAND_CATALOG, RESUME_TIMER, WATCH_SWEEP } from "./dsh.js";
-import { CLAUDE_HOME, loadStarted, loadCommandCatalog, STATE_DIR, trace } from "./state.js";
+import { CLAUDE_HOME, loadStarted, STATE_DIR, trace } from "./state.js";
 import type { ToolMode } from "./rows-probe.js";
 import { errorText } from "./process.js";
 import { bindServerLocale } from "./locale.js";
@@ -282,21 +282,11 @@ export function apply(ctx: PluginContext, config: Schemastery.TypeT<typeof Confi
   // It waits on the commands service: at plugin load that service is not mounted yet, and
   // bridgeCommands answers nothing at all without it, which left the menu empty after a restart.
   else {
-    /** Re-bridge the catalog saved on disk; the load answers `[]` on any failure, and a bridge
-     *  failure rejects, which the caller logs. */
-    const bridgeSaved = async () => {
-      const names = await loadCommandCatalog(adapter.stateDir);
-
-      if (names.length > 0) {
-        await adapter.bridgeCommands(names, undefined, false);
-      }
-    };
-
     // Fire and forget: the inject callback is synchronous and nothing waits on the menu.
     ctx.inject?.(["commands"], () => {
-      void bridgeSaved().catch((cause: unknown) =>
-        adapter.log("warn", `command bridge: ${errorText(cause)}`),
-      );
+      void adapter
+        .restoreCommands()
+        .catch((cause: unknown) => adapter.log("warn", `command bridge: ${errorText(cause)}`));
     });
   }
 
@@ -306,6 +296,7 @@ export function apply(ctx: PluginContext, config: Schemastery.TypeT<typeof Confi
       for (const inst of g[ADAPTER_CURRENT]?.values() ?? []) {
         inst
           .resumeInterrupted(join(inst.stateDir, "busy.json"))
+          .then(() => Promise.all([inst.restoreWaiting(), inst.tellLostJobs()]))
           .catch((cause: unknown) => trace(`resume after restart failed: ${errorText(cause)}`));
       }
     }, RESUME_DELAY_MS);
@@ -318,9 +309,29 @@ export function apply(ctx: PluginContext, config: Schemastery.TypeT<typeof Confi
     // SAFETY: cordis hands services untyped; dsh's subprocess seam is what this key holds
     adapter.subprocess = host.subprocess;
   });
+
+  // Each of the two services that tell the shield may come last, and the account and box mounts read
+  // them through this one.
+  const followAll = () => {
+    for (const inst of g[ADAPTER_CURRENT]?.values() ?? []) {
+      inst.followShields();
+    }
+  };
+
   ctx.inject?.(["permissionPresets"], (host) => {
     adapter.permissionPresets = host.permissionPresets;
+    followAll();
   });
+
+  if (ctx.inject) {
+    adapter.shieldReady = new Promise((resolve) => {
+      ctx.inject?.(["sandboxPolicy"], (host) => {
+        adapter.sandboxPolicy = host.sandboxPolicy;
+        resolve();
+        followAll();
+      });
+    });
+  }
 
   // Routes, MCP bridge, usage route and the client panel are registered once per process: only
   // the default instance owns them. A non-default mount logs an info line and skips registration.

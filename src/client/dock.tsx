@@ -13,6 +13,8 @@ import {
   isClaudeSession,
   claudeProviderOf,
   DOCK_CARD,
+  errorText,
+  shownError,
   readJson,
 } from "./shared.js";
 import type { ClientCtx } from "./shared.js";
@@ -35,6 +37,7 @@ import { useComposerRecall } from "./recall.js";
 import { useEditLastPrompt } from "./edit-last.js";
 import { HistorySearch, useHistoryOpen } from "./history-search.js";
 import { Chevron } from "./boxes.js";
+import { useFocusToComposer } from "./keep-focus.js";
 import { windowLabel } from "./context-meter.js";
 import type { ContextReply } from "./context-meter.js";
 import {
@@ -530,6 +533,7 @@ export function AsideBubble({
   const compactAt = compactThreshold(compactAtHint);
   const [context, setContext] = useState<{ percentage: number; totalTokens: number } | null>(null);
   const [compactDismissed, setCompactDismissed] = useState(-1);
+  const [compactError, setCompactError] = useState("");
   useEffect(() => {
     let live = true;
     // Each compaction is pushed: a read sent before one answers with the figure it replaced.
@@ -639,6 +643,8 @@ export function AsideBubble({
 
     return () => clearTimeout(timer);
   }, [holdStarts]);
+  // Before the early return below, which is also how the last card goes.
+  const keepFocus = useFocusToComposer();
   // Before the early return below: the card is gone once its last row goes, and so would be this.
   useUndoSteerRestore(steers.waiting, steers.held, { inputActions, useInput });
 
@@ -672,6 +678,33 @@ export function AsideBubble({
     return null;
   }
 
+  /** Sends Compact and puts the card away; a refusal brings it back with the reason: the route
+   *  answers 200 with `ok: false` for a session it cannot reach. Never rejects. */
+  const compact = async () => {
+    setCompactError("");
+    setCompactDismissed(compactBucket);
+
+    try {
+      const r = await readJson<{ ok: boolean; error?: string }>(
+        await fetch(`${ROUTE}/compact`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ session: sessionId }),
+        }),
+      );
+
+      if (r.ok) {
+        return;
+      }
+
+      setCompactError(r.error ?? t("common.unknownError"));
+    } catch (error) {
+      setCompactError(errorText(error));
+    }
+
+    setCompactDismissed(-1);
+  };
+
   const dismissAside = (id: string) => {
     // Hide now, but tell the server to drop it so the next poll (or a remount) does not bring it back.
     setDismissed((prev) => new Set(prev).add(id));
@@ -683,7 +716,7 @@ export function AsideBubble({
   };
 
   const copy = (it: AsideItem) => {
-    const text = it.answer ?? it.error ?? it.question;
+    const text = it.answer ?? (it.error === undefined ? it.question : shownError(it.error));
     // A refused clipboard write shows no Copied mark and nothing else.
     void (async () => {
       try {
@@ -717,7 +750,7 @@ export function AsideBubble({
   return (
     // data-omc-dock-stack: on a phone the whole stack stops at 45% of the screen and scrolls
     // (phone-style.ts). Not DOCK_ATTR, which the selection's floating Ask panel also carries.
-    <div {...{ [DOCK_ATTR]: "1" }} data-omc-dock-stack="" style={DOCK_CARD}>
+    <div {...{ [DOCK_ATTR]: "1" }} data-omc-dock-stack="" style={DOCK_CARD} {...keepFocus}>
       {/* First: Ctrl+R's search card sits right on the composer, where its rows land. */}
       {inputActions && (
         <HistorySearch
@@ -788,14 +821,8 @@ export function AsideBubble({
         <CompactCard
           percent={compactCard.percentage}
           tokens={compactCard.totalTokens}
-          onCompact={() => {
-            void fetch(`${ROUTE}/compact`, {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify({ session: sessionId }),
-            }).catch(() => {});
-            setCompactDismissed(compactBucket);
-          }}
+          error={compactError}
+          onCompact={() => void compact()}
           onDismiss={() => setCompactDismissed(compactBucket)}
         />
       )}
@@ -865,7 +892,9 @@ export function AsideBubble({
                 >
                   {it.question || t("main.selection.explain")}
                 </span>
-                <span style={{ color: T.faint, fontSize: 11, flex: "0 0 auto" }}>{ago(it.at)}</span>
+                <span style={{ color: T.faint, fontSize: 11, flex: "0 0 auto" }}>
+                  <Age at={it.at} />
+                </span>
                 {/* Up when collapsed, down when open, the same convention as the queue dock. */}
                 <Chevron open={open} />
               </button>
@@ -911,17 +940,21 @@ export function AsideBubble({
                     {it.quote}
                   </blockquote>
                 ) : null}
-                {it.pending ? (
-                  <div style={{ color: ACCENT_TEXT, fontSize: 12, fontStyle: "italic" }}>
-                    {t("main.aside.thinking")}
-                  </div>
-                ) : it.error ? (
-                  <div style={{ color: T.err, fontSize: 12 }}>{it.error}</div>
-                ) : (
-                  <div style={{ color: T.text, fontSize: 13, whiteSpace: "pre-wrap" }}>
-                    {it.answer}
-                  </div>
-                )}
+                {/* In the page from the question on, so a screen reader says the answer when it
+                    takes the place of "thinking". */}
+                <div data-omc-aside-answer={it.id} aria-live="polite">
+                  {it.pending ? (
+                    <div style={{ color: ACCENT_TEXT, fontSize: 12, fontStyle: "italic" }}>
+                      {t("main.aside.thinking")}
+                    </div>
+                  ) : it.error ? (
+                    <div style={{ color: T.err, fontSize: 12 }}>{shownError(it.error)}</div>
+                  ) : (
+                    <div style={{ color: T.text, fontSize: 13, whiteSpace: "pre-wrap" }}>
+                      {it.answer}
+                    </div>
+                  )}
+                </div>
               </div>
             ) : null}
           </div>
@@ -934,20 +967,45 @@ export function AsideBubble({
   );
 }
 
+/** How long ago `at` was, brought up to date each minute. The dock draws only when something in it
+ *  changes, so a card left open said "1 min ago" for hours. */
+function Age({ at }: { at: number }) {
+  const [, redraw] = useState(0);
+
+  useEffect(() => {
+    const timer = setInterval(() => redraw((n) => n + 1), 60_000);
+
+    return () => clearInterval(timer);
+  }, []);
+
+  return ago(at);
+}
+
 /** Small chip that warns when the idle watchdog is about to kill the process. */
 export function IdleChip({ sessionId }: { sessionId: string }) {
   useLocale();
-  // How long the watchdog has left, worked out when a deadline arrives (each one re-renders the
-  // chip, about once a second while a turn re-arms it); null while there is none.
+  // How long the watchdog has left, worked out when a deadline arrives (about once a second while a
+  // turn re-arms it) and each second of the last minute; null while there is none.
   const [remainingMs, setRemainingMs] = useState<number | null>(null);
   const visibleRef = useRef(true);
 
   useEffect(() => {
     let alive = true;
 
-    /** Puts a deadline from the read or the stream on screen; none or 0 hides the chip. */
-    const show = (deadline: number | null | undefined) =>
-      setRemainingMs(deadline ? deadline - Date.now() : null);
+    let count: ReturnType<typeof setTimeout> | undefined;
+
+    /** Puts a deadline from the read or the stream on screen; none or 0 hides the chip. Counts down
+     *  by itself from the last minute on: a silent process sends no new deadline, and the read
+     *  behind it is 30 s apart, so the seconds stood still. */
+    const show = (deadline: number | null | undefined) => {
+      clearTimeout(count);
+      const left = deadline ? deadline - Date.now() : null;
+      setRemainingMs(left);
+
+      if (left !== null && left > 0) {
+        count = setTimeout(() => show(deadline), left > 60_000 ? left - 60_000 : 1000);
+      }
+    };
 
     /** Never rejects: a refused or failed read keeps the previous deadline. An answer is put on
      *  screen only while `fresh` says no newer push landed after the read went out. */
@@ -1006,6 +1064,7 @@ export function IdleChip({ sessionId }: { sessionId: string }) {
       alive = false;
       cancelFirst();
       offIdle();
+      clearTimeout(count);
 
       if (timer !== undefined) {
         clearTimeout(timer);

@@ -13,6 +13,14 @@ for (const token of [
   `npm_${"b".repeat(36)}`,
   "AKIAABCDEFGHIJKLMNOP",
   "xoxb-1234567890-abcdefghij",
+  `xapp-1-A0${"B1".repeat(10)}`,
+  `glpat-${"aB3".repeat(8)}`,
+  `AIza${"aB3_x".repeat(7)}`,
+  `sk_live_${"aB3".repeat(8)}`,
+  `rk_test_${"aB3".repeat(8)}`,
+  `hf_${"aB".repeat(17)}`,
+  `tskey-auth-k${"A1".repeat(6)}-${"B2".repeat(12)}`,
+  `eyJ${"hbGc".repeat(5)}.eyJ${"zdWI".repeat(5)}.${"s1G-".repeat(8)}`,
 ]) {
   assert.equal(maskSecretText(`Set X=${token} in CI.`), "Set X=<token> in CI.", token);
 }
@@ -20,6 +28,18 @@ for (const token of [
 assert.equal(
   maskSecretText(`curl -H "Authorization: Bearer ${"t".repeat(20)}"`),
   'curl -H "Authorization: Bearer <token>"',
+);
+
+// The whole value goes, base64 characters and padding included, however the header is written.
+assert.equal(
+  maskSecretText(`authorization: bearer ${"ab1/".repeat(6)}+x== end`),
+  "authorization: Bearer <token> end",
+);
+
+// A password inside an address goes; the user, the host and an address without one stay.
+assert.equal(
+  maskSecretText("postgres://app:s3cr3t@db:5432/x and https://me:pw1@host/p"),
+  "postgres://app:<token>@db:5432/x and https://me:<token>@host/p",
 );
 
 // A whole block goes; the text after its END line stays.
@@ -40,6 +60,12 @@ for (const plain of [
   "-----BEGIN PUBLIC KEY-----\nAAA",
   "-----BEGIN CERTIFICATE-----\nAAA",
   "Bearer short",
+  "the bearer authentication/authorization header",
+  "the hf_ and sk_live_ prefixes",
+  "http://localhost:3000/a?mail=me@example.com",
+  "https://host:8080/@scope/package",
+  "ssh://git@github.com:22/x",
+  "https://a.example/ user: b@c",
 ]) {
   assert.equal(maskSecretText(plain), plain, plain);
 }
@@ -70,11 +96,17 @@ for (const [text, want] of [
 
 // One long unbroken run full of `sk-` answers quickly (the lookaheads are bounded).
 {
-  const started = performance.now();
-  maskSecretText("sk-".repeat(8000));
-  // Bounded lookaheads run this in about 10 ms; unbounded ones took 167 ms. The margin absorbs a
-  // loaded box.
-  assert.ok(performance.now() - started < 120, "a long run of sk- stays fast");
+  /** One run's time in milliseconds. */
+  const run = () => {
+    const started = performance.now();
+    maskSecretText("sk-".repeat(8000));
+
+    return performance.now() - started;
+  };
+
+  // Bounded lookaheads run this in about 10 ms; unbounded ones took 167 ms. The best of five, since
+  // on a loaded box any single run can be held up.
+  assert.ok(Math.min(run(), run(), run(), run(), run()) < 120, "a long run of sk- stays fast");
 }
 
 // A header with no END line on its own line takes only the base64 lines under it, so the rest of
@@ -110,5 +142,39 @@ assert.equal(
   maskSecretText("-----BEGIN RSA PRIVATE KEY-----\nplugin: 1.7.5\nos: linux"),
   "<private key>\nplugin: 1.7.5\nos: linux",
 );
+
+// The same for a run of JWT openings: each one used to read on to the end of the text, 2 to 3 s here.
+{
+  const started = performance.now();
+  maskSecretText("-eyJaaaaaaaaaa".repeat(20_000));
+  const took = performance.now() - started;
+  assert.ok(took < 1000, `took ${Math.round(took)} ms`);
+}
+
+// A JWT that carries its certificates has a first part of any length, and one may stand behind a
+// name, a dash or another dotted part.
+for (const [text, want] of [
+  [`eyJ${"a".repeat(6000)}.eyJ${"b".repeat(60)}.${"c".repeat(60)} end`, "<token> end"],
+  [`SSO_eyJ${"a".repeat(20)}.eyJ${"b".repeat(20)}.${"c".repeat(20)}`, "SSO_<token>"],
+  [`v1.x-eyJ${"a".repeat(20)}.eyJ${"b".repeat(20)}.${"c".repeat(20)}`, "v1.x-<token>"],
+  [
+    "keyJar_settings_x.eyJsonParserx.somethingelse",
+    "keyJar_settings_x.eyJsonParserx.somethingelse",
+  ],
+] as const) {
+  assert.equal(maskSecretText(text), want, want);
+}
+
+// Long runs that almost are one stay fast as well.
+for (const run of [
+  `${"-eyJaaaaaaaaaa".repeat(20_000)}.eyJ${"b".repeat(200_000)}`,
+  "eyJaaaaaaaaaa.x.".repeat(20_000),
+  "_".repeat(300_000),
+]) {
+  const started = performance.now();
+  maskSecretText(run);
+  const took = performance.now() - started;
+  assert.ok(took < 1000, `took ${Math.round(took)} ms`);
+}
 
 console.log("secret-text: ok");

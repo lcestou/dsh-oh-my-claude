@@ -12,6 +12,7 @@ import {
   ROUTE,
   T,
   btn,
+  errorText,
   fmtDuration,
   readJson,
   rowBtn,
@@ -389,6 +390,8 @@ export function SecondOpinionRow() {
   const [choices, setChoices] = useState<Array<Choice> | null>(null);
   const [setting, setSetting] = useState<OpinionSettingData["setting"]>(null);
   const [error, setError] = useState(false);
+  // Why the first read failed; the row then says so, and not that there are no models or that it is Off.
+  const [unread, setUnread] = useState("");
 
   /** Puts a read's model list and saved value on screen. */
   const showLoaded = useCallback((d: OpinionSettingData & { choices: Array<Choice> }) => {
@@ -405,7 +408,7 @@ export function SecondOpinionRow() {
       fetch(`${ROUTE}/second-opinion/setting`)
         .then((r) => readJson<OpinionSettingData & { choices: Array<Choice> }>(r))
         .then(showLoaded)
-        .catch(() => setChoices((c) => c ?? [])),
+        .catch((cause: unknown) => setUnread(errorText(cause))),
     [showLoaded],
   );
 
@@ -458,7 +461,11 @@ export function SecondOpinionRow() {
       <div style={{ color: T.faint, fontSize: 12, marginBottom: 6 }}>
         {t("secondOpinion.settingDesc")}
       </div>
-      {choices !== null && choices.length === 0 && !setting ? (
+      {choices === null && unread !== "" ? (
+        <div role="alert" style={{ color: T.err, fontSize: 12 }}>
+          {t("tune.modelListError", { error: unread })}
+        </div>
+      ) : choices !== null && choices.length === 0 && !setting ? (
         <div data-omc-second-opinion-none="" style={{ color: T.faint, fontSize: 12 }}>
           {t("secondOpinion.noModels")}
         </div>

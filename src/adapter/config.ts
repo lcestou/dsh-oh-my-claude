@@ -216,8 +216,13 @@ export const Config = z.object({
     .number()
     .step(1)
     .min(1)
-    .description("--max-turns cap per request; unset = CLI default"),
-  maxBudgetUsd: z.number().min(0).description("--max-budget-usd per request; unset = no cap"),
+    .description("--max-turns: the most model turns one message may take; unset = CLI default"),
+  maxBudgetUsd: z
+    .number()
+    .min(0)
+    .description(
+      "--max-budget-usd: the most one Claude process may spend, added up over its messages; unset or 0 = no cap",
+    ),
   titleModel: z
     .string()
     .default("haiku")
@@ -247,7 +252,7 @@ export const Config = z.object({
     .min(1000)
     .default(1_800_000)
     .description(
-      "Kill the child when no stream event arrives for this long (a running tool emits nothing until it ends)",
+      "Kill the child when no stream event arrives for this long; twice as long while a tool runs, and never while a dialog waits for you",
     ),
   toolTextLimit: z
     .number()
@@ -307,7 +312,7 @@ export const Config = z.object({
     .boolean()
     .default(true)
     .description(
-      "Mask values of env vars named *KEY, *TOKEN, *SECRET, *PASSWORD or *CREDENTIAL in Claude's tool results before they reach dsh",
+      "Mask values of env vars named *KEY, *TOKEN, *SECRET, *PASSWORD, *_PASS, *PASSPHRASE or *CREDENTIAL, and passwords inside addresses, in Claude's tool results before they reach dsh",
     ),
   persistTodos: z
     .boolean()
@@ -345,13 +350,17 @@ export const Config = z.object({
     .step(1)
     .min(10_000)
     .default(30 * 60 * 1000)
-    .description("Kill a session's idle Claude Code process after this long without a turn"),
+    .description(
+      "Kill a session's idle Claude Code process after this long with no turn and no output from Claude. A finished subagent goes by Settings → Oh My Claude → Finished subagents",
+    ),
   maxProcesses: z
     .number()
     .step(1)
     .min(1)
     .default(4)
-    .description("Cap on live Claude Code processes; the longest-idle one is evicted first"),
+    .description(
+      "How many live Claude Code processes to keep; above it the longest-idle one is ended, never one in the middle of a turn",
+    ),
   configDir: z
     .string()
     .default("")
