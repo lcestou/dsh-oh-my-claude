@@ -4038,6 +4038,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * changes nothing leaves Claude where it is. A plan mode Claude entered by itself is stricter
    * than any shield but read-only and is left alone; the CLI's report that it left (`onMode`) comes
    * back here. Bypass cannot be given to a process not launched in it: the next turn respawns.
+   * Every way out tells the windows: what they show moves with the shield, also with no Claude to ask.
    */
   async followShield(sessionId: string): Promise<void> {
     const proc = this.processes.get(registryKey(this.providerId, sessionId));
@@ -4047,6 +4048,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // Before dsh has loaded the session (a kept Claude reports its mode sooner than that after a
     // restart) nobody knows the shield; `session/created` comes back here.
     if (!proc?.alive || allowed === undefined) {
+      this.publishPermissionMode(sessionId);
+
       return;
     }
 
@@ -4058,6 +4061,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       ownPlan ||
       (mode === "bypassPermissions" && proc.spec.mode !== "bypassPermissions")
     ) {
+      this.publishPermissionMode(sessionId);
+
       return;
     }
 

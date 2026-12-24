@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate as tick } from "node:timers/promises";
+import { hub } from "../events.js";
 import { ADAPTER_CURRENT, asSessionId } from "../dsh.js";
 import { fakeClaudeProcess, fakePluginContext, fakeSession } from "../test-context.js";
 import { ClaudeCodeAdapter } from "./class.js";
@@ -370,6 +371,30 @@ assert.equal(await adapter.retarget(proc, { ...proc.spec, mode: "bypassPermissio
 proc.askedMode = "acceptEdits";
 
 assert.equal(await adapter.retarget(proc, { ...proc.spec, mode: "default" }), false);
+
+// A window shows the mode in force also when there is nothing to tell Claude: it is not running, or
+// Bypass waits for the next launch. Without an event it went on showing Plan on full access.
+{
+  const shown: Array<string> = [];
+  const publish = hub.publish.bind(hub);
+
+  hub.publish = (e) => {
+    if (e.kind === "permission-mode") {
+      shown.push(adapter.permissionModeReply("s").mode);
+    }
+
+    publish(e);
+  };
+
+  proc.spec.mode = "acceptEdits";
+  await pick(full);
+  assert.equal(shown.at(-1), "bypassPermissions", "Bypass waits for the next launch");
+
+  adapter.processes.delete(registryKey(adapter.providerId, "s"));
+  shown.length = 0;
+  await pick(write);
+  assert.equal(shown.at(-1), "acceptEdits", "no Claude runs");
+}
 
 rmSync(adapter.stateDir, { recursive: true, force: true });
 

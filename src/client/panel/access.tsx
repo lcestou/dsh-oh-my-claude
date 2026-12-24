@@ -1,6 +1,6 @@
 // The access tab: the mode presets, the shield that shows the live one, and the trigger whose menu
 // changes it. The panel entry re-exports the shield and the trigger for the composer slot.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { lastPermissionMode, seed, subscribe } from "../events.js";
 import type { PermissionModeState } from "../events.js";
@@ -17,6 +17,7 @@ import {
 } from "../icons.js";
 import type { FeatureSwitches } from "../../switches.js";
 import type { PermissionRules, HooksListing } from "../../process.js";
+import { followMode } from "./mode-follow.js";
 import {
   keepsShield,
   pickStep,
@@ -807,6 +808,20 @@ export function AccessTrigger({ sessionId, ctx }: { sessionId: string; ctx: Clie
   const [bypassRefusedIn, setBypassRefusedIn] = useState("");
   // The last pick's failure text, shown in the menu body; cleared on the next success.
   const [error, setError] = useState<string | null>(null);
+
+  // Every state on the capsule comes through here, so a late answer never covers a newer mode.
+  const follow = useMemo(
+    () =>
+      followMode(
+        () => fetchModeState(sessionId),
+        (state) => {
+          setMode(shownMode(state));
+          setPending(pendingMode(state));
+        },
+      ),
+    [sessionId],
+  );
+
   const triggerRef = useRef<HTMLButtonElement>(null);
   useStickyAnchorFix(open, triggerRef);
   ensureAccessTriggerStyle();
@@ -819,16 +834,7 @@ export function AccessTrigger({ sessionId, ctx }: { sessionId: string; ctx: Clie
     // Neither read rejects: fetchModeState answers null on a failure, and a failed switches read
     // leaves the badge off. While the stream is opening for this session its snapshot carries the
     // mode to the subscription below, so the mode read waits on it.
-    const cancelMode = seed("permission-mode", sessionId, (fresh) => {
-      void (async () => {
-        const snap = await fetchModeState(sessionId);
-
-        if (live && fresh() && snap) {
-          setMode(shownMode(snap));
-          setPending(pendingMode(snap));
-        }
-      })();
-    });
+    const cancelMode = seed("permission-mode", sessionId, () => void follow.look());
 
     const cwd = ctx.sessions.list.getSnapshot()?.byId[sessionId]?.cwd;
     let switchesRead = false;
@@ -885,7 +891,7 @@ export function AccessTrigger({ sessionId, ctx }: { sessionId: string; ctx: Clie
       cancelSwitches();
       offSwitches();
     };
-  }, [sessionId, ctx]);
+  }, [sessionId, ctx, follow]);
 
   // A deferred pick lands when the next turn respawns the process, which this component cannot
   // see; the respawn's mode arrives as a permission-mode event, and so does every pick made from
@@ -896,31 +902,17 @@ export function AccessTrigger({ sessionId, ctx }: { sessionId: string; ctx: Clie
         return;
       }
 
-      setMode(shownMode(data));
-      setPending(pendingMode(data));
+      follow.heard(data);
     });
 
     return off;
-  }, [sessionId]);
+  }, [sessionId, follow]);
   useEffect(() => {
-    let live = true;
-
-    // Read only while a deferred pick is waiting. Never rejects: a failed read answers null.
+    // Read only while a deferred pick is waiting.
     if (pending) {
-      void (async () => {
-        const snap = await fetchModeState(sessionId);
-
-        if (live && snap) {
-          setMode(shownMode(snap));
-          setPending(pendingMode(snap));
-        }
-      })();
+      void follow.look();
     }
-
-    return () => {
-      live = false;
-    };
-  }, [pending, sessionId]);
+  }, [pending, follow]);
 
   // Whether the bypass row and the trigger carry the refused badge for the current mode.
   const bypassRefused = bypassRefusedIn !== "" && mode === "bypassPermissions";
@@ -939,7 +931,7 @@ export function AccessTrigger({ sessionId, ctx }: { sessionId: string; ctx: Clie
       return;
     }
 
-    // Never rejects: every failure below ends in revert() and the error line.
+    // Never rejects: every failure below ends in follow.look() and the error line.
     void (async () => {
       const snap = await fetchModeState(sessionId);
 
@@ -952,12 +944,10 @@ export function AccessTrigger({ sessionId, ctx }: { sessionId: string; ctx: Clie
         return;
       }
 
-      const wasMode = mode;
       setMode(m); // optimistic, like the shield's reapplyLabel
-      const revert = () => setMode(wasMode);
       const need = presetForMode(m);
 
-      /** PUTs the mode and shows the read-back. Never rejects: a failure reverts and says why. */
+      /** PUTs the mode, then shows the one in force. Never rejects: a failure says why. */
       const settle = async () => {
         try {
           const now = (await fetchModeState(sessionId)) ?? snap;
@@ -970,20 +960,12 @@ export function AccessTrigger({ sessionId, ctx }: { sessionId: string; ctx: Clie
             }),
           );
 
-          if (reply.error) {
-            revert();
-            setError(reply.error);
-          } else {
-            setError(null);
-            // The reply is the read-back: the process's own mode, and the stored one when the CLI
-            // could not take the pick live, so a deferred Bypass reads as the old mode plus a note.
-            setMode(shownMode(reply));
-            setPending(pendingMode(reply));
-          }
+          setError(reply.error ?? null);
         } catch (error_) {
-          revert();
           setError(errorText(error_));
         }
+
+        await follow.look();
       };
 
       const live = ctx.sessions.binding?.(sessionId)?.session;
@@ -996,7 +978,7 @@ export function AccessTrigger({ sessionId, ctx }: { sessionId: string; ctx: Clie
       }
 
       if (!live || step === "unbound") {
-        revert();
+        void follow.look();
         setError(t("panel.access.notMaterialized"));
 
         return;
@@ -1006,13 +988,13 @@ export function AccessTrigger({ sessionId, ctx }: { sessionId: string; ctx: Clie
         const reply = await live.command(`/permission ${need}`);
 
         if (!reply || !reply.ok) {
-          revert();
+          void follow.look();
           setError(reply?.error?.message ?? t("panel.access.commandFailed"));
         } else {
           setTimeout(() => void settle(), 700);
         }
       } catch (error_) {
-        revert();
+        void follow.look();
         setError(errorText(error_));
       }
     })();
