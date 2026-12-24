@@ -40,6 +40,7 @@ import type {
 } from "./events.js";
 import { Spark } from "./spark.js";
 import { compactThreshold } from "./nudge.js";
+import { onProcessChange } from "./process-change.js";
 import { startWatch, stepRestore, withdrawnSince } from "./steer-restore.js";
 import type { RestoreWatch } from "./steer-restore.js";
 import { useHintValue, useHintFlag } from "./hints.js";
@@ -547,6 +548,8 @@ export function AsideBubble({
   const [context, setContext] = useState<{ percentage: number; totalTokens: number } | null>(null);
   const [compactDismissed, setCompactDismissed] = useState(-1);
   const [compactError, setCompactError] = useState("");
+  /** Whether the card is on screen, for the effect below, which must not restart when it changes. */
+  const compactUp = useRef(false);
   useEffect(() => {
     let live = true;
     // Each compaction is pushed: a read sent before one answers with the figure it replaced.
@@ -599,15 +602,13 @@ export function AsideBubble({
 
     // A Claude process that ends while the session is idle (the idle reaper, End in the panel)
     // leaves no live process to ask, and the route then answers `ok: false`, which hides the card.
-    // The process list event says so; it fires for every session's process changes, so the read is
-    // debounced like the one above.
     const offProcesses =
       compactOff || running
         ? undefined
-        : subscribe("processes", () => {
-            clearTimeout(timer);
-            timer = setTimeout(() => void readContext(), 1500);
-          });
+        : onProcessChange(
+            () => compactUp.current,
+            () => void readContext(),
+          );
 
     return () => {
       live = false;
@@ -625,6 +626,10 @@ export function AsideBubble({
     compactBucket !== compactDismissed
       ? context
       : null;
+
+  useEffect(() => {
+    compactUp.current = compactCard !== null;
+  }, [compactCard]);
 
   // The Run button on shell snippets lives outside React (a body scan); it borrows this entry's
   // composer while the entry is on screen.
