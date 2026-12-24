@@ -341,11 +341,10 @@ export function fakeDsh(root: string): FakeDsh {
       sessions: fakePluginContext({ sessions: { get: () => undefined } }).sessions,
       sessionPersistence: routePersistence,
     }),
-    registry: (cwd) => {
+    registry: () => {
       const attached: Array<string> = [];
 
       const ws = fakeWorkspace("w1", {
-        path: cwd,
         title: "w",
         attachSession: async (sid) => void attached.push(sid),
       });

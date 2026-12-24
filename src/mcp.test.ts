@@ -844,7 +844,8 @@ console.log("mcp ok");
   const { sessions, workspaceRegistry } = fakePluginContext({
     sessions: { get: () => undefined },
     workspaceRegistry: {
-      list: () => [fakeWorkspace("w1", { path: "/p" })],
+      // The one lookup by folder every dsh line answers: a workspace row of 0.4 carries no path.
+      resolveByPath: async (path) => (path === "/p" ? fakeWorkspace("w1") : undefined),
       archiveSession: async () => void calls.push("archive"),
     },
   });

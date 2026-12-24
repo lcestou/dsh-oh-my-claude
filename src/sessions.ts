@@ -15,6 +15,7 @@ import {
   chmod,
   readdir,
   readFile,
+  realpath,
   writeFile,
   rename,
   copyFile,
@@ -4317,10 +4318,12 @@ export function registerSessionRoutes(
                 const base = join(dirname(remoteWorkspacesPath), "remote-workspaces");
                 const dir = join(base, `${slugForDir(boxHost)}__${slugForDir(remoteCwd)}`);
                 await mkdir(dir, { recursive: true });
-                let ws: { id: WorkspaceId; path: string };
+                // Sessions carry this folder as their cwd in the form dsh keeps it: links resolved.
+                const path = await realpath(dir);
+                let ws: { id: WorkspaceId };
 
                 try {
-                  ws = await reg.create(dir, `${name} · ${boxHost}`);
+                  ws = await reg.create(path, `${name} · ${boxHost}`);
                 } catch (error) {
                   return json(res, 500, {
                     error: serverText("workspaceNotCreated", { error: errorText(error) }),
@@ -4333,13 +4336,13 @@ export function registerSessionRoutes(
                   name,
                   host: boxHost,
                   remoteCwd,
-                  path: ws.path,
+                  path,
                   workspaceId: ws.id,
                 };
 
                 await withRwFile(async () => {
                   const existing = await readRemoteWorkspaces(rwPath);
-                  const next = [...existing.filter((w) => w.path !== ws.path), entry];
+                  const next = [...existing.filter((w) => w.path !== path), entry];
                   await writeJson(rwPath, next, { pretty: true });
                   // Only after the file took it: a failed write must not leave the routes
                   // reading a workspace list that nothing on disk agrees with.

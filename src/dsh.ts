@@ -266,7 +266,6 @@ export interface AgentRegistry {
   resume(options: {
     resumeSessionId: SessionId;
   }): Promise<{ agent: Agent; dispose: () => Promise<void> }>;
-  register(agent: Agent): () => void;
   enter(agent: Agent, owner: Agent | undefined): () => void;
   get(id: SessionId): Agent | undefined;
   list(): Array<Agent>;
@@ -356,7 +355,6 @@ export type WorkspaceId = Branded<"WorkspaceId">;
 
 export interface Workspace {
   id: WorkspaceId;
-  path: string;
   title: string;
   sessionIds: ReadonlyArray<SessionId>;
   /** Put a flushed session on this workspace's list; dsh checks its stored cwd is this path. */
