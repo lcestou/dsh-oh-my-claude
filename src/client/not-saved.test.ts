@@ -82,6 +82,19 @@ answer = () => Response.json({ budget: 5 });
 
 assert.deepEqual(await write(), { budget: 5 });
 
+// Saved, and dsh is away for the read after it: the switch does not jump back.
+let calls = 0;
+
+answer = () => {
+  if (++calls > 1) {
+    throw new TypeError("Failed to fetch");
+  }
+
+  return Response.json({ budget: 7 });
+};
+
+assert.deepEqual(await write(), { budget: 7 }, "a saved switch stays");
+
 console.log("not saved ok");
 
 process.exit(0); // the line's own timer is still running

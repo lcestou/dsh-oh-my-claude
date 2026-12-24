@@ -43,7 +43,8 @@ export const loadHints = (): Promise<Record<string, boolean | number>> =>
  *  failure they go back to what the store holds. Never rejects. */
 async function save(next: Record<string, boolean | number | null>): Promise<void> {
   try {
-    await readJson(
+    // The answer is the whole store: kept, so a read that fails right after cannot undo the switch.
+    lastHints = await readJson<Record<string, boolean | number>>(
       await fetch(`${ROUTE}/hints`, {
         method: "POST",
         headers: { "content-type": "application/json" },
