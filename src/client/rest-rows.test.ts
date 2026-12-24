@@ -44,19 +44,26 @@ const querySelectorAll = (selector: string) =>
   selector === "[data-omc-rest]" ? parts.filter((p) => p.marked) : parts;
 
 const flow = { clientWidth: 380, querySelectorAll };
+const page = new Map<string, (event?: { target: unknown }) => void>();
+let touch = true;
+let hiddenTab = false;
 let resized: (() => void) | undefined;
 let report: ((records: Array<{ target: Part; addedNodes: Array<Part> }>) => void) | undefined;
 
 Object.assign(globalThis, {
   Node: { ELEMENT_NODE: 1 },
   document: {
-    hidden: false,
+    get hidden() {
+      return hiddenTab;
+    },
+    addEventListener: (name: string, run: () => void) => void page.set(name, run),
+    fonts: { addEventListener: (name: string, run: () => void) => void page.set(name, run) },
     body: { append() {} },
     createElement: () => ({ setAttribute() {}, append() {}, dataset: {} }),
     querySelector: (selector: string) => (selector === "[data-chat-flow]" ? flow : null),
     querySelectorAll,
   },
-  matchMedia: () => ({ matches: true }),
+  matchMedia: () => ({ matches: touch }),
   requestAnimationFrame: (run: () => void) => run(),
   ResizeObserver: class {
     constructor(run: () => void) {
@@ -74,7 +81,7 @@ Object.assign(globalThis, {
   },
 });
 
-const { restRows, watchRests } = await import("./rest-rows.js");
+const { REST_CSS, restRows, watchRests } = await import("./rest-rows.js");
 const row = new Part();
 const code = new Part(row);
 const growing = new Part();
@@ -133,5 +140,69 @@ assert.deepEqual(resting(), [], "other text size or font, same width: every size
 restRows();
 
 assert.deepEqual(resting(), [], "and each part is drawn again before it rests");
+
+/** Two passes: a part is seen drawn on the first and rests on the second. */
+const settle = () => {
+  restRows();
+  restRows();
+};
+
+settle();
+
+page.get("load")?.({ target: code });
+
+assert.deepEqual(resting(), [], "a picture that arrived wakes the block and the row around it");
+
+settle();
+
+page.get("error")?.({ target: row });
+
+assert.deepEqual(resting(), ["code"], "one that failed wakes its own row only");
+
+settle();
+
+page.get("loadingdone")?.();
+
+assert.deepEqual(resting(), [], "a font that arrived late wakes all");
+
+settle();
+
+report?.(Array.from({ length: 5000 }, () => ({ target: growing, addedNodes: [] })));
+
+assert.deepEqual(resting(), [], "a burst too long to keep wakes all, wherever it was");
+
+hiddenTab = true;
+
+settle();
+
+assert.deepEqual(resting(), [], "a hidden tab draws nothing, so nothing can rest");
+
+hiddenTab = false;
+
+touch = false;
+
+settle();
+
+assert.deepEqual(resting(), [], "a desktop rests nothing");
+
+touch = true;
+
+row.hidden = true;
+
+settle();
+
+assert.deepEqual(resting(), [], "a folded row was never drawn, and nor was the block in it");
+
+row.hidden = false;
+
+settle();
+
+assert.deepEqual(resting(), ["row", "code"], "unfolded: they rest");
+
+assert.match(
+  REST_CSS,
+  /:is\([^)]*\)\{contain-intrinsic-size:auto \d+px\}/,
+  "the size a part was drawn at is remembered, and before it carries the mark",
+);
 
 console.log("rest-rows.test.ts: all checks passed");

@@ -2,7 +2,9 @@
 // make every element added to an answer restyle the whole conversation; a skipped part is left out.
 
 import { changedElements, onBodyMutation } from "./dom.js";
+import { isHTMLElement } from "./dom-guards.js";
 import { touchScreen } from "./selection-actions.js";
+import { whenContextGone } from "./shared.js";
 
 /** On a finished answer, tool card or code block Chrome may skip while it is off screen. */
 const REST_MARK = "data-omc-rest";
@@ -18,7 +20,7 @@ const RESTABLE =
 /** The size rule is on before the mark: Chrome then remembers the size each part was drawn at, and a
  *  skipped part keeps it, so the page's height does not move. The number is never used, since a part
  *  rests only once it has been drawn. A part dsh folds away stays under dsh's own rule. */
-export const REST_CSS = `body[data-omc-claude] [data-chat-flow] :is(${RESTABLE}){contain-intrinsic-size:auto 100px}body[data-omc-claude] [${REST_MARK}]:not([hidden]){content-visibility:auto}[${SAMPLE_MARK}]{position:fixed;top:0;left:0;width:max-content;visibility:hidden;pointer-events:none;contain:layout style}[${SAMPLE_MARK}] div{white-space:nowrap;font:var(--dsw-font-markdown-base)}[${SAMPLE_MARK}] div+div{font:var(--dsw-font-markdown-code-block)}`;
+export const REST_CSS = `body[data-omc-claude] [data-chat-flow] :is(${RESTABLE}){contain-intrinsic-size:auto 100px}body[data-omc-claude] [${REST_MARK}]:not([hidden]){content-visibility:auto}[${SAMPLE_MARK}]{position:fixed;top:0;left:0;visibility:hidden;pointer-events:none;contain:layout style}[${SAMPLE_MARK}] div{width:max-content;white-space:nowrap;font:var(--dsw-font-markdown-base)}[${SAMPLE_MARK}] div+div{font:var(--dsw-font-markdown-code-block)}`;
 
 /** The conversation and width the marks were made for; at another width a remembered size is wrong. */
 let flow: Element | null = null;
@@ -46,14 +48,15 @@ const startOver = (): void => {
   drawn = new WeakSet();
 };
 
-/** Watches a hidden sample of dsh's text. Its size setting, another font, a web font that arrives late
- *  and the phone's own text size all change heights at the same column width, and all of them change
- *  the sample. It sits outside the conversation and costs nothing until its size changes; the observer
+/** Watches a hidden sample of dsh's text. Its size settings, another font and the phone's own text size all
+ *  change heights at the same column width, and all of them change the sample. It sits outside the conversation and costs nothing until its size changes; the observer
  *  reports inside the frame, before its paint. */
 const watchTextSize = (): void => {
   // One left by the bundle this one replaced reports to that bundle only.
   document.querySelector(`[${SAMPLE_MARK}]`)?.remove();
 
+  // Each line is watched by itself: around both, the wider one would hide a change of the other.
+  const sizes = new ResizeObserver(startOver);
   const sample = document.createElement("div");
   sample.setAttribute(SAMPLE_MARK, "");
   sample.setAttribute("aria-hidden", "true");
@@ -62,10 +65,28 @@ const watchTextSize = (): void => {
     const line = document.createElement("div");
     line.textContent = text;
     sample.append(line);
+    sizes.observe(line);
   }
 
   document.body.append(sample);
-  new ResizeObserver(startOver).observe(sample);
+};
+
+/** Wakes the part `el` is in, and a code block's row with it. */
+const wakeAround = (el: Element): void => {
+  for (
+    let part = el.closest(`[${REST_MARK}]`);
+    part !== null;
+    part = part.parentElement?.closest(`[${REST_MARK}]`) ?? null
+  ) {
+    wake(part);
+  }
+};
+
+/** A picture that arrives, or fails to, changes its part's height with no change to the page's tree. */
+const wakeForPicture = (event: Event): void => {
+  if (isHTMLElement(event.target)) {
+    wakeAround(event.target);
+  }
 };
 
 /** Wakes the parts something changed in, before the paint that shows the change. Off screen they would
@@ -84,19 +105,24 @@ const wakeChanged = (records?: Array<MutationRecord>): void => {
   }
 
   for (const el of changedElements(records)) {
-    for (
-      let part = el.closest(`[${REST_MARK}]`);
-      part !== null;
-      part = part.parentElement?.closest(`[${REST_MARK}]`) ?? null
-    ) {
-      wake(part);
-    }
+    wakeAround(el);
   }
 };
 
-/** Starts waking changed parts; the shared page observer drops it with the bundle. */
+/** Starts waking changed parts, until the bundle is replaced. */
 export const watchRests = (): void => {
   onBodyMutation(wakeChanged);
+
+  // Capture: neither event bubbles.
+  document.addEventListener("load", wakeForPicture, true);
+  document.addEventListener("error", wakeForPicture, true);
+  // An equation has fonts of its own, which the sample does not show.
+  document.fonts.addEventListener("loadingdone", startOver);
+  whenContextGone(() => {
+    document.removeEventListener("load", wakeForPicture, true);
+    document.removeEventListener("error", wakeForPicture, true);
+    document.fonts.removeEventListener("loadingdone", startOver);
+  });
 };
 
 /** Marks the parts that can rest. Called by the once-a-second beat; a part is marked on the second
