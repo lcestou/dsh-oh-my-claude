@@ -872,12 +872,14 @@ const permissionModesQueue = serialQueue();
 export const TURNS_FILE = (d: string) => join(d, "turns.json");
 const turnsQueue = serialQueue();
 
-/** Load the per-session permission mode overrides from disk. */
+/** Load the per-session permission mode overrides from disk. A file that is cut or has a typo still
+ *  gives every pair that stands whole in it: read as empty, it put a session held to plan back on
+ *  what its shield allows, up to bypass, with nobody asked. */
 export async function loadPermissionModes(dir: string): Promise<Map<string, string | null>> {
-  const file = PERMISSION_MODES_FILE(dir);
+  const text = await readFile(PERMISSION_MODES_FILE(dir), "utf8").catch(() => "");
 
   try {
-    const parsed: unknown = JSON.parse(await readFile(file, "utf8"));
+    const parsed: unknown = JSON.parse(text);
     const map = new Map<string, string | null>();
 
     if (isRec(parsed)) {
@@ -890,7 +892,9 @@ export async function loadPermissionModes(dir: string): Promise<Map<string, stri
 
     return map;
   } catch {
-    return new Map();
+    const pairs = text.matchAll(/"([^"\\]+)"\s*:\s*"(\w+)"/g);
+
+    return new Map([...pairs].flatMap(([, id, mode]) => (id && mode ? [[id, mode]] : [])));
   }
 }
 
