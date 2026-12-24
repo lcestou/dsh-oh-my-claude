@@ -12,7 +12,13 @@ import type { TurnLine } from "./turn-status.js";
 /** A group button and a line inside it, with only what `stopTurnLine` reads and writes. */
 function fixture() {
   const marks: Record<string, string> = {};
-  const group = { setAttribute: (name: string, value: string) => void (marks[name] = value) };
+  marks["data-omc-lined"] = "1";
+
+  const group = {
+    setAttribute: (name: string, value: string) => void (marks[name] = value),
+    removeAttribute: (name: string) => void Reflect.deleteProperty(marks, name),
+  };
+
   let removed = 0;
 
   const line: TurnLine = {
@@ -40,6 +46,7 @@ function fixture() {
   const f = fixture();
   stopTurnLine(f.line, false);
   assert.equal(f.marks["data-omc-turn-done"], undefined);
+  assert.equal(f.marks["data-omc-lined"], undefined, "dsh's own text shows again");
   assert.equal(f.removedCount(), 1);
 }
 

@@ -64,4 +64,8 @@ ensureTurnStatusStyle();
 
 assert.deepEqual([writes, appends], [3, 1], "rules of an older bundle are replaced in place");
 
+// A `:has()` here makes Chrome style the conversation again for every element dsh inserts while
+// Claude writes: 16 to 17 ms a piece on a desktop with one of them as the page's only such rule.
+assert.ok(!(inHead as FakeStyle | null)?.textContent.includes(":has("), "no :has() in the sheet");
+
 console.log("turn-sheet.test.ts: all checks passed");
