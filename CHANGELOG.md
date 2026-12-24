@@ -43,6 +43,8 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - A usage limit hit by a subagent no longer marks a turn that finished as stopped by the limit, and a limit that resets in more than 24 days is waited for in full.
 - A failed turn that came with no message names the kind of failure Claude Code reported.
 - A tab no longer misses an update that arrives while a large one is still being sent.
+- Starting many subagents no longer makes every open page ask for all its sessions' slash commands again, twice per subagent. With 20 subagents and six sessions open that was 240 requests, and the page's other requests waited about two seconds behind them.
+- While Claude works, the plugin no longer makes the browser style the whole page again each time a new running line is drawn.
 - Switching back to a long session is faster on a phone, and its cost and permission mode are there at once. They used to be blank for up to a second, and every panel asked for its data again while the page was still drawing.
 - A message or an approval answer sent while an SSH box is out of reach arrives once the box is back, also when dsh restarts in between. It used to be lost while the chat showed it as sent.
 - A reply that Claude finished on an SSH box or under a saved account while dsh was restarting appears by itself after the restart, without typing a message first.

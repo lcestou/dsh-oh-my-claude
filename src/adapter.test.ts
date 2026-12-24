@@ -12751,11 +12751,22 @@ const noticeHarness = () => {
     }
 
     assert.equal(g.streaming.has("sg"), false, "the render clears its stream when it ends");
+
+    /** Scans and waits until no scan is left. The file watcher starts scans of its own, and
+     *  `scanTranscript` returns at once while one runs; settling a stream also schedules one more. */
+    const scanned = async () => {
+      await g.scanTranscript("sg");
+
+      while (g.watchers.get("sg")!.scanning) {
+        await sleep(10);
+      }
+    };
+
     // The turn finishes in the transcript; the scan marks the stream done and moves the baseline.
     g.streaming.set("sg", { ...sg, done: false, shown: 0 });
-    await fsp.appendFile(gp, `${runRow("g4", [{ type: "text", text: "all done" }], "end_turn")}\n`);
     const before = g.watchers.get("sg")!.seen;
-    await g.scanTranscript("sg");
+    await fsp.appendFile(gp, `${runRow("g4", [{ type: "text", text: "all done" }], "end_turn")}\n`);
+    await scanned();
     assert.equal(g.streaming.get("sg")!.done, true, "the scan marks the finished stream done");
     assert.ok(g.watchers.get("sg")!.seen > before, "the baseline advances past the finished turn");
 
@@ -12763,17 +12774,10 @@ const noticeHarness = () => {
     // ended, so it settles on that rather than waiting for nothing to be running — the hang that
     // froze the baseline and left every later prompt unmirrored for STREAM_MAX_MS — and the baseline
     // stops at its end, leaving the newer exchange ahead of it for the completed path.
-    // Settling schedules one more scan for whatever landed behind the exchange; let it finish, or it
-    // lands mid-setup below and settles that stream instead. That scan sets `scanning` before this
-    // scan returns, so polling the flag waits for exactly it rather than a fixed 60 ms.
-    for (let i = 0; i < 100 && g.watchers.get("sg")!.scanning; i++) {
-      await sleep(10);
-    }
-
     g.watchers.get("sg")!.seen = before;
     g.streaming.set("sg", { ...sg, done: false, shown: 0 });
     await fsp.appendFile(gp, `${userRow("g5", "next question")}\n`);
-    await g.scanTranscript("sg");
+    await scanned();
     assert.equal(g.streaming.get("sg")!.done, true, "a newer prompt still settles the stream");
     const after = g.watchers.get("sg")!.seen;
     assert.ok(after > before, "the baseline advances past the streamed exchange");
