@@ -483,4 +483,63 @@ for (const pick of [
   }
 }
 
+// A `/compact` that got no reply (a Stop took it back, its turn failed) does not go out in one prompt
+// with what the person types next: Claude Code would read that as instructions for the summary.
+{
+  const { a } = adapterOn("claude-code");
+
+  /** A user message as dsh hands it over. */
+  const typed = (id: string, text: string) => ({
+    id: MessageId(id),
+    role: "user" as const,
+    source: { kind: "user" as const },
+    content: [{ type: "text" as const, text }],
+  });
+
+  /** The ids that go to Claude out of `messages`. */
+  const sentOf = (...messages: Array<ReturnType<typeof typed> | typeof notice>) =>
+    a.continuationFor({ ...prompt, messages }).options.messages?.map((m) => String(m.id));
+
+  const notice = {
+    ...typed("n", "a notice"),
+    source: { kind: "plugin:dsh-oh-my-claude", form: "notice", summary: "" } as const,
+  };
+
+  const compact = typed("c", "/compact keep X");
+  const question = typed("q", "why does it fail?");
+  assert.deepEqual(sentOf(compact, question), ["q"]);
+  a.takenBack.set("s1", new Set(["c"]));
+  assert.deepEqual(sentOf(compact, question), ["q"], "taken back by a Stop");
+  a.takenBack.delete("s1");
+  assert.deepEqual(sentOf(compact), ["c"], "alone it runs");
+  assert.deepEqual(sentOf(compact, notice), ["c", "n"], "a notice stays with it");
+  assert.deepEqual(sentOf(typed("d", "/compact"), compact), ["d", "c"]);
+}
+
+// Behind a prompt that waited ahead of it, a `/compact` keeps its mark until its own turn.
+{
+  const line = {
+    id: MessageId("c"),
+    role: "user" as const,
+    source: { kind: "user" as const },
+    content: [{ type: "text" as const, text: "/compact keep X" }],
+  };
+
+  const nextTurn = [line];
+  const inbox = { nextStep: [], nextTurn, replace: () => false, remove: () => false };
+  const s = seat("s1", { inbox });
+  const { a } = adapterOn("claude-code", [s.agent]);
+  a.mountCompactOverride(s.agent);
+  a.acquire = async () => {
+    throw new Error("a new turn");
+  };
+
+  await s.run("keep X");
+  await assert.rejects(a.turn(prompt).next(), /a new turn/);
+  assert.equal(a.compactQueued.has("s1"), true, "its turn is still to come");
+  nextTurn.pop();
+  await assert.rejects(a.turn(prompt).next(), /a new turn/);
+  assert.equal(a.compactQueued.has("s1"), false, "cleared by its own turn");
+}
+
 console.log("compact command ok");

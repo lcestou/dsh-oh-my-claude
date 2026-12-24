@@ -17,9 +17,10 @@ import {
   openSessionId,
   numberOr,
   useNarrow,
+  whenContextGone,
 } from "./shared.js";
 import type { ClientCtx } from "./shared.js";
-import { pollEvery, seed, subscribe } from "./events.js";
+import { lastTurns, pollEvery, seed, subscribe } from "./events.js";
 import type { TurnRecord, TurnsReply } from "./events.js";
 import { paintSpeed, touchesSpeed, tokensPerSecond } from "./speed.js";
 import { Spark, sparkNode } from "./spark.js";
@@ -205,12 +206,21 @@ export function newestOnly<T>(apply: (value: T) => void): (read: Promise<T>) => 
   };
 }
 
-// A login or logout, here or in another tab, arrives as BOXES_EVENT; drop the cached answer so the
-// next read asks again. Registered at import, so it runs before any pill's own listener re-reads.
-// Optional because a test imports this module where no window exists.
-globalThis.window?.addEventListener(BOXES_EVENT, () => {
+/** Forgets the shared answer; a read already out still settles for whoever waits on it. */
+const dropStatus = () => {
   statusOnce = undefined;
-});
+};
+
+/**
+ * Drops the cached plan answer on a login or logout, here or in another tab (BOXES_EVENT), so the
+ * next read asks again. Call it from `apply`, before any pill mounts: the drop has to run before a
+ * pill's own listener re-reads. It ends with the bundle; at import it stayed on `window` for good,
+ * and every hot reload left one more old bundle in memory.
+ */
+export function watchPlanLogin(): void {
+  window.addEventListener(BOXES_EVENT, dropStatus);
+  whenContextGone(() => window.removeEventListener(BOXES_EVENT, dropStatus));
+}
 
 /** The hashed half of a CSS-module class changes with every dsh build, the suffix does not. */
 const MODULE_ROOT = /(?:^|\s)[\w-]*_root(?:\s|$)/;
@@ -299,7 +309,9 @@ export const isStatsRow = (el: StatsRowCandidate): boolean => {
 /** Cost readout in dsh's footer stats row: only when the open session is a Claude mount. */
 export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx }) {
   useLocale();
-  const [turns, setTurns] = useState<Array<TurnRecord>>([]);
+  // A session opened again starts from its last known records, so the pill goes up with the page and
+  // not a second later (see `lastTurns`).
+  const [turns, setTurns] = useState<Array<TurnRecord>>(() => lastTurns.get(sessionId) ?? []);
   // What the poll compares against without listing `turns` as a dependency of its effect.
   const turnsRef = useRef<Array<TurnRecord>>([]);
   const visibleRef = useRef(true);
@@ -563,14 +575,16 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
   // ponytail: the row is found by its shape, not by a slot dsh offers; swap for a slot the day
   // dsh's stats line grows one.
   const anchorRef = useRef<HTMLSpanElement>(null);
-  const [hooked, setHooked] = useState(false);
+  // On a session opened again the text is known from the first draw, a frame before the hook: starting
+  // as hooked keeps the plain text below off the page until `tryHook` finds no row for it.
+  const [hooked, setHooked] = useState(text !== "");
   // What the injected nodes say, held in a ref: a new cost arriving mid-hover used to tear the
   // whole hook down and build it again, which is the blink the row was reported to have. The
   // nodes now stay where they are and only their text is rewritten.
   // Same reason as `mineRef`: these feed nodes injected into dsh's own row, and `tryHook` writes
   // `textRef.current` straight onto the screen. Written in a layout effect, so what lands there
-  // comes from a render React committed. Layout effects run before the passive effect below, so
-  // the sync still sees the new text.
+  // comes from a render React committed. This effect is declared before the hook's below, so the
+  // sync still sees the new text.
   const textRef = useRef(text);
   const titleRef = useRef(title);
   const overRef = useRef(false);
@@ -586,7 +600,8 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
     syncRef.current();
     // The refs keep one identity for the component's life, so listing them reruns nothing.
   }, [text, title, open, over, textRef, titleRef, openRef, overRef]);
-  useEffect(() => {
+  // A layout effect, so the frame it asks for is the one that first paints the session.
+  useLayoutEffect(() => {
     let inline: HTMLSpanElement | undefined;
     let body: HTMLSpanElement | undefined;
     let trigger: HTMLButtonElement | undefined; // the pill itself, in the pill row only
@@ -729,6 +744,7 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
 
       if (!statsRow) {
         debug("no stats row on screen");
+        setHooked(false);
 
         return;
       }
@@ -869,7 +885,9 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
       syncRef.current();
     });
 
-    sync();
+    // On the frame and not now: dsh is still measuring the page it just drew, and a node added in
+    // between makes the browser lay the whole conversation out once more for it.
+    syncRef.current();
 
     // Fallback for a change no mutation reports at all (a row moved by CSS, a bubble reused), and
     // for a new speed while dsh's figure stays put.

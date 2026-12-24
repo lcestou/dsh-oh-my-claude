@@ -22,6 +22,16 @@ export const windowLabel = (tokens: number): string =>
     ? `${tokens / 1_000_000}M`
     : `${Math.round(tokens / 1000)}k`;
 
+/** The size somebody typed, in digits or the way the list writes it (`200k`, `1M`); undefined when the
+ *  server would not take it. */
+export function windowOf(typed: string): number | undefined {
+  const m = /^(\d+(?:\.\d+)?)\s*([km]?)$/i.exec(typed.trim());
+  const unit = m?.[2]?.toLowerCase();
+  const n = Math.round(Number(m?.[1]) * (unit === "m" ? 1_000_000 : unit === "k" ? 1000 : 1));
+
+  return n >= MIN_WINDOW && n <= MAX_WINDOW ? n : undefined;
+}
+
 /** Whether a size is one of the named ones. */
 const isNamed = (tokens: number): boolean => WINDOWS.some((n) => n === tokens);
 
@@ -61,11 +71,13 @@ export function SizeSelect({
     setTokens(value === undefined ? "" : String(value));
   }
 
-  /** Hand the typed number on, when it is one the server would take and not what is stored. */
+  /** Hand the typed size on, when it is one the server would take and not what is stored. The field
+   *  then shows what holds: a size that is refused does not stay there looking saved. */
   const commit = () => {
-    const n = /^\d+$/.test(tokens.trim()) ? Number(tokens.trim()) : Number.NaN;
+    const n = windowOf(tokens) ?? value;
+    setTokens(n === undefined ? "" : String(n));
 
-    if (Number.isInteger(n) && n >= MIN_WINDOW && n <= MAX_WINDOW && n !== value) {
+    if (n !== undefined && n !== value) {
       onChange(n);
     }
   };

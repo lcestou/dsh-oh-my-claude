@@ -15,6 +15,7 @@ import {
   ago,
   boxParam,
   errorText,
+  shownError,
 } from "../shared.js";
 import type { ClientCtx } from "../shared.js";
 // The cost readout's token format (`48K`, `1.3M`), so every count in the panel reads alike.
@@ -74,14 +75,20 @@ const phaseLabel = (phase: string): string => {
   return p ? `${p.glyph} ${t(p.key)}` : phase;
 };
 
+/** A goal's rounds as text; a goal without a limit shows only how many it has started. */
+const roundsText = (n: number, max: number | undefined): string => {
+  if (max !== undefined) {
+    return t("panel.tasks.roundsOf", { n, max });
+  }
+
+  return n === 1 ? t("panel.tasks.roundsOne") : t("panel.tasks.rounds", { n });
+};
+
 /** One dsh goal: its phase and objective, then rounds and age, and why it stopped when blocked. */
 function DshGoalRow({ goal }: { goal: DshGoal }) {
   useLocale();
 
-  const rounds =
-    goal.maxGoalRounds === undefined
-      ? t("panel.tasks.rounds", { n: goal.roundsStarted })
-      : t("panel.tasks.roundsOf", { n: goal.roundsStarted, max: goal.maxGoalRounds });
+  const rounds = roundsText(goal.roundsStarted, goal.maxGoalRounds);
 
   return (
     <div
@@ -182,9 +189,7 @@ function PastGoalRow({ goal }: { goal: DshGoal }) {
         <div style={{ ...nested, margin: "0 0 4px 3px", fontSize: 12, lineHeight: "1.5" }}>
           <div style={{ whiteSpace: "normal" }}>{goal.objective}</div>
           <div style={{ ...meta, fontSize: 11 }}>
-            {goal.maxGoalRounds === undefined
-              ? t("panel.tasks.rounds", { n: goal.roundsStarted })
-              : t("panel.tasks.roundsOf", { n: goal.roundsStarted, max: goal.maxGoalRounds })}
+            {roundsText(goal.roundsStarted, goal.maxGoalRounds)}
           </div>
           {goal.blockedReason ? (
             <div style={{ color: T.err, fontSize: 11, whiteSpace: "normal" }}>
@@ -246,6 +251,8 @@ function LiveTasksSection({ sessionId }: { sessionId: string }) {
   const [spent, setSpent] = useState(0);
   const [output, setOutput] = useState<Record<string, string>>({});
   const [note, setNote] = useState<Record<string, string>>({});
+  // The tasks a Stop or Output is out for: a second Stop would be refused, and say so on the row.
+  const [acting, setActing] = useState<Array<string>>([]);
   // A Stop or Output click outlives the tab when the panel closes before the route answers; the
   // answer then has no row to land on, and is dropped rather than set on a gone section.
   const mounted = useRef(true);
@@ -291,6 +298,8 @@ function LiveTasksSection({ sessionId }: { sessionId: string }) {
 
   /** Stops a task or reads its output. Never rejects: a refusal or a failure is the row's note. */
   const act = async (task: LiveTask, kind: "stop" | "output") => {
+    setActing((cur) => [...cur, task.id]);
+
     try {
       const b = await readJson<{ ok: boolean; output?: string; error?: string }>(
         await fetch(`${ROUTE}/live-tasks/${kind}`, {
@@ -318,12 +327,16 @@ function LiveTasksSection({ sessionId }: { sessionId: string }) {
       } else {
         setNote((cur) => ({
           ...cur,
-          [task.id]: b.error ?? t("panel.tasks.refused"),
+          [task.id]: shownError(b.error ?? t("panel.tasks.refused")),
         }));
       }
     } catch (error_) {
       if (mounted.current) {
         setNote((cur) => ({ ...cur, [task.id]: errorText(error_) }));
+      }
+    } finally {
+      if (mounted.current) {
+        setActing((cur) => cur.filter((id) => id !== task.id));
       }
     }
   };
@@ -358,6 +371,7 @@ function LiveTasksSection({ sessionId }: { sessionId: string }) {
             type="button"
             style={ghostBtn}
             data-omc-live-tasks-stop-all=""
+            disabled={live.some((task) => acting.includes(task.id))}
             onClick={() => {
               for (const task of live) {
                 void act(task, "stop");
@@ -423,6 +437,7 @@ function LiveTasksSection({ sessionId }: { sessionId: string }) {
                   style={compactBtn}
                   data-omc-live-task-output=""
                   aria-label={`${t("panel.tasks.output")}: ${task.description}`}
+                  disabled={acting.includes(task.id)}
                   onClick={() => void act(task, "output")}
                 >
                   {t("panel.tasks.output")}
@@ -435,6 +450,7 @@ function LiveTasksSection({ sessionId }: { sessionId: string }) {
                   style={compactBtn}
                   data-omc-live-task-stop=""
                   aria-label={`${t("panel.tasks.stop")}: ${task.description}`}
+                  disabled={acting.includes(task.id)}
                   onClick={() => void act(task, "stop")}
                 >
                   {t("panel.tasks.stop")}

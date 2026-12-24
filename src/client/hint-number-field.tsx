@@ -40,6 +40,11 @@ export function NumberField({
   }
 
   const save = () => {
+    // Nothing typed, nothing saved: what shows can be the default because the read failed.
+    if (draft === storedText) {
+      return;
+    }
+
     const v = draft.trim();
 
     if (v === "") {

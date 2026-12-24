@@ -8,6 +8,7 @@ import {
   useNarrow,
   T,
   btn,
+  composing,
   readJson,
   ACCENT,
   ACCENT_TEXT,
@@ -34,6 +35,7 @@ import { StarterCard } from "./settings-card.js";
 import { holdTimer } from "./hold-timer.js";
 import type { HoldTimer } from "./hold-timer.js";
 import { isNode } from "./dom-guards.js";
+import { updateRunEnd } from "../update.js";
 
 /** Slot wrapper: reads the live draft through dsh's own input hook before handing the card its props.
  *  The hook comes in as a prop, so the read has to happen in a component dsh renders, not in the
@@ -354,6 +356,10 @@ export function SteerCard({
       noteWithdrawn(body.ids);
     }
 
+    // The row an action ends takes its controls with it. Someone at the keyboard goes on in the
+    // composer; a tap does not, or a phone would open its keyboard.
+    const typing = document.activeElement?.matches(":focus-visible") === true;
+
     setBusy(id);
     setFailed(null);
 
@@ -372,12 +378,14 @@ export function SteerCard({
 
       if (!reply.ok) {
         setFailed({ id, text: steerFailureText(reply) });
+      } else if (typing && body.action !== "hold") {
+        document.querySelector<HTMLElement>("[data-composer-input]")?.focus();
       }
     } catch (error) {
       setFailed({
         id,
         text: t("main.steer.error", {
-          error: error instanceof Error ? error.message : String(error),
+          error: errorText(error),
         }),
       });
     } finally {
@@ -502,15 +510,21 @@ export function SteerCard({
               // oxlint-disable-next-line jsx-a11y/no-autofocus -- opened by the person's own click, so focus goes where they asked
               autoFocus
               value={value}
-              disabled={disabled}
+              // Not `disabled`: the hold's first draw comes while Edit is still out, and a disabled
+              // box cannot take the focus.
+              readOnly={disabled}
               rows={Math.min(8, Math.max(2, value.split("\n").length))}
               onChange={(e) => setDrafts((d) => ({ ...d, [h.id]: e.target.value }))}
               onKeyDown={(e) => {
+                if (disabled || composing(e.nativeEvent)) {
+                  return;
+                }
+
                 // dsh's QueueDock keys: Enter saves, Shift+Enter is a newline, Escape backs out.
                 if (e.key === "Escape") {
                   e.preventDefault();
                   void act(h.id, { action: "restore", holdId: h.id });
-                } else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                } else if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
                   save(h.id, h.text, hasFiles);
                 }
@@ -651,11 +665,14 @@ export function SteerCard({
 export function CompactCard({
   percent,
   tokens,
+  error,
   onCompact,
   onDismiss,
 }: {
   percent: number;
   tokens: number;
+  /** Why the last press sent nothing; "" when there is nothing to say. */
+  error: string;
   onCompact: () => void;
   onDismiss: () => void;
 }) {
@@ -719,6 +736,15 @@ export function CompactCard({
           </button>
         </span>
       </div>
+      {error !== "" && (
+        <div
+          role="alert"
+          data-omc-compact-error=""
+          style={{ color: T.err, fontSize: 12, marginTop: 4 }}
+        >
+          {t("main.compact.failed", { error })}
+        </div>
+      )}
     </div>
   );
 }
@@ -769,7 +795,12 @@ export function LimitCard({
           {resetsAt === null ? (
             ""
           ) : (
-            <span style={{ color: T.faint }}> · {resetText(resetsAt)}</span>
+            // Off: the time left is rewritten every minute, and the status around it would say the
+            // whole line again each time.
+            <span aria-live="off" style={{ color: T.faint }}>
+              {" "}
+              · {resetText(resetsAt)}
+            </span>
           )}
         </span>
         <button
@@ -812,6 +843,7 @@ export function SuggestionCard({
   onDismiss: () => void;
 }) {
   useLocale();
+  const still = useReducedMotion();
 
   return (
     <div
@@ -838,8 +870,9 @@ export function SuggestionCard({
         opacity: folded ? 0 : 1,
         overflow: "hidden",
         pointerEvents: folded ? "none" : undefined,
-        transition:
-          "max-height .35s ease, opacity .35s ease, padding .35s ease, border-width .35s ease",
+        transition: still
+          ? "none"
+          : "max-height .35s ease, opacity .35s ease, padding .35s ease, border-width .35s ease",
       }}
     >
       {/* Wraps on a phone: the text takes a line of its own under the label once the row is too
@@ -978,6 +1011,7 @@ interface UpdateOutcome {
   from: string | null;
   to: string | null;
   note?: string;
+  failed?: boolean;
 }
 
 /** The card above the composer when a newer Claude Code is out for the box this session runs on.
@@ -1045,6 +1079,13 @@ export function ClaudeUpdateCard({
     let live = true;
     const startedAt = Date.now();
 
+    /** Ends the wait after 200 s, whether the box still says busy or stopped answering at all. */
+    const giveUpLate = () => {
+      if (live && Date.now() - startedAt > 200_000) {
+        fail(t("main.update.noAnswer200"));
+      }
+    };
+
     const tick = async () => {
       try {
         const s = await readJson<{ busy: boolean; log: Array<UpdateOutcome> }>(await fetch(url));
@@ -1054,9 +1095,7 @@ export function ClaudeUpdateCard({
         }
 
         if (s.busy) {
-          if (Date.now() - startedAt > 200_000) {
-            fail(t("main.update.noAnswer200"));
-          }
+          giveUpLate();
 
           return;
         }
@@ -1070,9 +1109,10 @@ export function ClaudeUpdateCard({
         }
 
         setOutcome(last);
-        setPhase(last.ok ? "done" : last.to !== null && last.note ? "declined" : "failed");
+        setPhase(updateRunEnd(last));
       } catch {
-        // a missed poll is retried on the next tick
+        // a missed poll is retried on the next tick, up to the same limit
+        giveUpLate();
       }
     };
 
@@ -1317,7 +1357,6 @@ export function ClaudeUpdateCard({
           {phase === "idle" && (
             <button
               type="button"
-              aria-label={t("main.update.alwaysAria")}
               title={t("main.update.alwaysTitle")}
               onClick={() => start({ run: true, auto: true })}
               style={{

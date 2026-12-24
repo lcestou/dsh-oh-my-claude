@@ -3,12 +3,15 @@ import type { FsBox } from "./remote-fs.js";
 import type { JsonValue } from "./dsh.js";
 /** A decoded transcript line: any JSON object. Fields are read with narrowing, never assumed. */
 type Rec = Record<string, unknown>;
+/** Every row of a transcript's text, in order; a line that is not one is left out. */
+export declare const transcriptRows: (text: string) => Array<Rec>;
 /**
  * What a person typed, out of a prompt as the CLI stored it. dsh sends its own text in the same
  * user message: an approval-policy notice ahead of the prompt when the access mode changed, and its
  * runtime-context block after it. A Rewind row labelled with the raw text led with the notice
  * ("The approval policy changed from "never" to "ask" …") instead of the question asked, and
  * prompt recall brought a session's first prompt back with the block attached.
+ * A skill's text sent behind its `/name` line goes first, since it can hold any of the rest.
  * Text without these parts comes back trimmed and otherwise untouched, and so does text that
  * would be left empty.
  */
@@ -73,10 +76,10 @@ export type SeedBlock = {
  * Task reads the way the same run did while it was running instead of a call with nothing between
  * it and its result.
  */
-export declare function subagentText(text: string, limit?: number): string;
+export declare function subagentText(rows: ReadonlyArray<Rec>, limit?: number): string;
 /**
  * Fold each subagent's own text into the step that called it, right behind the Task call, which is
- * where the live run put it. `texts` is keyed by Task call id; a subagent whose file could not be
+ * where the live run put it. `texts` is what each said, by Task call id; a subagent whose file could not be
  * read is simply not there, and its call resumes the way it does today.
  */
 export declare function attachSubagents(folded: FoldedTranscript, texts: Map<string, string>): void;
@@ -140,6 +143,15 @@ export declare function typedMessagesOf(rec: Rec): Array<string>;
  *  sent, but never dropping a message the CLI removed: it keeps such a line and folds it at its own prompt
  *  arrival rather than showing a retraction. */
 export declare function foldTranscript(text: string): FoldedTranscript;
+/** `foldTranscript` for a file, or undefined when there is none. The file is read a piece at a time
+ *  and each row parsed as it arrives, so other sessions keep streaming meanwhile: read and folded
+ *  whole, a 308 MB transcript held the event loop for 2.6 s (2026-12-22). Throws what `readAt`
+ *  throws. */
+export declare function foldTranscriptAt(box: FsBox, path: string): Promise<FoldedTranscript | undefined>;
+/** Only the calls that make or cancel a schedule and their results, folded as one turn. Every other
+ *  line is passed over unparsed: a dsh start reads this for each session whose Claude is still
+ *  running, and whole transcripts of a busy day are gigabytes. */
+export declare function foldScheduleCalls(box: FsBox, path: string): Promise<FoldedTranscript | undefined>;
 /** One dsh session event as the seed writes it: the shapes dsh persists itself. */
 export interface SeedEvent {
     type: string;
@@ -201,7 +213,8 @@ export interface ForeignTurns {
  * and neither do SDK stamps: another program driving the CLI is not a person to echo, and a CLI
  * too old to keep the stamp it was given (a remote box's 2.1.123 writes sdk-cli for this plugin's own
  * child) would otherwise see its own dsh turns come back as terminal ones.
- * A prompt is running until an assistant row with a terminal `stop_reason` lands; it and what
+ * A prompt is running until an assistant row with a terminal `stop_reason` lands, or the row the CLI
+ * writes when the person interrupts it; it and what
  * follows wait for the next read, so a reply that writes a sentence, calls a tool, then writes the
  * rest is mirrored whole, not cut at the sentence.
  */

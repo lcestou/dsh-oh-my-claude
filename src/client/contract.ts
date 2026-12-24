@@ -215,7 +215,8 @@ export const DSH_CONTRACT: ReadonlyArray<ContractProbe> = [
     // running glyph, the node the accent rule in turn-status.tsx paints. dsh 0.2.3-alpha.3 drew it
     // as an svg and alpha.4 as a span; only the attribute pair survived, so that is the match.
     selector: '[role="treeitem"][data-omc-claude] [data-state="ongoing"][aria-hidden="true"]',
-    needs: '[role="treeitem"][data-omc-claude]',
+    // A row that waits for an answer shows dsh's warning dot instead of the running glyph.
+    needs: `[role="treeitem"][data-omc-claude]:not(:has([data-state="warning"]))`,
     detects: "exact",
   },
   {
@@ -243,6 +244,73 @@ export const DSH_CONTRACT: ReadonlyArray<ContractProbe> = [
     // on the toggle, so there the probe skips.
     selector: '[data-session-panel-toggle] > [aria-hidden="true"]:last-child',
     needs: "[data-session-panel-toggle][data-running]",
+    detects: "exact",
+  },
+  {
+    id: "send-button",
+    get breaks() {
+      return t("contract.sendButton");
+    },
+    scope: "always",
+    kind: "class",
+    selector: '[data-composer-card] button[class*="_primary"]',
+    needs: "[data-composer-input]",
+    detects: "exact",
+  },
+  {
+    id: "code-banner",
+    get breaks() {
+      return t("contract.codeBanner");
+    },
+    scope: "conversation",
+    kind: "data",
+    selector: ".md-code-block [data-code-block-banner]",
+    needs: '[class*="_markdown"] pre',
+    detects: "exact",
+  },
+  {
+    id: "chat-row-kind",
+    get breaks() {
+      return t("contract.chatRowKind");
+    },
+    scope: "conversation",
+    kind: "data",
+    selector: "[data-chat-flow-kind]",
+    needs: FINISHED_TURN,
+    detects: "exact",
+  },
+  {
+    id: "chat-row-key",
+    get breaks() {
+      return t("contract.chatRowKey");
+    },
+    scope: "conversation",
+    kind: "data",
+    selector: "[data-chat-flow-key]",
+    needs: FINISHED_TURN,
+    detects: "exact",
+  },
+  {
+    id: "turn-clock",
+    get breaks() {
+      return t("contract.turnClock");
+    },
+    scope: "conversation",
+    kind: "data",
+    selector: '[data-turn-tail] [data-clock="end"]',
+    needs: FINISHED_TURN,
+    detects: "exact",
+  },
+  {
+    id: "conversation-frame",
+    get breaks() {
+      return t("contract.conversationFrame");
+    },
+    scope: "conversation",
+    kind: "data",
+    // The three marks the selection buttons and the closing line find their own conversation by.
+    selector: "[data-conversation-session] [data-conversation-scroll]:has([data-composer-seat])",
+    needs: FINISHED_TURN,
     detects: "exact",
   },
 ] as const;

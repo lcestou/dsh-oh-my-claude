@@ -140,9 +140,11 @@ export interface RpcEnv {
      *  (`toolLoading: dsh`); otherwise Claude Code defers all of them behind its ToolSearch. */
     alwaysLoad?: boolean;
     log?: (level: string, msg: string) => void;
+    /** dsh's image store, for the images of a tool that runs here rather than in a live turn. */
+    attachments?: PluginContext["attachments"];
 }
 /** One JSON-RPC request against the tools visible to `agent`. Returns null for notifications. */
-export declare function handleRpc(msg: JsonRpcRequest, { tools, agent, signal, version, open, prompt, wait, relay, mode, hidden, alwaysLoad, log, }: RpcEnv): Promise<JsonRpcReply | null>;
+export declare function handleRpc(msg: JsonRpcRequest, { tools, agent, signal, version, open, prompt, wait, relay, mode, hidden, alwaysLoad, log, attachments, }: RpcEnv): Promise<JsonRpcReply | null>;
 /** What the adapter hands the bridge. */
 export interface BridgeOptions {
     log: (level: string, msg: string) => void;

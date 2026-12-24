@@ -1,4 +1,5 @@
 import { StampedLru } from "./prompt-fold-cache.js";
+import type { SearchRecord } from "./search.js";
 /** The records of transcripts searched before, by path, stamped `${mtimeMs}:${size}`. 64 MB covers
  *  every transcript on the owner's box; past it the least recently searched go first. */
 export declare const searchCache: StampedLru<readonly {
@@ -26,6 +27,10 @@ export declare function knownAbsent(path: string, stamp: string, word: string): 
 /** Records that grep found `word` absent from `path` at `stamp`, dropping the oldest word and the
  *  oldest transcript past their caps, and every word for a transcript that changed. */
 export declare function markAbsent(path: string, stamp: string, word: string): void;
+/** Every searchable record of a transcript on this PC, in order, read a piece at a time so the event loop runs
+ *  between pieces: one of 308 MB read whole held it for 0.8 s (2026-12-22). Undefined when the
+ *  file is gone or cannot be read, so a caller does not keep it as one with nothing to find. */
+export declare function searchRecordsAt(path: string): Promise<Array<SearchRecord> | undefined>;
 /**
  * Reads the records of `files` a search left unread past its cap, one file at a time and yielding
  * between files, so the next search over them answers from memory. One fill runs at a time; a

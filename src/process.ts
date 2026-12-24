@@ -10,6 +10,7 @@ import {
   renameSync,
   writeFileSync,
   unlinkSync,
+  rmSync,
 } from "node:fs";
 import { connect } from "node:net";
 import { homedir } from "node:os";
@@ -17,7 +18,7 @@ import { delimiter, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PassThrough, Writable } from "node:stream";
 import type { Readable } from "node:stream";
-import { createInterface } from "node:readline";
+import { jsonLine, readLines } from "./read-lines.js";
 import type {
   AskUserQuestionItem,
   ImageAttachmentRef,
@@ -25,10 +26,11 @@ import type {
   SubprocessRuntime,
 } from "./dsh.js";
 import type { ContextSizes, ContextSource } from "./context-sources.js";
+import { gitPath } from "./git-path.js";
 import { STATE_DIR } from "./state.js";
 import { SOCKET_PATH_MAX, keeperSocketPath } from "./keeper-socket.js";
 import { isWebUrl } from "./web-url.js";
-import { isJsonValue, isRec } from "./decode.js";
+import { isJsonValue, isRec, isResultLine, stringOf } from "./decode.js";
 import { SLICE_NAME } from "./subagent-hints.js";
 import { ScheduleHolds } from "./schedule-hold.js";
 
@@ -76,7 +78,9 @@ function toolResultBlockText(b: unknown): string {
  *  given, only `cli` is rewritten to sdk-cli in print mode, and an unknown one counts as `other` in
  *  its telemetry and as the plain CLI everywhere else. */
 export const CHILD_ENV = {
-  MCP_TOOL_TIMEOUT: "3600000",
+  // Past the hour dsh lets `wait_agent` wait: at exactly that, a full wait ended as a failed call,
+  // and took the calls made beside it along.
+  MCP_TOOL_TIMEOUT: "4200000",
   CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING: "1",
   CLAUDE_CODE_ENTRYPOINT: "dsh-oh-my-claude",
   // The CLI stops suggesting the next prompt once any plan window passes its 75% warning (its
@@ -297,6 +301,9 @@ export interface SubprocessHandle {
    *  on arrival. A keeper keeps a line until then and replays it to the next dsh; a plain child
    *  has nothing to keep. */
   ack?(index: number): void;
+  /** True while the child is still being started: it has read nothing, and `terminate` calls the
+   *  start off. Absent on a handle that is there at once. */
+  starting?(): boolean;
 }
 
 /** One line of the CLI's stream-json stdout, in the shapes this plugin reads. */
@@ -456,7 +463,13 @@ export type ClaudeEvent =
       /** Set when the frame belongs to a nested agent, as on `assistant` and `user` frames. */
       parent_tool_use_id?: string | null;
     }
-  | { type: "assistant"; message?: ClaudeAssistantMessage; parent_tool_use_id?: string | null }
+  | {
+      type: "assistant";
+      message?: ClaudeAssistantMessage;
+      parent_tool_use_id?: string | null;
+      /** The CLI's own sentence about a failed request, which the `result` frame repeats. */
+      is_api_error_message?: boolean;
+    }
   | {
       type: "user";
       /** Blocks for a tool result. A plain string for text the CLI wrote itself: a slash
@@ -476,12 +489,17 @@ export type ClaudeEvent =
       result?: unknown;
       errors?: Array<unknown>;
       api_error_status?: number;
+      /** Why the API refused the turn's last request, such as `usage_limit_reached`. */
+      api_error?: string;
       subtype?: string;
       /** The turn's accounting; an older CLI can leave any of these out. */
       total_cost_usd?: number;
       duration_ms?: number;
       duration_api_ms?: number;
       num_turns?: number;
+      /** What started the turn, when it was not a prompt: `task-notification` for a turn the CLI
+       *  ran by itself because a background task ended. A prompt's result has none (2.1.357). */
+      origin?: { kind?: string };
       /** The tool calls the turn's permission checks refused; a member can be null. */
       permission_denials?: Array<{
         tool_name?: string;
@@ -538,6 +556,8 @@ export type ClaudeEvent =
   | { type: "timeout" }
   /** A heartbeat the CLI (2.1.318) can send between turns; it carries nothing to draw. */
   | { type: "keep_alive" }
+  /** Where a stdin line that carries a uuid stands: `queued`, `started`, `completed`, `cancelled`. */
+  | { type: "command_lifecycle"; command_uuid?: string; state?: string }
   /** Queued by the adapter's idle watchdog shortly before it stops a silent process. */
   | { type: "idle_warning"; silentSeconds: number; leftSeconds: number }
   | RelayEvent;
@@ -1049,6 +1069,24 @@ export interface RewindResult {
   deletions?: number;
 }
 
+/** Make `id`, written from the messages `keys`, the prompt of the turn on `proc`, and forget where the
+ *  last one stood. With no `id` the turn has written none. Not a method: a process outlives a hot
+ *  reload of the plugin, and one started by the build before has only that build's methods. */
+export function trackPrompt(
+  proc: Pick<
+    ClaudeProcess,
+    "promptId" | "promptKeys" | "promptQueued" | "promptStarted" | "onPromptDropped"
+  >,
+  id: string | undefined,
+  keys: ReadonlySet<string> = new Set(),
+): void {
+  proc.promptId = id;
+  proc.promptKeys = keys;
+  proc.promptQueued = false;
+  proc.promptStarted = false;
+  proc.onPromptDropped = undefined;
+}
+
 /** Whether a `cancel_async_message` reply says the CLI gave the message back. False for anything
  *  else, including a reply shape a newer CLI changed, so a doubt reads as "already sent". */
 export function decodeCancelled(v: JsonValue | undefined): boolean {
@@ -1312,7 +1350,8 @@ const num = (x: JsonValue | undefined) => (typeof x === "number" ? x : 0);
 /** Return the string as-is, or undefined when the CLI omitted or mis-typed the field. */
 const str = (x: JsonValue | undefined) => (typeof x === "string" ? x : undefined);
 
-/** A `get_workspace_diff` answer as totals, per-file counts and hunks, skipping malformed entries. */
+/** A `get_workspace_diff` answer as totals, per-file counts and hunks, skipping malformed entries.
+ *  Paths lose git's quoting here, so every reader has the name the file has on disk. */
 export function decodeWorkspaceDiff(v: JsonValue | undefined): WorkspaceDiff {
   const outer = isRecord(v) ? v : {};
   const d = isRecord(outer.diff) ? outer.diff : outer;
@@ -1339,7 +1378,7 @@ export function decodeWorkspaceDiff(v: JsonValue | undefined): WorkspaceDiff {
         list.push({ oldStart: num(h.oldStart), newStart: num(h.newStart), lines });
       }
 
-      hunksByPath.set(entry.path, list);
+      hunksByPath.set(gitPath(entry.path), list);
     }
   }
 
@@ -1351,13 +1390,15 @@ export function decodeWorkspaceDiff(v: JsonValue | undefined): WorkspaceDiff {
         continue;
       }
 
+      const path = gitPath(f.path);
+
       files.push({
-        path: f.path,
+        path,
         added: num(f.added),
         removed: num(f.removed),
         binary: f.isBinary === true,
         untracked: f.isUntracked === true,
-        hunks: hunksByPath.get(f.path) ?? [],
+        hunks: hunksByPath.get(path) ?? [],
       });
     }
   }
@@ -1592,16 +1633,72 @@ export interface ElicitationRequest {
   requested_schema?: JsonValue;
 }
 
+/** One answer a field offers: the value its server expects and the words shown for it. */
+type SchemaChoice = { value: JsonValue; label: string };
+
 type SchemaProp = {
   key: string;
   type: string;
-  enum?: Array<string>;
+  /** What a list field holds, when its schema says so. */
+  itemType?: string;
+  /** Empty when the field takes free text. */
+  choices: Array<SchemaChoice>;
   title?: string;
   description?: string;
 };
 
+/** The words for a choice its schema gives no title. */
+const choiceText = (v: JsonValue): string => (typeof v === "string" ? v : JSON.stringify(v));
+
+/** The one type a schema allows beside null, or undefined when it names none or several. */
+const typeOf = (def: Record<string, JsonValue>): string | undefined => {
+  const named = (Array.isArray(def.type) ? def.type : [def.type]).filter(
+    (t) => typeof t === "string" && t !== "null",
+  );
+
+  return named.length === 1 ? str(named[0]) : undefined;
+};
+
+/** A field's schema with "or null" taken out, in either form a server writes it: a `type` list, or
+ *  an `anyOf` / `oneOf` entry of its own beside the real schema. Any other schema comes back as it
+ *  is; an unanswered field is left out of the reply. A null among the listed choices is not touched. */
+function withoutNull(def: Record<string, JsonValue>): Record<string, JsonValue> {
+  const type = typeOf(def);
+
+  if (type !== undefined) {
+    return { ...def, type };
+  }
+
+  const either = Array.isArray(def.anyOf) ? def.anyOf : def.oneOf;
+  const real = (Array.isArray(either) ? either : []).filter((o) => isRecord(o) && typeOf(o));
+  const [only] = real;
+
+  return real.length === 1 && isRecord(only) ? { ...only, ...def, type: typeOf(only) ?? "" } : def;
+}
+
+/** The choices a field's schema lists, in either form MCP has for them: `enum`, with `enumNames` for
+ *  the words, or `oneOf` / `anyOf` entries with a `const` and a `title`. A list field (`array`)
+ *  keeps them under `items`. */
+function schemaChoices(def: Record<string, JsonValue>): Array<SchemaChoice> {
+  const from = def.type === "array" && isRecord(def.items) ? def.items : def;
+
+  if (Array.isArray(from.enum)) {
+    const names = Array.isArray(from.enumNames) ? from.enumNames : [];
+
+    return from.enum.map((value, i) => ({ value, label: str(names[i]) ?? choiceText(value) }));
+  }
+
+  const listed = Array.isArray(from.oneOf) ? from.oneOf : from.anyOf;
+
+  return (Array.isArray(listed) ? listed : []).flatMap((o) =>
+    isRecord(o) && o.const !== undefined
+      ? [{ value: o.const, label: str(o.title) ?? choiceText(o.const) }]
+      : [],
+  );
+}
+
 /** Pull a schema's top-level properties out of an MCP elicitation request, or undefined when it has
- *  no usable properties or more than 20. */
+ *  none it can read or more than 20. An empty list is a form that asks only for a yes. */
 function schemaProps(schema: JsonValue | undefined): Array<SchemaProp> | undefined {
   const s = isRecord(schema) ? schema : {};
   const props = isRecord(s.properties) ? s.properties : undefined;
@@ -1612,16 +1709,18 @@ function schemaProps(schema: JsonValue | undefined): Array<SchemaProp> | undefin
 
   const out: Array<SchemaProp> = [];
 
-  for (const [key, def] of Object.entries(props)) {
-    if (!isRecord(def)) {
+  for (const [key, given] of Object.entries(props)) {
+    if (!isRecord(given)) {
       return undefined;
     }
 
+    const def = withoutNull(given);
     const type = typeof def.type === "string" ? def.type : "string";
-    const prop: SchemaProp = { key, type };
+    const prop: SchemaProp = { key, type, choices: schemaChoices(def) };
+    const itemType = isRecord(def.items) ? typeOf(def.items) : undefined;
 
-    if (Array.isArray(def.enum)) {
-      prop.enum = def.enum.map((e) => (typeof e === "string" ? e : JSON.stringify(e)));
+    if (itemType !== undefined) {
+      prop.itemType = itemType;
     }
 
     if (typeof def.title === "string") {
@@ -1635,13 +1734,13 @@ function schemaProps(schema: JsonValue | undefined): Array<SchemaProp> | undefin
     out.push(prop);
   }
 
-  return out.length > 0 && out.length <= 20 ? out : undefined;
+  return out.length <= 20 ? out : undefined;
 }
 
 /**
  * An MCP elicitation as dsh questions: one per top-level schema property. Enum and boolean
- * properties become choices, strings and numbers a custom answer. Undefined when the schema has
- * no usable properties, or the mode is not a form.
+ * properties become choices, strings and numbers a custom answer, and a form with no properties one
+ * yes or no. Undefined when the schema has no properties to read, or the mode is not a form.
  */
 export function elicitationQuestions(
   request: ElicitationRequest,
@@ -1658,17 +1757,21 @@ export function elicitationQuestions(
   }
 
   const header = request.display_name ?? request.mcp_server_name ?? "MCP server";
+  const yesNo = [{ label: "Yes" }, { label: "No" }];
+
+  if (props.length === 0) {
+    const question = request.message ?? header;
+
+    return [{ id: `${requestId}:`, header, question, options: yesNo, multiSelect: false }];
+  }
 
   return props.map((p, index) => {
     const item: AskUserQuestionItem = {
       id: `${requestId}:${p.key}`,
       header,
       question: p.title ?? p.description ?? p.key,
-      options:
-        p.type === "boolean"
-          ? [{ label: "Yes" }, { label: "No" }]
-          : (p.enum ?? []).map((label) => ({ label })),
-      multiSelect: false,
+      options: p.type === "boolean" ? yesNo : p.choices.map(({ label }) => ({ label })),
+      multiSelect: p.type === "array",
     };
 
     if (index === 0 && request.message) {
@@ -1679,46 +1782,101 @@ export function elicitationQuestions(
   });
 }
 
-/** dsh's answers → the elicitation result the CLI relays: accept with content, or cancel. */
+/** What a yes or no button, or a typed word, means; undefined for words that say neither. */
+const yesOrNo = (text: string): boolean | undefined =>
+  /^(yes|y|true|1|是)$/i.test(text) ? true : /^(no|n|false|0|否)$/i.test(text) ? false : undefined;
+
+/** Whether a schema type is answered with a number. */
+const isNumeric = (type: string | undefined): boolean => type === "number" || type === "integer";
+
+/** dsh's answers → the elicitation result the CLI relays: accept with content, or cancel. Each
+ *  value goes back as its schema types it; one that cannot is left out, for the server to refuse. */
 export function elicitationResult(
   request: ElicitationRequest,
   response: { answers?: Array<{ id: string; custom?: string; selected?: Array<string> }> },
   requestId: string,
 ): Record<string, JsonValue> {
-  const props = schemaProps(request.requested_schema) ?? [];
+  const props = schemaProps(request.requested_schema);
   const byId = new Map((response?.answers ?? []).map((a) => [a.id, a]));
   const content: Record<string, JsonValue> = {};
 
-  for (const p of props) {
-    const a = byId.get(`${requestId}:${p.key}`);
-    const raw = (typeof a?.custom === "string" && a.custom) || a?.selected?.[0] || "";
+  /** The answer given to one field: the typed one, else the first picked, else empty. */
+  const given = (key: string): string => {
+    const a = byId.get(`${requestId}:${key}`);
+
+    return ((typeof a?.custom === "string" && a.custom) || a?.selected?.[0] || "").trim();
+  };
+
+  if (props?.length === 0) {
+    const said = yesOrNo(given(""));
+
+    return said === undefined
+      ? { action: "cancel" }
+      : said
+        ? { action: "accept", content }
+        : { action: "decline" };
+  }
+
+  for (const p of props ?? []) {
+    const raw = given(p.key);
+
+    /** The value behind a picked label, which may be null; a typed word stands for itself. */
+    const valueOf = (word: string) => {
+      const choice = p.choices.find((c) => c.label === word);
+
+      return choice ? choice.value : word;
+    };
 
     if (raw === "") {
       continue;
     }
 
-    if (p.type === "boolean") {
-      content[p.key] = raw === "Yes";
-    } else if (p.type === "number" || p.type === "integer") {
-      const n = Number(raw);
+    if (p.type === "array") {
+      const a = byId.get(`${requestId}:${p.key}`);
+      const typed = (a?.custom ?? "").split(/[,，\n]/).map((w) => w.trim());
+      const words = new Set([...(a?.selected ?? []), ...typed]);
+      const values = [...words].flatMap((w) => (w ? [valueOf(w)] : []));
 
-      if (Number.isFinite(n)) {
+      const fit = isNumeric(p.itemType)
+        ? values.flatMap((v) => (v === null ? [v] : Number.isFinite(Number(v)) ? [Number(v)] : []))
+        : values;
+
+      if (fit.length > 0) {
+        content[p.key] = fit;
+      }
+    } else if (p.type === "boolean") {
+      const said = yesOrNo(raw);
+
+      if (said !== undefined) {
+        content[p.key] = said;
+      }
+    } else if (isNumeric(p.type)) {
+      const value = valueOf(raw);
+      const n = Number(value);
+
+      if (value === null) {
+        content[p.key] = value;
+      } else if (Number.isFinite(n)) {
         content[p.key] = n;
       }
     } else {
-      content[p.key] = raw;
+      content[p.key] = valueOf(raw);
     }
   }
 
   return Object.keys(content).length > 0 ? { action: "accept", content } : { action: "cancel" };
 }
 
-/** True for a `result` frame of any outcome; anything unparsable or of another type is false. */
-export function isResultLine(line: string): boolean {
+/** True for the CLI's notice that a background task ended; a text that mentions the name is not. */
+export function isTaskNotice(line: string): boolean {
+  if (!line.includes("task_notification")) {
+    return false;
+  }
+
   try {
     const parsed: unknown = JSON.parse(line);
 
-    return isRec(parsed) && parsed.type === "result";
+    return isRec(parsed) && parsed.type === "system" && parsed.subtype === "task_notification";
   } catch {
     return false;
   }
@@ -1985,12 +2143,16 @@ export interface TurnPrep {
   session?: { id: string; resuming: boolean };
   spec: ClaudeProcessSpec;
   accessMode?: string;
+  /** dsh's own name for the access preset when the turn was prepared, for the permission asks. */
+  preset?: string | undefined;
   input: string | null;
+  /** The uuid on `input`'s line, which the CLI's `command_lifecycle` frames name. */
+  promptId?: string;
   /** The context blocks the Settings switches withhold, read once when this turn was assembled. */
   drops?: ReadonlySet<ContextSource>;
   /** What Claude Code adds of its own this turn, so dsh's copies of it are left out (`NativeCopies`
    *  in adapter/prompt.ts; absent means both). */
-  copies?: { claudeMd: boolean; skills: boolean };
+  copies?: { claudeMd: boolean; skills: boolean | ReadonlyArray<string> };
   /** What each of those blocks cost this turn in characters, before any of them were withheld.
    *  Absent on a side call, which has no workspace to record a number against. */
   sizes?: ContextSizes;
@@ -2133,6 +2295,11 @@ export interface KeeperInfo {
   /** Who ended Claude: a kill message from dsh, Claude itself, the keeper crashing, or the keeper's
    *  orphan timer (nobody attached for orphanMs); null while it runs. */
   endedBy: "client" | "child" | "keeper-crash" | "orphan" | null;
+  /** Claude was given a prompt whose result no turn has used. False from a keeper that an older
+   *  plugin started, which does not say. */
+  prompted: boolean;
+  /** No user message ever reached this Claude. False from a keeper that does not say. */
+  unheard: boolean;
 }
 
 /** The keeper record in a spawn directory, or undefined when it is missing or damaged. */
@@ -2164,6 +2331,8 @@ export function readKeeperInfo(dir: string): KeeperInfo | undefined {
         p.endedBy === "orphan"
           ? p.endedBy
           : null,
+      prompted: p.prompted === true,
+      unheard: isRec(parsed) && parsed.heard === false,
     };
   } catch {
     return undefined;
@@ -2295,10 +2464,14 @@ function keeperLogTail(dir: string): string {
 /**
  * Attach to a keeper's socket and present it as a SubprocessHandle: stdin lines become `in`
  * messages, `out`/`err` lines feed the readable sides, `exit` settles `done`, terminate sends
- * `kill`. Rejects when the socket does not answer within `timeoutMs`. Records this process as the
- * keeper's holder (see `keeperHolder`).
+ * `kill`. Rejects when the socket does not answer within `timeoutMs`, or sooner once `gone` says
+ * the keeper ended. Records this process as the keeper's holder (see `keeperHolder`).
  */
-export function attachKeeper(dir: string, timeoutMs = 5000): Promise<SubprocessHandle> {
+export function attachKeeper(
+  dir: string,
+  timeoutMs = 5000,
+  gone: () => boolean = () => false,
+): Promise<SubprocessHandle> {
   const paths = keeperPaths(dir);
   const sockPath = readKeeperSpec(dir)?.sock ?? paths.sock;
 
@@ -2308,7 +2481,7 @@ export function attachKeeper(dir: string, timeoutMs = 5000): Promise<SubprocessH
     const tryConnect = () => {
       const sock = connect(sockPath);
       sock.once("error", () => {
-        if (Date.now() - started > timeoutMs) {
+        if (gone() || Date.now() - started > timeoutMs) {
           reject(new Error(`keeper at ${dir} did not answer${keeperLogTail(dir)}`));
         } else {
           setTimeout(tryConnect, 150);
@@ -2345,7 +2518,7 @@ export function attachKeeper(dir: string, timeoutMs = 5000): Promise<SubprocessH
           resolveDone?.({ exitCode: code, signal });
         };
 
-        createInterface({ input: sock, crlfDelay: Infinity }).on("line", (raw) => {
+        readLines(sock, (raw) => {
           // The peer is this plugin's keeper.ts; each field is checked before use.
           let msg: Record<string, unknown>;
 
@@ -2388,7 +2561,7 @@ export function attachKeeper(dir: string, timeoutMs = 5000): Promise<SubprocessH
 
             for (const line of text.split("\n")) {
               if (line !== "") {
-                sock.write(`${JSON.stringify({ t: "in", line: `${line}\n` })}\n`);
+                sock.write(jsonLine({ t: "in", line: `${line}\n` }));
               }
             }
 
@@ -2429,36 +2602,64 @@ export function attachKeeper(dir: string, timeoutMs = 5000): Promise<SubprocessH
 /**
  * A SubprocessHandle that is usable at once while the real one is still being attached: stdin
  * writes queue until then, stdout/stderr are piped through, done and terminate follow the real one.
+ * With `cancel`, a terminate that comes before the real one calls it and ends this handle at once;
+ * a real one that turns up all the same is ended, and what was queued for it is not written.
  */
-export function lazyHandle(pending: Promise<SubprocessHandle>): SubprocessHandle {
+export function lazyHandle(
+  pending: Promise<SubprocessHandle>,
+  cancel?: () => void,
+): SubprocessHandle {
   const stdout = new PassThrough();
   const stderr = new PassThrough();
   const queued: Array<string> = [];
   let real: SubprocessHandle | undefined;
   let killed = false;
+  let starting = cancel !== undefined;
+  let callOff: (() => void) | undefined;
+
+  const calledOff = new Promise<{ exitCode: number | null; signal: string | null }>((resolve) => {
+    callOff = () => {
+      starting = false;
+      stdout.end();
+      stderr.end();
+      resolve({ exitCode: -1, signal: null });
+    };
+  });
 
   const settled = pending.then(
     (h) => {
       real = h;
-      h.stdout.pipe(stdout);
-      h.stderr.pipe(stderr);
-
-      for (const line of queued) {
-        h.stdin.write(line);
-      }
-
-      queued.length = 0;
+      starting = false;
 
       if (killed) {
         h.terminate();
       }
 
+      if (killed && cancel) {
+        return h.done;
+      }
+
+      h.stdout.pipe(stdout);
+      h.stderr.pipe(stderr);
+
+      if (!killed) {
+        for (const line of queued) {
+          h.stdin.write(line);
+        }
+      }
+
+      queued.length = 0;
+
       return h.done;
     },
     (cause: unknown) => {
-      stderr.write(`keeper: ${errorText(cause)}\n`);
-      stdout.end();
-      stderr.end();
+      starting = false;
+
+      if (!stderr.writableEnded) {
+        stderr.write(`keeper: ${errorText(cause)}\n`);
+        stdout.end();
+        stderr.end();
+      }
 
       return { exitCode: -1, signal: null };
     },
@@ -2480,11 +2681,19 @@ export function lazyHandle(pending: Promise<SubprocessHandle>): SubprocessHandle
     stdin,
     stdout,
     stderr,
-    done: settled,
+    done: Promise.race([settled, calledOff]),
     terminate: () => {
+      const first = !killed;
       killed = true;
-      real?.terminate();
+
+      if (real) {
+        real.terminate();
+      } else if (cancel && first) {
+        cancel();
+        callOff?.();
+      }
     },
+    starting: () => starting,
     // stdout is the real handle's piped through, so its line indexes are the real one's.
     ack: (index) => real?.ack?.(index),
   };
@@ -2541,8 +2750,13 @@ export function scopeArgv(argv: Array<string>, unit: string, slice?: string): Ar
 /** Launch the keeper in its own systemd user scope when possible (a service restart's cgroup kill
  *  then misses it), else as a detached process with its own group. `slice` places the scope in that
  *  user slice (Settings → Lighter subagents); the detached fallback (macOS, Windows, no user bus) has no
- *  slices and ignores it. */
-export function launchKeeper(argv: Array<string>, unit: string, slice?: string): void {
+ *  slices and ignores it. `onGone` is called when the keeper has ended or could not be started. */
+export function launchKeeper(
+  argv: Array<string>,
+  unit: string,
+  slice?: string,
+  onGone: () => void = () => {},
+): void {
   /** Launch the keeper fully detached with stdio discarded, so it survives the parent that started
    *  it. */
   const detached = () => {
@@ -2551,12 +2765,12 @@ export function launchKeeper(argv: Array<string>, unit: string, slice?: string):
       stdio: "ignore",
     });
 
+    c.on("error", onGone);
+    c.on("exit", onGone);
     c.unref();
   };
 
   try {
-    const started = Date.now();
-
     const c = spawn("systemd-run", scopeArgv(argv, unit, slice), {
       detached: true,
       stdio: "ignore",
@@ -2570,8 +2784,10 @@ export function launchKeeper(argv: Array<string>, unit: string, slice?: string):
     // this every turn died as "keeper did not answer" (found 2026-09-21 running dsh under Electron
     // with a cleared environment). Decided on exit, not by a probe up front, so nothing blocks.
     c.on("exit", (code) => {
-      if (scopeFailed(code, Date.now() - started)) {
+      if (scopeFailed(code, existsSync(join(argv.at(-1) ?? "", "keeper.log")))) {
         detached();
+      } else {
+        onGone();
       }
     });
     c.unref();
@@ -2580,11 +2796,11 @@ export function launchKeeper(argv: Array<string>, unit: string, slice?: string):
   }
 }
 
-/** Whether a `systemd-run --scope` that exited with `code` after `elapsedMs` failed to start the
- *  keeper rather than outliving it. A keeper stays up at least three seconds after its Claude dies,
- *  so a non-zero exit inside two seconds is systemd-run refusing, not the keeper ending. */
-export function scopeFailed(code: number | null, elapsedMs: number): boolean {
-  return code !== 0 && code !== null && elapsedMs < 2000;
+/** Whether a `systemd-run --scope` that exited with `code` failed to start the keeper rather than
+ *  outliving it. `ran` is whether the keeper wrote its log, the first thing it does; time does not
+ *  tell, since a refusal can take seconds on a busy box. */
+export function scopeFailed(code: number | null, ran: boolean): boolean {
+  return code !== 0 && code !== null && !ran;
 }
 
 /**
@@ -2598,14 +2814,40 @@ export function scopeFailed(code: number | null, elapsedMs: number): boolean {
  */
 export const KEEPER_RUNTIME_FLAGS: ReadonlyArray<string> = ["--lite-mode"];
 
+/** How long a new keeper may take to answer. Normally about a second; 37 s was measured on
+ *  2026-12-23 on a box at load 130, where the former 8 s failed the turn. One that ends before it
+ *  answers fails at once (`launch`'s `onGone`), so only a slow start waits this long. */
+export const KEEPER_START_MS = 120_000;
+
+/** Make sure a keeper nobody waits for any more holds no Claude: one that has not read its spec yet
+ *  finds none and exits, and one that has started its Claude loses it, which ends the keeper too. */
+function dropKeeper(dir: string): void {
+  rmSync(keeperPaths(dir).spec, { force: true });
+
+  // -1 when the record has none, and `kill(-1)` is every process of this user: pidAlive refuses it.
+  const claudePid = readKeeperInfo(dir)?.claudePid ?? -1;
+
+  if (pidAlive(claudePid)) {
+    try {
+      process.kill(claudePid, "SIGTERM");
+    } catch {
+      // Already gone.
+    }
+  }
+}
+
 /**
  * Start a keeper for one Claude process and attach to it. `launch` runs the keeper command line
- * (plain detached spawn, or a systemd user scope so a service restart's cgroup kill misses it).
+ * (plain detached spawn, or a systemd user scope so a service restart's cgroup kill misses it) and
+ * calls its second argument if the keeper ends. A keeper given up on, because it is too slow or
+ * `signal` calls it off, is dropped (`dropKeeper`).
  */
 export async function spawnKeeper(
   dir: string,
   spec: KeeperSpec,
-  launch: (argv: Array<string>) => void,
+  launch: (argv: Array<string>, onGone: () => void) => void,
+  startMs = KEEPER_START_MS,
+  signal?: AbortSignal,
 ): Promise<SubprocessHandle> {
   const paths = { ...keeperPaths(dir), sock: keeperSocketPath(dir) };
   // Owner-only: the spec holds the child's whole environment, a login token and the bridge key
@@ -2626,9 +2868,20 @@ export async function spawnKeeper(
   // fileURLToPath, not `.pathname`: the pathname keeps %20 for a space and a leading slash before a
   // Windows drive letter, so the keeper script is not found under either.
   const keeperJs = fileURLToPath(new URL("./keeper.js", import.meta.url));
-  launch([process.execPath, ...KEEPER_RUNTIME_FLAGS, keeperJs, dir]);
+  let gone = false;
 
-  return attachKeeper(dir, 8000);
+  // Before it answers, so a second dsh booting this profile sees that somebody waits for it.
+  recordHolder(dir);
+  launch([process.execPath, ...KEEPER_RUNTIME_FLAGS, keeperJs, dir], () => {
+    gone = true;
+  });
+
+  try {
+    return await attachKeeper(dir, startMs, () => gone || signal?.aborted === true);
+  } catch (error) {
+    dropKeeper(dir);
+    throw error;
+  }
 }
 
 /** How a child is started: locally, or on a box over ssh. The adapter holds one per provider. */
@@ -2734,6 +2987,8 @@ export class ClaudeProcess {
   args: Array<string>;
   cwd: string;
   busy: boolean;
+  /** How many turns of this dsh have taken the process, a running one included. */
+  turnsRead = 0;
   /** A turn has taken this process and has not marked it `busy` yet: the spawn's own waits (the
    *  initialize reply, up to 15 s) come first. The spawn cap skips it meanwhile. Without this a
    *  second session starting in that gap evicted the newborn as the longest-idle process, and its
@@ -2795,6 +3050,8 @@ export class ClaudeProcess {
    *  init frame and an `assistant` frame saying "Compaction canceled."), which the next turn would
    *  otherwise read as its own and draw. */
   interruptMark?: number;
+  /** The interrupt's answer, when it landed with a turn still attached (`dropStoppedTail`). */
+  interruptAnswer?: string;
   /** A `/compact` dsh asked for (`compactOnCli`) is running. It holds `busy` like a turn, but no
    *  turn is reading: a line written to stdin now would start a turn of its own after it. */
   compacting: boolean = false;
@@ -2817,6 +3074,22 @@ export class ClaudeProcess {
    *  no live agent for the session. The next turn, which implies one, reconnects before its prompt
    *  goes out. */
   bridgeStale: boolean = false;
+  /** Reattached with the last dsh's turn cut short: that turn's messages are in dsh's log without a
+   *  reply, so dsh sends them again. Cleared by the next turn, which marks them as sent. */
+  cutTurn: boolean = false;
+  /** Claude is in a turn: it has written output of one and no `result` yet, or was reattached in the
+   *  middle of one. Says so for a turn it runs by itself too, which `busy` does not. */
+  turnOpen: boolean = false;
+  /** With `cutTurn`: that turn's prompt is known to be Claude's, or on its way to the box again, so
+   *  no output is needed as proof. A hold's record says so, and a keeper's. */
+  cutPromptHanded: boolean = false;
+  /** With `cutTurn`: this Claude never got a prompt, since the last dsh went down while it started.
+   *  It has nothing to show, so the turn is continued as one whose Claude is gone. */
+  unheard: boolean = false;
+  /** The messages (`steerKey`) of a turn that a person stopped after they were written. dsh sends
+   *  them again when the turn drew no reply, but the CLI keeps a stopped prompt, in its memory and
+   *  in its transcript (probed on 2.1.356). Cleared by the next turn. */
+  stoppedPrompt: ReadonlySet<string> | undefined = undefined;
   /** Set by the idle watchdog when it kills the process. */
   idleKilled: boolean = false;
   /** The silence it was allowed before that kill: longer while a tool call is out. */
@@ -2827,6 +3100,24 @@ export class ClaudeProcess {
    *  does: both end when the process does, so nothing has to remember to clear it. */
   mcpAsking: Set<string> = new Set();
   staleResults: number = 0;
+  /** The uuid of the prompt this turn wrote (`TurnPrep.promptId`); undefined on a turn that wrote
+   *  none. Kept across the steps of a turn, whose result can come several steps later. */
+  promptId: string | undefined;
+  /** The messages (`steerKey`) that prompt was written from. */
+  promptKeys: ReadonlySet<string> = new Set();
+  /**
+   * That prompt waits in the CLI behind a turn the CLI runs by itself: resumed with a background
+   * command left over, it answers that notice first. A `result` marked with an `origin` then ends
+   * only the CLI's own turn. The mark alone does not tell: a prompt written while such a turn runs a
+   * tool is taken into it, and its one result, marked the same, is the prompt's answer too (probed
+   * 2026-12-23 on 2.1.250, 2.1.299 and 2.1.357; 2.1.200 sends no such frames, and nothing is skipped).
+   */
+  promptQueued: boolean = false;
+  /** The CLI has begun to answer that prompt. Noted as the frame arrives, read by a turn or not. */
+  promptStarted: boolean = false;
+  /** Called once when the CLI gives that prompt up before beginning it: it is in neither Claude's
+   *  memory nor its transcript. Set by a Stop, forgotten with the next prompt. */
+  onPromptDropped: (() => void) | undefined = undefined;
   /** When this turn's prompt was written, for time-to-first-token; 0 once a result has read it. */
   promptSentAt: number = 0;
   /** `total_cost_usd` and `duration_api_ms` as of the last result frame. Both are running totals
@@ -2867,6 +3158,12 @@ export class ClaudeProcess {
    *  the adapter compares against before sending dsh's rename back, so an echo of a rename the
    *  host itself sent costs no second write. */
   title?: string;
+  /** The mode dsh last chose for this process: the one it was launched in, or the last one sent to
+   *  it; empty while the last one sent has no yes. `liveMode` differs while Claude is in plan mode by
+   *  itself. */
+  askedMode: string;
+  /** Fires each time the CLI reports its permission mode, after `liveMode` took it. */
+  onMode?: () => void;
   /** Fires after `title` changes, so the adapter can rename dsh's session to match. */
   onTitle?: (title: string) => void;
   /** A result line passed since the last prompt went out. A suggestion is stored only then: the
@@ -2893,6 +3190,7 @@ export class ClaudeProcess {
   }) {
     this.spec = spec;
     this.liveMode = spec.mode;
+    this.askedMode = spec.mode;
     this.args = args;
     this.cwd = cwd;
     this.busy = false;
@@ -2908,9 +3206,8 @@ export class ClaudeProcess {
     this.child.stderr?.on("data", (d) => {
       this.stderr = (this.stderr + d).slice(-2000);
     });
-    const rl = createInterface({ input: this.child.stdout, crlfDelay: Infinity });
     let lineIndex = 0;
-    rl.on("line", (line) => {
+    readLines(this.child.stdout, (line) => {
       const index = lineIndex++;
       // The CLI's own mode changes (EnterPlanMode, an approved plan) reach the plugin only here;
       // the bridge's plan-mode gate reads liveMode. The frame still queues as before.
@@ -2918,6 +3215,7 @@ export class ClaudeProcess {
 
       if (reported !== undefined) {
         this.liveMode = reported;
+        this.onMode?.();
       }
 
       this.schedules.note(line);
@@ -2970,11 +3268,22 @@ export class ClaudeProcess {
         }
       }
 
+      if (line.includes('"command_lifecycle"')) {
+        this.notePromptState(line);
+      }
+
       // Output of a turn the CLI is running counts as use, so the idle reaper never ends a process
       // mid-turn only because no dsh turn is attached to it: an adopted keeper whose drain wake gave
       // up, or a tool that outlasts the drain window after a restart (#241 review).
       if (TURN_FRAME_TEXT.test(line)) {
         this.lastUsed = Date.now();
+
+        // A background subagent's frames name the call they belong to and come after the turn too.
+        if (isResultLine(line)) {
+          this.turnOpen = false;
+        } else if (!line.includes('"parent_tool_use_id":"')) {
+          this.turnOpen = true;
+        }
       }
 
       // Only nextEvent takes from the queue, and it takes lines in the order they were queued.
@@ -3036,13 +3345,74 @@ export class ClaudeProcess {
 
     this.child.stdin.write(line);
 
+    if (line.includes('"control_response"')) {
+      this.answered(line);
+    }
+
     return true;
+  }
+
+  /** The stdout index of each request of the CLI's that has no answer yet, by request id. */
+  private readonly asked = new Map<string, number>();
+
+  /** An answer went out: the request it names counts as used now. Until then the keeper keeps it,
+   *  so a dsh that goes down with the dialog open leaves it for the next one to show. */
+  private answered(line: string): void {
+    const parsed: unknown = JSON.parse(line);
+    const id = isRec(parsed) && isRec(parsed.response) ? stringOf(parsed.response.request_id) : "";
+    this.release(id ?? "");
+  }
+
+  /** Mark one held request as used, if it is held: answered, or withdrawn by the CLI. */
+  private release(requestId: string): void {
+    const index = this.asked.get(requestId);
+
+    if (index !== undefined) {
+      this.asked.delete(requestId);
+      this.used(index);
+    }
+  }
+
+  /** Whether the child is still being started: Claude has read nothing yet. */
+  get starting(): boolean {
+    return this.alive && this.child.starting?.() === true;
   }
 
   /** Terminate the child while it is alive, so killing an already-dead process is a no-op. */
   kill() {
     if (this.alive) {
       this.child.terminate();
+    }
+  }
+
+  /** Follow this turn's prompt through its `command_lifecycle` frames. `cancelled` also ends a prompt
+   *  that was stopped while Claude answered it, so it means "given up" only with no `started` before.
+   *  The reply to `cancel_async_message` does not tell: 2.1.357 answers `cancelled: false` and drops
+   *  the prompt all the same (probed 2026-12-23). A line that is not JSON is left to the queue. */
+  private notePromptState(line: string): void {
+    let frame: unknown;
+
+    try {
+      frame = JSON.parse(line);
+    } catch {
+      return;
+    }
+
+    if (
+      !isRec(frame) ||
+      frame.type !== "command_lifecycle" ||
+      this.promptId === undefined ||
+      frame.command_uuid !== this.promptId
+    ) {
+      return;
+    }
+
+    if (frame.state === "started") {
+      this.promptStarted = true;
+    } else if (frame.state === "cancelled" && !this.promptStarted) {
+      const dropped = this.onPromptDropped;
+      this.onPromptDropped = undefined;
+      dropped?.();
     }
   }
 
@@ -3175,14 +3545,16 @@ export class ClaudeProcess {
           this.queue.lines.length - 1,
         );
 
-        this.queue.lines.splice(from);
+        const spent = this.queue.lines.splice(from).filter((l) => typeof l === "string").length;
 
-        for (const index of this.queuedIndexes.splice(from)) {
+        // Counted from the end: an injected line has no index, so the two lists can differ in length.
+        for (const index of this.queuedIndexes.splice(-spent)) {
           this.used(index);
         }
       }
 
       this.interruptMark = undefined;
+      this.interruptAnswer = this.busy ? line : undefined;
 
       return;
     }
@@ -3313,6 +3685,51 @@ export class ClaudeProcess {
     }
 
     return open;
+  }
+
+  /** Called as a turn closes. The answer to its Stop can land in that same moment: `busy` still set,
+   *  so `noteIdleResult` left it to the turn, which reads no more. What is unread up to and with
+   *  that answer is the stopped turn's, and the next turn would draw it as its own. Kept for that
+   *  next turn: the rest of a background reply the stopped turn had not read to its end
+   *  (`staleResults`), and the notice that a background task ended. */
+  dropStoppedTail() {
+    const at = this.interruptAnswer ? this.queue.lines.lastIndexOf(this.interruptAnswer) : -1;
+    this.interruptAnswer = undefined;
+
+    if (at === -1) {
+      return;
+    }
+
+    const unread = this.queue.lines.splice(0, at + 1);
+
+    const older = unread
+      .slice(0, at)
+      .flatMap((l, i) => (typeof l === "string" && isResultLine(l) ? [i] : []))
+      .slice(0, this.staleResults);
+
+    const keepTo = older.at(-1) ?? -1;
+    const kept: typeof unread = [];
+    const keptIndexes: Array<number> = [];
+
+    for (const [i, line] of unread.entries()) {
+      const keep = i <= keepTo || (typeof line === "string" && isTaskNotice(line));
+
+      if (keep) {
+        kept.push(line);
+      }
+
+      // An injected line is an object and has no index of its own.
+      const index = typeof line === "string" ? this.queuedIndexes.shift() : undefined;
+
+      if (index !== undefined && keep) {
+        keptIndexes.push(index);
+      } else if (index !== undefined) {
+        this.used(index);
+      }
+    }
+
+    this.queue.lines.unshift(...kept);
+    this.queuedIndexes.unshift(...keptIndexes);
   }
 
   /** Count buffered `result` events with no turn reading them, so the loop can tell a real reply
@@ -3457,19 +3874,39 @@ export class ClaudeProcess {
 
       const index = this.queuedIndexes.shift();
 
-      if (index !== undefined) {
-        this.used(index);
-      }
-
       try {
         const parsed: unknown = JSON.parse(line);
 
         if (isClaudeEvent(parsed)) {
+          if (parsed.type === "control_request" && index !== undefined) {
+            this.asked.set(parsed.request_id, index);
+          } else if (index !== undefined) {
+            this.used(index);
+          }
+
+          if (parsed.type === "control_cancel_request") {
+            this.release(parsed.request_id);
+          } else if (
+            parsed.type === "command_lifecycle" &&
+            parsed.command_uuid !== undefined &&
+            parsed.command_uuid === this.promptId
+          ) {
+            this.promptQueued = parsed.state === "queued";
+          }
+
           return parsed;
+        }
+
+        if (index !== undefined) {
+          this.used(index);
         }
 
         this.stray = (this.stray + line + "\n").slice(-2000);
       } catch {
+        if (index !== undefined) {
+          this.used(index);
+        }
+
         this.stray = (this.stray + line + "\n").slice(-2000);
       }
     }

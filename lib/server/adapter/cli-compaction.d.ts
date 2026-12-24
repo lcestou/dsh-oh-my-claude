@@ -1,3 +1,4 @@
+import type { LooseMessage } from "./prompt.js";
 /** How one dsh compaction request is answered. `reuse`: the summary of a compaction the CLI made
  *  that dsh has not taken yet. `cli`: run `/compact` on the session's CLI now. `refuse`: fail the
  *  request, which dsh logs and steps past; `owe` asks for the compaction once the agent is idle.
@@ -59,3 +60,10 @@ export declare const cliMidTurn: (proc: {
  *  turn they arise in, so asked before `midTurn` they would run the one-shot summarizer ahead of
  *  every step of it, and that never lowers the figure dsh reads. */
 export declare function compactionRoute(facts: CompactionFacts): CompactionRoute;
+/** Whether a person's message is a `/compact` line, with or without instructions. */
+export declare const isCompactLine: (m: LooseMessage) => boolean;
+/** `messages` without a `/compact` that got no reply when something else the person typed goes out
+ *  with it: one a Stop took back, or whose turn failed. Joined into one prompt, Claude Code reads
+ *  everything after `/compact` as instructions for the summary, and the other message would never be
+ *  answered. Alone, or beside a notice only, it stays. */
+export declare function withoutOvertakenCompact<T extends LooseMessage>(messages: Array<T>): Array<T>;

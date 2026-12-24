@@ -157,9 +157,13 @@ const turn = (id: string): SessionOptions => ({
 
   // No signal of its own: the gate still gets one (a timeout), not undefined.
   void a.revive("s4");
-  await new Promise((resolve) => {
-    setTimeout(resolve, 10);
-  });
+
+  for (let i = 0; i < 400 && seen.length < 2; i++) {
+    await new Promise((resolve) => {
+      setTimeout(resolve, 5);
+    });
+  }
+
   assert.notEqual(seen[1], undefined, "a revive without a Stop still has a bounded wait");
 }
 
@@ -386,3 +390,5 @@ const turn = (id: string): SessionOptions => ({
   assert.equal(got, proc, "a busy live process still answers the revive");
   a.processes.delete(registryKey("claude-code", "s12"));
 }
+
+process.exit(0); // the fake never answers `list_models`, whose 10 s timer would hold the run open

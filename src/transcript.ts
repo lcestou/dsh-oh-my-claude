@@ -6,7 +6,7 @@ import { TYPED_META, isTypedSteerUuid } from "./typed-steers.js";
 import { stringOf, isJsonValue } from "./decode.js";
 import { open, readdir, stat } from "node:fs/promises";
 import type { Stats } from "node:fs";
-import { readAt } from "./remote-fs.js";
+import { eachLineAt } from "./remote-fs.js";
 import type { FsBox } from "./remote-fs.js";
 import { join, resolve } from "./host-path.js";
 import type { JsonValue } from "./dsh.js";
@@ -60,6 +60,13 @@ const parseLine = (line: string): Rec | undefined => {
   }
 };
 
+/** Every row of a transcript's text, in order; a line that is not one is left out. */
+export const transcriptRows = (text: string): Array<Rec> =>
+  stripBom(text)
+    .split("\n")
+    .map(parseLine)
+    .filter((rec) => rec !== undefined);
+
 /** A row's timestamp in epoch milliseconds, or `fallback` when it has none that parses. */
 const timeOf = (rec: Rec | undefined, fallback: number): number => {
   const t = Date.parse(typeof rec?.timestamp === "string" ? rec.timestamp : "");
@@ -88,12 +95,28 @@ function promptText(content: unknown): string {
   return texts.join("\n");
 }
 
+/** A skill's text as dsh, and `skillContent` after it, writes it behind a `/name` line. */
+const SKILL_BLOCK =
+  /(?:^|\n\n)<skill_content name="([^"\n]*)">\n<skill_resources>\n[\s\S]*?\n<\/skill_instructions>\n<\/skill_content>(?=\n\n|$)/g;
+
+/** `text` without the skill blocks sent along with it. A block whose `/name` is nowhere in the rest
+ *  was not sent that way, so it is something a person pasted and stays. dsh takes a `/name` only
+ *  with space around it, so one inside a path does not count. */
+const withoutSkillBlocks = (text: string): string => {
+  const words = new Set(text.replaceAll(SKILL_BLOCK, "").split(/\s+/));
+
+  return text.replaceAll(SKILL_BLOCK, (block: string, name: string) =>
+    words.has(`/${name}`) ? "" : block,
+  );
+};
+
 /**
  * What a person typed, out of a prompt as the CLI stored it. dsh sends its own text in the same
  * user message: an approval-policy notice ahead of the prompt when the access mode changed, and its
  * runtime-context block after it. A Rewind row labelled with the raw text led with the notice
  * ("The approval policy changed from "never" to "ask" …") instead of the question asked, and
  * prompt recall brought a session's first prompt back with the block attached.
+ * A skill's text sent behind its `/name` line goes first, since it can hold any of the rest.
  * Text without these parts comes back trimmed and otherwise untouched, and so does text that
  * would be left empty.
  */
@@ -101,7 +124,7 @@ export const typedPrompt = (text: string): string => {
   // dsh's block starts on a line of its own after a blank line; the words mid-prompt are a person's.
   // dsh 0.2.2 follows the marker with "This snapshot supersedes earlier runtime-context snapshots."
   // on the same line, so the cut takes the rest of that line, not only a bare marker.
-  const typed = text
+  const typed = withoutSkillBlocks(text)
     .replace(/\n\nCurrent runtime context\.[^\n]*\n[\s\S]*$/, "")
     // dsh-agent-loop's runtime-context snapshot (`runtime-context.ts`, already in dsh 0.2.2-rc.5):
     // one `<system-reminder>` that opens "The following information describes your current
@@ -623,13 +646,11 @@ const agentIdOf = (result: unknown): string | undefined => {
  * Task reads the way the same run did while it was running instead of a call with nothing between
  * it and its result.
  */
-export function subagentText(text: string, limit = SUBAGENT_TEXT_LIMIT): string {
+export function subagentText(rows: ReadonlyArray<Rec>, limit = SUBAGENT_TEXT_LIMIT): string {
   const said: Array<string> = [];
 
-  for (const line of stripBom(text).split("\n")) {
-    const rec = parseLine(line);
-
-    if (rec?.type !== "assistant") {
+  for (const rec of rows) {
+    if (rec.type !== "assistant") {
       continue;
     }
 
@@ -645,7 +666,7 @@ export function subagentText(text: string, limit = SUBAGENT_TEXT_LIMIT): string 
 
 /**
  * Fold each subagent's own text into the step that called it, right behind the Task call, which is
- * where the live run put it. `texts` is keyed by Task call id; a subagent whose file could not be
+ * where the live run put it. `texts` is what each said, by Task call id; a subagent whose file could not be
  * read is simply not there, and its call resumes the way it does today.
  */
 export function attachSubagents(folded: FoldedTranscript, texts: Map<string, string>): void {
@@ -664,13 +685,7 @@ export function attachSubagents(folded: FoldedTranscript, texts: Map<string, str
           continue;
         }
 
-        const file = texts.get(block.id);
-
-        if (file === undefined) {
-          continue;
-        }
-
-        const said = subagentText(file);
+        const said = texts.get(block.id);
 
         if (said) {
           step.content.splice(i + 1, 0, { type: "reasoning", text: `↳ subagent\n${said}` });
@@ -773,12 +788,10 @@ const queueKey = (text: string): string => text.trim().slice(0, 200);
  *  canonical one, since it sits where the CLI actually delivered the message, so the queue row is
  *  skipped wherever its text turns up there, and kept where it does not, which is the case this
  *  reads queue rows for at all. */
-const deliveredAsPrompt = (text: string): Set<string> => {
+const deliveredAsPrompt = (rows: ReadonlyArray<Rec | undefined>): Set<string> => {
   const out = new Set<string>();
 
-  for (const line of stripBom(text).split("\n")) {
-    const rec = parseLine(line);
-
+  for (const rec of rows) {
     if (rec?.type !== "user") {
       continue;
     }
@@ -832,13 +845,11 @@ export function typedMessagesOf(rec: Rec): Array<string> {
 
 /** The uuids of a transcript's user rows: a marked mid-turn message the CLI delivered as a prompt
  *  of its own has one under its stdin line's uuid. */
-const userRowUuids = (text: string): Set<string> => {
+const userRowUuids = (rows: ReadonlyArray<Rec>): Set<string> => {
   const out = new Set<string>();
 
-  for (const line of stripBom(text).split("\n")) {
-    const rec = parseLine(line);
-
-    if (rec?.type === "user" && typeof rec.uuid === "string") {
+  for (const rec of rows) {
+    if (rec.type === "user" && typeof rec.uuid === "string") {
       out.add(rec.uuid);
     }
   }
@@ -851,9 +862,87 @@ const userRowUuids = (text: string): Set<string> => {
  *  sent, but never dropping a message the CLI removed: it keeps such a line and folds it at its own prompt
  *  arrival rather than showing a retraction. */
 export function foldTranscript(text: string): FoldedTranscript {
+  return foldRows(transcriptRows(text));
+}
+
+/** `foldTranscript` for a file, or undefined when there is none. The file is read a piece at a time
+ *  and each row parsed as it arrives, so other sessions keep streaming meanwhile: read and folded
+ *  whole, a 308 MB transcript held the event loop for 2.6 s (2026-12-22). Throws what `readAt`
+ *  throws. */
+export async function foldTranscriptAt(
+  box: FsBox,
+  path: string,
+): Promise<FoldedTranscript | undefined> {
+  const rows = await rowsAt(box, path);
+
+  return rows && foldRows(rows);
+}
+
+/** `transcriptRows` for a file read a piece at a time, or undefined when there is none. */
+async function rowsAt(box: FsBox, path: string): Promise<Array<Rec> | undefined> {
+  const rows: Array<Rec> = [];
+
+  const found = await eachLineAt(box, path, (line) => {
+    const rec = parseLine(stripBom(line));
+
+    if (rec) {
+      rows.push(rec);
+    }
+  });
+
+  return found ? rows : undefined;
+}
+
+/** A line that calls one of the CLI's schedule tools; its list of tools names them without an input. */
+const SCHEDULE_CALL = /"name":"(?:CronCreate|CronDelete|ScheduleWakeup)","input"/;
+
+/** Only the calls that make or cancel a schedule and their results, folded as one turn. Every other
+ *  line is passed over unparsed: a dsh start reads this for each session whose Claude is still
+ *  running, and whole transcripts of a busy day are gigabytes. */
+export async function foldScheduleCalls(
+  box: FsBox,
+  path: string,
+): Promise<FoldedTranscript | undefined> {
+  // A step needs a turn to stand in; nobody reads this one's prompt.
+  const rows: Array<Rec> = [{ type: "user", message: { content: "schedules" } }];
+  const made = new Set<string>();
+
+  const found = await eachLineAt(box, path, (line) => {
+    // The plain search first: it passes over a long line several times faster than the pattern.
+    const calls =
+      (line.includes('"Cron') || line.includes('"ScheduleWakeup"')) && SCHEDULE_CALL.test(line);
+
+    const answers =
+      !calls &&
+      made.size > 0 &&
+      [...line.matchAll(/"tool_use_id":"([^"]+)"/g)].some((m) => made.has(m[1] ?? ""));
+
+    if (!calls && !answers) {
+      return;
+    }
+
+    const rec = parseLine(line);
+
+    if (!rec) {
+      return;
+    }
+
+    rows.push(rec);
+
+    for (const [, id] of calls ? line.matchAll(/"id":"([^"]+)"/g) : []) {
+      made.add(id ?? "");
+    }
+  });
+
+  return found ? foldRows(rows) : undefined;
+}
+
+/** The fold itself, over rows already parsed: it looks at them three times, and parsing them again
+ *  for each look was most of what a long transcript cost. */
+function foldRows(rows: ReadonlyArray<Rec>): FoldedTranscript {
   const turns: Array<FoldedTurn> = [];
-  const delivered = deliveredAsPrompt(text);
-  const promptUuids = userRowUuids(text);
+  const delivered = deliveredAsPrompt(rows);
+  const promptUuids = userRowUuids(rows);
   let cur: FoldedTurn | undefined;
   let title: string | undefined;
   let command = "";
@@ -889,10 +978,8 @@ export function foldTranscript(text: string): FoldedTranscript {
     cur = { id, time: at, content: [{ type: "text", text: joined }], steps: [], steer: true };
   };
 
-  for (const line of stripBom(text).split("\n")) {
-    const rec = parseLine(line);
-
-    if (!rec || rec.isSidechain) {
+  for (const rec of rows) {
+    if (rec.isSidechain) {
       continue;
     }
 
@@ -1445,30 +1532,33 @@ const SDK_STAMPS = new Set(["sdk-cli", "sdk-ts", "sdk-py"]);
  * and neither do SDK stamps: another program driving the CLI is not a person to echo, and a CLI
  * too old to keep the stamp it was given (a remote box's 2.1.123 writes sdk-cli for this plugin's own
  * child) would otherwise see its own dsh turns come back as terminal ones.
- * A prompt is running until an assistant row with a terminal `stop_reason` lands; it and what
+ * A prompt is running until an assistant row with a terminal `stop_reason` lands, or the row the CLI
+ * writes when the person interrupts it; it and what
  * follows wait for the next read, so a reply that writes a sentence, calls a tool, then writes the
  * rest is mirrored whole, not cut at the sentence.
  */
 export function foreignTurns(text: string, own: string): ForeignTurns {
-  const lines: Array<string> = [];
+  const rows: Array<Rec> = [];
   const stamps = new Set<string>();
   let offset = 0;
-  let pending: { at: number; line: number } | undefined;
+  let pending: { at: number; row: number } | undefined;
   let lastPromptAt: number | undefined;
   let firstEnd: number | undefined;
-  const delivered = deliveredAsPrompt(text);
+  const lines = text.split("\n");
+  const parsed = lines.map(parseLine);
+  const delivered = deliveredAsPrompt(parsed);
 
-  for (const l of text.split("\n")) {
-    const e = parseLine(l);
+  for (const [i, l] of lines.entries()) {
+    const e = parsed[i];
     // A queued message carries no stamp to judge it by, only its text. Nothing this plugin drives
     // queues anything. dsh sends one prompt per turn over stream-json, and the queue is the
     // terminal's own, so a queue row is a person at a terminal, which is exactly what to mirror.
     const queued = e ? queuedPrompt(e) : undefined;
 
-    if (queued !== undefined && !delivered.has(queueKey(queued))) {
-      pending = { at: offset, line: lines.length };
+    if (e && queued !== undefined && !delivered.has(queueKey(queued))) {
+      pending = { at: offset, row: rows.length };
       lastPromptAt = offset;
-      lines.push(l);
+      rows.push(e);
     } else if (
       typeof e?.entrypoint === "string" &&
       e.entrypoint !== own &&
@@ -1477,39 +1567,42 @@ export function foreignTurns(text: string, own: string): ForeignTurns {
       stamps.add(e.entrypoint);
       const content = isRec(e.message) ? e.message.content : undefined;
 
+      // Esc in the terminal. The CLI writes this row and no closing reply, so the turn is over here.
+      if (e.type === "user" && CLI_ECHO.test(promptText(content))) {
+        pending = undefined;
+        firstEnd ??= offset + Buffer.byteLength(l) + 1;
+      }
       // A compaction summary sits inside the turn it interrupted: taken as a prompt, it cut the
       // batch there, and the fold, which opens no turn on it, then had no turn for the steps after.
-      if (
+      else if (
         e.type === "user" &&
         isPromptContent(content) &&
         !isSystemPrompt(e) &&
         e.isCompactSummary !== true
       ) {
-        pending = { at: offset, line: lines.length };
+        pending = { at: offset, row: rows.length };
         lastPromptAt = offset;
       } else if (e.type === "assistant" && endsTurn(isRec(e.message) ? e.message : undefined)) {
         pending = undefined;
         firstEnd ??= offset + Buffer.byteLength(l) + 1;
       }
 
-      lines.push(l);
+      rows.push(e);
     }
 
     offset += Buffer.byteLength(l) + 1;
   }
 
-  const done = pending ? lines.slice(0, pending.line) : lines;
+  const done = pending ? rows.slice(0, pending.row) : rows;
   const consumed = pending?.at ?? Buffer.byteLength(text);
   // The unfinished turn at the tail, folded up to whatever completed steps it has so far, so a live
   // stream can render it while it grows. foldTranscript drops a trailing prompt with no step, so a
   // just-typed prompt with no reply yet yields nothing here until its first step lands.
-  const runningLines = pending ? lines.slice(pending.line) : [];
-
-  const running =
-    runningLines.length > 0 ? foldTranscript(runningLines.join("\n")).turns[0] : undefined;
+  const runningRows = pending ? rows.slice(pending.row) : [];
+  const running = runningRows.length > 0 ? foldRows(runningRows).turns[0] : undefined;
 
   return {
-    turns: done.length === 0 ? [] : foldTranscript(done.join("\n")).turns,
+    turns: done.length === 0 ? [] : foldRows(done).turns,
     consumed,
     firstEnd: firstEnd ?? consumed,
     stamps,
@@ -1676,15 +1769,9 @@ export async function readTranscript(
   box: FsBox,
   path: string,
 ): Promise<FoldedTranscript | undefined> {
-  const file = await readAt(box, path);
+  const folded = await foldTranscriptAt(box, path);
 
-  if (file === null) {
-    return undefined;
-  }
-
-  const folded = foldTranscript(file.text);
-
-  if (folded.agents.size === 0) {
+  if (folded === undefined || folded.agents.size === 0) {
     return folded;
   }
 
@@ -1694,10 +1781,10 @@ export async function readTranscript(
     [...folded.agents].map(async ([callId, agentId]) => {
       // A subagent file that is not there is normal: the directory is a 2.1 addition, and a run the
       // CLI never finished writing has none. The Task call resumes without its text either way.
-      const text = await readAt(box, join(dir, `agent-${agentId}.jsonl`)).catch(() => null);
+      const rows = await rowsAt(box, join(dir, `agent-${agentId}.jsonl`)).catch(() => undefined);
 
-      if (text !== null) {
-        texts.set(callId, text.text);
+      if (rows) {
+        texts.set(callId, subagentText(rows));
       }
     }),
   );

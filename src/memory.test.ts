@@ -18,6 +18,14 @@ assert.equal(isMemoryName("notes.txt"), false);
 
 assert.equal(isMemoryName(".hidden.md"), false);
 
+for (const name of ["my notes.md", "café.md", "笔记.md"]) {
+  assert.equal(isMemoryName(name), true, name);
+}
+
+for (const name of [String.raw`a\b.md`, "a\nb.md", "..md", " .md", `${"a".repeat(260)}.md`]) {
+  assert.equal(isMemoryName(name), false, JSON.stringify(name));
+}
+
 // Summary comes from the frontmatter description, nothing else.
 assert.equal(
   memorySummary(

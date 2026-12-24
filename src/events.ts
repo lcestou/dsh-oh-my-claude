@@ -22,6 +22,9 @@ interface Connection {
   /** One set per late snapshot part still being read: the `kind:session` of every event published
    *  to the connection meanwhile, so that part does not write an older value over a newer one. */
   published?: Set<Set<string>>;
+  /** The newest frame of each `kind:session` published while the socket was full, written once it
+   *  drains. One per kind, so a socket that never drains costs no more than that. */
+  held: Map<string, string>;
 }
 
 /** Heartbeat period, an SSE `ping` event (not a comment: a comment never reaches an EventSource
@@ -43,9 +46,12 @@ export const frame = (e: OmcEvent): string =>
  * response; a closed socket's write is a no-op and its `close` event removes it. A socket that has
  * stopped draining (a phone with the screen off) is skipped by every write, because Node would
  * otherwise buffer each frame in process memory without bound: every kind is a current value, so
- * the next event or the client's 30 s fallback carries it once the socket drains. `coalesce` holds
- * a per-session timer so a kind that changes per frame (the live turn) goes out at most once per
- * `ms`, built at send time so the body is current; `flush` sends one now and cancels the pending
+ * the newest of each is kept and written once the socket drains. Until 2026-12-22 it was dropped,
+ * and a tab whose stream was up kept the old value for 30 s, or for good where nothing polls (the
+ * hints, the permission mode): one body past 64 KB fills a healthy socket for a moment, and the
+ * event after it was lost.
+ * `coalesce` holds a per-session timer so a kind that changes per frame (the live turn) goes out at
+ * most once per `ms`, built at send time so the body is current; `flush` sends one now and cancels the pending
  * one. The hub owns no state beyond its timers.
  */
 export class EventHub {
@@ -86,7 +92,9 @@ export class EventHub {
     }
 
     const c: Connection =
-      late.length > 0 ? { res, session, published: new Set() } : { res, session };
+      late.length > 0
+        ? { res, session, held: new Map(), published: new Set() }
+        : { res, session, held: new Map() };
 
     this.connections.add(c);
     // `res` alone, as dsh's twin does: the response's close is the socket's.
@@ -97,6 +105,14 @@ export class EventHub {
         clearInterval(this.beat);
         this.beat = undefined;
       }
+    });
+
+    res.on("drain", () => {
+      for (const text of c.held.values()) {
+        res.write(text);
+      }
+
+      c.held.clear();
     });
 
     if (this.beat === undefined) {
@@ -161,25 +177,29 @@ export class EventHub {
   /** Send `e` to every connection whose session matches, or to all when `e.session` is null. */
   publish(e: OmcEvent): void {
     const text = frame(e);
+    const key = `${e.kind}:${e.session ?? ""}`;
 
     for (const c of this.connections) {
       if (e.session !== null && c.session !== e.session) {
         continue;
       }
 
-      if (c.res.writableNeedDrain) {
-        continue;
-      }
-
       for (const seenHere of c.published ?? []) {
-        seenHere.add(`${e.kind}:${e.session ?? ""}`);
+        seenHere.add(key);
 
         for (const k of SUPERSEDES.get(e.kind) ?? []) {
           seenHere.add(`${k}:${e.session ?? ""}`);
         }
       }
 
-      c.res.write(text);
+      // Out of its old place first: held frames go out in the order they were last published.
+      c.held.delete(key);
+
+      if (c.res.writableNeedDrain) {
+        c.held.set(key, text);
+      } else {
+        c.res.write(text);
+      }
     }
   }
 

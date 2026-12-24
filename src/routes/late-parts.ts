@@ -28,14 +28,21 @@ export async function featureSwitchesReply(
   url: URL,
   cwd: string | null,
   settingsPath: string,
+  session: string | null,
 ): Promise<{ ok: true } & FeatureSwitches> {
   const { box, cwd: at } = await c.targetOf(url, cwd);
   const texts = await c.settingsTexts(box, (await c.userSettingsPathOf(box)) ?? settingsPath, at);
 
+  const isolated = session !== null && (await c.isolated?.(session)) === true;
+
   // The child inherits dsh's environment, so dsh's is where the disable would be. An absent option
   // means an adapter that did not pass one, so read the config default rather than reporting the
   // feature off.
-  return { ok: true, ...featureSwitches(texts, process.env, c.continueAfterLimit ?? true) };
+  return {
+    ok: true,
+    ...featureSwitches(texts, process.env, c.continueAfterLimit ?? true),
+    ...(isolated && { isolated }),
+  };
 }
 
 /** The Claude update card `GET /side-questions` carries for session `sid` and the box `url`
@@ -83,7 +90,10 @@ export function lateParts(
         c.sessionPersistence,
       );
 
-      const body = await featureSwitchesReply(c, NO_PROVIDER, cwd, settingsPath);
+      // The box the session runs on, as the panel's own read names it.
+      const provider = c.providerOf?.(session);
+      const url = provider === undefined ? NO_PROVIDER : withProvider(provider);
+      const body = await featureSwitchesReply(c, url, cwd, settingsPath, session);
 
       return [{ kind: "feature-switches", session, data: { ...body, cwd } }];
     });

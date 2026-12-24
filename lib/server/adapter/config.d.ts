@@ -4,6 +4,9 @@ export declare const DSH_VERSION: string | null;
 /** Replace the redirect map: the boot read and every panel edit land here. Exported so the offline
  * suite can drive the two lookups below without a dsh mount. */
 export declare function setRemoteWorkspaces(workspaces: Array<RemoteWorkspace>): void;
+/** Whether `path` lies under `dir`. `dir` says whose separator to use: a box's paths, and this PC's
+ *  outside Windows, start with `/`; a Windows PC's do not. */
+export declare const isBelow: (path: string, dir: string) => boolean;
 /**
  * Whether `cwd` is the stand-in of a remote workspace that no longer exists. Removing a box, or
  * deleting the workspace, drops its row and its stand-in folder, but dsh keeps the sessions and

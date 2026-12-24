@@ -13,6 +13,7 @@ import {
   errorText,
 } from "./shared.js";
 import { t, useLocale } from "./i18n.js";
+import { reportAfter } from "./report-edit.js";
 
 interface Props {
   sessionId?: string;
@@ -24,6 +25,8 @@ interface Props {
 export function ReportBlock({ sessionId, provider }: Props) {
   useLocale();
   const [text, setText] = useState("");
+  /** The last text the server built, and the session and account it is about. */
+  const shown = useRef({ about: "", text: "" });
   const [issues, setIssues] = useState("");
   const [host, setHost] = useState(false);
   const [error, setError] = useState("");
@@ -35,7 +38,10 @@ export function ReportBlock({ sessionId, provider }: Props) {
 
     /** Puts the report and its issues link on screen and clears an earlier error. */
     const show = (b: { text: string; issues: string }) => {
-      setText(b.text);
+      const about = `${sessionId ?? ""}|${provider ?? ""}`;
+      const last = shown.current;
+      shown.current = { about, text: b.text };
+      setText((now) => (last.about === about ? reportAfter(now, last.text, b.text) : b.text));
       setIssues(b.issues);
       setError("");
     };
@@ -76,6 +82,7 @@ export function ReportBlock({ sessionId, provider }: Props) {
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(text);
+      setError("");
       setCopied(true);
       timerRef.current = setTimeout(() => setCopied(false), 1600);
     } catch {
@@ -93,6 +100,8 @@ export function ReportBlock({ sessionId, provider }: Props) {
         aria-label={t("report.label")}
         rows={10}
         spellCheck={false}
+        // Until the report is there, typed text would have nowhere to go.
+        readOnly={issues === "" && error === ""}
         value={text}
         onChange={(e) => setText(e.target.value)}
         style={{

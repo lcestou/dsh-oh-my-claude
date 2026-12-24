@@ -3,7 +3,15 @@
 // shadows `message-quotes` in the same cell instead, and dsh's admission still decides when it opens.
 import { useEffect, useRef, useState } from "react";
 import { t, useLocale } from "./i18n.js";
-import { ROUTE, T, DOCK_ATTR, inputStyle, panelSurface, useActiveClaude } from "./shared.js";
+import {
+  ROUTE,
+  T,
+  DOCK_ATTR,
+  composing,
+  inputStyle,
+  panelSurface,
+  useActiveClaude,
+} from "./shared.js";
 import type { ClientCtx } from "./shared.js";
 import { askBody, chatSelection, QUOTE_MAX } from "./selection.js";
 import { useHintFlag } from "./hints.js";
@@ -320,13 +328,13 @@ export function SelectionActions(props: SelectionActionsProps) {
   // is composing only commits the candidate. Escape mid-composition only drops the candidate, so
   // it is kept from dsh's document keydown, which would close the popover and lose the question.
   const onFieldKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Escape" && e.nativeEvent.isComposing) {
+    if (e.key === "Escape" && composing(e.nativeEvent)) {
       e.stopPropagation();
 
       return;
     }
 
-    if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) {
+    if (e.key !== "Enter" || e.shiftKey || composing(e.nativeEvent)) {
       return;
     }
 

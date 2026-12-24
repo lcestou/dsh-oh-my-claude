@@ -13,7 +13,7 @@
 // server route is registered either way, and is the fallback when the listener cannot start.
 import { TYPED_META } from "./typed-steers.js";
 import { setTimeout as sleep } from "node:timers/promises";
-import { idOf, isRec } from "./decode.js";
+import { idOf, isImageRef, isRec } from "./decode.js";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -32,6 +32,7 @@ import type { RelayResult } from "./process.js";
 import type {
   Agent,
   DshToolsRegistry,
+  ImageAttachmentRef,
   JsonValue,
   PluginContext,
   ModelRoute,
@@ -40,7 +41,7 @@ import type {
   WebServer,
 } from "./dsh.js";
 import { asSessionId } from "./dsh.js";
-import { resolvedAgent } from "./adapter/turn.js";
+import { loadRelayImages, resolvedAgent } from "./adapter/turn.js";
 import { PLAN_REFUSAL, planRefuses } from "./plan-gate.js";
 
 /** The MCP tool `_meta` key Claude Code reads to load a tool up front instead of deferring it. */
@@ -666,6 +667,12 @@ const textOf = (blocks: JsonValue): string =>
     )
     .join("\n");
 
+/** The reply content for a tool's result: its text, then the images loaded for it. */
+const contentOf = ({ text, images = [] }: RelayResult): CallResult["content"] => [
+  { type: "text", text },
+  ...images.map((i) => ({ type: "image" as const, data: i.data, mimeType: i.mediaType })),
+];
+
 /** One tool as tools/list offers it. */
 interface ListedTool {
   name: string;
@@ -746,6 +753,8 @@ export interface RpcEnv {
    *  (`toolLoading: dsh`); otherwise Claude Code defers all of them behind its ToolSearch. */
   alwaysLoad?: boolean;
   log?: (level: string, msg: string) => void;
+  /** dsh's image store, for the images of a tool that runs here rather than in a live turn. */
+  attachments?: PluginContext["attachments"];
 }
 
 /** The tool_use id Claude Code stamps on a tools/call (`_meta["claudecode/toolUseId"]`), which
@@ -774,6 +783,7 @@ export async function handleRpc(
     hidden = HIDDEN,
     alwaysLoad = false,
     log,
+    attachments,
   }: RpcEnv,
 ): Promise<JsonRpcReply | null> {
   // The bridge's own tools the host provided, by name; dsh never sees these.
@@ -914,13 +924,7 @@ export async function handleRpc(
         const relayed = relay ? await relay(name, args, signal, toolUseIdOf(msg)) : undefined;
 
         if (relayed) {
-          const result: CallResult = {
-            content: [{ type: "text", text: relayed.text }],
-          };
-
-          for (const image of relayed.images ?? []) {
-            result.content.push({ type: "image", data: image.data, mimeType: image.mediaType });
-          }
+          const result: CallResult = { content: contentOf(relayed) };
 
           if (relayed.isError) {
             result.isError = true;
@@ -944,7 +948,20 @@ export async function handleRpc(
         const returned = await tool.execute(args, exec);
         const rendered = tool.output?.render ? tool.output.render(args, returned) : returned;
 
-        return reply({ content: [{ type: "text", text: textOf(rendered) }] });
+        const blocks: Array<JsonValue> = Array.isArray(rendered) ? rendered : [rendered];
+        const refs: Array<ImageAttachmentRef> = [];
+
+        // dsh's loop is not there to load an image for the model, so its reference is loaded here.
+        const rest = blocks.filter((b) => {
+          const ref = isRec(b) && b.type === "image" ? b.attachment : undefined;
+
+          return !(isImageRef(ref) && refs.push(ref));
+        });
+
+        const ran: RelayResult = { text: textOf(rest), refs };
+        await loadRelayImages([ran], attachments, signal, (m) => log?.("warn", m));
+
+        return reply({ content: contentOf(ran) });
       } catch (error) {
         return failed(error);
       }
@@ -1391,6 +1408,7 @@ export function registerMcpBridge(
                 hidden: builtins ? hiddenFor(builtins(sessionId)) : HIDDEN,
                 alwaysLoad: dshLoading?.(sessionId) === true,
                 log,
+                attachments: ctx.attachments,
               });
 
               return out === null ? send(res, 202) : send(res, 200, out);

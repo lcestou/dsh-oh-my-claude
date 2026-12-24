@@ -2,7 +2,7 @@
 // ran (the "Remember model per workspace" memory) and a box-wide default set here. The choice
 // between them is a pure function so the order can be tested without a browser; the Settings row
 // that writes the default lives beside it.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { t, useLocale } from "./i18n.js";
 import { ROUTE, T, readJson, select } from "./shared.js";
 import { HINTS_EVENT } from "./hints.js";
@@ -123,9 +123,24 @@ export function NewSessionDefaultRow() {
   const [boxes, setBoxes] = useState<Array<PickerBox>>([]);
   const [value, setValue] = useState<SessionDefault | undefined>(undefined);
   const [error, setError] = useState("");
+  /** The writes so far, one after the other, how many have no answer yet, and the default the server
+   *  last confirmed. */
+  const writes = useRef<Promise<void>>(Promise.resolve());
+  const open = useRef(0);
+  const confirmed = useRef<SessionDefault | undefined>(undefined);
   useEffect(() => {
     let live = true;
-    void loadSessionDefault().then((d) => live && setValue(d));
+
+    /** Show what the server holds, unless a change made here is still on its way there. */
+    const show = (d: SessionDefault | undefined) => {
+      confirmed.current = d;
+
+      if (open.current === 0) {
+        setValue(d);
+      }
+    };
+
+    void loadSessionDefault().then((d) => live && show(d));
     // Only the newest read lands: two switches flipped in quick succession start two reads, and
     // the older answer arriving last would put back the lineup from before the second flip.
     let latest = 0;
@@ -152,7 +167,7 @@ export function NewSessionDefaultRow() {
     // write back the model that tab replaced.
     const offDefault = subscribe("new-session-default", (_session, d) => {
       if (live) {
-        setValue(
+        show(
           d.provider && d.model
             ? { provider: d.provider, model: d.model, effort: d.effort, all: d.all }
             : undefined,
@@ -170,8 +185,15 @@ export function NewSessionDefaultRow() {
 
   const save = (next: SessionDefault | undefined) => {
     setError("");
-    // Never rejects: a refused or failed write is the row's error.
-    void (async () => {
+    // Shown at once, so a second change made before the answer builds on this one.
+    setValue(next);
+    open.current += 1;
+
+    /** One write. Never rejects: a refused or failed one is the row's error, and the row goes back to
+     *  what the server holds. */
+    const write = async () => {
+      let ok = false;
+
       try {
         const r = await fetch(`${ROUTE}/new-session-default`, {
           method: "POST",
@@ -179,16 +201,28 @@ export function NewSessionDefaultRow() {
           body: JSON.stringify(next ?? {}),
         });
 
-        // The route's refusal text is English and for logs; the row says it in the UI's language.
-        if (r.ok) {
-          setValue(next);
-        } else {
-          setError(t("main.settingsUi.newDefaultSaveFailed"));
-        }
+        ok = r.ok;
       } catch {
-        setError(t("main.settingsUi.newDefaultSaveFailed"));
+        // Said below.
       }
-    })();
+
+      open.current -= 1;
+
+      if (ok) {
+        confirmed.current = next;
+
+        return;
+      }
+
+      // The route's refusal text is English and for logs; the row says it in the UI's language.
+      setError(t("main.settingsUi.newDefaultSaveFailed"));
+
+      if (open.current === 0) {
+        setValue(confirmed.current);
+      }
+    };
+
+    writes.current = writes.current.then(write);
   };
 
   const key = value ? `${value.provider}\n${value.model}` : "";

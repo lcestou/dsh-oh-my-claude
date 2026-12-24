@@ -43,6 +43,12 @@ assert.deepEqual(newlyWaiting(null, snap({ a: { running: false, completed: true 
   assert.deepEqual(newlyWaiting(before, snap({ a: { running: false } }, "a")), []);
 }
 
+// On a hidden page nothing is on screen, the open session included: the caller names no current one.
+{
+  const before = snap({ a: { running: true } }, "a");
+  assert.deepEqual(newlyWaiting(before, snap({ a: { running: false } })), ["a"]);
+}
+
 // A session that arrives already finished is not news either.
 assert.deepEqual(newlyWaiting(snap({}), snap({ a: { running: false, completed: true } })), []);
 

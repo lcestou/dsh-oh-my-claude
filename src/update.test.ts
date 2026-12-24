@@ -10,6 +10,7 @@ import {
   profileFromPath,
   updateCommand,
   updateOffer,
+  updateRunEnd,
 } from "./update.js";
 
 // Version order: numbers first, then a release beats its own prerelease; junk is never newer.
@@ -239,3 +240,14 @@ assert.equal(atLeast("garbage", "0.1.6"), false);
   assert.equal(pkg.engines.dsh, pkg.peerDependencies["@deepseek-ai/dsh-llm"]);
   assert.equal(pkg.engines.dsh, pkg.peerDependencies["@deepseek-ai/dsh-brand"]);
 }
+
+// A finished `claude update`: only an answer that stayed on its version has nothing to retry.
+assert.equal(updateRunEnd({ ok: true, to: "2.1.357" }), "done");
+
+assert.equal(updateRunEnd({ ok: false, to: "2.1.356" }), "declined");
+
+assert.equal(updateRunEnd({ ok: false, to: "2.1.356", failed: true }), "failed", "no network");
+
+assert.equal(updateRunEnd({ ok: false, to: null }), "failed", "the box did not answer after it");
+
+assert.equal(updateRunEnd(undefined), "failed", "no run on record");

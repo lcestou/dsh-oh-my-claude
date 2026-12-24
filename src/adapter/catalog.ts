@@ -798,8 +798,10 @@ export function mergeCatalog(
 
   if (picker) {
     const extra = picker.options.map((o): MergedRow => {
-      const known = base.find((b) => allows(o.model, b.id) || allows(b.id, o.model));
-      const label = o.label ?? known?.name ?? o.model;
+      const exact = knownRow(base, o.model);
+      const known = exact ?? base.find((b) => allows(o.model, b.id) || allows(b.id, o.model));
+      // A row that only starts the same lends its window, never its name.
+      const label = o.label ?? exact?.name ?? nameFromId(o.model) ?? known?.name ?? o.model;
 
       const row = M(
         o.model,

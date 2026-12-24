@@ -260,7 +260,7 @@ export function PhoneNoticesBlock() {
         );
       } catch (error) {
         return t("main.phone.deviceFailed", {
-          error: error instanceof Error ? error.message : String(error),
+          error: errorText(error),
         });
       }
 

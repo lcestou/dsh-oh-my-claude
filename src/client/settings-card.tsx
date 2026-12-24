@@ -2,6 +2,7 @@
 // dock components that read the same hints. The entry renders them inside the card it builds.
 import { blankSessionTarget, loadSessionDefault } from "./new-session-default.js";
 import type { RememberedModel } from "./new-session-default.js";
+import { ColourInput } from "./colour-input.js";
 import { t, useLocale } from "./i18n.js";
 import type { CSSProperties, ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -721,13 +722,11 @@ export function ThemeSwitch() {
             />
             <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
               {t("main.settingsUi.accent")}
-              <input
-                type="color"
+              <ColourInput
                 data-omc-theme-accent=""
-                aria-label={t("main.settingsUi.accentColour")}
+                label={t("main.settingsUi.accentColour")}
                 value={hex}
-                // `change`, not `input`: a drag through the picker must not post per frame.
-                onChange={(e) => setAccent(Number.parseInt(e.target.value.slice(1), 16))}
+                onPick={setAccent}
               />
               {accent !== undefined && (
                 <button
@@ -1621,7 +1620,7 @@ export function ToolRowsSwitch() {
       wrote();
       setInfo(answer);
     } catch (error) {
-      setErr(error instanceof Error ? error.message : String(error));
+      setErr(errorText(error));
     }
   };
 
@@ -1962,6 +1961,7 @@ export function ModelsBlock() {
 
         setHiddenKeys((prev) => new Set([...prev].filter((k) => alive.has(k))));
         setBoxes(next);
+        setError("");
         // The rows now hold the list a save left behind, so the next save may go.
         setSaving(undefined);
       } catch (error_) {
@@ -2004,9 +2004,11 @@ export function ModelsBlock() {
       <summary style={{ cursor: "pointer" }}>
         {t("main.settingsUi.modelsTitle")}
         <span style={{ color: T.faint, fontSize: 12 }}>
-          {boxes === undefined
-            ? ` · ${t("loading")}`
-            : ` · ${modelsSummary(total, hiddenKeys.size, waiting)}`}
+          {boxes !== undefined
+            ? ` · ${modelsSummary(total, hiddenKeys.size, waiting)}`
+            : error
+              ? null
+              : ` · ${t("loading")}`}
         </span>
       </summary>
       <div style={{ padding: "8px 0 0 16px" }}>
@@ -2399,7 +2401,7 @@ export function TerminalSyncSwitch() {
       wrote();
       setOn(b.enabled);
     } catch (error) {
-      setErr(error instanceof Error ? error.message : String(error));
+      setErr(errorText(error));
     }
   };
 
