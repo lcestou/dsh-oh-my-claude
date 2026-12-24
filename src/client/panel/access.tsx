@@ -18,9 +18,9 @@ import {
 import type { FeatureSwitches } from "../../switches.js";
 import type { PermissionRules, HooksListing } from "../../process.js";
 import {
-  clearsOverride,
   keepsShield,
   pickStep,
+  pickToStore,
   PRESET_FOR_MODE,
   presetForMode,
   shownMode,
@@ -504,14 +504,14 @@ export function AccessShield({ sessionId, ctx }: { sessionId: string; ctx: Clien
               /** Writes the mode, then reads it back for the label. Never rejects: a refused or
                *  failed write goes to `fail`. */
               const doSet = async () => {
-                const clearDefault = clearsOverride(m, snap);
-
                 try {
+                  const now = (await fetchMode()) ?? snap;
+
                   const reply = await readJson<PermissionModeState>(
                     await fetch(`${ROUTE}/permission-mode`, {
                       method: "PUT",
                       headers: { "content-type": "application/json" },
-                      body: JSON.stringify({ session: sessionId, mode: clearDefault ? null : m }),
+                      body: JSON.stringify({ session: sessionId, mode: pickToStore(m, now) }),
                     }),
                   );
 
@@ -959,14 +959,14 @@ export function AccessTrigger({ sessionId, ctx }: { sessionId: string; ctx: Clie
 
       /** PUTs the mode and shows the read-back. Never rejects: a failure reverts and says why. */
       const settle = async () => {
-        const clearDefault = clearsOverride(m, snap);
-
         try {
+          const now = (await fetchModeState(sessionId)) ?? snap;
+
           const reply = await readJson<PermissionModeState>(
             await fetch(`${ROUTE}/permission-mode`, {
               method: "PUT",
               headers: { "content-type": "application/json" },
-              body: JSON.stringify({ session: sessionId, mode: clearDefault ? null : m }),
+              body: JSON.stringify({ session: sessionId, mode: pickToStore(m, now) }),
             }),
           );
 

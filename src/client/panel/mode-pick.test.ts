@@ -3,7 +3,7 @@
 // and under a pinned mode a pick must neither fall back to the pin nor widen dsh's shield.
 import assert from "node:assert/strict";
 import type { PermissionModeState } from "../events.js";
-import { clearsOverride, keepsShield, pickStep, shownMode } from "./mode-pick.js";
+import { clearsOverride, keepsShield, pickStep, pickToStore, shownMode } from "./mode-pick.js";
 
 const MODES = ["plan", "default", "acceptEdits", "auto", "dontAsk", "bypassPermissions"];
 const SHIELDS = ["read-only", "workspace-write", "danger-full-access"];
@@ -109,3 +109,18 @@ assert.equal(
 );
 
 assert.equal(shownMode(snap({ mode: "acceptEdits", liveMode: null })), "acceptEdits");
+
+// Two windows pick at once: Plan here narrowed the shield, then Auto there widened it. Storing
+// "follow the shield" for Plan would put the session in Bypass, which nobody picked.
+assert.equal(pickToStore("plan", snap({ accessMode: "danger-full-access" })), "plan");
+
+assert.equal(pickToStore("acceptEdits", snap({ accessMode: "danger-full-access" })), "acceptEdits");
+
+// Nobody came between, or the shield is unknown or reads narrower: follow the shield, as before.
+assert.equal(pickToStore("plan", snap({ accessMode: "read-only" })), null);
+
+assert.equal(pickToStore("plan", snap({ accessMode: null })), null);
+
+assert.equal(pickToStore("bypassPermissions", snap({ accessMode: "workspace-write" })), null);
+
+assert.equal(pickToStore("auto", snap({ accessMode: "danger-full-access" })), "auto");
