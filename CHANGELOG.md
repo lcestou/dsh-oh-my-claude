@@ -19,6 +19,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Fixed
 
+- Refresh on the Boxes card works when no other box is saved. The row for this computer said to install Claude Code and press Refresh, but the button could not be pressed, and the picker kept saying "Claude Code not found".
 - A box-wide setting that could not be saved says so, with the reason, and no other switch moves. When dsh did not answer, the other switches on the page jumped to their defaults and nothing told you why.
 - The Oh My Claude panel can be used on a low screen, such as a laptop at 200 % zoom or a phone held sideways: its tabs stay on one row that scrolls, and the panel covers the text field while it is open. On a 640 by 360 screen two lines of a tab were left before.
 - A session waiting for a usage limit goes on within about ten minutes of the computer waking up when the reset passed during sleep, also when the usage cannot be read. It used to wait as much longer as the computer had slept.
