@@ -172,8 +172,9 @@ export function OhMyClaudeControl({ sessionId, ctx }: RestoreButtonProps) {
   // dsh's chat width handles sit at the edges of the conversation column, outside this panel's
   // box, so a panel above them still leaves them hoverable and the column resizes under an open
   // dialog. They are dsh's own elements: mark the body instead, and the plugin's style block
-  // switches their pointer events off for as long as the panel is mounted.
-  useEffect(() => {
+  // switches their pointer events off for as long as the panel is mounted. A layout effect, so the
+  // mark and `aria-expanded` change in one step: each restyles the whole conversation.
+  useLayoutEffect(() => {
     if (settled) {
       document.body.dataset.omcPanelOpen = "1";
     }
