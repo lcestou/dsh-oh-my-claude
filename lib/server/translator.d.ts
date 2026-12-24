@@ -174,6 +174,9 @@ export declare class Translator {
     continueAfterLimit: boolean;
     /** Set when a usage limit ended the turn with a reset time in the future (ms since epoch). */
     limitResetAt: number | undefined;
+    /** The result said a usage limit refused the turn. The CLI names the reset only when it changes, so
+     *  a second refusal in the same process leaves `limitResetAt` empty. */
+    limitRefused: boolean;
     /** A limit's failure, held back until the CLI's own message and result frame have gone by. */
     limitFailure: (LlmFailure & {
         providerRetryAfterMs?: number;

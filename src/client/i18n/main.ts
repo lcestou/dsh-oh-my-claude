@@ -361,7 +361,7 @@ export const en = {
   "main.settingsUi.chars": "{n} chars",
   "main.settingsUi.contextTitle": "dsh context",
   "main.settingsUi.contextDesc":
-    "What dsh adds to every prompt besides what you typed. Off by default, so a new session sees your prompt, its own CLAUDE.md and nothing else. A session already running keeps whatever dsh sent it before the switch moved.",
+    "What dsh adds to every prompt besides what you typed. Off by default, so a new session sees your prompt, its own CLAUDE.md and dsh's file and approval policy. A session already running keeps whatever dsh sent it before the switch moved.",
   "main.settingsUi.offIsSaving": "Off is saving",
   "main.settingsUi.offWouldSave": "Off would save",
   "main.settingsUi.aTurnGoingBy": " a turn, going by the last turn in this workspace.",
@@ -1075,7 +1075,7 @@ export const zh = {
   "main.settingsUi.chars": "{n} 字符",
   "main.settingsUi.contextTitle": "dsh 上下文",
   "main.settingsUi.contextDesc":
-    "除了你输入的内容之外，dsh 添加到每条提示中的内容。默认关闭，因此新会话只看到你的提示、它自己的 CLAUDE.md，没有其他内容。已在运行的会话会保留开关变动前 dsh 发送的内容。",
+    "除了你输入的内容之外，dsh 添加到每条提示中的内容。默认关闭，因此新会话只看到你的提示、它自己的 CLAUDE.md，以及 dsh 的文件和审批策略。已在运行的会话会保留开关变动前 dsh 发送的内容。",
   "main.settingsUi.offIsSaving": "关闭后正在节省",
   "main.settingsUi.offWouldSave": "关闭后可节省",
   "main.settingsUi.aTurnGoingBy": " 每轮，按本工作区最近一轮计算。",

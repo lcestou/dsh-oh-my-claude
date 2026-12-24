@@ -1,15 +1,9 @@
 // A usage limit stops the request it refused, not always the turn; and the wait for its reset can
 // be longer than one timer holds.
 import { strict as assert } from "node:assert";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fakePluginContext } from "../test-context.js";
 import { Translator } from "../translator.js";
-import { ClaudeCodeAdapter } from "./class.js";
-import { Config } from "./config.js";
-
-const DAY = 24 * 60 * 60 * 1000;
+import { familyOrder, LimitWaits } from "./limit-waits.js";
+import type { LimitHost } from "./limit-waits.js";
 
 const refused = {
   type: "rate_limit_event",
@@ -45,45 +39,333 @@ const starting = (id: string, parent?: string) =>
   assert.ok(end.includes("RATE_LIMIT"), `a refused turn still ends on its limit: ${end}`);
 }
 
-// Usage credits renew by the month, past the 24.8 days one timer can hold: a longer delay fires at
-// once, and the "continue" went out into a limit that still stood.
+// Refused again in the same process, the CLI names no reset: the result still says a limit did it.
 {
-  const adapter = new ClaudeCodeAdapter(fakePluginContext({ on() {} }), Config({}));
-  adapter.stateDir = mkdtempSync(join(tmpdir(), "omc-limit-wait-"));
-  const armed: Array<{ fire: () => void; delay: number }> = [];
-  let continued = 0;
+  const t = new Translator({ continueAfterLimit: true });
+  t.translate({ type: "result", is_error: true, api_error: "usage_limit_reached" });
+  assert.equal(t.limitRefused, true);
+  assert.equal(t.limitResetAt, undefined);
+}
 
-  adapter.continueAfterLimit = async () => {
-    continued += 1;
-  };
+// Out of credits as well: the plan's window reopens first, and Claude goes on then.
+{
+  const t = new Translator({ continueAfterLimit: true });
+  const plan = Math.floor(Date.now() / 1000) + 48 * 3600;
 
-  const real = globalThis.setTimeout;
-
-  Object.defineProperty(globalThis, "setTimeout", {
-    configurable: true,
-    writable: true,
-    value: (fire: () => void, delay = 0) => {
-      armed.push({ fire, delay });
-
-      return real(() => {}, 0);
+  t.translate({
+    type: "rate_limit_event",
+    rate_limit_info: {
+      status: "rejected",
+      resetsAt: plan,
+      overageStatus: "rejected",
+      overageResetsAt: plan + 7 * 24 * 3600,
     },
   });
 
+  assert.equal(t.limitResetAt, plan * 1000);
+}
+
+assert.deepEqual(
+  familyOrder(
+    ["lead", "other", "kid-1", "kid-2"],
+    new Map([
+      ["kid-1", "lead"],
+      ["kid-2", "lead"],
+    ]),
+  ),
+  ["kid-1", "kid-2", "lead", "other"],
+  "a lead goes on after its subagents",
+);
+
+/** Runs `script` on a clock of its own: `pass(ms)` moves it, firing what falls due on the way. */
+const onFakeClock = async (script: (pass: (ms: number) => Promise<void>) => Promise<void>) => {
+  const real = { setTimeout: globalThis.setTimeout, clear: globalThis.clearTimeout, now: Date.now };
+  const start = real.now();
+  let now = start;
+  let made = 0;
+  const pending = new Map<number, { at: number; fire: () => void; delay: number }>();
+
+  const swap = (name: "setTimeout" | "clearTimeout", value: unknown) =>
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+
+  swap("setTimeout", (fire: () => void, delay = 0) => {
+    assert.ok(delay <= 2 ** 31 - 1, "a delay one timer can hold");
+    pending.set(++made, { at: now + delay, fire, delay });
+
+    return made;
+  });
+
+  swap("clearTimeout", (id: number) => pending.delete(id));
+  Date.now = () => now;
+  const { performance } = globalThis;
+  const uptime = performance.now;
+  performance.now = () => now - start;
+
+  const settle = () =>
+    new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
+
   try {
-    adapter.armLimitWait("s", Date.now() + 30 * DAY);
-    assert.ok((armed[0]?.delay ?? Infinity) <= 2 ** 31 - 1, "the delay is one a timer can hold");
-    armed[0]?.fire();
-    assert.equal(continued, 0, "the first stretch ends with the limit still standing");
-    assert.equal(armed.length, 2, "and the rest of the wait is armed");
-    adapter.armLimitWait("s", Date.now() + 1000);
-    armed.at(-1)?.fire();
-    assert.equal(continued, 1, "a wait that is over continues the session");
+    await script(async (ms) => {
+      const until = now + ms;
+
+      for (;;) {
+        await settle();
+        const next = [...pending].toSorted((a, b) => a[1].at - b[1].at)[0];
+
+        if (!next || next[1].at > until) {
+          break;
+        }
+
+        pending.delete(next[0]);
+        now = Math.max(now, next[1].at);
+        next[1].fire();
+      }
+
+      now = until;
+      await settle();
+    });
   } finally {
-    globalThis.setTimeout = real;
+    Reflect.deleteProperty(globalThis, Symbol.for("dsh-oh-my-claude.limit-pace"));
+    swap("setTimeout", real.setTimeout);
+    swap("clearTimeout", real.clear);
+    Date.now = real.now;
+    performance.now = uptime;
+  }
+};
+
+/** Waits whose adapter is played by the test: `went` lists who went on and when, in seconds. */
+const waitsOf = (over: Partial<LimitHost> = {}) => {
+  const from = Date.now();
+  const went: Array<string> = [];
+  const saved = new Map<string, number>();
+
+  const waits = new LimitWaits({
+    active: () => true,
+    elsewhere: () => false,
+    parentOf: async () => undefined,
+    standing: async () => "unknown",
+    save: (id, at) => {
+      if (at === undefined) {
+        saved.delete(id);
+      } else {
+        saved.set(id, at);
+      }
+    },
+    note: () => {},
+    proceed: async (id) => {
+      went.push(`${id}@${Math.round((Date.now() - from) / 1000)}`);
+
+      return "sent";
+    },
+    ...over,
+  });
+
+  return { waits, went, saved };
+};
+
+const MINUTE = 60_000;
+
+const HOUR = 60 * MINUTE;
+
+// All due at once: one every five seconds, across mounts too, a lead last in its family.
+await onFakeClock(async (pass) => {
+  const a = waitsOf({ parentOf: async (id) => (id === "kid" ? "lead" : undefined) });
+  const b = waitsOf();
+  const at = Date.now() + HOUR;
+
+  for (const id of ["lead", "one", "kid"]) {
+    a.waits.arm(id, at);
   }
 
-  rmSync(adapter.stateDir, { recursive: true, force: true });
-}
+  b.waits.arm("box", at);
+  await pass(HOUR);
+  assert.deepEqual([...a.went, ...b.went], [], "not before the reset and its grace");
+  await pass(MINUTE);
+
+  const all = [...a.went, ...b.went]
+    .map((line) => Number(line.split("@")[1]))
+    .toSorted((x, y) => x - y);
+
+  assert.deepEqual(all, [3606, 3611, 3616, 3621]);
+  assert.deepEqual(
+    a.went.map((line) => line.split("@")[0]),
+    ["kid", "lead", "one"],
+  );
+  assert.equal(a.saved.size, 0, "nothing is left for the next dsh");
+});
+
+// A lead that is written to before its own turn in line can name the subagents still to come.
+await onFakeClock(async (pass) => {
+  const { waits, went } = waitsOf({
+    parentOf: async (id) => (id.startsWith("kid") ? "lead" : undefined),
+  });
+
+  for (const id of ["lead", "kid-1", "kid-2", "other"]) {
+    waits.arm(id, Date.now() + HOUR);
+  }
+
+  await pass(HOUR);
+  assert.deepEqual(waits.childrenInLine("lead"), [], "nobody is due yet");
+  await pass(8000);
+  assert.deepEqual(went, ["kid-1@3606"]);
+  assert.deepEqual(waits.childrenInLine("lead"), ["kid-2"]);
+  assert.deepEqual(waits.childrenInLine("other"), []);
+  waits.name("kid-2");
+  waits.name("kid-1");
+  assert.deepEqual([waits.isNamed("kid-2"), waits.isNamed("kid-1")], [true, false]);
+  await pass(MINUTE);
+  assert.deepEqual(waits.childrenInLine("lead"), [], "all of them went on");
+  assert.equal(waits.isNamed("kid-2"), false, "at the next limit it is named again");
+});
+
+// A message during the limit: the turn it opens is refused with no time named, and the wait stays.
+await onFakeClock(async (pass) => {
+  const { waits, went } = waitsOf();
+  waits.arm("s", Date.now() + HOUR);
+  await pass(10 * MINUTE);
+  waits.refused("s", undefined, waits.clear("s"));
+  await pass(HOUR);
+  assert.deepEqual(went, ["s@3606"], "once, at the time the first refusal named");
+});
+
+// Somebody writes while the session stands in line: its own turn is enough.
+await onFakeClock(async (pass) => {
+  const { waits, went } = waitsOf();
+  waits.arm("first", Date.now() + MINUTE);
+  waits.arm("second", Date.now() + MINUTE);
+  await pass(MINUTE + 6000);
+  waits.clear("second");
+  await pass(HOUR);
+  assert.equal(went.length, 1);
+});
+
+// A reload or a restart took over: the old copy says nothing and leaves the stored wait alone.
+await onFakeClock(async (pass) => {
+  let active = true;
+  const { waits, went, saved } = waitsOf({ active: () => active });
+  waits.arm("s", Date.now() + MINUTE);
+  active = false;
+  await pass(HOUR);
+  assert.deepEqual([went, saved.size], [[], 1]);
+});
+
+// dsh had no agent ready: tried again each minute, and kept on disk until the notice is out.
+await onFakeClock(async (pass) => {
+  let tries = 0;
+  const { waits, saved } = waitsOf({ proceed: async () => (++tries < 3 ? "unsent" : "sent") });
+  waits.arm("s", Date.now());
+  await pass(MINUTE);
+  assert.deepEqual([tries, saved.size], [1, 1]);
+  await pass(3 * MINUTE);
+  assert.deepEqual([tries, saved.size], [3, 0]);
+});
+
+// Lifted before its time: seen standing, then seen gone.
+await onFakeClock(async (pass) => {
+  let standing: number | "open" = Date.now() + 48 * HOUR;
+  const { waits, went } = waitsOf({ standing: async () => standing });
+  waits.arm("s", Date.now() + 48 * HOUR);
+  await pass(HOUR);
+  assert.deepEqual(went, []);
+  standing = "open";
+  await pass(11 * MINUTE);
+  assert.equal(went.length, 1, "within one look");
+});
+
+// Let go on too early and refused again with no time named: it waits for the time it had.
+await onFakeClock(async (pass) => {
+  let standing: number | "open" = Date.now() + 90 * HOUR;
+  const { waits, went, saved } = waitsOf({ standing: async () => standing });
+  const reset = Date.now() + 90 * HOUR;
+  waits.arm("s", reset);
+  await pass(MINUTE);
+  standing = "open";
+  await pass(11 * MINUTE);
+  assert.equal(went.length, 1);
+  waits.refused("s", undefined, waits.clear("s"));
+  assert.equal(saved.get("s"), reset);
+});
+
+// A turn is running when the wait ends: it goes on after that turn, however long it takes.
+await onFakeClock(async (pass) => {
+  let busy = true;
+  let sent = 0;
+
+  const { waits, saved } = waitsOf({
+    proceed: async () => {
+      sent += busy ? 0 : 1;
+
+      return busy ? "busy" : "sent";
+    },
+  });
+
+  waits.arm("s", Date.now());
+  await pass(2 * HOUR);
+  assert.deepEqual([sent, saved.size], [0, 1]);
+  busy = false;
+  await pass(2 * MINUTE);
+  assert.deepEqual([sent, saved.size], [1, 0]);
+});
+
+// Another window was full too and reopened: that says nothing about the one this session waits for.
+await onFakeClock(async (pass) => {
+  let standing: number | "open" = Date.now() + 2 * HOUR;
+  const { waits, went } = waitsOf({ standing: async () => standing });
+  waits.arm("s", Date.now() + 90 * HOUR);
+  await pass(HOUR);
+  standing = "open";
+  await pass(5 * HOUR);
+  assert.deepEqual(went, []);
+});
+
+// Moved to another account: over here, on disk too, or a restart would bring it back.
+await onFakeClock(async (pass) => {
+  const { waits, went, saved } = waitsOf({ elsewhere: () => true });
+  waits.arm("s", Date.now() + MINUTE);
+  await pass(HOUR);
+  assert.deepEqual([went, saved.size], [[], 0]);
+});
+
+// A limit the usage figures never show is left to the time the CLI named.
+await onFakeClock(async (pass) => {
+  const { waits, went } = waitsOf({ standing: async () => "open" });
+  waits.arm("s", Date.now() + 5 * HOUR);
+  await pass(4 * HOUR);
+  assert.deepEqual(went, []);
+});
+
+// No time named and none known: the usage figures give it, else it tries later and later.
+await onFakeClock(async (pass) => {
+  const reset = Date.now() + 30 * HOUR;
+  const { waits, went } = waitsOf({ standing: async () => reset });
+  waits.refused("s", undefined, undefined);
+  await pass(29 * HOUR);
+  assert.deepEqual(went, []);
+  await pass(2 * HOUR);
+  assert.equal(went.length, 1);
+  const blind = waitsOf();
+  const at = () => Math.round(((blind.saved.get("s") ?? 0) - Date.now()) / MINUTE);
+  const waited: Array<number> = [];
+
+  for (let i = 0; i < 7; i++) {
+    blind.waits.refused("s", undefined, undefined);
+    waited.push(at());
+  }
+
+  assert.deepEqual(waited, [15, 30, 60, 120, 240, 360, 360]);
+});
+
+// Usage credits renew by the month, past the 24.8 days one timer can hold.
+await onFakeClock(async (pass) => {
+  const { waits, went } = waitsOf();
+  waits.arm("s", Date.now() + 30 * 24 * HOUR);
+  await pass(25 * 24 * HOUR);
+  assert.deepEqual(went, []);
+  await pass(6 * 24 * HOUR);
+  assert.equal(went.length, 1);
+});
 
 console.log("limit wait ok");
 

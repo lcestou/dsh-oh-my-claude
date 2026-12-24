@@ -146,13 +146,17 @@ interface LooseEvent {
     type: string;
     data?: unknown;
 }
+/** Whether an inbox message is a notice of `plugin`, or carries one of `texts` as a block. */
+export declare function isNoticeOf(m: unknown, plugin: string, texts: ReadonlyArray<string>): boolean;
 /**
- * True when the session log already holds a next-turn inbox message from `plugin` that no turn
- * has consumed yet (an `agent/inbox/spliced` after the last `turn/start`). dsh restores the inbox
- * from the log on resume, so nudging again would queue a duplicate notice (14 of them on
- * 2026-09-05 after a crash loop).
+ * True when the session's inbox still holds a notice from `plugin`, or one of `texts`: in the
+ * next-turn queue, or in `target`, since a message from a parent waits in a subagent's next step.
+ * dsh restores the inbox from the log on resume, so nudging again would queue a duplicate notice
+ * (14 of them on 2026-09-05 after a crash loop). The queue is replayed as dsh does it: a turn takes
+ * its message out with a splice, and so does a notice the plugin withdrew, which counted as waiting
+ * for good and kept a session from ever being continued after a usage limit (2026-12-23).
  */
-export declare function hasPendingNotice(events: Iterable<LooseEvent>, plugin: string, texts?: ReadonlyArray<string>): boolean;
+export declare function hasPendingNotice(events: Iterable<LooseEvent>, plugin: string, texts?: ReadonlyArray<string>, target?: "next-turn" | "next-step"): boolean;
 /** Claude Code permission modes the CLI accepts for `--permission-mode` and `set_permission_mode`. */
 export declare const PERMISSION_MODES: readonly ["default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"];
 export type PermissionMode = (typeof PERMISSION_MODES)[number];

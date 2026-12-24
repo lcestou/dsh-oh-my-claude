@@ -222,6 +222,9 @@ assert.equal(!noHeader.ok && noHeader.retryAfterMs, 60_000);
     stillLimitedUntil(ok([win(100, now + 5000), win(100, now + 9000)]), now),
     now + 9000,
   );
+  const fable = { ...win(100, now + 9000), model: "Fable" };
+  assert.equal(stillLimitedUntil(ok([fable]), now, "claude-opus-5-6"), undefined);
+  assert.equal(stillLimitedUntil(ok([fable]), now, "claude-fable-5-2"), now + 9000);
   assert.equal(stillLimitedUntil(ok([win(99, now + 5000)]), now), undefined);
   assert.equal(stillLimitedUntil(ok([win(100, now - 1)]), now), undefined);
   assert.equal(stillLimitedUntil(ok([win(100, null)]), now), undefined);

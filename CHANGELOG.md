@@ -29,7 +29,6 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - A prompt with a pasted image whose file name holds a quote comes back clean in prompt history and Rewind.
 - Rewind and prompt recall bring back only the `/skill` line you typed, without the skill's instructions sent along with it.
 - The diff of an edit that only deletes text stays after the edit is done.
-- Moving the access shield off Full access while Claude works takes effect at once: the next command asks. It used to wait for the end of the turn.
 - A failed command no longer shows its whole command line, which could hold a key. A failed Tailscale join shows Tailscale's own reason.
 - Saving `settings.json` or an instructions file from the panel keeps the file's permissions, on this computer and on SSH boxes. A file closed to other accounts used to become readable by them.
 - The plugin's folder on an SSH box, which holds Claude's output and your attachments, is open to your account only.
@@ -37,11 +36,18 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - Adding an MCP server in the panel accepts an env var or header named `error`. It used to fail with only the value shown, and the server was not added.
 - The Instructions tab says "Loading…" until a slow SSH box answers. It used to say "No instructions for this workspace." while it was still asking, and also when the box failed to answer.
 - Sending a message right after Stop no longer shows the stopped reply again or fails the new turn, and Stop works while Claude is still starting or reconnecting.
-- An approval, question or plan review left open when dsh restarts is shown again. It used to be answered "deny". This covers Claude processes on this computer and on SSH boxes.
+- An approval, question or plan review left open when dsh restarts is shown again. It used to be answered "deny". This covers Claude processes on this computer and on SSH boxes, with "Keep Claude running across dsh restarts" on.
 - A prompt is no longer sent to Claude a second time when dsh restarts before the answer is finished, also when Claude had only been thinking and you type before it answers.
-- A prompt you stopped before Claude wrote anything is no longer sent again with your next message, and the text of an answer you stopped no longer appears a second time above the next one.
+- A prompt you stopped after Claude had begun on it, but before it wrote anything, is no longer sent again with your next message, and the text of an answer you stopped no longer appears a second time above the next one.
 - After a dsh restart, Claude's output appears in the order it was written.
 - A connection that is cut between dsh and a running Claude Code process no longer raises an uncaught exception in dsh.
+- A message or a subagent's report during a usage limit no longer cancels the wait for the reset. The session was refused again and then never went on by itself.
+- After a usage limit resets, waiting sessions go on one every five seconds. They all started in the same second.
+- A session whose continue notice was queued when dsh went down again, before its turn began, goes on after the next start. It stayed idle until somebody typed.
+- After a usage limit resets, a lead is told which of its subagents go on by themselves, so it does not hand out their work again.
+- A usage limit lifted before its time is noticed within ten minutes, and the waiting sessions go on.
+- A full weekly limit of another model no longer holds up a session, and with usage credits used up a session waits for the plan's reset, which can be days before the credits renew.
+- A plugin reload while sessions wait for a usage reset no longer sends each of them the continue notice twice, and a notice that finds dsh still starting goes out a minute later.
 - A usage limit hit by a subagent no longer marks a turn that finished as stopped by the limit, and a limit that resets in more than 24 days is waited for in full.
 - A failed turn that came with no message names the kind of failure Claude Code reported.
 - A tab no longer misses an update that arrives while a large one is still being sent.
@@ -52,7 +58,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - A session that was waiting in a dsh tool when dsh restarted, such as a lead waiting for a subagent or a subagent waiting for a background job, is continued after the restart like any other.
 - A Claude that works on by itself after a restart is no longer ended to make room for another one. `maxProcesses` counted it as idle.
 - After a dsh restart, a session is told once which of its dsh background jobs were lost, with their ids and commands. Nothing is run again, and a stopped session stays stopped.
-- Changing a session's access reaches a running Claude at once, wherever you change it: the shield, `/permission` or another tab.
+- Changing a session's access reaches a running Claude at once, wherever you change it: the shield, `/permission` or another tab. Moving off Full access while Claude works used to wait for the end of the turn. Full access for a Claude that was started with less begins with the next turn.
 - When dsh's approval policy refuses a command without asking anyone, Claude is no longer told that you denied it.
 - After a dsh restart, the saved slash commands are back in the menu at once. An open tab no longer sends over a thousand requests in the first ten seconds to rebuild it.
 - Starting many subagents no longer makes every open page ask for all its sessions' slash commands again, twice per subagent. With 20 subagents and six sessions open that was 240 requests, and the page's other requests waited about two seconds behind them.

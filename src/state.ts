@@ -695,75 +695,55 @@ interface LooseEvent {
   data?: unknown;
 }
 
+/** Whether an inbox message is a notice of `plugin`, or carries one of `texts` as a block. */
+export function isNoticeOf(m: unknown, plugin: string, texts: ReadonlyArray<string>): boolean {
+  if (!isRec(m)) {
+    return false;
+  }
+
+  const src = m.source;
+
+  // v3 logs wrap the plugin name in `{ kind: "plugin", plugin }`; v4 logs carry it in the kind.
+  if (isRec(src) && (src.plugin === plugin || src.kind === `plugin:${plugin}`)) {
+    return true;
+  }
+
+  // Notices sent on the owner's behalf carry the user source; match them by their text.
+  const content: ReadonlyArray<unknown> = Array.isArray(m.content) ? m.content : [];
+
+  return content.some(
+    (block) => isRec(block) && typeof block.text === "string" && texts.includes(block.text),
+  );
+}
+
 /**
- * True when the session log already holds a next-turn inbox message from `plugin` that no turn
- * has consumed yet (an `agent/inbox/spliced` after the last `turn/start`). dsh restores the inbox
- * from the log on resume, so nudging again would queue a duplicate notice (14 of them on
- * 2026-09-05 after a crash loop).
+ * True when the session's inbox still holds a notice from `plugin`, or one of `texts`: in the
+ * next-turn queue, or in `target`, since a message from a parent waits in a subagent's next step.
+ * dsh restores the inbox from the log on resume, so nudging again would queue a duplicate notice
+ * (14 of them on 2026-09-05 after a crash loop). The queue is replayed as dsh does it: a turn takes
+ * its message out with a splice, and so does a notice the plugin withdrew, which counted as waiting
+ * for good and kept a session from ever being continued after a usage limit (2026-12-23).
  */
 export function hasPendingNotice(
   events: Iterable<LooseEvent>,
   plugin: string,
   texts: ReadonlyArray<string> = [],
+  target: "next-turn" | "next-step" = "next-turn",
 ): boolean {
-  let pending = false;
+  const queue: Array<unknown> = [];
 
-  for (const e of events) {
-    if (e.type === "turn/start") {
-      pending = false;
+  for (const { type, data } of events) {
+    if (type !== "agent/inbox/spliced" || !isRec(data) || data.target !== target) {
       continue;
     }
 
-    if (e.type !== "agent/inbox/spliced") {
-      continue;
-    }
-
-    const d = e.data;
-
-    if (!isRec(d) || !Array.isArray(d.inserted)) {
-      continue;
-    }
-
-    if (d.target !== "next-turn") {
-      continue;
-    }
-
-    const inserted: ReadonlyArray<unknown> = d.inserted;
-
-    for (const m of inserted) {
-      if (!isRec(m)) {
-        continue;
-      }
-
-      const src = m.source;
-
-      // v3 logs wrap the plugin name in `{ kind: "plugin", plugin }`; v4 logs carry it in the kind.
-      if (isRec(src)) {
-        if (src.plugin === plugin) {
-          pending = true;
-        }
-
-        if (src.kind === `plugin:${plugin}`) {
-          pending = true;
-        }
-      }
-
-      // Notices sent on the owner's behalf carry the user source; match them by their text.
-      const content: ReadonlyArray<unknown> = Array.isArray(m.content) ? m.content : [];
-
-      for (const block of content) {
-        if (!isRec(block)) {
-          continue;
-        }
-
-        if (typeof block.text === "string" && texts.includes(block.text)) {
-          pending = true;
-        }
-      }
-    }
+    const inserted: ReadonlyArray<unknown> = Array.isArray(data.inserted) ? data.inserted : [];
+    const start = typeof data.start === "number" ? data.start : queue.length;
+    const removed = typeof data.removedCount === "number" ? data.removedCount : 0;
+    queue.splice(start, removed, ...inserted);
   }
 
-  return pending;
+  return queue.some((m) => isNoticeOf(m, plugin, texts));
 }
 
 /** Claude Code permission modes the CLI accepts for `--permission-mode` and `set_permission_mode`. */

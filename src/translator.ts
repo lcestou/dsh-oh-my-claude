@@ -784,6 +784,9 @@ export class Translator {
   continueAfterLimit: boolean;
   /** Set when a usage limit ended the turn with a reset time in the future (ms since epoch). */
   limitResetAt: number | undefined;
+  /** The result said a usage limit refused the turn. The CLI names the reset only when it changes, so
+   *  a second refusal in the same process leaves `limitResetAt` empty. */
+  limitRefused = false;
   /** A limit's failure, held back until the CLI's own message and result frame have gone by. */
   limitFailure: (LlmFailure & { providerRetryAfterMs?: number }) | undefined;
   /** Report a refused reply as a failure (`refusalAsFailure`), not as the turn's normal end. */
@@ -1897,6 +1900,8 @@ export class Translator {
           });
         }
 
+        this.limitRefused = event.is_error === true && event.api_error === "usage_limit_reached";
+
         // What the last step spent, before the chunk that ends the stream: dsh fails a stream that
         // emits anything "after terminal finish", and this frame is what closes the final step of
         // every turn. The adapter's own call after this one then finds nothing left to spend.
@@ -1965,13 +1970,14 @@ export class Translator {
           return [];
         }
 
-        // Credits exhausted too: their own reset is the one that matters.
-        const resetsAt =
-          info.overageStatus === "rejected" && Number.isFinite(info.overageResetsAt)
-            ? info.overageResetsAt
-            : info.resetsAt;
+        // With credits used up too, either reset lets Claude go on: the plan's window reopens, or the
+        // credits renew. The CLI names the plan's, and the credits' can be a week later.
+        const resets = [
+          info.resetsAt,
+          info.overageStatus === "rejected" ? info.overageResetsAt : undefined,
+        ].flatMap((at) => (at !== undefined && at * 1000 > Date.now() ? [at * 1000] : []));
 
-        const resetAt = Number.isFinite(resetsAt) ? (resetsAt ?? 0) * 1000 : 0;
+        const resetAt = resets.length > 0 ? Math.min(...resets) : 0;
         const resetMs = resetAt - Date.now();
 
         if (resetMs > 0) {

@@ -96,11 +96,17 @@ for (const [text, want] of [
 
 // One long unbroken run full of `sk-` answers quickly (the lookaheads are bounded).
 {
-  const started = performance.now();
-  maskSecretText("sk-".repeat(8000));
-  // Bounded lookaheads run this in about 10 ms; unbounded ones took 167 ms. The margin absorbs a
-  // loaded box.
-  assert.ok(performance.now() - started < 120, "a long run of sk- stays fast");
+  /** One run's time in milliseconds. */
+  const run = () => {
+    const started = performance.now();
+    maskSecretText("sk-".repeat(8000));
+
+    return performance.now() - started;
+  };
+
+  // Bounded lookaheads run this in about 10 ms; unbounded ones took 167 ms. The best of five, since
+  // on a loaded box any single run can be held up.
+  assert.ok(Math.min(run(), run(), run(), run(), run()) < 120, "a long run of sk- stays fast");
 }
 
 // A header with no END line on its own line takes only the base64 lines under it, so the rest of

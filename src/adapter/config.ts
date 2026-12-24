@@ -252,7 +252,7 @@ export const Config = z.object({
     .min(1000)
     .default(1_800_000)
     .description(
-      "Kill the child when no stream event arrives for this long (a running tool emits nothing until it ends)",
+      "Kill the child when no stream event arrives for this long; twice as long while a tool runs, and never while a dialog waits for you",
     ),
   toolTextLimit: z
     .number()
@@ -350,7 +350,9 @@ export const Config = z.object({
     .step(1)
     .min(10_000)
     .default(30 * 60 * 1000)
-    .description("Kill a session's idle Claude Code process after this long without a turn"),
+    .description(
+      "Kill a session's idle Claude Code process after this long with no turn and no output from Claude. A finished subagent goes by Settings → Oh My Claude → Finished subagents",
+    ),
   maxProcesses: z
     .number()
     .step(1)

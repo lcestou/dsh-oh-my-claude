@@ -48,6 +48,9 @@ import type { OmcEvent } from "../events.js";
 import { gateHookFor } from "./test-gate.js";
 import { managedDir } from "../instructions.js";
 import { readUsage, stillLimitedUntil } from "../usage.js";
+import type { UsageReply } from "../usage.js";
+import { LimitWaits } from "./limit-waits.js";
+import type { LimitHost, LimitOutcome } from "./limit-waits.js";
 import { MCP_PATH } from "../mcp.js";
 import type { McpBridge } from "../mcp.js";
 import { KEY_ENV } from "../mcp-config.js";
@@ -446,6 +449,7 @@ import {
   killAfterGrace,
   leftForNextBoot,
   LIMIT_GRACE_MS,
+  isContinuation,
   LIMIT_TEXT,
   MIRROR_TURN_TIMEOUT_MS,
   NATIVE_RESULT_WAIT_MS,
@@ -499,7 +503,7 @@ import type {
   TurnsReply,
   UltracodeState,
 } from "./turn.js";
-import { subagentLinkOf } from "./wake-subagent.js";
+import { CONTINUATIONS, startQueuedNotice, subagentLinkOf } from "./wake-subagent.js";
 import type { SubagentLink } from "./wake-subagent.js";
 import { mcpAllowSettings, mcpPluginIds, withPluginsOff } from "./mcp-allow.js";
 import { subagentIdleMs, subagentLimitsFrom } from "../subagent-hints.js";
@@ -517,6 +521,21 @@ const notifier = new Notifier({
   dir: STATE_DIR,
   hints: () => readHints(join(STATE_DIR, "hints.json")),
 });
+
+/** The turn's messages with a line that names the subagents going on by themselves. */
+const withChildrenLine = (
+  options: SessionOptions,
+  childIds: ReadonlyArray<string>,
+): SessionOptions => {
+  const text = childrenContinuedText(childIds);
+
+  const line = createUserMessage({
+    content: [{ type: "text", text }],
+    source: noticeSource(text, false),
+  });
+
+  return { ...options, messages: [...(options.messages ?? []), line] };
+};
 
 /** Whether a request names its session; the persistent path needs one. */
 const hasSession = (options: GenerateOptions<string>): options is SessionOptions =>
@@ -588,7 +607,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   reattaching = new Map<string, Promise<boolean>>();
   processes: Map<string, ClaudeProcess>;
   /** Per session, the timer that continues the task once its usage limit resets. */
-  limitTimers: Map<string, ReturnType<typeof setTimeout>>;
+  /** Sessions a usage limit stopped, waiting for its reset. */
+  readonly limitWaits: LimitWaits;
+  /** The usage last read for those waits, by box: they all fall due together. */
+  private limitUsage = new Map<string, { at: number; reply: Promise<UsageReply> }>();
   mcp?: McpBridge;
   /** On the instance that mounts the bridge: settles once `mcp` is set or the mount failed. */
   mcpMounting?: Promise<unknown>;
@@ -808,11 +830,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         }
       }
     });
-    this.limitTimers = new Map();
+    this.limitWaits = new LimitWaits(this.limitHost());
     // Waits armed before a restart: re-arm them, no earlier than the boot resume nudge.
     restoreQuietly(async () => {
       for (const [id, at] of await loadLimitWaits(this.stateDir)) {
-        this.armLimitWait(id, at, RESUME_DELAY_MS + LIMIT_GRACE_MS);
+        this.limitWaits.arm(id, at, { atLeastMs: RESUME_DELAY_MS + LIMIT_GRACE_MS });
       }
     });
     // What each session asked for before a restart: unconfirmed again until a process says.
@@ -7207,6 +7229,31 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
   }
 
+  /** Claude outlived dsh and has written nothing since: what was cut may be a notice that dsh had
+   *  queued and not started. Answers whether one was there and runs now. */
+  private async startWaiting(proc: ClaudeProcess, sessionId: string): Promise<boolean> {
+    if (!proc.alive || proc.busy || !this.scopeActive()) {
+      return false;
+    }
+
+    const found = await this.agentFor(sessionId);
+    const started = found !== undefined && !proc.busy && startQueuedNotice(found.agent);
+
+    if (started) {
+      this.markWaiting(sessionId);
+    }
+
+    return started;
+  }
+
+  /** Mark a session whose notice was just sent, as its turn will: dsh can go down before that turn
+   *  starts, and then only the mark makes the next dsh look at the session again. */
+  private markWaiting(sessionId: string): void {
+    markBusy(sessionId, true, join(this.stateDir, "busy.json")).catch((cause: unknown) =>
+      this.log("warn", `busy.json: ${errorText(cause)}`),
+    );
+  }
+
   /** Take a session's mark out of the busy file: no turn of it is running. */
   private markIdle(sessionId: string): void {
     markBusy(sessionId, false, join(this.stateDir, "busy.json")).catch((cause: unknown) =>
@@ -7236,7 +7283,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     if (interrupted.has(sessionId)) {
       proc.cutTurn = true;
       proc.turnOpen = true;
-      this.reattaching.set(sessionId, this.drainAdopted(proc, sessionId));
+      this.reattaching.set(
+        sessionId,
+        this.drainAdopted(proc, sessionId).then(
+          (woke) => woke || this.startWaiting(proc, sessionId),
+        ),
+      );
 
       return;
     }
@@ -9932,6 +9984,13 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     const cont = this.continuationFor(options, forceFresh);
     options = cont.options;
+
+    const goingOn = cont.mode === "prompt" ? this.childrenGoingOn(options) : [];
+
+    if (goingOn.length > 0) {
+      options = cont.options = withChildrenLine(options, goingOn);
+    }
+
     // The usage this request reports is what dsh prices next, so a compaction before it is spent.
     this.compactedSinceRequest.delete(options.sessionId);
 
@@ -10430,8 +10489,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // Ask the CLI to stop; it answers with a result and stays alive for the next turn. Kill only
       // if it does not.
       tr.aborting = true;
-      // Any abort but dsh's own shutdown is a person's Stop; only a kill below makes it matter.
+      // Any abort but dsh's own shutdown is a person's Stop.
       const byPerson = kind !== "disposed";
+
+      if (byPerson) {
+        // Stopped stays stopped: a usage reset does not start the session again.
+        this.currentLimitWaits().clear(options.sessionId);
+      }
+
       // No turn of this step's is running: its prompt has not gone out, or its result was read, or
       // that result is queued behind the ones the turn still has to skip.
       const over = !opened || tr.finished || (proc.countStaleResults?.() ?? 0) > proc.staleResults;
@@ -10487,7 +10552,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     proc.claimed = false;
     proc.lastUsed = Date.now();
-    this.clearLimitWait(options.sessionId); // a prompt (or our own notice) supersedes the wait
+    // A prompt, our own notice too, takes the place of the wait. A turn that only shows what Claude
+    // wrote by itself does not: it may have nothing to show and end at once.
+    const waits = this.currentLimitWaits();
+    const waitedUntil = wakeOnly ? waits.until(options.sessionId) : waits.clear(options.sessionId);
+    this.childrenNamed(options.sessionId, goingOn);
     markBusy(options.sessionId, true, join(this.stateDir, "busy.json")).catch((cause: unknown) =>
       this.log("warn", `busy.json: ${errorText(cause)}`),
     );
@@ -10912,8 +10981,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         break;
       }
 
-      if (tr.limitResetAt !== undefined && this.config.continueAfterLimit) {
-        this.armLimitWait(options.sessionId, tr.limitResetAt);
+      const refused = tr.limitResetAt !== undefined || tr.limitRefused;
+
+      if (refused && !tr.aborting && this.config.continueAfterLimit) {
+        this.currentLimitWaits().refused(options.sessionId, tr.limitResetAt, waitedUntil);
+      } else if (!refused && outcome === "finished") {
+        this.currentLimitWaits().answered(options.sessionId);
       }
 
       // What this step spent, once, just before the chunk that closes it. A step that streamed
@@ -11110,41 +11183,110 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
   }
 
-  /** A usage limit ended the session's turn: once it resets (plus a grace), drop the continue
-   *  notice through the same path a restart uses. Persisted so a restart re-arms it. */
-  armLimitWait(sessionId: string, resetAt: number, atLeastMs = 0) {
-    const log = join(this.stateDir, "resume.log");
-    const delay = Math.max(resetAt - Date.now() + LIMIT_GRACE_MS, atLeastMs, 0);
-    const old = this.limitTimers.get(sessionId);
+  /** The subagents that go on by themselves, when a prompt came before this lead's own notice after a
+   *  usage limit. The first thing a lead hears then is that they failed, and it would hand out their
+   *  work again. */
+  private childrenGoingOn(options: SessionOptions): Array<string> {
+    const { sessionId } = options;
+    const waits = this.currentLimitWaits();
 
-    if (old) {
-      clearTimeout(old);
+    if (waits.until(sessionId) === undefined || wakeOnlyTurn(options.messages)) {
+      return [];
     }
 
-    const timer = setTimeout(
-      () => {
-        if (delay > TIMER_MAX_MS) {
-          this.armLimitWait(sessionId, resetAt);
+    const continued = ClaudeCodeAdapter.continuedChildren.get(sessionId) ?? [];
 
-          return;
-        }
+    return [...new Set([...continued, ...waits.childrenInLine(sessionId)])];
+  }
 
-        this.limitTimers.delete(sessionId);
-        saveLimitWait(this.stateDir, sessionId, undefined).catch(() => {});
-        this.continueAfterLimit(sessionId).catch((cause: unknown) =>
-          trace(log, `limit wait ${sessionId}: ${errorText(cause)}`),
+  /** The lead's prompt is on its way with `childIds` named, so no later notice names them again. Not
+   *  sooner: a prompt that found no Claude goes out a second time and has to name them too. */
+  private childrenNamed(leadId: string, childIds: ReadonlyArray<string>): void {
+    const continued = ClaudeCodeAdapter.continuedChildren.get(leadId);
+    const waits = this.currentLimitWaits();
+
+    for (const id of childIds) {
+      continued?.delete(id);
+      waits.name(id);
+    }
+
+    if (continued?.size === 0) {
+      ClaudeCodeAdapter.continuedChildren.delete(leadId);
+    }
+  }
+
+  /** The waits of the instance mounted now. A step can outlive a reload, and a wait armed on the
+   *  replaced instance would never end. */
+  private currentLimitWaits(): LimitWaits {
+    return (mountedInstance(this.providerId) ?? this).limitWaits;
+  }
+
+  /** What the waits for a usage reset ask of this adapter (`LimitWaits`). */
+  private limitHost(): LimitHost {
+    return {
+      active: () => this.scopeActive(),
+      elsewhere: (sessionId) => {
+        const provider = this.sessionProvider(sessionId);
+
+        return (
+          provider !== undefined &&
+          provider !== this.providerId &&
+          mountedInstance(provider) !== undefined
         );
       },
-      Math.min(delay, TIMER_MAX_MS),
-    );
+      parentOf: async (sessionId) => (await this.subagentLink(sessionId))?.parentId,
+      proceed: (sessionId) => this.continueAfterLimit(sessionId),
+      standing: async (sessionId) => {
+        const reply = await this.usageForLimit(sessionId);
 
-    timer.unref?.();
-    this.limitTimers.set(sessionId, timer);
-    saveLimitWait(this.stateDir, sessionId, resetAt).catch(() => {});
-    void trace(
-      log,
-      `limit wait ${sessionId}: armed for ${new Date(resetAt).toISOString()} (+${Math.round(delay / 1000)}s)`,
-    );
+        // Extra usage switched on lets Claude go on for money: the person's message starts that.
+        if (!reply.ok || reply.extraUsage) {
+          return "unknown";
+        }
+
+        const model = this.limitModel(sessionId);
+        const until = stillLimitedUntil(reply, Date.now(), model);
+
+        // A session dsh has not loaded names no model, and a full window of one may be its own.
+        const unsure =
+          model === undefined &&
+          reply.windows.some((w) => w.model !== undefined && w.usedPercent >= 100);
+
+        return until ?? (unsure ? "unknown" : "open");
+      },
+      save: (sessionId, resetAt) => {
+        saveLimitWait(this.stateDir, sessionId, resetAt).catch(() => {});
+      },
+      note: (line) => {
+        void trace(join(this.stateDir, "resume.log"), `limit wait ${line}`);
+      },
+    };
+  }
+
+  /** The plan usage of the box a session runs on, read at most once a minute for all of them. */
+  private usageForLimit(sessionId: string): Promise<UsageReply> {
+    const host = this.hostLabelFor(sessionId);
+    const kept = this.limitUsage.get(host ?? "");
+
+    if (kept && Date.now() - kept.at < 60_000) {
+      return kept.reply;
+    }
+
+    const reply = readUsage(fetch, this.config.configDir ? this.claudeHome : undefined, host);
+    this.limitUsage.set(host ?? "", { at: Date.now(), reply });
+
+    return reply;
+  }
+
+  /** The model the session's next request runs on; undefined when dsh has not loaded it. */
+  private limitModel(sessionId: string): string | undefined {
+    try {
+      const routes = this.sessionRoutes(sessionId);
+
+      return routes?.picked?.model ?? routes?.ran?.model;
+    } catch {
+      return undefined;
+    }
   }
 
   /** The wait fired. Two things may have changed meanwhile: the session may have been rerouted
@@ -11153,14 +11295,29 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    *  before the notice goes out; a probe that cannot answer lets the wake try. Extra usage turned
    *  on meanwhile needs no detection: a prompt cancels the wait, and once Claude runs, its own
    *  rate_limit_event says whether credits cover the overflow. */
-  async continueAfterLimit(sessionId: string, probe = readUsage) {
+  async continueAfterLimit(
+    sessionId: string,
+    probe: () => Promise<UsageReply> = () => this.usageForLimit(sessionId),
+  ): Promise<LimitOutcome> {
     const log = join(this.stateDir, "resume.log");
+
+    if (!this.config.continueAfterLimit || this.isArchived(sessionId)) {
+      await trace(log, `limit wait ${sessionId}: switched off or archived, notice dropped`);
+
+      return "gone";
+    }
+
+    // After a restart dsh has not loaded the session yet, and only then says where it runs now.
+    if (this.sessionProvider(sessionId) === undefined) {
+      await this.agentFor(sessionId);
+    }
+
     const provider = this.sessionProvider(sessionId);
 
     if (provider !== undefined && provider !== this.providerId) {
       await trace(log, `limit wait ${sessionId}: session now on ${provider}, notice dropped`);
 
-      return;
+      return "gone";
     }
 
     // The box may have been switched to a router meanwhile. The wake's turn would run there, and
@@ -11168,24 +11325,29 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // since nothing says when the router goes off again.
     if ((await this.route().catch((): Route => ({ state: "unknown" }))).state === "routed") {
       await trace(log, `limit wait ${sessionId}: box is routed now, notice dropped`);
-      this.clearLimitWait(sessionId);
 
-      return;
+      return "gone";
     }
 
-    const reply = await probe(fetch, this.config.configDir ? this.claudeHome : undefined);
-    const until = stillLimitedUntil(reply);
+    const until = stillLimitedUntil(await probe(), Date.now(), this.limitModel(sessionId));
 
     if (until !== undefined) {
       await trace(log, `limit wait ${sessionId}: still at the cap, re-armed`);
-      this.armLimitWait(sessionId, until);
+      this.limitWaits.arm(sessionId, until, { seen: true });
 
-      return;
+      return "waits";
     }
 
     const proc = this.processes.get(registryKey(this.providerId, sessionId));
+
+    if (proc?.busy) {
+      return "busy";
+    }
+
     const sent = await this.wake(sessionId, proc, LIMIT_TEXT);
     await trace(log, `limit wait ${sessionId}: fired, notice ${sent ? "sent" : "not sent"}`);
+
+    return sent ? "sent" : "unsent";
   }
 
   /** The provider a session runs on, resolved the way dsh's session controller does: the newest
@@ -11241,19 +11403,6 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       picked: pendingSelection(session.snapshotEvents()),
       ran: session.requestHeader()?.config,
     };
-  }
-
-  /** Cancel and forget a session's limit-wait timer, if any, so a usage reset does not fire it twice. */
-  clearLimitWait(sessionId: string) {
-    const timer = this.limitTimers.get(sessionId);
-
-    if (!timer) {
-      return;
-    }
-
-    clearTimeout(timer);
-    this.limitTimers.delete(sessionId);
-    saveLimitWait(this.stateDir, sessionId, undefined).catch(() => {});
   }
 
   /** Claude Code's summary for the compaction whose boundary reported `preTokens`, read from the
@@ -11628,7 +11777,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     const { agent, how } = found;
 
-    if (text === RESTART_TEXT || text === RELOAD_TEXT) {
+    if (text === RESTART_TEXT || text === RELOAD_TEXT || text === LIMIT_TEXT) {
       // A notice from a previous boot or reload may still sit in the durable inbox: do not stack
       // another (the old instance's idle wake and the new one's takeover can both reach here).
       try {
@@ -11636,13 +11785,19 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
         if (
           session &&
-          hasPendingNotice(session.snapshotEvents(), "dsh-oh-my-claude", [
-            RESTART_TEXT,
-            RECONNECT_TEXT,
-            RELOAD_TEXT,
-          ])
+          // Only a notice that continues the session holds this one back, not one that merely shows
+          // output or names lost jobs.
+          hasPendingNotice(session.snapshotEvents(), "", CONTINUATIONS)
         ) {
-          await trace(`wake ${sessionId}: restart notice already pending, not stacking another`);
+          const again = startQueuedNotice(agent);
+
+          if (again) {
+            this.markWaiting(sessionId);
+          }
+
+          await trace(
+            `wake ${sessionId}: restart notice already pending, ${again ? "sent again" : "not stacking another"}`,
+          );
 
           return true;
         }
@@ -11654,10 +11809,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     // Subagents this process already continued through this session: its notice names them once.
-    const continued =
-      text === RESTART_TEXT || text === RECONNECT_TEXT || text === RELOAD_TEXT
-        ? ClaudeCodeAdapter.continuedChildren.get(sessionId)
-        : undefined;
+    const continued = isContinuation(text)
+      ? ClaudeCodeAdapter.continuedChildren.get(sessionId)
+      : undefined;
 
     const extra = continued?.size ? childrenContinuedText([...continued]) : finished;
 
@@ -11689,6 +11843,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       });
 
       agent.followup(notice);
+
+      if (isContinuation(text)) {
+        this.markWaiting(sessionId);
+      }
 
       if (text === WAKE_TEXT || text === RECONNECT_TEXT) {
         const ids = ClaudeCodeAdapter.drainNotices.get(sessionId) ?? new Set<string>();
@@ -11826,7 +11984,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const note = (line: string) =>
       trace(join(this.stateDir, "resume.log"), `wake ${sessionId}: ${line}`);
 
-    const continuation = text === RESTART_TEXT || text === RECONNECT_TEXT || text === RELOAD_TEXT;
+    const continuation = isContinuation(text);
     const waking = ClaudeCodeAdapter.wokeThroughParent;
 
     if (waking.has(sessionId)) {
@@ -11835,7 +11993,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return true;
     }
 
-    if (continuation && child.noticePending) {
+    // A subagent that is not at work does not start for what an earlier dsh queued. The message sent
+    // now starts it, and dsh hands it both in one turn.
+    const running = this.ctx?.agents?.get?.(asSessionId(sessionId))?.status === "running";
+
+    if (continuation && child.noticePending && running) {
       await note("restart notice already pending, not stacking another");
 
       return true;
@@ -11843,8 +12005,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     // Claimed before the first await: a second wake in the same moment stops at the check above.
     waking.add(sessionId);
+    // Read before the send: the turn it starts ends the wait that knows.
+    const named = this.currentLimitWaits().isNamed(sessionId);
     const blocks = extra ? [text, extra] : [text];
     const sent = await this.sendThroughParent(sessionId, child.parentId, blocks, note);
+
+    if (sent && continuation) {
+      this.markWaiting(sessionId);
+    }
 
     if (!sent) {
       waking.delete(sessionId);
@@ -11855,7 +12023,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // By now the child's turn has started; a later wake is a new one.
     setTimeout(() => waking.delete(sessionId), WAKE_THROUGH_PARENT_HOLD_MS).unref?.();
 
-    if (continuation) {
+    if (continuation && !named) {
       const set = ClaudeCodeAdapter.continuedChildren.get(child.parentId) ?? new Set<string>();
       ClaudeCodeAdapter.continuedChildren.set(child.parentId, set.add(sessionId));
     }

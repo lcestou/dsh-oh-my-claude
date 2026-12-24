@@ -1,7 +1,8 @@
 // Offline self-check: bun src/client/limits.test.ts.
 import assert from "node:assert/strict";
 
-import { bindsModel, limitFor, loginEndSoon, worstLimit } from "./limits.js";
+import { bindsModel } from "../limit-model.js";
+import { limitFor, loginEndSoon, worstLimit } from "./limits.js";
 
 const fable = {
   label: "Fable weekly",

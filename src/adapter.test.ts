@@ -2280,7 +2280,7 @@ const soon = Math.floor(Date.now() / 1000) + 120;
     [],
   );
   assert.equal(covered.limitFailure, undefined);
-  // Credits exhausted as well: their reset is the one that drives the wait.
+  // Credits exhausted as well: the plan's window reopens first, and that is enough to go on.
   const drained = new Translator();
   drained.translate({
     type: "rate_limit_event",
@@ -2293,7 +2293,7 @@ const soon = Math.floor(Date.now() / 1000) + 120;
   });
   assert.ok(
     (failureOf(finishOf(drained.translate({ type: "result", is_error: false }).at(-1)))
-      .providerRetryAfterMs ?? 0) > 3_600_000,
+      .providerRetryAfterMs ?? Infinity) <= 3_600_000,
   );
   // Retry banners take the browser's zone when dsh stamped one on a prompt.
   const tokyo = new Translator({ timeZone: "Asia/Tokyo" });
@@ -4930,12 +4930,15 @@ console.log("ok");
     const stub = {
       stateDir: dir,
       providerId: "claude-code",
-      config: {},
+      config: { continueAfterLimit: true },
       claudeHome: "/nowhere",
       processes: new Map(),
       sessionProvider: () => provider,
       route: async () => ({ state: "direct" }),
-      armLimitWait: (id: string, at: number) => calls.push(`arm ${id} ${at}`),
+      limitWaits: { arm: (id: string, at: number) => calls.push(`arm ${id} ${at}`) },
+      isArchived: () => false,
+      limitModel: () => undefined,
+      agentFor: async () => undefined,
       wake: async (id: string, _proc: unknown, text: string) => {
         calls.push(`wake ${id} ${text === LIMIT_TEXT ? "limit" : "?"}`);
 
@@ -6396,8 +6399,8 @@ if (savedEnv !== undefined) {
 
 console.log("boot ok");
 
-// hasPendingNotice: a next-turn plugin notice after the last turn/start is pending; one before
-// a later turn/start, a next-step splice, or another plugin's notice is not.
+// hasPendingNotice: a plugin notice in the next-turn queue is pending; one a turn took or the
+// plugin withdrew, a next-step splice, or another plugin's notice is not.
 {
   const notice = (plugin: string, target = "next-turn") => ({
     type: "agent/inbox/spliced",
@@ -6410,8 +6413,28 @@ console.log("boot ok");
   });
 
   const turn = { type: "turn/start", data: { turn: 1 } };
+
+  /** dsh takes `removedCount` messages out from `start`: for a turn, or because they were withdrawn. */
+  const out = (start: number, removedCount = 1) => ({
+    type: "agent/inbox/spliced",
+    data: { target: "next-turn", start, removedCount, inserted: [] },
+  });
+
   assert.equal(hasPendingNotice([notice("dsh-oh-my-claude")], "dsh-oh-my-claude"), true);
-  assert.equal(hasPendingNotice([notice("dsh-oh-my-claude"), turn], "dsh-oh-my-claude"), false);
+  assert.equal(
+    hasPendingNotice([notice("dsh-oh-my-claude"), out(0), turn], "dsh-oh-my-claude"),
+    false,
+  );
+  assert.equal(
+    hasPendingNotice([turn, notice("dsh-oh-my-claude"), out(0)], "dsh-oh-my-claude"),
+    false,
+    "withdrawn without a turn",
+  );
+  assert.equal(
+    hasPendingNotice([notice("other"), notice("dsh-oh-my-claude"), out(1)], "dsh-oh-my-claude"),
+    true,
+    "the other one was taken, ours went in before it",
+  );
   assert.equal(hasPendingNotice([turn, notice("dsh-oh-my-claude")], "dsh-oh-my-claude"), true);
   assert.equal(
     hasPendingNotice([notice("dsh-oh-my-claude", "next-step")], "dsh-oh-my-claude"),
