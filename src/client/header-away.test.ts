@@ -24,9 +24,15 @@ const header = {
 };
 
 let drawn = false;
+let now = 5000;
+let late: (() => void) | undefined;
+let mutated: ((records: Array<unknown>) => void) | undefined;
 
-/** A page observer that never reports. */
+/** Keeps the callback, so the test can report a page change. */
 class FakeMutations {
+  constructor(run: typeof mutated) {
+    mutated = run;
+  }
   observe() {}
   disconnect() {}
 }
@@ -47,10 +53,23 @@ class FakeSizes {
 Object.assign(globalThis, {
   window: { addEventListener, removeEventListener, innerHeight: 800 },
   document: { addEventListener, removeEventListener, querySelector: () => (drawn ? header : null) },
-  requestAnimationFrame: () => ++frames,
+  requestAnimationFrame: (run: () => void) => {
+    frames++;
+    run();
+  },
+  setTimeout: (run: () => void) => {
+    late = run;
+
+    return 1;
+  },
+  clearTimeout: () => {
+    late = undefined;
+  },
   MutationObserver: FakeMutations,
   ResizeObserver: FakeSizes,
 });
+
+Date.now = () => now;
 
 const { checkHeaderAway, watchHeaderAway } = await import("./header-away.js");
 const told: Array<boolean> = [];
@@ -92,12 +111,48 @@ assert.equal(told.length, 5, "nothing moved, nothing told");
 
 assert.equal(frames, 0, "no animation frame asked for");
 
+top = 10;
+
+mutated?.([]);
+
+assert.deepEqual(told.slice(5), [false], "a page change reads the place again");
+
 stop();
 
-top = 10;
+top = 900;
 
 checkHeaderAway();
 
-assert.deepEqual([told.length, listeners.size, watched], [5, 0, 0], "stopped, and nothing left on");
+mutated?.([]);
+
+assert.deepEqual(
+  [told.length, listeners.size, watched, late],
+  [6, 0, 0, undefined],
+  "stopped, and nothing left on",
+);
+
+// dsh draws no running line on a long turn until "Load earlier" is pressed.
+drawn = false;
+
+const toldLate: Array<boolean> = [];
+const stopLate = watchHeaderAway((away) => toldLate.push(away));
+
+now += 999;
+
+checkHeaderAway();
+
+assert.deepEqual(toldLate, [], "not drawn yet: dsh gets a second");
+
+now += 1;
+
+late?.();
+
+assert.deepEqual(
+  toldLate,
+  [true],
+  "still not drawn after that second: away, with no other trigger",
+);
+
+stopLate();
 
 console.log("header-away.test.ts: all checks passed");

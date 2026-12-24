@@ -86,4 +86,11 @@ for (const [, name, body] of frames) {
   );
 }
 
+// A ramp's flat colour is set inline and means "slow" or "stuck": the lighter copy must not sweep it.
+assert.match(
+  (inHead as FakeStyle | null)?.textContent ?? "",
+  /\[style\*="--omc-row-bg"\]>\[data-omc-glow\]\{display:none\}/,
+  "a flat tint hides the sweep",
+);
+
 console.log("turn-sheet.test.ts: all checks passed");
