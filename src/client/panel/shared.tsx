@@ -21,21 +21,23 @@ const FIT_MARGIN = 8;
  * ancestor that clips it, whichever is less. dsh's `useAnchoredMaxHeight` measures to the top of
  * the window instead, and dsh's conversation scroller starts 40 px down, under its top strip. On a
  * blank session in a short window the composer sits mid-screen, so the panel reached the window's
- * top and its first 36 px, the Restore search among them, were cut off. Remeasured on open, on
- * resize and on any scroll.
+ * top and its first 36 px, the Restore search among them, were cut off. `over` is the card the panel
+ * is drawn over: the panel itself hangs in the body layer, where nothing clips it. Remeasured on
+ * open, on resize and on any scroll.
  */
 export function useFitAbove(
   ref: { current: HTMLElement | null },
   cap: number,
   open: boolean,
+  over: HTMLElement | null,
 ): number {
   const [maxHeight, setMaxHeight] = useState(cap);
   useLayoutEffect(() => {
     // The panel mounts as it opens, so the element is there to measure only while `open`.
     const el = open ? ref.current : null;
 
-    return el === null ? undefined : watchFit(el, cap, setMaxHeight);
-  }, [ref, cap, open]);
+    return el === null ? undefined : watchFit(el, over ?? el.parentElement, cap, setMaxHeight);
+  }, [ref, cap, open, over]);
 
   return maxHeight;
 }
@@ -44,13 +46,14 @@ export function useFitAbove(
  *  (one fit per frame), and returns the cleanup that stops listening. */
 function watchFit(
   el: HTMLElement,
+  over: HTMLElement | null,
   cap: number,
   setMaxHeight: (height: number) => void,
 ): () => void {
   const fit = () => {
     let top = 0;
 
-    for (let a = el.parentElement; a; a = a.parentElement) {
+    for (let a = over; a; a = a.parentElement) {
       const c = getComputedStyle(a);
 
       if (c.overflowX !== "visible" || c.overflowY !== "visible") {
