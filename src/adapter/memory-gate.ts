@@ -216,7 +216,8 @@ export class MemoryGate {
    * Waits until a local spawn fits, then records it. `onWait(true)` fires once if the first check
    * finds no room (not while only queued behind another admission), and `onWait(false)` once the
    * wait ends whichever way. Rejects with `signal.reason` when the turn is stopped, while queued or
-   * while waiting. Resolves `timeout` after `maxWaitMs` without room; that spawn is not recorded.
+   * while waiting. Resolves `timeout` after `maxWaitMs` without room, the time
+   * in the queue included; that spawn is not recorded.
    */
   async admit(
     settings: MemoryGateSettings,
@@ -227,6 +228,7 @@ export class MemoryGate {
       return { kind: "ok" };
     }
 
+    const start = this.now();
     let release = noop;
 
     const mine = new Promise<void>((resolve) => {
@@ -241,19 +243,19 @@ export class MemoryGate {
     try {
       await untilAbort(prev, signal);
 
-      return await this.check(settings, signal, onWait);
+      return await this.check(settings, start, signal, onWait);
     } finally {
       release();
     }
   }
 
-  /** The check loop for the admission at the head of the queue. */
+  /** The check loop for the admission at the head of the queue, asked for at `start`. */
   private async check(
     settings: MemoryGateSettings,
+    start: number,
     signal: AbortSignal | undefined,
     onWait: ((waiting: boolean) => void) | undefined,
   ): Promise<Admission> {
-    const start = this.now();
     let waiting = false;
 
     try {

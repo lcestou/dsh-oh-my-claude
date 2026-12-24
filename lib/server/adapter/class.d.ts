@@ -37,6 +37,12 @@ import type { MemoryGate } from "./memory-gate.js";
 import type { IdleTarget, LiveTurn, ResultFrame, TurnRecord, TurnsReply, UltracodeState } from "./turn.js";
 import type { SubagentLink } from "./wake-subagent.js";
 import type { LoadSource } from "./load.js";
+/** A dialog that waits for a person. */
+type OpenInput = {
+    kind: "approval" | "question" | "plan";
+    id: string;
+    since: number;
+};
 /** The LlmAdapter that drives the logged-in Claude Code CLI: it owns the live `claude` processes, bridges dsh's commands and routes into them, and mirrors their transcript back into dsh. */
 export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** The context `apply` mounted this instance with. Read it through `ctx`. */
@@ -134,12 +140,15 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** Holds local spawns while the box is short of memory. Shared by every adapter in this dsh
      *  (each account is one), since they all spawn into the same memory. */
     memoryGate: MemoryGate;
-    /** The model last written to workspace-models.json per cwd, so a turn on the same model writes nothing. */
-    readonly workspaceModelWritten: Map<string, string>;
+    /** The model last written to workspace-models.json per cwd, so a turn on the same model writes
+     *  nothing. Shared by every mount, as the file is: one that knew only its own writes took another
+     *  mount's for its own. The same for the sizes below. */
+    static readonly workspaceModelWritten: Map<string, string>;
     /** The sizes last written to context-sizes.json per cwd, as `key:value` pairs in a fixed order,
      *  so a workspace whose blocks did not change writes nothing. */
-    readonly contextSizesWritten: Map<string, string>;
-    /** Per-session idle watchdog deadline in epoch ms; null means no active arm. */
+    static readonly contextSizesWritten: Map<string, string>;
+    /** Per-session idle watchdog deadline in epoch ms; null once it ended the process, no entry when
+     *  nothing is armed. */
     readonly idleDeadlineMap: Map<string, number | null>;
     /** Per-session kill and warning timers, keyed by session id. */
     readonly idleKillTimers: Map<string, NodeJS.Timeout>;
@@ -600,6 +609,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** dsh session id → what `/ultracode` last asked for, and what the CLI last said about it.
      *  `confirmed` is absent until a read-back lands. Written to `ultracode.json` on every change, so
      *  a session keeps its setting across a dsh restart and a relaunch of its process. */
+    static readonly ultracodeStates: Map<string, UltracodeState>;
+    /** One map for every mount: the default one registers the command, the session's own starts the
+     *  process. */
     readonly ultracode: Map<string, UltracodeState>;
     /** The last write of `ultracode.json`; the next one waits for it. */
     private ultracodeSaved;
@@ -730,14 +742,17 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  ponytail: one entry per live session, dropped by `forgetSession` when its process goes. */
     readonly sessionFallbacks: Map<string, FallbackRecord>;
     /** dsh session id → the prompt this session is waiting on, so a background tab can be told. One
-     *  entry per session, set when a prompt opens and cleared when it settles. In memory on purpose:
+     *  entry per session, set when a prompt opens and cleared when the last one settles. In memory on purpose:
      *  a prompt is live state and a restart re-asks.
      *  ponytail: one entry per live session, dropped by `forgetSession` when its process goes. */
-    readonly awaitingInput: Map<string, {
-        kind: "approval" | "question" | "plan";
-        id: string;
-        since: number;
-    }>;
+    readonly awaitingInput: Map<string, OpenInput>;
+    /** Every dialog open per session, oldest first; `awaitingInput` names the newest. Two subagents, or
+     *  two tools of one step, can each have one open. */
+    private readonly openInputs;
+    /** Note a dialog that opened, for the waiting mark and the idle watchdog. */
+    private inputOpened;
+    /** Note that dialog `id` is settled, or with no `id` that none of the session's is open. */
+    private inputSettled;
     /** Whether dsh serves a user-invocable skill named `name` for this agent, user and project roots
      *  both. False when dsh has no skill service or the lookup fails, so the command refuses as before. */
     dshServesSkill(agent: Agent, name: string, signal?: AbortSignal): Promise<boolean>;
@@ -1983,3 +1998,4 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  rather than asked, since nobody is watching a side call. */
     oneShot(options: GenerateOptions<string>): AsyncGenerator<StreamChunk>;
 }
+export {};

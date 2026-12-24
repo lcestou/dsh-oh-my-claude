@@ -135,6 +135,14 @@ export declare function readFromAt(box: FsBox, path: string, offset: number): Pr
 export declare function readTextAt(box: FsBox, path: string): Promise<string | null>;
 /** The names in a directory; an absent directory lists empty, the way a local read does. */
 export declare function listNamesAt(box: FsBox, dir: string): Promise<Array<string>>;
+/** Every `.md` file under a directory, at any depth, one path per line; nothing when it is absent.
+ *  `-L` follows a linked file or folder and ends at a link that leads back into itself. */
+export declare const markdownScript: (dir: string) => string;
+/** The paths of every `.md` file under a directory, at any depth, linked folders included. An absent
+ *  directory lists empty. */
+export declare function listMarkdownAt(box: FsBox, dir: string, 
+/** The real folders above this one. */
+above?: ReadonlyArray<string>): Promise<Array<string>>;
 /**
  * One directory level on the box, or null when the level is gone or unreadable. The picker opens on
  * the box's home, so an empty `dir` asks for that rather than this PC's.

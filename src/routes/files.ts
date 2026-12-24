@@ -123,7 +123,7 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
 
         return read === null
           ? json(res, 404, { error: "not found" })
-          : json(res, 200, { text: read.text });
+          : json(res, 200, { text: read.text, mtime: read.mtimeMs });
       }
 
       if (req.method === "PUT") {
@@ -131,10 +131,10 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
           return json(res, 400, { error: "text required" });
         }
 
-        await writeAt(box, path, body.text);
+        const written = await writeWithBackup(box, path, body.text, mtimeOf(body));
         log("info", `memory ${name} saved (${body.text.length} chars)`);
 
-        return json(res, 200, { ok: true });
+        return json(res, 200, { ok: true, ...written });
       }
 
       if (req.method === "DELETE") {
@@ -222,7 +222,7 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
     // /instructions/file is: a path the listing does not name is refused, and a plugin
     // skill cannot be written.
     if (url.pathname === `${ROUTE_PREFIX}/skills/file`) {
-      const body = req.method === "GET" ? {} : await readBody(req);
+      const body = req.method === "GET" ? {} : await readBody(req, 1024 * 1024);
       const cwd = await knownCwd(url.searchParams.get("cwd") ?? body.cwd, sessionPersistence);
 
       if (cwd === null) {
@@ -341,7 +341,7 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
       url.pathname === `${ROUTE_PREFIX}/instructions` ||
       url.pathname === `${ROUTE_PREFIX}/instructions/file`
     ) {
-      const body = req.method === "GET" ? {} : await readBody(req);
+      const body = req.method === "GET" ? {} : await readBody(req, 1024 * 1024);
       const cwd = await knownCwd(url.searchParams.get("cwd") ?? body.cwd, sessionPersistence);
 
       if (cwd === null) {

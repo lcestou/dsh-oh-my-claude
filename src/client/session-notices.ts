@@ -57,6 +57,8 @@ export function watchSessionNotices(ctx: ClientCtx) {
   // person is already reading. Same rule `prev` above follows for `newlyWaiting`.
   let prevAwaiting: Record<string, AwaitingRow> | null = null;
   let lastRead = 0;
+  /** The prompts already announced: with two open, answering the newer names the older one again. */
+  const told = new Set<string>();
 
   /** Diff one awaiting map (from the stream or the fallback read) against the last one and
    *  announce every Claude session that newly holds a prompt. The first map after a page load
@@ -64,7 +66,17 @@ export function watchSessionNotices(ctx: ClientCtx) {
   const onSnapshot = (nextAwaiting: Record<string, AwaitingRow>) => {
     const snap = ctx.sessions.list.getSnapshot();
 
-    for (const id of newlyAwaiting(prevAwaiting, nextAwaiting, openSessionId(ctx))) {
+    // What is open when the page loads was there to be read.
+    if (prevAwaiting === null) {
+      for (const row of Object.values(nextAwaiting)) {
+        told.add(row.id);
+      }
+    }
+
+    // A hidden page shows nobody anything, its open session included.
+    const onScreen = document.hidden ? undefined : openSessionId(ctx);
+
+    for (const id of newlyAwaiting(prevAwaiting, nextAwaiting, onScreen)) {
       if (!isClaudeSession(ctx, id)) {
         continue;
       }
@@ -78,6 +90,12 @@ export function watchSessionNotices(ctx: ClientCtx) {
       }
 
       waiting.add(id);
+
+      if (told.has(prompt.id)) {
+        continue;
+      }
+
+      told.add(prompt.id);
       notifyAwaiting(ctx, id, snap?.byId[id]?.displayTitle ?? id, prompt);
     }
 
@@ -132,12 +150,19 @@ export function watchSessionNotices(ctx: ClientCtx) {
         byId[id] = { running: s.running, completed: s.completed, displayTitle: s.displayTitle };
       }
 
-      const next: NoticeSnapshot = { byId, current };
+      const next: NoticeSnapshot = { byId };
       stopped = newlyWaiting(prev, next).filter((id) => isClaudeSession(ctx, id));
 
       for (const id of stopped) {
-        waiting.add(id);
-        void announceStop(ctx, id, snap.byId[id]?.displayTitle ?? id, seenFallback);
+        const title = snap.byId[id]?.displayTitle ?? id;
+
+        // The one being looked at needs no notice, only its picker on the model that answers now.
+        if (id === current && !document.hidden) {
+          void followFallback(ctx, id, seenFallback);
+        } else {
+          waiting.add(id);
+          void announceStop(ctx, id, title, seenFallback);
+        }
       }
 
       prev = next;
@@ -218,11 +243,7 @@ export function watchSessionNotices(ctx: ClientCtx) {
       });
     }
 
-    // Reading it clears it: the open session, and everything else once the tab is looked at again.
-    if (current !== undefined) {
-      waiting.delete(current);
-    }
-
+    // Looking at the tab again clears it.
     if (!document.hidden) {
       waiting.clear();
     }
@@ -280,15 +301,14 @@ function notifyAwaiting(ctx: ClientCtx, id: string, title: string, prompt: Await
 // this a record left from a switch minutes ago would re-announce on the session's next clean stop.
 const FRESH_MS = 5 * 60_000;
 
-/** On a stop, read the session's fallback record once. A fresh one (newer than the last announced,
- *  and within FRESH_MS) fires the fallback notice and moves the picker; otherwise the generic
- *  waiting notice fires. One fetch per stop, never per second. */
-async function announceStop(
+/** On a stop, read the session's fallback record once and answer a fresh one (newer than the last
+ *  answered, and within FRESH_MS) after moving the picker onto its model; null when there is none.
+ *  One fetch per stop, never per second. */
+async function followFallback(
   ctx: ClientCtx,
   id: string,
-  title: string,
   seen: Record<string, number>,
-) {
+): Promise<FallbackRecord | null> {
   let rec: FallbackRecord | null = null;
 
   try {
@@ -305,12 +325,27 @@ async function announceStop(
   if (rec && rec.at > (seen[id] ?? 0) && Date.now() - rec.at < FRESH_MS) {
     seen[id] = rec.at;
     movePickerToFallback(ctx, id, rec);
-    notifyFallback(ctx, id, title, rec);
 
-    return;
+    return rec;
   }
 
-  notifyWaiting(ctx, id, title);
+  return null;
+}
+
+/** Say that a session stopped: the fallback notice when Claude switched models, else the plain one. */
+async function announceStop(
+  ctx: ClientCtx,
+  id: string,
+  title: string,
+  seen: Record<string, number>,
+) {
+  const rec = await followFallback(ctx, id, seen);
+
+  if (rec) {
+    notifyFallback(ctx, id, title, rec);
+  } else {
+    notifyWaiting(ctx, id, title);
+  }
 }
 
 /** The notice body: the CLI's own sentence when it sent one, else a plain line that names the model

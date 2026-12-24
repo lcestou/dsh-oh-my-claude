@@ -16,7 +16,14 @@ import { pathLine } from "../git-path.js";
 import type { WorkspaceDiff } from "../process.js";
 import type { WorkspaceDiffReply } from "./types.js";
 import type { OpinionFinding } from "../prompts.js";
-import { PROMPT, secretName, secretText, valuesIn, WITHHELD_NOTE } from "./opinion-secrets.js";
+import {
+  PROMPT,
+  secretManifest,
+  secretName,
+  secretText,
+  valuesIn,
+  WITHHELD_NOTE,
+} from "./opinion-secrets.js";
 import type { Withheld } from "./opinion-secrets.js";
 
 /** The model that reviews, and whether it runs on its own after every turn that changed files.
@@ -377,12 +384,20 @@ const sidesOf = (f: WorkspaceDiff["files"][number]): Array<string> =>
 
 /** The files of a diff that stay here for what the diff itself shows: a secret-looking name (on every
  *  file, binary or past a limit too, so the card can say why), or a secret on any line of a tracked
- *  file's hunks, removed and unchanged lines included. */
-export function withheldIn(diff: WorkspaceDiff): Map<string, Withheld> {
+ *  file's hunks, removed and unchanged lines included. `manifests` are files already known to be a
+ *  Kubernetes Secret, which a hunk far below the `kind:` line does not show. */
+export function withheldIn(
+  diff: WorkspaceDiff,
+  manifests: ReadonlySet<string> = new Set(),
+): Map<string, Withheld> {
   const withheld = new Map<string, Withheld>();
 
   for (const f of diff.files) {
-    if (secretName(f.path) || sidesOf(f).some((text) => secretText(text, f.path))) {
+    if (
+      manifests.has(f.path) ||
+      secretName(f.path) ||
+      sidesOf(f).some((text) => secretText(text, f.path))
+    ) {
       withheld.set(f.path, "secret");
     }
   }
@@ -410,13 +425,36 @@ function heldValues(diff: WorkspaceDiff, withheld: ReadonlyMap<string, Withheld>
   return [...new Set(values)].slice(0, HELD_VALUES);
 }
 
+/** The changed YAML files that are a Kubernetes Secret as a whole. One that cannot be read is judged by
+ *  its hunks alone. */
+async function secretManifests(
+  diff: WorkspaceDiff,
+  read: TurnDeps["read"],
+): Promise<ReadonlySet<string>> {
+  const found = new Set<string>();
+
+  await Promise.all(
+    diff.files
+      .filter((f) => !f.untracked && !f.binary && /\.ya?ml$/i.test(f.path) && !secretName(f.path))
+      .map(async ({ path }) => {
+        const got = await read(path).catch(() => null);
+
+        if (got !== null && "text" in got && secretManifest(got.text)) {
+          found.add(path);
+        }
+      }),
+  );
+
+  return found;
+}
+
 /** Reads the text of up to `NEW_FILES_READ` new files in the diff, each cut to `NEW_FILE_CAP`. One
  *  with a secret-looking name is never read; a link, a path out of the checkout or a text that seems
  *  to hold a secret is withheld after the read. A read that fails or finds nothing leaves the file
  *  out, named unread. */
 async function readNewFiles(diff: WorkspaceDiff, read: TurnDeps["read"]): Promise<NewFiles> {
   const texts = new Map<string, string>();
-  const withheld = withheldIn(diff);
+  const withheld = withheldIn(diff, await secretManifests(diff, read));
   const values = heldValues(diff, withheld);
   const readable = diff.files.filter((f) => f.untracked && !f.binary && !withheld.has(f.path));
   await Promise.all(

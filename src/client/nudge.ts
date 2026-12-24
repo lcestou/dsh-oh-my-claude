@@ -25,8 +25,9 @@ export const compactThreshold = (stored: boolean | number | undefined): number =
   return pct >= 1 && pct <= 100 ? pct : COMPACT_AT;
 };
 
-/** Fence labels dsh shows for a shell snippet; anything else gets no Run button. */
-export const SHELL_LANGS = new Set(["bash", "sh", "zsh", "shell", "console", "shellsession"]);
+/** Fence labels dsh shows for a shell snippet; anything else gets no Run button. A `console` block is
+ *  not among them: dsh labels it plain "Code", and its text holds the prompt and the output too. */
+export const SHELL_LANGS = new Set(["bash", "sh", "zsh", "shell"]);
 
 /** What Claude reads above the snippet; not translated, like every prompt. */
 export const RUN_PROMPT = "Run this:";

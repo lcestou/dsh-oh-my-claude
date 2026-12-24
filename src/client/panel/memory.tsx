@@ -46,6 +46,8 @@ export function MemoryBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
   // The query the list answers: until this one is answered, "none" would be a claim nobody checked.
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const [file, setFile] = useState<string | null>(null);
+  /** The open file's time as read, which a save sends back. */
+  const [mtime, setMtime] = useState<number | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // The list's own failure, apart from `error`: the list is re-read every half minute, and a
@@ -113,11 +115,12 @@ export function MemoryBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
     setError("");
 
     try {
-      const body = await readJson<{ text: string }>(
+      const body = await readJson<{ text: string; mtime?: number }>(
         await fetch(`${ROUTE}/memory?${q}&name=${encodeURIComponent(n)}`),
       );
 
       setFile(n);
+      setMtime(body.mtime);
       draft.open(draftKey(n), body.text);
     } catch (error_) {
       setError(errorText(error_));
@@ -133,13 +136,16 @@ export function MemoryBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
     setError("");
 
     try {
-      await readJson(
+      // The time goes back so that a file Claude wrote to meanwhile is refused, not replaced.
+      const written = await readJson<{ mtime?: number }>(
         await fetch(`${ROUTE}/memory?${q}`, {
           method: "PUT",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ cwd, name: file, text }),
+          body: JSON.stringify({ cwd, name: file, text, mtime }),
         }),
       );
+
+      setMtime(written.mtime);
       draft.wrote(text);
       refresh();
     } catch (error_) {

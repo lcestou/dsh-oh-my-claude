@@ -199,7 +199,46 @@ const KNOWN_SECRETS: ReadonlyArray<RegExp> = [
   /\b(?:mysql|mysqldump|mariadb)\b[^\n]{0,200}\s-p["']?[^\s"'$]{3,}|\bsshpass\s+-p\s*["']?[^\s"'$]{3,}/,
   /"auth"\s*:\s*"[\w+/=]{8,}"/,
   /\bcookie\b["']?\s*[:=]\s*["']?[\w.-]{1,60}=[\w%.+/-]{8,}/i,
+  /\bauth\b["']?\s*[:=]\s*["'][\w.@+-]{1,60}:(?=[^\s"']{0,200}\d)(?=[^\s"']{0,200}[a-z])[^\s"'${/:]{6,200}["']/i,
+  /\b(?:echo|printf)\b[^\n|$`]{0,60}[ \t]["']?[^\s"'$|`]{6,200}["']?\s*\|[^\n]{0,200}--password-stdin/,
 ];
+
+/** Whether a YAML text is a Kubernetes Secret with a value written out in its data. A value a template
+ *  or a variable fills in is not one. Asks for the text as it is in the file: the indent says where the
+ *  data ends. */
+export function secretManifest(text: string): boolean {
+  if (!/^[ \t]*kind:[ \t]*["']?Secret["']?[ \t]*(?:#.*)?$/m.test(text)) {
+    return false;
+  }
+
+  /** The indent of the `data:` line being read, or -1 outside one. */
+  let data = -1;
+
+  for (const line of text.split(/\r?\n/)) {
+    const said = line.trim();
+
+    if (said === "" || said.startsWith("#")) {
+      continue;
+    }
+
+    const indent = line.length - line.trimStart().length;
+
+    if (data === -1 || indent <= data) {
+      data = /^(?:data|stringData):\s*(?:#.*)?$/.test(said) ? indent : -1;
+
+      continue;
+    }
+
+    // `key: value`, or a line of a value that spans several.
+    const value = said.replace(/^["']?[\w.-]+["']?:(?:\s+|$)/, "").replace(/^["']/, "");
+
+    if (/^[^\s"'$<{|>#][^\s"']{3,}/.test(value) || /^[\w-]+ \S/.test(value)) {
+      return true;
+    }
+  }
+
+  return false;
+}
 
 /** A long random run: a line of a private key whose header is outside the diff, or a bare token. */
 const RUN = /(?<![\w+/=-]|h1:)[A-Za-z0-9+/_]{40,}={0,2}(?![\w+/-])/g;
@@ -403,6 +442,10 @@ export function secretText(written: string, path = ""): boolean {
   }
 
   if (KNOWN_SECRETS.some((re) => re.test(text)) || (text.match(RUN) ?? []).some(random)) {
+    return true;
+  }
+
+  if (secretManifest(written)) {
     return true;
   }
 

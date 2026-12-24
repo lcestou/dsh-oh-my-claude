@@ -2,6 +2,7 @@
 // dock components that read the same hints. The entry renders them inside the card it builds.
 import { blankSessionTarget, loadSessionDefault } from "./new-session-default.js";
 import type { RememberedModel } from "./new-session-default.js";
+import { ColourInput } from "./colour-input.js";
 import { t, useLocale } from "./i18n.js";
 import type { CSSProperties, ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -721,13 +722,11 @@ export function ThemeSwitch() {
             />
             <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
               {t("main.settingsUi.accent")}
-              <input
-                type="color"
+              <ColourInput
                 data-omc-theme-accent=""
-                aria-label={t("main.settingsUi.accentColour")}
+                label={t("main.settingsUi.accentColour")}
                 value={hex}
-                // `change`, not `input`: a drag through the picker must not post per frame.
-                onChange={(e) => setAccent(Number.parseInt(e.target.value.slice(1), 16))}
+                onPick={setAccent}
               />
               {accent !== undefined && (
                 <button

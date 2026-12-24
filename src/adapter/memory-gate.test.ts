@@ -40,6 +40,32 @@ function clock() {
   assert.deepEqual(await gate.admit(SETTINGS), { kind: "ok" });
 }
 
+// Starts that queue behind one another give up at the limit too, not one limit after the other.
+{
+  const c = clock();
+
+  const gate = new MemoryGate(
+    async () => {
+      c.advance(500);
+
+      return 0;
+    },
+    1,
+    c.now,
+  );
+
+  const from = c.now();
+
+  const waits = await Promise.all(
+    [1, 2, 3].map(async () => [(await gate.admit(SETTINGS)).kind, c.now() - from] as const),
+  );
+
+  for (const [kind, waited] of waits) {
+    assert.equal(kind, "timeout");
+    assert.ok(waited <= SETTINGS.maxWaitMs + 5000, `gave up after ${waited} ms`);
+  }
+}
+
 // Reserve 0 turns it off: even with no memory at all the spawn goes ahead without a read.
 {
   let reads = 0;

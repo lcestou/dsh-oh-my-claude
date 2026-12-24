@@ -18,6 +18,28 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Fixed
 
+- The session you have open gives its notice and the mark in the tab title too while you are in another browser tab, for a finished turn and for an approval or question. Only the other sessions did. When a safety check moves the open session to another model for good, the model picker follows.
+- Run on a code block adds the command under the prompt you are typing. It used to replace it.
+- Report a problem keeps your edits when you switch the hostname on or off. The lines you had taken out came back.
+- Picking a colour for a box or the accent saves once, when you are done. Every step of a drag was saved, and an earlier shade could be the one that stayed.
+- A model's context size can be typed as `200k` or `1M`, and a size that cannot be used no longer stays in the field as if it were saved.
+- Passing through a number field in Settings with the keyboard no longer saves its default over your number when the settings could not be read.
+- Changing the model and then the thinking level for new sessions in quick succession keeps both. A slow connection could bring the old model back.
+- The card that asks to accept a changed program starts fresh for the next program. It showed the last one's failure and output.
+- In Accounts, an error from a failed read goes away with the next good one, and the keyboard stays in place when the Add account form opens or closes.
+- `UltraThink` in mixed case is coloured like the other spellings, and the purple of `ultracode` follows a change between light and dark.
+- A second Claude account and an SSH box follow Settings like the first one does: prompt suggestions, the tool rows, terminal sync, `/ultracode`, the router's window sizes and what of dsh's context is sent. They used to read a file of their own that Settings never wrote.
+- With two approvals or questions open in one session, answering one no longer lets the idle timer end the Claude that still waits for the other, and a phone notice for the other still goes out.
+- The Compact button no longer makes dsh compact the session a second time.
+- Tune shows the thinking budget as Session default again once Claude was started anew. It kept showing the old pick, and choosing that again did nothing.
+- Saving in the Memory tab no longer removes what Claude wrote to the file after you opened it. The save is refused and says so, and each save keeps the version before it as a `.bak`.
+- A CLAUDE.md or SKILL.md larger than 64 KB can be saved from the panel, and an instructions file can be saved twice in a row without opening it again.
+- With `ownTranscripts` on, a setting or a login changed in `~/.claude` is no longer replaced by an older copy when dsh starts.
+- The Instructions tab lists rules in subfolders of `.claude/rules/`, and the Memory tab lists files whose names have spaces, accents or Chinese characters.
+- A model you add by hand is shown under its own name. `claude-opus-5` could read "Claude Opus 5.5".
+- A new skill's description may hold `#`, `:` and quotes. Claude read it only up to the `#`, or not at all.
+- When the computer is short of memory, sessions started together give up at the limit you set, not one limit after the other.
+- The second opinion also holds back a file with a login pair (`auth = "name:password"`), a password piped into `--password-stdin`, or a Kubernetes Secret with its values, also when only a line far below its `kind` changed. The docs now say what it cannot recognise.
 - A message no longer fails with "keeper … did not answer" when the computer is so busy that starting Claude takes longer than eight seconds. It waits up to two minutes, and still fails at once when Claude's helper process ends before it is ready. Stop works during that wait, and the stopped prompt goes out with your next message.
 - A session whose Claude was still starting when dsh went down goes on after the restart. It used to stand still until somebody wrote in it.
 - When a turn fails after Claude has written something (a refusal, an overloaded server, a usage limit, a Claude process that died), that text stays in the chat with the error below it. It used to disappear and could only be read in Trajectory.

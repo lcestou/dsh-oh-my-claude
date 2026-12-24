@@ -488,14 +488,14 @@ export declare function settingsEnvIn(texts: ReadonlyArray<{
  */
 export declare function readPickerSettings(path: string): Promise<PickerSettings | undefined>;
 /** The mtime an editor sends back with its save; a body without one asks for no conflict check. */
-declare const mtimeOf: (body: Record<string, unknown>) => number | undefined;
+export declare const mtimeOf: (body: Record<string, unknown>) => number | undefined;
 /**
  * Keep the previous copy as .bak, write to a temp file, rename over: never a half-written file.
  * `expect` is the mtime the editor read, when it sent one: a file that has moved since is someone
  * else's edit, and a whole-file write would put it back the way this tab last saw it. That edit
  * is the CLI rewriting settings.json while the tab sat open, or a second tab.
  */
-declare function writeWithBackup(box: FsBox, path: string, text: string, expect?: number): Promise<{
+export declare function writeWithBackup(box: FsBox, path: string, text: string, expect?: number): Promise<{
     path: string;
     backup: string;
     mtime: number;

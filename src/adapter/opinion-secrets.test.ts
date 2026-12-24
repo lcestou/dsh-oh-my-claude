@@ -248,4 +248,41 @@ if (process.platform !== "win32") {
   );
 }
 
+// Secrets that no name beside them gives away, but their setting does: a login pair, a password piped
+// into a login, and a Kubernetes Secret, whose values stand under names of their own.
+{
+  const manifest = (kind: string, value: string) =>
+    `apiVersion: v1\nkind: ${kind}\nmetadata:\n  name: app\ndata:\n  db: ${value}\n`;
+
+  const held: Array<[path: string, text: string]> = [
+    ["a.ts", 'const auth = "bob:hunter2hunter2";'],
+    ["a.sh", "echo hunter2hunter2 | docker login -u bob --password-stdin"],
+    ["a.sh", "printf '%s' 'hunter2hunter2' | docker login --password-stdin"],
+    ["conf/a.yml", manifest("Secret", "aHVudGVyMmh1bnRlcjI=")],
+    ["conf/a.yml", 'stringData:\n  db: "hunter2"\nkind: "Secret"\n'],
+    ["conf/a.yml", "kind: Secret # prod\ndata:\n  a: {{ .Values.a }}\n  # b\n  b: aHVudGVy\n"],
+    ["conf/a.yml", "stringData:\n  app.ini: |\n    user bob\nkind: Secret\n"],
+  ];
+
+  const passes: Array<[path: string, text: string]> = [
+    ["a.ts", 'const auth = "scheme:basic";'],
+    ["a.ts", 'const author = "bob:hunter2hunter2";'],
+    ["a.ts", 'const auth = "http://localhost8080x";'],
+    ["a.sh", 'echo "$REGISTRY" | docker login --password-stdin'],
+    ["conf/a.yml", manifest("ConfigMap", "postgres-main")],
+    ["conf/a.yml", "data:\n  db: {{ .Values.db | b64enc }}\nkind: Secret\n"],
+    ["conf/a.yml", "data:\n  db: $DB_VALUE\nkind: Secret\n"],
+    ["conf/a.yml", "data:\n  db: |\n    {{ .Values.db }}\nkind: Secret\n"],
+    ["conf/a.yml", "kind: Secret\ntype: Opaque\ndata:\n---\nkind: Service\n"],
+  ];
+
+  for (const [path, text] of held) {
+    assert.ok(secretText(text, path), `${text} holds a secret`);
+  }
+
+  for (const [path, text] of passes) {
+    assert.ok(!secretText(text, path), `${text} goes out`);
+  }
+}
+
 console.log("opinion-secrets ok");

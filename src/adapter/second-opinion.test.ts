@@ -352,6 +352,34 @@ assert.deepEqual(parseFindings("The change looks fine to me.", seen), [
     { path: "notes.txt", reason: "secret" },
     { path: "link.txt", reason: "symlink" },
   ]);
+
+  // A changed value far below `kind: Secret`: the hunk does not show the kind, the file does.
+  const value = "      db: b2xkLW9sZA==";
+
+  const manifests: Record<string, string> = {
+    "deploy/app.yaml": `kind: Secret\nmetadata:\n  name: app\ndata:\n  a: x\n  b: x\n${value}\n`,
+    "deploy/map.yaml": `kind: ConfigMap\nmetadata:\n  name: app\ndata:\n  a: x\n  b: x\n${value}\n`,
+  };
+
+  const changed = Object.keys(manifests).flatMap((path) => tracked(path, [`+${value}`]).files);
+  snaps = 0;
+  opinions.turnStarting("s-kube", "new value", {
+    ...leakDeps,
+    diff: () =>
+      Promise.resolve({
+        ok: true as const,
+        filesCount: 2,
+        linesAdded: 2,
+        linesRemoved: 0,
+        files: snaps++ === 0 ? [] : changed,
+      }),
+    read: (path) => Promise.resolve({ text: manifests[path] ?? "" }),
+  });
+  await opinions.turnEnded("s-kube");
+  await opinions.run("s-kube");
+  assert.deepEqual(opinions.reply("s-kube").card?.withheld, [
+    { path: "deploy/app.yaml", reason: "secret" },
+  ]);
   rmSync(dir, { recursive: true, force: true });
 }
 

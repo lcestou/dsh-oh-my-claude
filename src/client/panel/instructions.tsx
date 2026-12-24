@@ -155,12 +155,17 @@ export function InstructionsBody({ sessionId, ctx }: { sessionId: string; ctx: C
     setError("");
 
     try {
-      await readJson(
+      const written = await readJson<{ mtime?: number }>(
         await fetch(`${ROUTE}/instructions/file${onBox === "" ? "" : `?${onBox}`}`, {
           method: "PUT",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ cwd, path: file.path, text, mtime: file.mtime }),
         }),
+      );
+
+      // The file's new time, or the next save from this editor reads as somebody else's change.
+      setFile((now) =>
+        now?.path === file.path ? { ...now, mtime: written.mtime ?? now.mtime } : now,
       );
       draft.wrote(text);
       refresh();

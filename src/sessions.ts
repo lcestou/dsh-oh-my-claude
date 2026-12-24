@@ -1827,7 +1827,7 @@ export async function readPickerSettings(path: string): Promise<PickerSettings |
 }
 
 /** The mtime an editor sends back with its save; a body without one asks for no conflict check. */
-const mtimeOf = (body: Record<string, unknown>): number | undefined =>
+export const mtimeOf = (body: Record<string, unknown>): number | undefined =>
   typeof body.mtime === "number" && Number.isFinite(body.mtime) ? body.mtime : undefined;
 
 /**
@@ -1836,7 +1836,7 @@ const mtimeOf = (body: Record<string, unknown>): number | undefined =>
  * else's edit, and a whole-file write would put it back the way this tab last saw it. That edit
  * is the CLI rewriting settings.json while the tab sat open, or a second tab.
  */
-async function writeWithBackup(
+export async function writeWithBackup(
   box: FsBox,
   path: string,
   text: string,

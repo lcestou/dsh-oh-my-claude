@@ -785,6 +785,8 @@ export function AsideBubble({
       )}
       {acceptCard && (
         <AcceptCard
+          // Another program starts a new card: the last one's result says nothing about it.
+          key={acceptKey(acceptCard)}
           need={acceptCard}
           sessionId={sessionId}
           onDismiss={() => setAcceptDismissed(acceptKey(acceptCard))}

@@ -574,6 +574,9 @@ function takenBackMessages(): Map<string, ReadonlySet<string>> {
   return (shared[TAKEN_BACK] ??= new Map<string, ReadonlySet<string>>());
 }
 
+/** A dialog that waits for a person. */
+type OpenInput = { kind: "approval" | "question" | "plan"; id: string; since: number };
+
 /** The LlmAdapter that drives the logged-in Claude Code CLI: it owns the live `claude` processes, bridges dsh's commands and routes into them, and mirrors their transcript back into dsh. */
 export class ClaudeCodeAdapter extends LlmAdapter {
   /** The context `apply` mounted this instance with. Read it through `ctx`. */
@@ -679,12 +682,15 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** Holds local spawns while the box is short of memory. Shared by every adapter in this dsh
    *  (each account is one), since they all spawn into the same memory. */
   memoryGate: MemoryGate = localSpawnGate;
-  /** The model last written to workspace-models.json per cwd, so a turn on the same model writes nothing. */
-  readonly workspaceModelWritten = new Map<string, string>();
+  /** The model last written to workspace-models.json per cwd, so a turn on the same model writes
+   *  nothing. Shared by every mount, as the file is: one that knew only its own writes took another
+   *  mount's for its own. The same for the sizes below. */
+  static readonly workspaceModelWritten = new Map<string, string>();
   /** The sizes last written to context-sizes.json per cwd, as `key:value` pairs in a fixed order,
    *  so a workspace whose blocks did not change writes nothing. */
-  readonly contextSizesWritten = new Map<string, string>();
-  /** Per-session idle watchdog deadline in epoch ms; null means no active arm. */
+  static readonly contextSizesWritten = new Map<string, string>();
+  /** Per-session idle watchdog deadline in epoch ms; null once it ended the process, no entry when
+   *  nothing is armed. */
   readonly idleDeadlineMap = new Map<string, number | null>();
   /** Per-session kill and warning timers, keyed by session id. */
   readonly idleKillTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -816,11 +822,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       }
     });
     restoreQuietly(async () => {
-      this.toolMode = await loadToolMode(this.stateDir);
+      this.toolMode = await loadToolMode(STATE_DIR);
     });
     // Unreadable state leaves the field's own default, which is off.
     restoreQuietly(async () => {
-      const on = await loadTerminalSync(this.stateDir);
+      const on = await loadTerminalSync(STATE_DIR);
 
       if (on !== undefined) {
         this.terminalSync = on;
@@ -857,7 +863,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // What each session asked for before a restart: unconfirmed again until a process says.
     // No file: nobody has set it.
     restoreQuietly(async () => {
-      const text = await readFile(join(this.stateDir, "ultracode.json"), "utf8");
+      const text = await readFile(join(STATE_DIR, "ultracode.json"), "utf8");
 
       for (const [id, wanted] of flagsOf(toJsonValue(JSON.parse(text)))) {
         if (!this.ultracode.has(id)) {
@@ -2665,8 +2671,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     // One small file read per turn, next to a process spawn. No cache: the Settings card writes
-    // this file, and a stale set is a switch that visibly does nothing.
-    const hints = await readHints(join(this.stateDir, "hints.json"));
+    // this file, and a stale set is a switch that visibly does nothing. One file for every mount.
+    const hints = await readHints(join(STATE_DIR, "hints.json"));
     const drops = contextDrops(hints);
     // Asked of the base URL the CLI will really use, which settings.json can set over the head of
     // dsh's own environment: with a router there and a forwarding proxy exported, the exported
@@ -2687,12 +2693,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // spawn under `isolate` (the config's or the session's preset's) loads no source at all, so
     // there is nothing to ask and no card to raise. With the Settings switch off (the default) none
     // of it runs: no trust read, no flag, no card, as before the check existed.
-    // Box-wide hints: the default instance's file, which the Settings route writes; read here once
-    // and kept for the subagent limits below.
-    const boxHints =
-      this.stateDir === STATE_DIR ? hints : await readHints(join(STATE_DIR, "hints.json"));
-
-    const checkTrust = trustCheckOn(boxHints) && !options.purpose && !engineConfig.isolate;
+    const checkTrust = trustCheckOn(hints) && !options.purpose && !engineConfig.isolate;
 
     if (!checkTrust && options.sessionId && !options.purpose) {
       this.dropTrustCard(options.sessionId);
@@ -2860,9 +2861,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // Settings → Lighter subagents, read from the box's hints at each spawn. The default instance's file is
     // the one the Settings route writes, so a second instance (an SSH box, a second login) reads it
     // too. Kept for the keeper this turn may start (`keeperSlice`).
-    const limits = subagentLimitsFrom(boxHints);
+    const limits = subagentLimitsFrom(hints);
 
-    this.boxHintsSeen = boxHints;
+    this.boxHintsSeen = hints;
 
     // The MCP choice trims a subagent's servers on this box: the plugin list it switches off is
     // read from the local install, so a box or a remote workspace keeps what it loads, and under
@@ -2997,11 +2998,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // running process on its session's next turn, never during one. The switch lives in the
     // default instance's hints file, which the Settings route writes, so a second instance (an SSH
     // box, a second login) reads that file too; `readHints` caches by mtime.
-    const spawnMode = spawnModeFor(
-      this.spawnSetting,
-      boxHints[KEEPER_OFF] === true,
-      process.platform,
-    );
+    const spawnMode = spawnModeFor(this.spawnSetting, hints[KEEPER_OFF] === true, process.platform);
 
     if (spawnMode !== "keeper") {
       spec.child = spawnMode;
@@ -3084,7 +3081,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** dsh session id → what `/ultracode` last asked for, and what the CLI last said about it.
    *  `confirmed` is absent until a read-back lands. Written to `ultracode.json` on every change, so
    *  a session keeps its setting across a dsh restart and a relaunch of its process. */
-  readonly ultracode = new Map<string, UltracodeState>();
+  static readonly ultracodeStates = new Map<string, UltracodeState>();
+  /** One map for every mount: the default one registers the command, the session's own starts the
+   *  process. */
+  readonly ultracode = ClaudeCodeAdapter.ultracodeStates;
   /** The last write of `ultracode.json`; the next one waits for it. */
   private ultracodeSaved: Promise<void> = Promise.resolve();
   /** dsh session id → the tool names its last init frame reported; absent until one arrives. */
@@ -3194,13 +3194,40 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    *  ponytail: one entry per live session, dropped by `forgetSession` when its process goes. */
   readonly sessionFallbacks = new Map<string, FallbackRecord>();
   /** dsh session id → the prompt this session is waiting on, so a background tab can be told. One
-   *  entry per session, set when a prompt opens and cleared when it settles. In memory on purpose:
+   *  entry per session, set when a prompt opens and cleared when the last one settles. In memory on purpose:
    *  a prompt is live state and a restart re-asks.
    *  ponytail: one entry per live session, dropped by `forgetSession` when its process goes. */
-  readonly awaitingInput = new Map<
-    string,
-    { kind: "approval" | "question" | "plan"; id: string; since: number }
-  >();
+  readonly awaitingInput = new Map<string, OpenInput>();
+  /** Every dialog open per session, oldest first; `awaitingInput` names the newest. Two subagents, or
+   *  two tools of one step, can each have one open. */
+  private readonly openInputs = new Map<string, Array<OpenInput>>();
+
+  /** Note a dialog that opened, for the waiting mark and the idle watchdog. */
+  private inputOpened(sessionId: string, kind: OpenInput["kind"], id: string): void {
+    const opened = { kind, id, since: Date.now() };
+    this.openInputs.set(sessionId, [...(this.openInputs.get(sessionId) ?? []), opened]);
+    this.awaitingInput.set(sessionId, opened);
+    this.publishAwaiting();
+  }
+
+  /** Note that dialog `id` is settled, or with no `id` that none of the session's is open. */
+  private inputSettled(sessionId: string, id?: string): void {
+    const left = (this.openInputs.get(sessionId) ?? []).filter(
+      (one) => id !== undefined && one.id !== id,
+    );
+
+    const newest = left.at(-1);
+
+    if (newest) {
+      this.openInputs.set(sessionId, left);
+      this.awaitingInput.set(sessionId, newest);
+    } else {
+      this.openInputs.delete(sessionId);
+      this.awaitingInput.delete(sessionId);
+    }
+
+    this.publishAwaiting();
+  }
 
   /** Whether dsh serves a user-invocable skill named `name` for this agent, user and project roots
    *  both. False when dsh has no skill service or the lookup fails, so the command refuses as before. */
@@ -3510,8 +3537,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
               // skills live on the far box and this box's `~/.claude` says nothing about them.
               const own =
                 this.config.sshHost ||
-                (await readHints(join(this.stateDir, "hints.json"))).claudeSkillsAnywhereOff ===
-                  true
+                (await readHints(join(STATE_DIR, "hints.json"))).claudeSkillsAnywhereOff === true
                   ? undefined
                   : await claudeCommandText(
                       cmd,
@@ -4636,7 +4662,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // the CLI lists one lineup with its "the proxy is Anthropic" flag and a longer one
       // without, and `proxyFirstParty` is otherwise only as fresh as the last turn (false at
       // boot). Without this the menu would change shape each time the probe ran.
-      const hints = await readHints(join(this.stateDir, "hints.json"));
+      const hints = await readHints(join(STATE_DIR, "hints.json"));
       this.proxyFirstParty = wantsFirstParty(
         hints,
         await detectFirstParty(routeEnvIn(await this.claudeEnv()).baseUrl),
@@ -5394,7 +5420,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       event,
       tool,
       detail: maskedDetail(detail, this.redact),
-      still: () => requestId === undefined || this.awaitingInput.get(sessionId)?.id === requestId,
+      still: () =>
+        requestId === undefined ||
+        this.openInputs.get(sessionId)?.some(({ id }) => id === requestId) === true,
       title: () => {
         const titles = this.ctx?.get?.("sessionTitle");
         const session = this.ctx?.sessions?.get?.(asSessionId(sessionId));
@@ -5660,7 +5688,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     let hints: Record<string, boolean | number> = {};
 
     try {
-      hints = await readHints(join(this.stateDir, "hints.json"));
+      hints = await readHints(join(STATE_DIR, "hints.json"));
     } catch (error) {
       this.log("warn", `hints unreadable before initialize: ${errorText(error)}`);
     }
@@ -5809,6 +5837,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return { ok: false, error: serverText("sessionUnreachable") };
     }
 
+    // The mark a typed `/compact` sets, for the same reason (`compactQueued`).
+    const owner = mountedInstance(this.providerId) ?? this;
+    owner.compactQueued.add(sessionId);
+
     try {
       found.agent.followup(
         createUserMessage({
@@ -5817,6 +5849,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         }),
       );
     } catch (error) {
+      owner.compactQueued.delete(sessionId);
+
       return { ok: false, error: errorText(error) };
     }
 
@@ -5878,7 +5912,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // The switch is already on and this process predates it: its next turn replaces it (the
       // spec's `firstParty`), so the note says that instead of naming a switch that is on. Read
       // here, not from `proxyFirstParty`, which only refreshes when some session starts a turn.
-      const hints = await readHints(join(this.stateDir, "hints.json"));
+      const hints = await readHints(join(STATE_DIR, "hints.json"));
 
       if (wantsFirstParty(hints, await detectFirstParty(inForce))) {
         usage.followsNext = true;
@@ -5975,7 +6009,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
           // must not leave the earlier one's list on disk.
           this.ultracodeSaved = this.ultracodeSaved
             .then(() =>
-              writeJson(join(this.stateDir, "ultracode.json"), wantedUltracode(this.ultracode)),
+              writeJson(join(STATE_DIR, "ultracode.json"), wantedUltracode(this.ultracode)),
             )
             .catch(() => {});
           const proc = this.processFor(id);
@@ -6397,7 +6431,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     this.toolMode = mode;
-    await saveToolMode(this.stateDir, mode);
+    await saveToolMode(STATE_DIR, mode);
 
     return this.toolModeInfo();
   }
@@ -6448,7 +6482,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       }
     }
 
-    await saveTerminalSync(this.stateDir, enabled);
+    await saveTerminalSync(STATE_DIR, enabled);
 
     if (enabled) {
       void this.watchLoadedSessions();
@@ -8189,8 +8223,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // sessions ahead of time on the deployment default, so nothing else carries a provider over).
       const written = `${this.providerId}\0${prep.spec.model}\0${prep.spec.effort ?? ""}`;
 
-      if (this.workspaceModelWritten.get(wsCwd) !== written) {
-        this.workspaceModelWritten.set(wsCwd, written);
+      if (ClaudeCodeAdapter.workspaceModelWritten.get(wsCwd) !== written) {
+        ClaudeCodeAdapter.workspaceModelWritten.set(wsCwd, written);
         void saveWorkspaceModel(
           STATE_DIR,
           wsCwd,
@@ -8211,8 +8245,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         .map((k) => `${k}:${prep.sizes?.[k]}`)
         .join(",");
 
-      if (this.contextSizesWritten.get(wsCwd) !== measured) {
-        this.contextSizesWritten.set(wsCwd, measured);
+      if (ClaudeCodeAdapter.contextSizesWritten.get(wsCwd) !== measured) {
+        ClaudeCodeAdapter.contextSizesWritten.set(wsCwd, measured);
         void saveContextSizes(STATE_DIR, wsCwd, { ...prep.sizes }).catch(() => {});
       }
     }
@@ -8350,6 +8384,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         proc.claimed = true;
         proc.claimedAt = Date.now();
         this.processes.set(key2, proc);
+        this.thinkingBudgets.delete(options.sessionId); // a new process starts on its default
         this.publishProcesses();
         // Awaited: the write must precede the first prompt's (see sendInitialize).
         await this.sendInitialize(proc);
@@ -9231,8 +9266,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     this.hookRuns.delete(sessionId);
     this.sessionFallbacks.delete(sessionId);
     this.permissionAsks.delete(sessionId);
-    this.awaitingInput.delete(sessionId);
-    this.publishAwaiting();
+    this.inputSettled(sessionId);
   }
 
   /** The session id inside a registry key this adapter owns. */
@@ -9830,7 +9864,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     this.idleKillTimers.delete(key);
     this.idleWarnTimers.delete(key);
     this.idleTargets.delete(key);
-    this.idleDeadlineMap.set(key, null);
+    this.idleDeadlineMap.delete(key); // a side call's key is never used again
     this.publishIdle(key);
   }
 
@@ -9859,7 +9893,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     const host = this.hostLabelFor(options.sessionId);
 
-    if (!denyCliFlag(this.config.command, host, flag)) {
+    if (!denyCliFlag(this.commandFor(host), host, flag)) {
       return false;
     }
 
@@ -11225,8 +11259,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // Backstop: the clears above run when a decision settles, which needs the answerer to honour
       // the abort. A stranded controller is harmless; a stranded awaiting entry announces a prompt
       // that no longer exists, on every reload.
-      this.awaitingInput.delete(options.sessionId);
-      this.publishAwaiting();
+      this.inputSettled(options.sessionId);
       proc.busy = false;
       proc.dropStoppedTail?.();
       this.publishProcesses();
@@ -12353,12 +12386,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
           ? "plan"
           : "approval";
 
-    this.awaitingInput.set(options.sessionId, {
-      kind: awaitKind,
-      id: requestId,
-      since: Date.now(),
-    });
-    this.publishAwaiting();
+    this.inputOpened(options.sessionId, awaitKind, requestId);
     this.notifyLater(options.sessionId, awaitKind, {
       requestId,
       tool: toolName,
@@ -12400,12 +12428,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       .catch((cause: unknown) => reply(controlErrorLine(requestId, errorText(cause))))
       .finally(() => {
         pending.delete(requestId);
-        const held = this.awaitingInput.get(options.sessionId);
-
-        if (held?.id === requestId) {
-          this.awaitingInput.delete(options.sessionId);
-          this.publishAwaiting();
-        }
+        this.inputSettled(options.sessionId, requestId);
       });
   }
 
@@ -12460,12 +12483,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     );
     const controller = new AbortController();
     pending.set(requestId, controller);
-    this.awaitingInput.set(options.sessionId, {
-      kind: "question",
-      id: requestId,
-      since: Date.now(),
-    });
-    this.publishAwaiting();
+    this.inputOpened(options.sessionId, "question", requestId);
     this.notifyLater(options.sessionId, "question", {
       requestId,
       detail: () => request.message ?? questions[0]?.question,
@@ -12484,12 +12502,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       .catch(() => reply(controlResponseLine(requestId, { action: "cancel" })))
       .finally(() => {
         pending.delete(requestId);
-        const held = this.awaitingInput.get(options.sessionId);
-
-        if (held?.id === requestId) {
-          this.awaitingInput.delete(options.sessionId);
-          this.publishAwaiting();
-        }
+        this.inputSettled(options.sessionId, requestId);
       });
   }
 
