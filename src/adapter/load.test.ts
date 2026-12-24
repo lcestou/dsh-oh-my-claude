@@ -208,6 +208,49 @@ const ctx = fakePluginContext({ on() {} });
 }
 
 {
+  // A Claude that ends by itself is in no list the reaper walks. What it told the adapter goes at
+  // the next sweep once its turn is over, and a session whose Claude lives keeps its own.
+  const adapter = new ClaudeCodeAdapter(ctx, Config({}));
+
+  const told = [
+    adapter.sessionTools,
+    adapter.sessionCommands,
+    adapter.sessionPluginErrors,
+    adapter.sessionPluginWarnings,
+  ];
+
+  const crashed = fakeClaudeProcess({ lastUsed: Date.now() });
+  adapter.processes.clear();
+  adapter.processes.set(registryKey("claude-code", "crashed"), crashed);
+  adapter.processes.set(
+    registryKey("claude-code", "alive"),
+    fakeClaudeProcess({ lastUsed: Date.now() }),
+  );
+
+  for (const id of ["crashed", "alive"]) {
+    adapter.childKinds.set(id, {});
+
+    for (const map of told) {
+      map.set(id, []);
+    }
+  }
+
+  adapter.turnSignals.set("crashed", new AbortController().signal);
+  adapter.processExited("crashed", registryKey("claude-code", "crashed"), crashed);
+  adapter.reapIdle();
+  assert.equal(adapter.sessionTools.has("crashed"), true, "its turn may still read it");
+
+  adapter.turnSignals.delete("crashed");
+  adapter.reapIdle();
+
+  for (const map of [adapter.childKinds, ...told]) {
+    assert.deepEqual([...map.keys()], ["alive"], "nothing is left of the one that crashed");
+  }
+
+  adapter.processes.clear();
+}
+
+{
   // memAvailable is the platform's answer, not whether a row matched: SSH-only and no-claudeId
   // lists still read per-process memory where /proc or ps exists.
   const base: LoadSource = {

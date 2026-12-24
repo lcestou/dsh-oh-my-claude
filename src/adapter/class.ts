@@ -9426,13 +9426,20 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * the turn that owns them, and clearing them from here could drop a turn that is still running.
    */
   forgetSession(sessionId: string) {
+    // Safe to drop with the process: the next turn's `prepare` records the config again before
+    // anything reads it.
+    this.sessionConfigs.delete(sessionId);
+    this.forgetReports(sessionId);
+  }
+
+  /** What a session's Claude told this adapter: `forgetSession` without the config, which a
+   *  `prepare` still running may have recorded for the process it is about to start. */
+  private forgetReports(sessionId: string): void {
     this.sessionTools.delete(sessionId);
     this.childKinds.delete(sessionId);
-    // Safe to drop with the process: the next turn's `prepare` records the config again before
-    // anything reads it, and a new process reports its own commands; until it does, any `/name`
-    // goes as a command, as on a session's first process.
+    // A new process reports its own commands; until it does, any `/name` goes as a command, as on
+    // a session's first process.
     this.sessionCommands.delete(sessionId);
-    this.sessionConfigs.delete(sessionId);
     this.sessionPluginErrors.delete(sessionId);
     this.sessionPluginWarnings.delete(sessionId);
     this.sessionTasks.delete(sessionId);
@@ -9440,6 +9447,31 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     this.sessionFallbacks.delete(sessionId);
     this.permissionAsks.delete(sessionId);
     this.inputSettled(sessionId);
+  }
+
+  /** Forget what is left of sessions whose Claude ended by itself (a crash, a kill, out of memory)
+   *  or was ended by a turn that failed: no reaper sees those. Not at the exit itself, as the turn
+   *  that lost its Claude still reads some of it, and the page reads the rest when it stops. */
+  private forgetEnded(): void {
+    const told = [
+      this.sessionTools,
+      this.childKinds,
+      this.sessionCommands,
+      this.sessionPluginErrors,
+      this.sessionPluginWarnings,
+      this.sessionTasks,
+      this.hookRuns,
+      this.sessionFallbacks,
+      this.permissionAsks,
+    ];
+
+    for (const id of new Set(told.flatMap((map) => [...map.keys()]))) {
+      const key = registryKey(this.providerId, id);
+
+      if (!this.processes.has(key) && !this.spawning.has(key) && !this.turnSignals.has(id)) {
+        this.forgetReports(id);
+      }
+    }
   }
 
   /** The session id inside a registry key this adapter owns. */
@@ -9501,6 +9533,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         this.publishProcesses();
       }
     }
+
+    this.forgetEnded();
   }
 
   /** The `refreshBoxHints` read in flight, so a sweep that comes while a slow read is still out
