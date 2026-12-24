@@ -69,6 +69,7 @@ const el = (boxes: number) => {
     style: { visibility: "" },
     getClientRects: () => ({ length: fake.boxes }),
     closest: () => (fake.off ? fake : null),
+    contains: () => false,
   };
 
   return fake;

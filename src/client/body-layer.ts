@@ -66,6 +66,32 @@ export const useSettledOpen = (open: boolean): boolean => {
   return settled;
 };
 
+/** Has the next Tab start where `anchor` stood, as if the focused control had been there. Without it
+ *  the Tab after a hidden card goes on from the layer, off the end of the page, and past the approval
+ *  that hid it. Focus itself ends on the page, where the browser puts it for any hidden control. */
+const tabFrom = (anchor: HTMLElement | null) => {
+  let place = anchor;
+
+  while (place && place.getClientRects().length === 0) {
+    place = place.parentElement;
+  }
+
+  if (!place) {
+    return;
+  }
+
+  const had = place.getAttribute("tabindex");
+  place.setAttribute("tabindex", "-1");
+  place.focus({ preventScroll: true });
+  place.blur();
+
+  if (had === null) {
+    place.removeAttribute("tabindex");
+  } else {
+    place.setAttribute("tabindex", had);
+  }
+};
+
 /**
  * Hides `card` while the element it is anchored to has no box: an approval or a question takes the
  * composer off the screen without removing it, and a card with nothing to hang on lands past the
@@ -94,7 +120,13 @@ export const hideWithAnchor = (
       }
     }
 
-    card.style.visibility = anchor && anchor.getClientRects().length > 0 ? "" : "hidden";
+    const gone = !anchor || anchor.getClientRects().length === 0;
+
+    if (gone && card.contains(document.activeElement)) {
+      tabFrom(anchor);
+    }
+
+    card.style.visibility = gone ? "hidden" : "";
     const off = Boolean(anchor?.closest("[inert]"));
 
     // Only a change is written: the observer below hears this write too, and would never stop.
