@@ -548,8 +548,9 @@ export function AsideBubble({
   const [context, setContext] = useState<{ percentage: number; totalTokens: number } | null>(null);
   const [compactDismissed, setCompactDismissed] = useState(-1);
   const [compactError, setCompactError] = useState("");
-  /** Whether the card is on screen, for the effect below, which must not restart when it changes. */
-  const compactUp = useRef(false);
+  /** Whether another process's change is a reason to read: no figure yet, as after a read that found no
+   *  process, or a card on screen it could take down. A ref, as the effect below must not restart. */
+  const compactAsk = useRef(true);
   useEffect(() => {
     let live = true;
     // Each compaction is pushed: a read sent before one answers with the figure it replaced.
@@ -606,7 +607,7 @@ export function AsideBubble({
       compactOff || running
         ? undefined
         : onProcessChange(
-            () => compactUp.current,
+            () => compactAsk.current,
             () => void readContext(),
           );
 
@@ -628,8 +629,8 @@ export function AsideBubble({
       : null;
 
   useEffect(() => {
-    compactUp.current = compactCard !== null;
-  }, [compactCard]);
+    compactAsk.current = context === null || compactCard !== null;
+  }, [context, compactCard]);
 
   // The Run button on shell snippets lives outside React (a body scan); it borrows this entry's
   // composer while the entry is on screen.

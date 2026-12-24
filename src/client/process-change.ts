@@ -2,18 +2,18 @@
 import { subscribe } from "./events.js";
 
 /**
- * Calls `read` a beat after any session's Claude process changed, while the card is on screen
- * (`up`). The event names no session and comes with every turn of every one, and the read asks this
- * session's process: with no card to take down it asked for nothing, every other second beside a
- * busy session. Returns the stop.
+ * Calls `read` a beat after any session's Claude process changed, while the answer could change
+ * something (`wanted`): no figure is known yet, or a card is on screen. The event names no session and
+ * comes with every turn of every one, and the read asks this session's process: with a figure under
+ * the threshold it asked for nothing, every other second beside a busy session. Returns the stop.
  */
-export function onProcessChange(up: () => boolean, read: () => void, ms = 1500): () => void {
+export function onProcessChange(wanted: () => boolean, read: () => void, ms = 1500): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const off = subscribe("processes", () => {
     clearTimeout(timer);
 
-    if (up()) {
+    if (wanted()) {
       timer = setTimeout(read, ms);
     }
   });
