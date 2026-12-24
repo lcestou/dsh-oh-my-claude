@@ -133,7 +133,7 @@ The Tune tab holds the `settings.json` keys that change how Claude answers, on t
 - Fallback model (`fallbackModel`): Off or a model from the catalog, the one the CLI switches to when the main model is overloaded.
 - Question deadline (`askUserQuestionTimeout`: Default, which never expires, 1, 5 or 10 minutes, or Never) for a question Claude asks, and Approval deadline (`dialogExpiry`: Default of 5 minutes, or the same choices) for a parked permission prompt.
 - Bash output and Task output (`bashOutputMaxChars`, `taskOutputMaxChars`, 4,000 to 128,000 characters, committed on blur or Enter like the auto-compact field) size what Claude receives back from a shell command and from a subagent.
-- Attribution: a No AI trailers toggle writes both `attribution.commit` and `attribution.pr` empty. With it off, each has a text row for a trailer of your own, and the default leaves the CLI's.
+- Attribution: a No AI trailers toggle writes both `attribution.commit` and `attribution.pr` empty and turns `attribution.sessionUrl` off. With it off, each has a text row for a trailer of your own, and the default leaves the CLI's.
 
 - Updates no longer live here. The release channel, Update on its own and the run history moved to Settings, under the [Claude Code updates](how-it-works.md#surviving-claude-code-updates) switch.
 

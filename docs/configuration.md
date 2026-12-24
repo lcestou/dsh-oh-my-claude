@@ -37,7 +37,7 @@ In a new file this row replaces the `[]`:
 | `hookRows` | `true` | Show Claude Code hook starts and results as reasoning lines (adds `--include-hook-events`). |
 | `resume` | `true` | Keep one Claude Code session per dsh session. |
 | `idleTimeoutMs` | `1800000` | Kill the child when no stream event arrives for this long; surfaces as `IDLE_TIMEOUT`. A tool call in flight gets twice as long, and nothing is killed while an approval, a question or a plan review waits for your answer. |
-| `toolTextLimit` | `600` | Characters of a tool result kept in its session row. |
+| `toolTextLimit` | `600` | Characters shown of a tool call's input and result while "Native tool rows" is off, and of a Claude Code subagent's text. Native tool rows keep the whole result. |
 | `debug` | `false` | Log the spawn arguments (prompt redacted) and cwd per call. |
 | `approvals` | `true` | Relay Claude Code permission prompts and AskUserQuestion to dsh dialogs. |
 | `processIdleMs` | `1800000` | Kill a session's idle Claude process after this long with no turn and no output from Claude. A finished dsh subagent goes by the minutes under Settings → Oh My Claude → Finished subagents instead. The reaper checks every 30 seconds and spares a process running a background task or holding a session cron job or `/loop` wake. A keeper with no dsh attached and no output ends its Claude after the same time, but never under five minutes, pending session cron jobs and `/loop` wakes included: a dsh restart keeps them, dsh down longer than this ends them. |
