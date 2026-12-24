@@ -93,6 +93,40 @@ assert.equal(await onFile("c"), "plan");
 
 assert.equal(adapter.permissionModeInfo("c").mode, "plan");
 
+// The picker narrows the shield and then clears the session's own mode, to follow it. That holds
+// Claude back too, so it counts on a full disk; where it would widen, it is refused as before.
+adapter.accessModes.set("d", "danger-full-access");
+
+free();
+
+await adapter.setPermissionMode("d", "auto");
+
+fill();
+
+for (const [access, mode] of [
+  ["workspace-write", "acceptEdits"],
+  ["read-only", "plan"],
+] as const) {
+  adapter.accessModes.set("d", access);
+  assert.equal((await adapter.setPermissionMode("d", null)).mode, mode);
+}
+
+free();
+
+await sleep(80);
+
+assert.equal(await onFile("d"), undefined, "written down once there is room");
+
+adapter.accessModes.set("d", "danger-full-access");
+
+await adapter.setPermissionMode("d", "plan");
+
+fill();
+
+await assert.rejects(adapter.setPermissionMode("d", null), "that would be Bypass");
+
+assert.equal(adapter.permissionModeInfo("d").mode, "plan");
+
 rmSync(adapter.stateDir, { recursive: true, force: true });
 
 console.log("mode saves ok");

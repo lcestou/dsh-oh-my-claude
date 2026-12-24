@@ -3992,9 +3992,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       mode,
       save: (id, wanted) => savePermissionMode(this.stateDir, id, wanted),
       counts: () => {
-        const { mode: now } = this.permissionModeInfo(sessionId);
+        // `ceiling` is what the session gets with no mode of its own.
+        const { mode: now, ceiling } = this.permissionModeInfo(sessionId);
 
-        return mode !== null && isPermissionMode(now) && modesUpTo(now).some((m) => m === mode);
+        return isPermissionMode(now) && modesUpTo(now).some((m) => m === (mode ?? ceiling));
       },
       apply: () => {
         if (mode === null) {
