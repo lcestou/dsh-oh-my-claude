@@ -292,7 +292,7 @@ export function OhMyClaudeControl({ sessionId, ctx }: RestoreButtonProps) {
 
   // Over the composer, like dsh's slash menu: anchored to the card, 4 px above it, its full width,
   // on dsh's menu surface (the `--dsw-specific-menu` fill and the prominent elevation), 20 px
-  // corners. z-index 100 is what dsh gives that menu. Without a card (an older host), fall back to
+  // corners. Its place among dsh's layers is the body layer's. Without a card (an older host), fall back to
   // a fixed float centred in the viewport by insets (`100vw` counts the scrollbar; an inset cannot
   // overshoot), sized to the tab strip on desktop and to the phone under 640 px.
   // overflow hidden so the body is the only scroller and the tab strip cannot scroll out of it.
@@ -306,7 +306,6 @@ export function OhMyClaudeControl({ sessionId, ctx }: RestoreButtonProps) {
         // above the composer two lines of a tab were left.
         bottom: low ? "calc(anchor(bottom) + 52px)" : "calc(anchor(top) + 4px)",
         maxHeight,
-        zIndex: 100,
         background: `var(--dsw-specific-menu, ${T.card})`,
         // dsh 0.1.7 made that fill translucent and leans on the blur behind it; without this the
         // card reads as see-through over the chat. Older dsh has no such variable and no need
