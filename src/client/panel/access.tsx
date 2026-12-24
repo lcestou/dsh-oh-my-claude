@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { lastPermissionMode, seed, subscribe } from "../events.js";
 import type { PermissionModeState } from "../events.js";
-import { meta, T, readJson, ROUTE, activeClaudeSession, errorText } from "../shared.js";
+import { meta, T, readJson, ROUTE, activeClaudeSession, boxParam, errorText } from "../shared.js";
 import type { ClientCtx } from "../shared.js";
 import { t, useLocale } from "../i18n.js";
 import { Menu } from "@deepseek-ai/dsh-client-ui-primitives";
@@ -245,7 +245,9 @@ export function AccessShield({ sessionId, ctx }: { sessionId: string; ctx: Clien
       void (async () => {
         try {
           const s = await readJson<FeatureSwitches>(
-            await fetch(`${ROUTE}/feature-switches${cwd ? `?cwd=${encodeURIComponent(cwd)}` : ""}`),
+            await fetch(
+              `${ROUTE}/feature-switches?session=${encodeURIComponent(sessionId)}${cwd ? `&cwd=${encodeURIComponent(cwd)}` : ""}${boxParam(ctx, sessionId)}`,
+            ),
           );
 
           bypassRefusedIn = s.bypassDisabled?.scope ?? "";
@@ -846,7 +848,9 @@ export function AccessTrigger({ sessionId, ctx }: { sessionId: string; ctx: Clie
       void (async () => {
         try {
           const s = await readJson<FeatureSwitches>(
-            await fetch(`${ROUTE}/feature-switches${cwd ? `?cwd=${encodeURIComponent(cwd)}` : ""}`),
+            await fetch(
+              `${ROUTE}/feature-switches?session=${encodeURIComponent(sessionId)}${cwd ? `&cwd=${encodeURIComponent(cwd)}` : ""}${boxParam(ctx, sessionId)}`,
+            ),
           );
 
           if (live && !frameShown) {

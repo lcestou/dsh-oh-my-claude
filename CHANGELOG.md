@@ -18,6 +18,13 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Fixed
 
+- After a restart of dsh, Claudes that are still working are found before the folders of ended ones are cleared, and messages wait for that. With hundreds of ended ones a working session could be found so late that it was told to go on as if it had been cut off, which started a second Claude on it.
+- dsh is quicker right after a restart with many long sessions: their transcripts are read one after the other, and only the lines about schedules are parsed. All of them at once took 17 seconds of processor time and 1.7 GB of memory for 37 sessions.
+- Sessions that wait for a usage limit still notice that it was lifted when Claude's login has run out meanwhile. The login lasts about eight hours and only a working Claude renews it; the plugin now has Claude renew it, without a prompt. Usage no longer asks you to log in when the login only has to be renewed.
+- A command that fails with "Permission denied" is no longer counted as a call Claude Code refused, with the advice to switch to Full access.
+- The first message after a pause in a long session goes out sooner: only the end of its transcript is read for the totals, not hundreds of megabytes.
+- The folder a finished Claude leaves in the plugin's state directory is removed after it ends, no longer only when dsh restarts. A busy day left about a thousand.
+- A prompt sent after Stop waits up to a minute for Claude to confirm the stop, no longer five seconds. On a loaded computer the new turn could show the stopped answer again and end as failed.
 - The session you have open gives its notice and the mark in the tab title too while you are in another browser tab, for a finished turn and for an approval or question. Only the other sessions did. When a safety check moves the open session to another model for good, the model picker follows.
 - Run on a code block adds the command under the prompt you are typing. It used to replace it.
 - Report a problem keeps your edits when you switch the hostname on or off. The lines you had taken out came back.
@@ -39,8 +46,9 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - A model you add by hand is shown under its own name. `claude-opus-5` could read "Claude Opus 5.5".
 - A new skill's description may hold `#`, `:` and quotes. Claude read it only up to the `#`, or not at all.
 - When the computer is short of memory, sessions started together give up at the limit you set, not one limit after the other.
-- The second opinion also holds back a file with a login pair (`auth = "name:password"`), a password piped into `--password-stdin`, or a Kubernetes Secret with its values, also when only a line far below its `kind` changed. The docs now say what it cannot recognise.
+- The second opinion also holds back a file with a login pair (`auth = "name:password"`), a password piped into `--password-stdin`, or a Kubernetes Secret with its values, also when only a line far below its `kind` changed, in YAML or JSON. The docs now say what it cannot recognise.
 - A message no longer fails with "keeper … did not answer" when the computer is so busy that starting Claude takes longer than eight seconds. It waits up to two minutes, and still fails at once when Claude's helper process ends before it is ready. Stop works during that wait, and the stopped prompt goes out with your next message.
+- A message that waited in the queue over a dsh restart comes back at once when Claude has already answered. It could take a minute.
 - A session whose Claude was still starting when dsh went down goes on after the restart. It used to stand still until somebody wrote in it.
 - When a turn fails after Claude has written something (a refusal, an overloaded server, a usage limit, a Claude process that died), that text stays in the chat with the error below it. It used to disappear and could only be read in Trajectory.
 - The Changes tab shows a file name with an accent, a quote, a tab or a backslash as it is on disk. `ñ.txt` used to read `"\303\261.txt"`, and the second opinion could not open a new file with such a name.
@@ -140,6 +148,8 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - In Safari, the Enter that confirms a word in a Chinese or Japanese input method no longer sends a question or picks a prompt.
 - In Windows contrast themes, switches show whether they are on, and the access shield shows keyboard focus.
 - The suggestion card folds without an animation when the system asks for reduced motion.
+- In a session of an extra account, the Tune tab, Rewind and Diagnostics now use that account's own Claude Code settings. On another box, Rewind and Diagnostics now use that box's.
+- Rewind and Diagnostics say so when a session that leaves out your Claude Code settings keeps no file checkpoints. The texts for an expired login, a call auto mode blocked and an MCP server that has not started yet now name the right place to go.
 
 ## [1.8.1] - 2026-12-20
 

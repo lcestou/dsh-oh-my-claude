@@ -511,12 +511,13 @@ export class LimitWaits {
       this.arm(sessionId, wait.resetAt, {
         retryMs: UNSENT_RETRY_MS,
         named: wait.named,
+        blind: wait.blind,
         throttled: wait.throttled,
         tries: outcome === "busy" ? wait.tries : wait.tries + 1,
       });
     } else if (outcome === "unsent" && wait.resetAt > Date.now()) {
       // Not for good: the next look, or else the reset itself, tries again.
-      this.arm(sessionId, wait.resetAt, { named: wait.named });
+      this.arm(sessionId, wait.resetAt, { named: wait.named, blind: wait.blind });
     } else {
       this.clear(sessionId);
 

@@ -53,7 +53,7 @@ const EN = {
   planKeep: "Keep planning",
   planKeepDetail: "Stay in plan mode; your feedback goes to Claude.",
   loginFailure:
-    "Claude Code is not logged in on {host}. Use Log in above the composer, or run `claude auth login` in a terminal there, then send your message again. ({detail})",
+    "Claude Code is not logged in on {host}. Use Log in above the composer or under Settings, Oh My Claude, Boxes, then send your message again. ({detail})",
   loggedOutError: "not logged in on {host}. Log in under Settings, Oh My Claude, Boxes",
   notInstalled: "Claude Code not found",
   cliBroken: "Claude Code cannot start",
@@ -192,13 +192,13 @@ const EN = {
   compacted: "Context compacted by Claude Code ({parts})",
   listSep: ", ",
   deniedCallsOne:
-    "Claude Code denied {n} tool call that needed approval. Switch Access mode to Full Access to allow them.",
+    "Claude Code denied {n} tool call that needed approval. Switch Access mode to Full access to allow them.",
   deniedCallsOther:
-    "Claude Code denied {n} tool calls that needed approval. Switch Access mode to Full Access to allow them.",
+    "Claude Code denied {n} tool calls that needed approval. Switch Access mode to Full access to allow them.",
   autoBlockedOne:
-    "Auto mode blocked {n} tool call ({reasons}). A Bash permission rule in Claude Code's settings allows such a call; permissionMode bypassPermissions skips the classifier.",
+    "Auto mode blocked {n} tool call ({reasons}). To allow such a call, add a rule for its tool in the Tune tab; Bypass mode skips this check.",
   autoBlockedOther:
-    "Auto mode blocked {n} tool calls ({reasons}). A Bash permission rule in Claude Code's settings allows such a call; permissionMode bypassPermissions skips the classifier.",
+    "Auto mode blocked {n} tool calls ({reasons}). To allow such calls, add a rule for their tool in the Tune tab; Bypass mode skips this check.",
   continuingAtReset: "continuing automatically when it resets",
   continuingIn: "continuing automatically in about {min} min",
   hitLimit: "You've hit your {name}",
@@ -333,7 +333,10 @@ const EN = {
   skillReportTimeout: "the skill report timed out",
   subagentNoTranscript: "no such subagent transcript",
   usageNeedsLogin: "needs a Claude Code login",
-  usageLoginExpired: "login expired: run claude auth login",
+  usageLoginRanOut:
+    "Claude's login has to be renewed first. Claude does that with your next message",
+  usageBoxSilent: "the box did not answer",
+  usageLoginExpired: "login expired: log in again under Settings, Oh My Claude, Boxes",
   usageLimited: "Anthropic limits how often usage can be read. Try again in a few minutes",
   usageStatus: "Anthropic answered with an error (HTTP {status})",
   usageBreakdownNone: "usage breakdown unavailable",
@@ -352,7 +355,7 @@ const ZH = {
   planKeep: "继续规划",
   planKeepDetail: "留在计划模式；你的反馈会发给 Claude。",
   loginFailure:
-    "Claude Code 在 {host} 上未登录。请点击输入框上方的登录，或在那台主机的终端里运行 `claude auth login`，然后重新发送消息。（{detail}）",
+    "Claude Code 在 {host} 上未登录。请点击输入框上方的登录，或在 设置 → Oh My Claude → 主机 中登录，然后重新发送消息。（{detail}）",
   loggedOutError: "在 {host} 上未登录。请在 设置 → Oh My Claude → 主机 中登录",
   notInstalled: "未找到 Claude Code",
   cliBroken: "Claude Code 无法启动",
@@ -484,9 +487,9 @@ const ZH = {
   deniedCallsOther:
     "Claude Code 拒绝了 {n} 次需要批准的工具调用。将访问模式切换为完全权限即可允许。",
   autoBlockedOne:
-    "自动模式拦截了 {n} 次工具调用（{reasons}）。在 Claude Code 设置中添加 Bash 权限规则可允许这类调用；permissionMode 设为 bypassPermissions 会跳过分类器。",
+    "自动模式拦截了 {n} 次工具调用（{reasons}）。如需允许，请在“调校”标签页为该工具添加规则；绕过模式会跳过此检查。",
   autoBlockedOther:
-    "自动模式拦截了 {n} 次工具调用（{reasons}）。在 Claude Code 设置中添加 Bash 权限规则可允许这类调用；permissionMode 设为 bypassPermissions 会跳过分类器。",
+    "自动模式拦截了 {n} 次工具调用（{reasons}）。如需允许，请在“调校”标签页为相应工具添加规则；绕过模式会跳过此检查。",
   continuingAtReset: "重置后将自动继续",
   continuingIn: "约 {min} 分钟后将自动继续",
   hitLimit: "已达到{name}",
@@ -614,7 +617,9 @@ const ZH = {
   skillReportTimeout: "技能报告超时",
   subagentNoTranscript: "没有这个子智能体的会话记录",
   usageNeedsLogin: "需要登录 Claude Code",
-  usageLoginExpired: "登录已过期：请运行 claude auth login",
+  usageLoginRanOut: "需要先更新 Claude 的登录。你下次发送消息时 Claude 会自动更新",
+  usageBoxSilent: "主机没有响应",
+  usageLoginExpired: "登录已过期：请在 设置 → Oh My Claude → 主机 中重新登录",
   usageLimited: "Anthropic 限制了读取用量的频率。请几分钟后重试",
   usageStatus: "Anthropic 返回了错误（HTTP {status}）",
   usageBreakdownNone: "无法获取用量明细",

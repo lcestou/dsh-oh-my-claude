@@ -425,7 +425,7 @@ function heldValues(diff: WorkspaceDiff, withheld: ReadonlyMap<string, Withheld>
   return [...new Set(values)].slice(0, HELD_VALUES);
 }
 
-/** The changed YAML files that are a Kubernetes Secret as a whole. One that cannot be read is judged by
+/** The changed YAML and JSON files that are a Kubernetes Secret as a whole. One that cannot be read is judged by
  *  its hunks alone. */
 async function secretManifests(
   diff: WorkspaceDiff,
@@ -435,7 +435,10 @@ async function secretManifests(
 
   await Promise.all(
     diff.files
-      .filter((f) => !f.untracked && !f.binary && /\.ya?ml$/i.test(f.path) && !secretName(f.path))
+      .filter(
+        (f) =>
+          !f.untracked && !f.binary && /\.(?:ya?ml|json)$/i.test(f.path) && !secretName(f.path),
+      )
       .map(async ({ path }) => {
         const got = await read(path).catch(() => null);
 

@@ -65,6 +65,11 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** Sessions whose live keeper or hold belongs to the other dsh on this box, found at adoption;
      *  the boot nudge leaves them to that dsh. */
     foreignSessions: Set<string>;
+    /** Set while the boot pass is still picking up the Claudes that outlived dsh. A turn or a restart
+     *  notice before its end would start a second Claude on a session whose first one still works. */
+    pickingUp?: Promise<void>;
+    /** The transcript reads of `seedSchedules`, one after the other. */
+    private scheduleReads;
     /** dsh's permission preset service, when mounted: the shield's current preset per session. */
     permissionPresets?: PluginContext["permissionPresets"];
     /** dsh's sandbox policy service, when mounted: the file policy it enforces per session. */
@@ -84,7 +89,10 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** Sessions a usage limit stopped, waiting for its reset. */
     readonly limitWaits: LimitWaits;
     /** The usage last read for those waits, by box: they all fall due together. */
-    private limitUsage;
+    limitUsage: Map<string, {
+        at: number;
+        reply: Promise<UsageReply>;
+    }>;
     mcp?: McpBridge;
     /** On the instance that mounts the bridge: settles once `mcp` is set or the mount failed. */
     mcpMounting?: Promise<unknown>;
@@ -848,7 +856,6 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     private liveAccess;
     /** Whether dsh answers this session's approvals itself, with nobody asked. */
     private asksNobody;
-    /** The effective mode for a session and the stored override, for the header chip. */
     /**
      * The session's dsh access mode right now, from dsh's own services when they are mounted (a pick
      * there is live at once), else the one its last turn ran under.
@@ -1120,6 +1127,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** Takes a session's trust card down, without reading anything: the switch went off, or the
      *  session now runs where the check does not apply. */
     private dropTrustCard;
+    /** Whether the session's Claude runs without the person's settings (`isolate`); false for a
+     *  session whose folder is not known, which has no engine config to read. */
+    isolatedSession(sessionId: string): Promise<boolean>;
     /** The session's trust state as the dock asks for it when the session opens, before any turn,
      *  so a Trust there lets the first turn load everything. Runs the same check a spawn would,
      *  from the session's cwd and engine config, without spawning; with the switch off, or under
@@ -1511,6 +1521,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * in case the holder was a dsh still shutting down for a restart.
      */
     adoptKeepers(only?: Set<string>): Promise<Set<string>>;
+    /** The pass itself. `picked` runs once only folders of ended Claudes are left: a busy day leaves
+     *  hundreds, and clearing them can take a minute on a loaded computer. */
+    private adoptPass;
     /** Every `everyMs` for `tries` looks, adopt the keepers a boot pass left to another live dsh once
      *  that dsh has exited: a restart whose old server was still shutting down when this one booted.
      *  Stops when this instance's scope is disposed, so a short-lived second dsh (`dsh web --help`)
@@ -1573,8 +1586,10 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  answer says whether a turn took it (that wake, or a prompt that got there first). A
      *  `system` notice on its own is no reply and wakes nobody; the next turn reads it. The one
      *  notice that wakes is `task_notification`, a background task that finished while dsh was away.
-     *  `ready` narrows what counts as worth a wake (default: any turn output). */
-    drainAdopted(proc: ClaudeProcess, sessionId: string, everyMs?: number, tries?: number, text?: string, ready?: () => boolean): Promise<boolean>;
+     *  `ready` narrows what counts as worth a wake (default: any turn output). `turnsBefore` is the
+     *  count of turns this dsh had read from the process: 0 right after a restart, where the idle wake
+     *  can be done before the first look. */
+    drainAdopted(proc: ClaudeProcess, sessionId: string, everyMs?: number, tries?: number, text?: string, ready?: () => boolean, turnsBefore?: number): Promise<boolean>;
     /** Whether the scope `apply` mounted this instance in is still live; false once a hot reload or
      *  a toggle disposed it, while a step it was streaming may still be running. */
     scopeActive(): boolean;
@@ -1638,6 +1653,10 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * is cleared, since no turn started to clear it.
      */
     admitSpawn(id: string, signal?: AbortSignal): Promise<void>;
+    /** Wait until the boot pass has found the Claudes that outlived dsh. A Stop ends the wait and
+     *  throws as an aborted turn does. Called only while a pass runs: an await with nothing to wait
+     *  for would let a revive slip in between a turn's look at its process and its spawn. */
+    pickedUp(pass: Promise<void>, signal?: AbortSignal): Promise<void>;
     /** Reuse the session's process when its spec still matches; otherwise replace it. */
     acquire(options: SessionOptions, forceFresh?: boolean): Promise<Acquired>;
     /**
@@ -1726,8 +1745,6 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
         agent: Agent;
         how: string;
     } | undefined>;
-    /** Drop processes idle past processIdleMs, then keep the live count under maxProcesses by
-     *  killing the longest-idle ones that are not mid-turn. Called before each spawn. */
     /** Sessions whose wake has said that it waits for dsh's session controller. */
     private readonly controllerAwaited;
     /** Trace a wake that found no agent. Until dsh mounts its session controller (a minute into a busy
@@ -1886,7 +1903,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** What the waits for a usage reset ask of this adapter (`LimitWaits`). */
     private limitHost;
     /** The plan usage of the box a session runs on, read at most once a minute for all of them. */
-    private usageForLimit;
+    usageForLimit(sessionId: string): Promise<UsageReply>;
+    /** Have Claude renew the login of the box this session runs on. */
+    private renewLogin;
     /** The model the session's next request runs on; undefined when dsh has not loaded it. */
     private limitModel;
     /** The wait fired. Two things may have changed meanwhile: the session may have been rerouted

@@ -184,6 +184,8 @@ const fakeProc = (o: Partial<ClaudeProcess>): ClaudeProcess => {
     p.steers = new Map();
   }
 
+  p.turnsRead ??= 0;
+
   // The reaper and the processes view ask every process whether it holds a pending wake.
   if (!("schedules" in p)) {
     Object.assign(p, { schedules: new ScheduleHolds() });
@@ -2376,6 +2378,20 @@ td.translate({
   },
 });
 
+// A program's own words, not a refusal.
+td.translate({
+  type: "user",
+  message: {
+    content: [
+      {
+        type: "tool_result",
+        is_error: true,
+        content: "Exit code 1\ncat: /root/x: Permission denied",
+      },
+    ],
+  },
+});
+
 const ended = td.translate({
   type: "result",
   is_error: false,
@@ -3647,6 +3663,17 @@ console.log("ok");
   );
   assert.deepEqual(acked, [41, 42, 43], "and the keeper is told each was used");
   assert.equal(fake.interruptMark, undefined, "the mark is spent with the answer");
+  // An injected call has no index of its own, so the mark and the index list are one apart.
+  acked.length = 0;
+  Object.assign(fake, {
+    interruptOwed: true,
+    interruptMark: 2,
+    queue: { lines: [{ type: "dsh_relay" }, kept, '{"type":"result","subtype":"success"}'] },
+    queuedIndexes: [50, 51],
+  });
+  note('{"type":"result","subtype":"success"}');
+  assert.deepEqual(acked, [51], "the answer's own line is the one acknowledged");
+  assert.deepEqual(fake.queuedIndexes, [50], "the line still queued keeps its index");
   note('{"type":"result","subtype":"success"}');
   assert.equal(woke, 2, "the one after it is a real idle reply");
   fake.onIdleResult = undefined;
@@ -4922,7 +4949,7 @@ console.log("ok");
 
 {
   // continueAfterLimit: a rerouted session drops the notice, a window still at its cap re-arms,
-  // otherwise (including extra usage on) the continue notice goes through wake.
+  // also with extra usage on (going on would cost money), otherwise the continue notice goes through wake.
   const dir = tempDir("dsh-oh-my-claude-limit-");
 
   const run = async (
@@ -5000,7 +5027,12 @@ console.log("ok");
     "extra usage on before the reset: the person starts that",
   );
   assert.deepEqual(await run("claude-code", [], false, undefined, early), ["wake s limit"]);
-  assert.deepEqual(await run(undefined, full, true), ["wake s limit"], "extra usage on: continue");
+  assert.deepEqual(
+    await run(undefined, full, true),
+    [`arm s ${later}`],
+    "a window still full with extra usage on: the person starts that",
+  );
+  assert.deepEqual(await run(undefined, [], true), ["wake s limit"], "extra usage on, room again");
   assert.deepEqual(await run("claude-code", [], false, "error"), ["wake s throttle"]);
   assert.deepEqual(await run("claude-code", [], false, "completed"), [], "the turn was retried");
   console.log("continue-after-limit ok");
@@ -5831,7 +5863,7 @@ console.log("schema-guard ok");
     result: "Not logged in · Please run /login",
   });
 
-  assert.match(failureOf(notIn).message, /not logged in on .+claude auth login/);
+  assert.match(failureOf(notIn).message, /not logged in on .+Boxes/);
   // A remote turn names the box it ran on, not this local host, so the user logs in on the right one.
   const remoteOut = finishReason({ is_error: true, result: "Not logged in" }, "nova");
   assert.match(failureOf(remoteOut).message, /not logged in on nova\./);
@@ -8648,6 +8680,17 @@ console.log("interrupt-on-abort ok");
   proc.busy = true;
   await adapter.drainAdopted(proc, "d", 1, 5);
   assert.equal(calls.length, 0, "busy: a turn is already draining");
+  // A turn that started and ended between two looks took the queue: the messages that wait behind
+  // this answer must not wait for the rest of the looks.
+  proc.busy = false;
+  proc.queue = new LineQueue();
+  const looks = adapter.drainAdopted(proc, "d", 20, 5);
+  proc.turnsRead++;
+  assert.equal(await looks, true, "a turn between two looks ends the drain");
+  // After a restart the idle wake can be done before the first look.
+  adapter.reattachWake(proc, "early", new Set(["early"]));
+  assert.equal(await adapter.reattaching.get("early"), true, "a turn before the first look counts");
+  assert.equal(calls.length, 0, "and neither wakes the session again");
   console.log("drain-adopted ok");
 }
 
@@ -8666,8 +8709,8 @@ console.log("interrupt-on-abort ok");
 
   // The real two-second look, at 1 ms.
   const drain = adapter.drainAdopted.bind(adapter);
-  adapter.drainAdopted = (proc, id, _everyMs, _tries, text, ready) =>
-    drain(proc, id, 1, 2000, text, ready);
+  adapter.drainAdopted = (proc, id, _everyMs, _tries, text, ready, turnsBefore) =>
+    drain(proc, id, 1, 2000, text, ready, turnsBefore);
 
   const procs: Array<any> = [];
 

@@ -15,6 +15,7 @@ import {
   matchesQuery,
   openHere,
   errorText,
+  boxParam,
 } from "../shared.js";
 import type { ClientCtx, SessionData } from "../shared.js";
 import { t, useLocale } from "../i18n.js";
@@ -104,13 +105,20 @@ function TranscriptRow({
  * `GET /feature-switches` reports them. Null until the first answer; a failed read stays null,
  * since a warning nobody could read is not worth an error line over a feature that still works.
  */
-export function useFeatureSwitches(cwd: string | undefined): FeatureSwitches | null {
+export function useFeatureSwitches(
+  ctx: ClientCtx,
+  sessionId: string,
+  cwd: string | undefined,
+): FeatureSwitches | null {
   const [switches, setSwitches] = useState<FeatureSwitches | null>(null);
+  const box = boxParam(ctx, sessionId);
   useEffect(() => {
     let live = true;
 
     if (cwd) {
-      fetch(`${ROUTE}/feature-switches?cwd=${encodeURIComponent(cwd)}`)
+      fetch(
+        `${ROUTE}/feature-switches?cwd=${encodeURIComponent(cwd)}&session=${encodeURIComponent(sessionId)}${box}`,
+      )
         .then((r) => readJson<FeatureSwitches>(r))
         .then((b) => live && setSwitches(b))
         .catch(() => {});
@@ -119,7 +127,7 @@ export function useFeatureSwitches(cwd: string | undefined): FeatureSwitches | n
     return () => {
       live = false;
     };
-  }, [cwd]);
+  }, [cwd, sessionId, box]);
 
   return switches;
 }
@@ -390,7 +398,7 @@ export function RestoreBody({
   // showed eight and nothing said there were more (owner, 2026-09-22); the search is for finding
   // one, not for reaching the ninth. Reset with the query, so a narrowed list starts short again.
   const [shown, setShown] = useState(8);
-  const switches = useFeatureSwitches(cwd);
+  const switches = useFeatureSwitches(ctx, sessionId, cwd);
 
   // Hide when the session already has content or the workspace is unknown.
   if (!cwd || entry?.blank === false) {

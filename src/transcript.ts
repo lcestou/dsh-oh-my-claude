@@ -893,6 +893,50 @@ async function rowsAt(box: FsBox, path: string): Promise<Array<Rec> | undefined>
   return found ? rows : undefined;
 }
 
+/** A line that calls one of the CLI's schedule tools; its list of tools names them without an input. */
+const SCHEDULE_CALL = /"name":"(?:CronCreate|CronDelete|ScheduleWakeup)","input"/;
+
+/** Only the calls that make or cancel a schedule and their results, folded as one turn. Every other
+ *  line is passed over unparsed: a dsh start reads this for each session whose Claude is still
+ *  running, and whole transcripts of a busy day are gigabytes. */
+export async function foldScheduleCalls(
+  box: FsBox,
+  path: string,
+): Promise<FoldedTranscript | undefined> {
+  // A step needs a turn to stand in; nobody reads this one's prompt.
+  const rows: Array<Rec> = [{ type: "user", message: { content: "schedules" } }];
+  const made = new Set<string>();
+
+  const found = await eachLineAt(box, path, (line) => {
+    // The plain search first: it passes over a long line several times faster than the pattern.
+    const calls =
+      (line.includes('"Cron') || line.includes('"ScheduleWakeup"')) && SCHEDULE_CALL.test(line);
+
+    const answers =
+      !calls &&
+      made.size > 0 &&
+      [...line.matchAll(/"tool_use_id":"([^"]+)"/g)].some((m) => made.has(m[1] ?? ""));
+
+    if (!calls && !answers) {
+      return;
+    }
+
+    const rec = parseLine(line);
+
+    if (!rec) {
+      return;
+    }
+
+    rows.push(rec);
+
+    for (const [, id] of calls ? line.matchAll(/"id":"([^"]+)"/g) : []) {
+      made.add(id ?? "");
+    }
+  });
+
+  return found ? foldRows(rows) : undefined;
+}
+
 /** The fold itself, over rows already parsed: it looks at them three times, and parsing them again
  *  for each look was most of what a long transcript cost. */
 function foldRows(rows: ReadonlyArray<Rec>): FoldedTranscript {

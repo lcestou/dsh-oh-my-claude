@@ -32,7 +32,11 @@ const TOOL_TEXT_LIMIT = 600;
 
 /** Cut text to `n` characters with an ellipsis, or return it whole when it fits. */
 const clip = (s: string, n = TOOL_TEXT_LIMIT): string => (s.length > n ? `${s.slice(0, n)}…` : s);
-const DENIED_RE = /requires? approval|permission (was )?denied|not allowed/i;
+
+/** Claude Code's refusal for want of an approval, in the result's first line. A command that ran and
+ *  failed starts with its exit code: "Permission denied" in there is the program's own message. */
+const DENIED_RE =
+  /^(?!Exit code )[^\n]*(?:requires? approval|permission (?:was )?denied|not allowed)/i;
 
 /** Auto mode's own refusal: the CLI's classifier names a reason in brackets, and nothing a dsh
  *  access mode could change would have let the call through, so it is reported apart. */

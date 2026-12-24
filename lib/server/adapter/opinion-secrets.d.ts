@@ -5,9 +5,9 @@ export type Withheld = "secret" | "symlink" | "outside";
  *  writes a rename as `old => new` or `dir/{old => new}` and an odd name in quotes; both names of a
  *  rename count. A public key (`id_ed25519.pub`) passes, so does an env template. */
 export declare function secretName(path: string): boolean;
-/** Whether a YAML text is a Kubernetes Secret with a value written out in its data. A value a template
- *  or a variable fills in is not one. Asks for the text as it is in the file: the indent says where the
- *  data ends. */
+/** Whether a YAML or JSON text is a Kubernetes Secret with a value written out in its data. A value a
+ *  template or a variable fills in is not one. Asks for the text as it is in the file: the indent says
+ *  where the data ends. */
 export declare function secretManifest(text: string): boolean;
 /** The path to read what the person typed under. */
 export declare const PROMPT = "(prompt)";

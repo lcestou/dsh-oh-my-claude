@@ -944,6 +944,16 @@ import type {
     1,
     "the refused save left the file alone",
   );
+  // An extra account on this computer has a user file of its own, and a save from its session goes
+  // there, not into the main account's.
+  await mkdir(join(tmp, "other"), { recursive: true });
+  await respond(
+    "PUT",
+    "/dsh-oh-my-claude/settings?provider=claude-code-other",
+    JSON.stringify({ text: '{"a":9}\n', scope: "user" }),
+  );
+  assert.equal(JSON.parse(await readFile(join(tmp, "other", "settings.json"), "utf8")).a, 9);
+  assert.equal(JSON.parse(await readFile(userSettings, "utf8")).a, 1);
   // Settings can hold API keys: a file the person made private is still private after a save.
   await chmod(userSettings, 0o600);
   await writeFile(`${userSettings}.bak`, "{}");

@@ -55,6 +55,8 @@ export type UsageReply = {
     error: string;
     /** The login is missing or expired: older figures must not stand in for this one. */
     loggedOut?: true;
+    /** The login is there and its token has run out; the next Claude that works renews it. */
+    ranOut?: true;
     windows?: undefined;
     host?: string;
     email?: string | null;

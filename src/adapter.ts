@@ -569,6 +569,12 @@ export function apply(ctx: PluginContext, config: Schemastery.TypeT<typeof Confi
       mountIds: () => [...(g[ADAPTER_CURRENT]?.keys() ?? [])],
       claudeSession: (sessionId: string) =>
         g[ADAPTER_CURRENT]?.has(adapter.sessionProvider(sessionId) ?? "") ?? false,
+      providerOf: (sessionId: string) => {
+        const provider = adapter.sessionProvider(sessionId);
+
+        return provider !== undefined && g[ADAPTER_CURRENT]?.has(provider) ? provider : undefined;
+      },
+      isolated: (sessionId: string) => adapter.ownerFor(sessionId).isolatedSession(sessionId),
       workspaceDiff: (sessionId: string) => adapter.ownerFor(sessionId).workspaceDiff(sessionId),
       permissionReadout: (sessionId: string) =>
         adapter.modeOwnerFor(sessionId).permissionReadout(sessionId),

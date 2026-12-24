@@ -54,7 +54,7 @@ import { hub } from "../events.js";
 import type { OmcEvent } from "../events.js";
 import { gateHookFor } from "./test-gate.js";
 import { managedDir } from "../instructions.js";
-import { limitStanding, readUsage } from "../usage.js";
+import { limitStanding, readUsage, stillLimitedUntil } from "../usage.js";
 import type { UsageReply } from "../usage.js";
 import { endStep, takeFailure } from "./failed-step.js";
 import type { RetryRule } from "./failed-step.js";
@@ -81,7 +81,6 @@ import {
   decodeCancelled,
   decodeContextUsage,
   turnDelta,
-  costStateOf,
   appliedEffort,
   appliedUltracode,
   flagsOf,
@@ -202,7 +201,7 @@ import {
   mirrorReply,
   mirrorReplyBlocks,
   alreadyShown,
-  readTranscript,
+  foldScheduleCalls,
 } from "../transcript.js";
 import { sessionSchedulesFrom } from "../scheduled-tasks.js";
 import { CLOCK_SLACK_MS } from "../cron-time.js";
@@ -231,7 +230,14 @@ import {
   sshRunner,
 } from "../hold.js";
 import type { HoldRecord, RunOnBox } from "../hold.js";
-import { dropHold, isCliHome, loadHolds, saveHold, secureStorageDir } from "../state.js";
+import {
+  dropHold,
+  isCliHome,
+  loadHolds,
+  saveHold,
+  secureStorageDir,
+  serialQueue,
+} from "../state.js";
 import { knownRefusal } from "../session-repair.js";
 import { healLog, rawLogPath } from "../session-heal.js";
 import type { HealHost } from "../session-heal.js";
@@ -262,6 +268,9 @@ import {
   stoppedSince,
 } from "./waiting-messages.js";
 import { stopSettled } from "./stop-settle.js";
+import { renewLogin } from "./renew-login.js";
+import { costStateAt } from "./cost-tail.js";
+import { dropEndedKeeper, dropWhenOver } from "./ended-keeper.js";
 import { mergeStopped, stopLiveTasks } from "./stopped-tasks.js";
 import { addTrusted, folderTrust, shippedConfig, shortPath, tildePath } from "./trust.js";
 import { trustCheckOn } from "../trust-check.js";
@@ -607,6 +616,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** Sessions whose live keeper or hold belongs to the other dsh on this box, found at adoption;
    *  the boot nudge leaves them to that dsh. */
   foreignSessions = new Set<string>();
+  /** Set while the boot pass is still picking up the Claudes that outlived dsh. A turn or a restart
+   *  notice before its end would start a second Claude on a session whose first one still works. */
+  pickingUp?: Promise<void>;
+  /** The transcript reads of `seedSchedules`, one after the other. */
+  private scheduleReads = serialQueue();
   /** dsh's permission preset service, when mounted: the shield's current preset per session. */
   permissionPresets?: PluginContext["permissionPresets"];
   /** dsh's sandbox policy service, when mounted: the file policy it enforces per session. */
@@ -626,7 +640,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** Sessions a usage limit stopped, waiting for its reset. */
   readonly limitWaits: LimitWaits;
   /** The usage last read for those waits, by box: they all fall due together. */
-  private limitUsage = new Map<string, { at: number; reply: Promise<UsageReply> }>();
+  limitUsage = new Map<string, { at: number; reply: Promise<UsageReply> }>();
   mcp?: McpBridge;
   /** On the instance that mounts the bridge: settles once `mcp` is set or the mount failed. */
   mcpMounting?: Promise<unknown>;
@@ -3749,7 +3763,6 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     return approval === undefined ? this.approvalsOff.has(sessionId) : approval === "never";
   }
 
-  /** The effective mode for a session and the stored override, for the header chip. */
   /**
    * The session's dsh access mode right now, from dsh's own services when they are mounted (a pick
    * there is live at once), else the one its last turn ran under.
@@ -5023,6 +5036,20 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     if (owner.untrustedFolders.delete(sessionId)) {
       this.publishAsides(sessionId);
     }
+  }
+
+  /** Whether the session's Claude runs without the person's settings (`isolate`); false for a
+   *  session whose folder is not known, which has no engine config to read. */
+  async isolatedSession(sessionId: string): Promise<boolean> {
+    const cwd = this.sessionCwd(sessionId);
+
+    if (cwd === undefined) {
+      return false;
+    }
+
+    const targetHost = boxFor(this.config.sshHost, remoteWorkspaceFor(cwd)?.host);
+
+    return engineConfigFor(await this.sessionConfigOf(sessionId), targetHost).isolate;
   }
 
   /** The session's trust state as the dock asks for it when the session opens, before any turn,
@@ -6603,6 +6630,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return [];
     }
 
+    await this.pickingUp;
     const ids = await takeInterrupted(path);
     await trace(
       log,
@@ -6801,7 +6829,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       const slice = this.keeperSlice(sessionId);
       const start = new AbortController();
 
-      return lazyHandle(
+      const handle = lazyHandle(
         spawnKeeper(
           dir,
           {
@@ -6825,6 +6853,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         ),
         () => start.abort(),
       );
+
+      return dropWhenOver(handle, dir, this.stateDir);
     };
   }
 
@@ -7089,6 +7119,37 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * in case the holder was a dsh still shutting down for a restart.
    */
   async adoptKeepers(only?: Set<string>): Promise<Set<string>> {
+    if (only) {
+      return this.adoptPass(only);
+    }
+
+    let release: (() => void) | undefined;
+
+    const promise = new Promise<void>((done) => {
+      release = done;
+    });
+
+    this.pickingUp = promise;
+
+    /** Let waiting turns and the restart notices go; a second call changes nothing. */
+    const picked = () => {
+      if (this.pickingUp === promise) {
+        this.pickingUp = undefined;
+      }
+
+      release?.();
+    };
+
+    try {
+      return await this.adoptPass(undefined, picked);
+    } finally {
+      picked();
+    }
+  }
+
+  /** The pass itself. `picked` runs once only folders of ended Claudes are left: a busy day leaves
+   *  hundreds, and clearing them can take a minute on a loaded computer. */
+  private async adoptPass(only?: Set<string>, picked?: () => void): Promise<Set<string>> {
     const left = new Set<string>();
     const interrupted = await this.busyAtBoot();
     // In every mode, not only keeper: a keeper left from before the switch went off is still running
@@ -7108,13 +7169,29 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     // Newest keeper first, so when a session has more than one alive (a respawn raced a
-    // shutdown) the current one is adopted and the older one is retired below.
-    dirs.sort((a, b) => (readKeeperInfo(b)?.startedAt ?? 0) - (readKeeperInfo(a)?.startedAt ?? 0));
+    // shutdown) the current one is adopted and the older one is retired below. The ended ones come
+    // after all others; one without a record may be starting and one whose Claude outlived it still
+    // has to be stopped, so neither counts as ended.
+    const found = dirs.map((dir) => {
+      const info = readKeeperInfo(dir);
+
+      return {
+        dir,
+        startedAt: info?.startedAt ?? 0,
+        ended: info !== undefined && !pidAlive(info.pid) && !pidAlive(info.claudePid),
+      };
+    });
+
+    found.sort((a, b) => Number(a.ended) - Number(b.ended) || b.startedAt - a.startedAt);
     // Sessions adopted by this pass. Only a keeper older than one of these is retired: a process
     // already in the registry before the pass is a hot reload's, attached to its keeper right now.
     const adoptedNow = new Set<string>();
 
-    for (const dir of dirs) {
+    for (const { dir, ended } of found) {
+      if (ended) {
+        picked?.();
+      }
+
       const info = readKeeperInfo(dir);
       const spec = readKeeperSpec(dir);
 
@@ -7158,31 +7235,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
           orphanKilled = true;
         }
 
-        await trace(
-          join(this.stateDir, "resume.log"),
-          `dropping keeper ${basename(dir)} for ${info?.sessionId ?? "?"}: exit=${JSON.stringify(info?.exit ?? null)} endedBy=${info?.endedBy ?? "?"} keeperAlive=${info ? pidAlive(info.pid) : "?"} claudeAlive=${info ? pidAlive(info.claudePid) : "?"} spec=${spec ? "ok" : "missing"} orphanKilled=${orphanKilled}`,
-        );
-
-        // Tail the keeper's own log before we nuke its directory.
-        try {
-          const logLines = (await readFile(join(dir, "keeper.log"), "utf8")).split("\n");
-
-          for (const l of logLines.slice(-20)) {
-            if (l) {
-              await trace(join(this.stateDir, "resume.log"), `  keeper.log: ${l}`);
-            }
-          }
-        } catch {
-          // No keeper log to tail.
-        }
-
-        // A socket moved out of the directory (keeper-socket.ts) outlives a keeper that was killed
-        // before its exit handler ran; only a name that function makes is removed.
-        if (spec?.sock && /^k-[0-9a-f]{24}\.sock$/.test(basename(spec.sock))) {
-          await rm(spec.sock, { force: true }).catch(() => {});
-        }
-
-        await rm(dir, { recursive: true, force: true }).catch(() => {});
+        await dropEndedKeeper(dir, this.stateDir, orphanKilled);
         continue;
       }
 
@@ -7276,7 +7329,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         cwd: spec.cwd,
         spec: procSpec,
         command: spec.command,
-        spawner: () => lazyHandle(attachKeeper(dir, 5000)),
+        spawner: () => dropWhenOver(lazyHandle(attachKeeper(dir, 5000)), dir, this.stateDir),
         onExit: (p) => this.processExited(spec.sessionId, key2, p),
       });
 
@@ -7395,8 +7448,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       proc.turnOpen = true;
 
       const drained = proc.unheard
-        ? this.drainAdopted(proc, sessionId, undefined, undefined, RESTART_TEXT, () => true)
-        : this.drainAdopted(proc, sessionId);
+        ? this.drainAdopted(proc, sessionId, undefined, undefined, RESTART_TEXT, () => true, 0)
+        : this.drainAdopted(proc, sessionId, undefined, undefined, undefined, undefined, 0);
 
       this.reattaching.set(
         sessionId,
@@ -7679,7 +7732,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    *  answer says whether a turn took it (that wake, or a prompt that got there first). A
    *  `system` notice on its own is no reply and wakes nobody; the next turn reads it. The one
    *  notice that wakes is `task_notification`, a background task that finished while dsh was away.
-   *  `ready` narrows what counts as worth a wake (default: any turn output). */
+   *  `ready` narrows what counts as worth a wake (default: any turn output). `turnsBefore` is the
+   *  count of turns this dsh had read from the process: 0 right after a restart, where the idle wake
+   *  can be done before the first look. */
   async drainAdopted(
     proc: ClaudeProcess,
     sessionId: string,
@@ -7687,6 +7742,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     tries = 30,
     text = RECONNECT_TEXT,
     ready = () => proc.hasTurnOutput(),
+    turnsBefore = proc.turnsRead,
   ): Promise<boolean> {
     // On a busy boot dsh's session controller took 56 s, and until then no wake can land. Those
     // looks do not count, up to four times `tries`.
@@ -7700,9 +7756,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         i--;
       }
 
-      if (proc.busy) {
+      // A prompt or the idle wake got there first: that turn drains the queue itself. It may have
+      // started and ended between two looks.
+      if (proc.busy || proc.turnsRead !== turnsBefore) {
         return true;
-      } // a prompt got there first; the turn drains the queue itself
+      }
 
       if (!ready()) {
         continue;
@@ -8172,8 +8230,23 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     clear();
   }
 
+  /** Wait until the boot pass has found the Claudes that outlived dsh. A Stop ends the wait and
+   *  throws as an aborted turn does. Called only while a pass runs: an await with nothing to wait
+   *  for would let a revive slip in between a turn's look at its process and its spawn. */
+  async pickedUp(pass: Promise<void>, signal?: AbortSignal): Promise<void> {
+    try {
+      await untilAbort(pass, signal);
+    } catch {
+      throw new LlmError("aborted", "ABORTED");
+    }
+  }
+
   /** Reuse the session's process when its spec still matches; otherwise replace it. */
   async acquire(options: SessionOptions, forceFresh?: boolean): Promise<Acquired> {
+    if (this.pickingUp) {
+      await this.pickedUp(this.pickingUp, options.signal);
+    }
+
     // The turn's abort signal is dropped: a revive long after this turn must not inherit its abort.
     this.lastTurnOptions.delete(options.sessionId);
     this.lastTurnOptions.set(options.sessionId, { ...options, signal: undefined });
@@ -8503,7 +8576,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     try {
       const home = box.sshHost ? `${await homeAt(box)}/.claude` : this.claudeHome;
       const cwd = await farCwd(box, remoteCwdFor(box.sshHost ?? "", proc.cwd));
-      folded = await readTranscript(box, `${home}/projects/${projectDirName(cwd)}/${id}.jsonl`);
+      const path = `${home}/projects/${projectDirName(cwd)}/${id}.jsonl`;
+      // One at a time: a dsh start asks for every session whose Claude still runs, at once.
+      folded = await this.scheduleReads(() => foldScheduleCalls(box, path));
     } catch (error) {
       this.log("warn", `seed schedules ${id}: ${errorText(error)}`);
 
@@ -8544,13 +8619,13 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     try {
       const where = await this.transcriptLocation(cwd, claudeId);
 
-      // ponytail: the whole file is read, on this box only. A box over SSH keeps the stand-in;
+      // ponytail: read on this box only. A box over SSH keeps the stand-in;
       // read its tail there if a box's totals are ever seen to drift.
       if (where === undefined || where.box.sshHost !== undefined) {
         return;
       }
 
-      const state = costStateOf(await readFile(where.path, "utf8"));
+      const state = await costStateAt(where.path);
 
       if (state === undefined) {
         return;
@@ -9210,8 +9285,6 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     return { agent, how };
   }
 
-  /** Drop processes idle past processIdleMs, then keep the live count under maxProcesses by
-   *  killing the longest-idle ones that are not mid-turn. Called before each spawn. */
   /** Sessions whose wake has said that it waits for dsh's session controller. */
   private readonly controllerAwaited = new Set<string>();
 
@@ -10050,6 +10123,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       this.turnSignals.set(options.sessionId, options.signal);
     }
 
+    // Before anything reads the session's process: what this turn sends depends on what the Claude
+    // from before a restart already has, and that one is not registered until it is picked up.
+    if (this.pickingUp) {
+      await this.pickedUp(this.pickingUp, options.signal);
+    }
+
     const asides = sideQuestionsIn(options.messages).filter(
       (a) => a.message.source?.rpcId === undefined || !this.asked.has(a.message.source.rpcId),
     );
@@ -10725,6 +10804,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     proc.busy = true;
+    proc.turnsRead++;
     this.publishProcesses();
 
     if (cont.mode === "prompt") {
@@ -11454,7 +11534,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   }
 
   /** The plan usage of the box a session runs on, read at most once a minute for all of them. */
-  private usageForLimit(sessionId: string): Promise<UsageReply> {
+  usageForLimit(sessionId: string): Promise<UsageReply> {
     const host = this.hostLabelFor(sessionId);
     const kept = this.limitUsage.get(host ?? "");
 
@@ -11463,10 +11543,41 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return kept.reply;
     }
 
-    const reply = readUsage(fetch, this.config.configDir ? this.claudeHome : undefined, host);
+    const read = () => readUsage(fetch, this.config.configDir ? this.claudeHome : undefined, host);
+
+    const reply = read().then(async (first) => {
+      if (first.ok || !first.ranOut) {
+        return first;
+      }
+
+      // Nobody works while all wait, so nobody else renews it.
+      const renewed = await this.renewLogin(sessionId);
+      void trace(join(this.stateDir, "resume.log"), `login ran out, renewed=${renewed}`);
+
+      return read();
+    });
+
     this.limitUsage.set(host ?? "", { at: Date.now(), reply });
 
     return reply;
+  }
+
+  /** Have Claude renew the login of the box this session runs on. */
+  private async renewLogin(sessionId: string): Promise<boolean> {
+    try {
+      const cwd = this.sessionCwd(sessionId);
+      const aux = await auxCwd();
+      // Never with the token the panel stored: it is not the login that ran out, and a router must
+      // not get it.
+      const spawn = this.spawner(undefined, undefined, undefined, true);
+
+      // A remote workspace's directory is what sends the spawner to its box.
+      return await renewLogin((args) =>
+        spawn(this.config.command, args, cwd && remoteWorkspaceFor(cwd) ? cwd : aux),
+      );
+    } catch {
+      return false;
+    }
   }
 
   /** The model the session's next request runs on; undefined when dsh has not loaded it. */
@@ -11529,10 +11640,16 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     // Before the reset only figures that show room let it go on: a failed reading does not, nor does
-    // extra usage, which would spend money nobody asked for.
+    // extra usage, which would spend money nobody asked for. A wait without a printed reset has no
+    // such time, so with extra usage on a window that is still full holds it.
     const near = this.limitWaits.near(sessionId);
-    const standing = limitStanding(usage, this.limitModel(sessionId), near);
-    const held = standing === "unknown" ? near?.resetAt : standing;
+    const model = this.limitModel(sessionId);
+    const standing = limitStanding(usage, model, near);
+
+    const full = () =>
+      usage.ok && stillLimitedUntil({ ...usage, extraUsage: undefined }, Date.now(), model);
+
+    const held = standing === "unknown" ? (near?.resetAt ?? (full() || undefined)) : standing;
     const until = held === "open" ? undefined : held;
 
     if (until !== undefined) {
@@ -11879,6 +11996,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     };
 
     proc.busy = true;
+    proc.turnsRead++;
     this.publishProcesses();
     proc.compacting = true;
     proc.lastUsed = Date.now();
