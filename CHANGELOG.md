@@ -22,6 +22,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - An open session is no longer asked for its context use every time another session works.
 - A page left open over a dsh restart shows the stored turn costs, corrected ones included, without waiting for the next turn.
 - The cost dialog no longer covers the open sidebar on a phone, and stays with the message box when an approval takes its place, instead of jumping to the top of the screen.
+- With the Claude look's status row switched off, a running turn shows dsh's own status line. The row was blank before.
 - With terminal sync on, closing a session frees its memory again. A closed session also no longer stays in memory while its Claude waits to be stopped.
 
 ## [1.8.2] - 2026-12-24

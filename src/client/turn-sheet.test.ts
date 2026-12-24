@@ -100,4 +100,11 @@ assert.doesNotMatch(
   "the running line is plain coloured text",
 );
 
+// The line starts as "…" and waits for the verb list; that seed is never seen.
+assert.match(
+  (inHead as FakeStyle | null)?.textContent ?? "",
+  /\[data-omc-turn-line\]:not\(\[data-dsh-oh-my-claude-turn\]\)\{visibility:hidden\}/,
+  "the seed text is hidden until the verb is in",
+);
+
 console.log("turn-sheet.test.ts: all checks passed");
