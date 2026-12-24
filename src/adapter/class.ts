@@ -4728,8 +4728,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** Persist the CLI's model list to disk under the state dir; a read-only state dir or full disk is swallowed, since the live answer still serves this boot. */
   private async persistCliModels(models: Array<CliModel>) {
     try {
-      await mkdir(this.stateDir, { recursive: true });
-      await writeFile(this.cliModelsPath(), JSON.stringify(models));
+      await writeJson(this.cliModelsPath(), models, { ours: true });
     } catch {
       /* read-only state dir or full disk: the live answer still served this boot */
     }

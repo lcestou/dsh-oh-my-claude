@@ -8,7 +8,6 @@ import type { SpawnModeInfo } from "./adapter/spawn-mode.js";
 import { stringOf, isRec } from "./decode.js";
 import { livingModelId } from "./model-ids.js";
 import { execFile } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { homedir, hostname } from "node:os";
 import {
@@ -17,7 +16,6 @@ import {
   readFile,
   realpath,
   writeFile,
-  rename,
   copyFile,
   stat,
   mkdir,
@@ -115,6 +113,7 @@ import {
   trace,
   writeJson,
   resolveClaudeHome,
+  replaceFile,
 } from "./state.js";
 import { boxProviderId } from "./accounts.js";
 import type { Account } from "./accounts.js";
@@ -1881,14 +1880,7 @@ export async function writeWithBackup(
   // Two writes to one path race otherwise: both would use this name, the loser's rename finds it
   // gone, and its backup copy can land after the winner's rename and overwrite the pre-edit copy.
   const target = await linkTarget(path, undefined, resolveClaudeHome(box.configDir ?? ""));
-  const tmp = `${target}.tmp-${randomUUID()}`;
-  await writeFile(tmp, text.endsWith("\n") ? text : `${text}\n`, { mode });
-
-  if (mode !== undefined) {
-    await chmod(tmp, mode);
-  }
-
-  await rename(tmp, target);
+  await replaceFile(target, text.endsWith("\n") ? text : `${text}\n`, mode);
 
   return { path, backup, mtime: (await stat(path)).mtimeMs };
 }
