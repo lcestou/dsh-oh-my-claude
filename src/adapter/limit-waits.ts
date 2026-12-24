@@ -54,6 +54,9 @@ const LOOK_AGAIN_MS = 3 * 60_000;
 
 const LOOKS_AGAIN = 5;
 
+/** A timer this far behind the clock stood still for a while; a busy process is not that late. */
+const LATE_MS = 30_000;
+
 /** The figures may come a little behind a refusal: they count from here on, by when a reading kept
  *  from before it is gone too. */
 const FIGURES_AFTER_MS = 2 * 60_000;
@@ -102,6 +105,8 @@ export interface LimitHost {
 interface Wait {
   resetAt: number;
   timer: NodeJS.Timeout;
+  /** When `timer` ends the wait, by the clock on the wall. */
+  goAt: number;
   /** The time is over and the session is in line to go on. */
   due: boolean;
   /** When the refusal came. */
@@ -206,6 +211,7 @@ export class LimitWaits {
     const wait: Wait = {
       resetAt,
       timer,
+      goAt: Date.now() + delay,
       due: false,
       since,
       early,
@@ -573,6 +579,14 @@ export class LimitWaits {
     }
 
     for (const [id, wait] of this.waits) {
+      // A computer that slept stops its timers and not its clock: what fell due meanwhile goes on
+      // now, also when the usage cannot be read, and not hours later when the timer is through.
+      if (!wait.due && Date.now() - wait.goAt > LATE_MS && !this.host.elsewhere(id)) {
+        this.host.note(`${id}: its time passed while the timer stood still`);
+        this.fall(id);
+        continue;
+      }
+
       // The usage figures say nothing about a throttled API.
       const skip = wait.due || wait.throttled > 0 || !(wait.blind || this.counts(wait));
 

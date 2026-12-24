@@ -21,6 +21,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 - A box-wide setting that could not be saved says so, with the reason, and no other switch moves. When dsh did not answer, the other switches on the page jumped to their defaults and nothing told you why.
 - The Oh My Claude panel can be used on a low screen, such as a laptop at 200 % zoom or a phone held sideways: its tabs stay on one row that scrolls, and the panel covers the text field while it is open. On a 640 by 360 screen two lines of a tab were left before.
+- A session waiting for a usage limit goes on within about ten minutes of the computer waking up when the reset passed during sleep, also when the usage cannot be read. It used to wait as much longer as the computer had slept.
 - A session held to Plan or another stricter mode stays there when the file of permission modes is cut or has a typo. It used to fall back to what its access shield allows.
 - When Claude Code dies while dsh runs a command for it, the turn names that as the reason, not `no user message`, and your next message brings Claude what the command answered. It used to be lost, so a finished command could run twice.
 - A full disk no longer ends dsh, and every running turn with it, when the terminal mirror is on. A save that fails leaves no part-written file behind, and keeps the model list it could not replace.
