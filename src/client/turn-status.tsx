@@ -28,6 +28,7 @@ import { openStream, pollEvery, streamOpening, streamSession, subscribe } from "
 import type { LiveTurnBody } from "./events.js";
 import { useHintFlag } from "./hints.js";
 import { changedElements, onBodyMutation, pageIsDark, setText } from "./dom.js";
+import { checkHeaderAway, watchHeaderAway } from "./header-away.js";
 import type { SettingsFile } from "./boxes.js";
 import { isObj } from "./boxes.js";
 import {
@@ -1132,48 +1133,6 @@ const BOTTOM_SLOT_SELECTOR = '[class*="_toBottomSlot"]';
 /** The strip's height, on the slot that holds dsh's Back-to-bottom button. */
 const DOCK_HEIGHT = "--omc-dock-height";
 
-/** The nearest ancestor that scrolls vertically, which clips `el` on top of the viewport; null when
- *  none does and the viewport is the only clip. */
-const scrollerOf = (el: HTMLElement): HTMLElement | null => {
-  // dsh marks the conversation's scrollport; finding it by that mark reads no style. The walk below
-  // reads each ancestor's computed overflow, which forces a style recalc when the header is looked
-  // up right after a session switch.
-  const port = el.closest<HTMLElement>("[data-conversation-scroll]");
-
-  if (port !== null) {
-    return port;
-  }
-
-  for (let up = el.parentElement; up !== null; up = up.parentElement) {
-    if (/auto|scroll/.test(getComputedStyle(up).overflowY)) {
-      return up;
-    }
-  }
-
-  return null;
-};
-
-/** Whether any of `el` shows inside both the viewport and its scroller. A zero-height box (folded,
- *  `display: none`) counts as off screen, as it did for the IntersectionObserver this replaced. */
-const onScreen = (el: HTMLElement, box: HTMLElement | null): boolean => {
-  const r = el.getBoundingClientRect();
-
-  if (r.height === 0 || r.bottom <= 0 || r.top >= window.innerHeight) {
-    return false;
-  }
-
-  if (box === null) {
-    return true;
-  }
-
-  const c = box.getBoundingClientRect();
-
-  return r.bottom > c.top && r.top < c.bottom;
-};
-
-/** How long a starting turn waits for dsh to draw its header before the dock line takes its place. */
-const DOCK_HEADER_GRACE_MS = 1000;
-
 /**
  * The turn's working line a second time, above the composer, in dsh's `conversation.input.dock`.
  * dsh 0.1.7 keeps the line in the turn's header, which a long run of tool cards scrolls away, and
@@ -1207,69 +1166,22 @@ export function DockStatus({ sessionId, ctx }: { sessionId: string; ctx: ClientC
 
     return ctx.sessions.list.subscribe?.(read);
   }, [ctx, sessionId]);
-  // The running turn's header verb line, when dsh drew the header: read on every animation frame,
-  // so the dock hides while the header is on screen and shows once it scrolls off or was never
-  // drawn. A frame read, not an IntersectionObserver: the observer reports a frame after the paint
-  // that moved the header, so each time the header came back on screen both lines showed for a
-  // frame or two before the dock left. A phone's short column scrolls the header away far more
-  // often, so that is where it showed (owner, 2026-09-25). Read in the frame, before the paint,
-  // and committed with `flushSync`, the dock leaves in the same frame the header arrives. The read
-  // costs about 5 µs a frame on a 3,700-node page (measured 2026-09-25); the header is looked up
-  // only when missing or dropped, React renders only on a change, and a hidden tab gets no frames.
+  // The dock hides while the running turn's own line is on screen, and shows once that scrolls off
+  // or was never drawn. Nothing to decide while the line is switched off. Committed with `flushSync`,
+  // so the dock leaves in the frame the header arrives in.
   useEffect(() => {
-    // Nothing to decide while the line is switched off, so no frame loop runs.
-    const watching = running && !off;
-    const startedAt = Date.now();
-    let header: HTMLElement | null = null;
-    let box: HTMLElement | null = null;
-    let away = false;
-    let frame = 0;
-
-    const check = () => {
-      frame = requestAnimationFrame(check);
-
-      // The header's own verb line: the plugin wires it only on the running turn's newest header,
-      // never on a completed turn (those are marked done) and never on dsh's 1px hidden announcer.
-      // So this is the running turn's header when dsh drew it. Watching the process button instead
-      // pointed at a completed turn on a long run, whose header sits below the running one, and
-      // hid the dock at the wrong scroll position (owner, 2026-09-23). Looked up again once dsh's
-      // virtual list drops the node; on a long turn dsh draws no running header until "Load
-      // earlier", so none is found and the dock is the only place the verb shows.
-      // On dsh 0.2 the header is the running row under the turn's content, so the dock shows only
-      // once that row is scrolled out of view.
-      if (header === null || !header.isConnected) {
-        header = document.querySelector<HTMLElement>(
-          "button[data-turn-process] [data-omc-turn-line], [data-chat-running] [data-omc-turn-line]",
-        );
-        box = header === null ? null : scrollerOf(header);
-      }
-
-      // Right after a send dsh has not drawn the new turn's header yet, and reading that as "never
-      // drawn" flashed the line before the header turned up on screen (owner, 2026-09-24). Only a
-      // header still missing after the grace counts as not drawn.
-      const next =
-        header === null ? Date.now() - startedAt >= DOCK_HEADER_GRACE_MS : !onScreen(header, box);
-
-      if (next === away) {
-        return;
-      }
-
-      away = next;
-      flushSync(() => setHeaderAway(next));
-    };
-
-    if (watching) {
-      frame = requestAnimationFrame(check);
+    if (!running || off) {
+      return undefined;
     }
+
+    const stop = watchHeaderAway((away) => flushSync(() => setHeaderAway(away)));
 
     // A turn that ended with its header scrolled away left `headerAway` true, and resetting it
     // when the next turn started came one render late: the first render of the new turn drew the
     // dock beside the new header. Reset as the turn ends instead, so the next one starts hidden.
     return () => {
-      if (watching) {
-        cancelAnimationFrame(frame);
-        setHeaderAway(false);
-      }
+      stop();
+      setHeaderAway(false);
     };
   }, [running, off]);
   const shown = running && hasTheme("row") && !off && headerAway;
@@ -1542,12 +1454,14 @@ export function watchTurnStatus(ctx: ClientCtx) {
 
   markBody();
 
-  // The same beat marks the session panel's running Claude subagent rows, whose glyphs dsh draws
+  // The same beat looks once more whether the dock line belongs on screen, in case something moved
+  // the header that none of its own triggers saw. It also marks the session panel's running Claude subagent rows, whose glyphs dsh draws
   // grey and which have no slot of their own to mark them from.
   const beat = setInterval(
     guard(() => {
       markBody();
       markPanelSubagents(ctx);
+      checkHeaderAway();
     }),
     1000,
   );
