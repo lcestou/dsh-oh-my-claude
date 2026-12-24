@@ -1092,6 +1092,18 @@ export function trackPrompt(
   proc.onPromptDropped = undefined;
 }
 
+/** `ClaudeProcess.taken` for any process: one started by the build before a hot reload has no such
+ *  method and gets a short pause, many times what the CLI needs to take a line in. */
+export const untilTaken = (
+  proc: Partial<Pick<ClaudeProcess, "taken">>,
+  uuid: string,
+  ms: number,
+): Promise<void> =>
+  proc.taken?.(uuid, ms) ??
+  new Promise((resolve) => {
+    setTimeout(resolve, 150);
+  });
+
 /** Whether a `cancel_async_message` reply says the CLI gave the message back. False for anything
  *  else, including a reply shape a newer CLI changed, so a doubt reads as "already sent". */
 export function decodeCancelled(v: JsonValue | undefined): boolean {
@@ -3125,6 +3137,8 @@ export class ClaudeProcess {
   /** Called once when the CLI gives that prompt up before beginning it: it is in neither Claude's
    *  memory nor its transcript. Set by a Stop, forgotten with the next prompt. */
   onPromptDropped: (() => void) | undefined = undefined;
+  /** Who waits for the CLI to say it has a mid-turn line, by the line's uuid (`taken`). */
+  private takenWaits: Map<string, () => void> = new Map();
   /** When this turn's prompt was written, for time-to-first-token; 0 once a result has read it. */
   promptSentAt: number = 0;
   /** `total_cost_usd` and `duration_api_ms` as of the last result frame. Both are running totals
@@ -3393,6 +3407,22 @@ export class ClaudeProcess {
     }
   }
 
+  /** Resolves once the CLI says it has the line `uuid`, which it does within milliseconds, or after
+   *  `ms`: a CLI that is busy or sends no such frames must not hold up the caller. Call it right
+   *  after the write, before anything else is awaited, or the answer can pass unseen. */
+  taken(uuid: string, ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        this.takenWaits.delete(uuid);
+        resolve();
+      };
+
+      const timer = setTimeout(done, ms);
+      this.takenWaits.set(uuid, done);
+    });
+  }
+
   /** Follow this turn's prompt through its `command_lifecycle` frames. `cancelled` also ends a prompt
    *  that was stopped while Claude answered it, so it means "given up" only with no `started` before.
    *  The reply to `cancel_async_message` does not tell: 2.1.357 answers `cancelled: false` and drops
@@ -3404,6 +3434,10 @@ export class ClaudeProcess {
       frame = JSON.parse(line);
     } catch {
       return;
+    }
+
+    if (isRec(frame) && typeof frame.command_uuid === "string") {
+      this.takenWaits.get(frame.command_uuid)?.();
     }
 
     if (

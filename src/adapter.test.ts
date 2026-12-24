@@ -184,6 +184,8 @@ const fakeProc = (o: Partial<ClaudeProcess>): ClaudeProcess => {
   }
 
   p.turnsRead ??= 0;
+  // The CLI says it has a line within milliseconds.
+  p.taken ??= () => Promise.resolve();
 
   // The reaper and the processes view ask every process whether it holds a pending wake.
   if (!("schedules" in p)) {
@@ -11417,6 +11419,8 @@ const noticeHarness = () => {
 
   turnWrites.length = 0;
   const resolved: Array<string> = [];
+  const waited: Array<number> = [];
+
   turnProc.relays = new Map([
     [
       "c1",
@@ -11448,20 +11452,47 @@ const noticeHarness = () => {
             source: { kind: "user", rpcId: "r-also" },
             content: [words("also this")],
           },
+          {
+            role: "user",
+            id: "m-lead",
+            source: { kind: "agent-message", form: "relay" },
+            content: [words("lead says pause")],
+          },
+          {
+            role: "user",
+            source: { kind: "user", rpcId: "r-path" },
+            content: [words("/tmp/abc is the folder")],
+          },
+          {
+            role: "user",
+            id: "m-job",
+            source: { kind: "job", form: "notice" },
+            content: [words("job j2 finished")],
+          },
         ]),
       ),
       results: [{ text: "job done" }],
     },
-    fakeProc(turnProc),
+    fakeProc({
+      ...turnProc,
+      taken: async () => {
+        waited.push(resolved.length);
+      },
+    }),
     prep,
   );
-  assert.equal(turnWrites.length, 1, "relay mode: the image steer goes over stdin");
+  assert.equal(turnWrites.length, 3, "relay mode: what a person or an agent says goes over stdin");
+  assert.deepEqual(waited, [0, 0, 0], "and Claude has each one before the tool's result goes back");
+  assert.match(String(blocksOf(1)[0]?.text), /also this/);
+  assert.match(String(blocksOf(2)[0]?.text), /lead says pause/);
   const relayBlocks = blocksOf(0);
   assert.ok(String(relayBlocks[0]?.text).startsWith("look"), "its words with it");
   assert.equal(relayBlocks[1]?.type, "image", "and its image inline");
   assert.ok(turnProc.sent.has("r-look"));
   assert.equal(resolved.length, 1);
-  assert.ok(resolved[0]?.includes("also this"), "a text steer still rides the result");
+  assert.ok(resolved[0]?.includes("job j2 finished"), "dsh's own notice rides the result");
+  assert.ok(resolved[0]?.includes("/tmp/abc is the folder"), "the CLI would hold a slash back");
+  assert.doesNotMatch(resolved[0] ?? "", /also this|lead says pause/, "read once, not twice");
   assert.equal(
     resolved[0]?.includes("look"),
     false,

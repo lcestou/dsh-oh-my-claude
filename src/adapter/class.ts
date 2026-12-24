@@ -80,6 +80,7 @@ import {
   controlRequestLine,
   decodeRewindResult,
   trackPrompt,
+  untilTaken,
   decodeCancelled,
   decodeContextUsage,
   turnDelta,
@@ -589,6 +590,20 @@ const restoreQuietly = (work: () => Promise<void>): void => {
 const steerUuidFor = (m: LooseMessage): string | undefined =>
   m.source?.kind === "user" ? typedSteerUuid() : undefined;
 
+/** How long a dsh tool's result waits for the CLI to say it has a message written just before it. */
+const TAKEN_MS = 1000;
+
+/** Whether a message that came in during a dsh tool goes to Claude by itself, not inside the tool's
+ *  result: one from a person or another agent, which Claude in a result takes for tool output and
+ *  ignores (0 of 10 followed there, 10 of 10 over stdin, Claude Code 2.1.357, 2026-12-23), and one
+ *  with an image, which a result does not carry. dsh's own notices only inform and stay there, and
+ *  so does text that starts with `/`: the CLI holds that back as a command and answers it in a turn
+ *  of its own after this one. */
+const goesByItself = (m: LooseMessage): boolean =>
+  imageRefs([m]).length > 0 ||
+  ((m.source?.kind === "user" || m.source?.kind === "agent-message") &&
+    !textOf(m.content).trimStart().startsWith("/"));
+
 /** The one map of messages a Stop took back, shared by every instance and kept across a reload. */
 function takenBackMessages(): Map<string, ReadonlySet<string>> {
   const shared: typeof globalThis & { [TAKEN_BACK]?: Map<string, ReadonlySet<string>> } =
@@ -1079,9 +1094,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         return undefined;
       }
 
-      // A relay pending means the CLI is inside a dsh tool: dsh keeps the message and staples it to
-      // the tool's result at the tool's end (stepContextFor in openTurn), so nothing goes to stdin
-      // (written there, the CLI would inject it after the result too, and the park that follows
+      // A relay pending means the CLI is inside a dsh tool: dsh keeps the message and hands it
+      // over at the tool's end, where openTurn writes it (`goesByItself`), so nothing goes to stdin
+      // here (written now, the CLI would inject it after the result too, and the park that follows
       // would end a step into an empty inbox: the 2026-09-16 case noted in openTurn). Record it so
       // the card can edit or remove it from dsh's inbox meanwhile. `busy` is not the signal: it
       // drops a few statements after the relay is registered.
@@ -9896,14 +9911,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     line: SteerLine,
     proc: ClaudeProcess,
     options: { sessionId: string; signal?: AbortSignal | undefined },
+    uuid = steerUuidFor(line.message),
   ): Promise<boolean> {
-    return this.writeSteerMessage(
-      line.message,
-      line.keys,
-      proc,
-      options,
-      steerUuidFor(line.message),
-    );
+    return this.writeSteerMessage(line.message, line.keys, proc, options, uuid);
   }
 
   /** A copy of a mid-turn message with each file block replaced by the `[File …]` text dsh would
@@ -9971,19 +9981,21 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         live.relay = undefined;
       }
 
-      // A steer's image is not part of dsh's tool result, so a steer carrying one goes over stdin whole instead: the
-      // CLI injects it at its next tool call. Its key lands in `sent`, which keeps its words out of
-      // the result below. Left to the result, the image was lost: the next prompt starts after
-      // this step's own reply (`selectTurns`), so it never went anywhere. `relays` is already
-      // cleared on purpose: a splice during the image load is for the CLI's next tool, not this
-      // result, and recorded as relayed nothing would deliver it.
+      // Written before the result, which waits until the CLI has it: the CLI then injects it right
+      // after that result, before Claude's next move. Its key lands in `sent`, which keeps its words
+      // out of the result below. `relays` is already cleared on purpose: a splice meanwhile is for
+      // the CLI's next tool, not this result, and recorded as relayed nothing would deliver it.
       for (const line of steerLines(cont.options.messages, proc.sent, prep.drops, prep.copies)) {
-        if (imageRefs([line.message]).length > 0) {
-          await this.writeLine(line, proc, cont.options);
+        if (goesByItself(line.message)) {
+          const uuid = steerUuidFor(line.message) ?? randomUUID();
+
+          if (await this.writeLine(line, proc, cont.options, uuid)) {
+            await untilTaken(proc, uuid, TAKEN_MS);
+          }
         }
       }
 
-      // steers and notices ride on the last result
+      // dsh's notices, and a message that could not be written, ride on the last result
       const extra = stepContextFor(cont.options.messages, prep.drops, proc.sent, prep.copies);
       const typed = typedStepContext(cont.options.messages, prep.drops, proc.sent, prep.copies);
       // An image in dsh's result (read_image) goes back as MCP image content; dropped, Claude
