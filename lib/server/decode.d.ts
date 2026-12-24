@@ -19,7 +19,8 @@ export declare const isFileRef: (v: unknown) => v is {
     name: string;
     bytes: number;
 };
-/** True for a `result` frame of any outcome; anything unparsable or of another type is false. */
+/** True for a `result` frame of any outcome; anything unparsable or of another type is false.
+ *  Asked of every streamed line, so one without the word is not parsed. */
 export declare function isResultLine(line: string): boolean;
 /** Whether a stdin line is a message for Claude to answer, by how `userTurnLine` begins one. */
 export declare const isPromptLine: (line: string) => boolean;

@@ -42,6 +42,8 @@ export declare class EventHub {
     readonly connections: Set<Connection>;
     private readonly pending;
     private beat;
+    /** Hubs given the same `connections` reach the same pages; without one a hub has its own. */
+    constructor(connections?: Set<Connection>);
     /** Hold `res` open as an event stream for `session` (null: only tab-wide kinds). Writes the
      *  headers, a `: connected` comment and every snapshot event, then keeps the response until the
      *  socket closes. Starts the heartbeat with the first connection and stops it with the last.
@@ -57,6 +59,8 @@ export declare class EventHub {
      *  that closed, and a part whose read fails writes nothing: each of those kinds has a route its
      *  widget reads when no frame lands. */
     private writeLate;
+    /** Whether a page has `session` open, for a caller whose event is not worth building otherwise. */
+    watched(session: string): boolean;
     /** Send `e` to every connection whose session matches, or to all when `e.session` is null. */
     publish(e: OmcEvent): void;
     /** Publish `build()` under `key` at most once per `ms`; a call while one is pending replaces

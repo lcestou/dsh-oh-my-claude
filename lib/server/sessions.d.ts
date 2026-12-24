@@ -380,7 +380,11 @@ export interface SettingsFile {
     text: string;
     mtime: number;
 }
-/** Read Claude Code's settings file on the session's own box; a missing file reads as an empty object. */
+/**
+ * Read Claude Code's settings file on the session's own box; a missing file reads as an empty object.
+ * A local file is stat'ed every time and read again only when it changed (its ctime counts, so a
+ * `chmod` does too), so an edit is still seen at once.
+ */
 declare function readSettings(box: FsBox, path: string): Promise<SettingsFile>;
 /**
  * The file a scope names for a session in `cwd` on `box`. `settingsScopePath` with the two
