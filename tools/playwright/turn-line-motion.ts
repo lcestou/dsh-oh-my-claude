@@ -19,7 +19,7 @@ type Read = {
   animationName: string;
   duration: string;
   direction: string;
-  backgroundSize: string;
+  mask: string;
   mode: string | null;
   shimmer: string;
   shimmerOnLine: string;
@@ -76,6 +76,9 @@ async function read(
   const out = await p.evaluate(async () => {
     const line = document.querySelector<HTMLElement>("[data-omc-turn-line]");
     const cs = line ? getComputedStyle(line) : null;
+    // The motion is on the sweep, the lighter copy that moves over the line.
+    const glow = line?.querySelector<HTMLElement>("[data-omc-glow]");
+    const move = glow ? getComputedStyle(glow) : null;
     const root = getComputedStyle(document.documentElement);
     const sid = new URL(location.href).searchParams.get("session") ?? "";
     let liveText = "";
@@ -102,10 +105,10 @@ async function read(
 
     return {
       found: document.querySelectorAll("[data-omc-turn-line]").length,
-      animationName: cs?.animationName ?? "",
-      duration: cs?.animationDuration ?? "",
-      direction: cs?.animationDirection ?? "",
-      backgroundSize: cs?.backgroundSize ?? "",
+      animationName: move?.animationName ?? "",
+      duration: move?.animationDuration ?? "",
+      direction: move?.animationDirection ?? "",
+      mask: move?.maskImage ?? "",
       mode: line?.getAttribute("data-omc-mode") ?? null,
       shimmer: root.getPropertyValue("--omc-shimmer").trim(),
       shimmerOnLine: cs?.getPropertyValue("--omc-shimmer").trim() ?? "",
