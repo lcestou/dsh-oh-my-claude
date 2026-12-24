@@ -6,6 +6,7 @@ import type { PluginContext } from "../dsh.js";
 import { STATE_DIR } from "../state.js";
 import { readSshToken, THIS_BOX } from "../ssh-login.js";
 import { errorText } from "../process.js";
+import { setFolderRules } from "./config.js";
 import type { Config } from "./config.js";
 import { ClaudeCodeAdapter } from "./class.js";
 
@@ -99,6 +100,8 @@ export function reconcileSshBoxes(
   adapters: Map<string, ClaudeCodeAdapter>,
   log: (level: string, msg: string) => void,
 ) {
+  // Before any mount: a box reattaches to the Claudes left running there as soon as it is mounted.
+  setFolderRules(boxes);
   const desired = new Map(boxes.map((b) => [sshBoxProviderId(b.name), b] as const));
 
   for (const [providerId, mount] of mounts) {

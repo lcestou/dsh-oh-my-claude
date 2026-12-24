@@ -239,6 +239,12 @@ declare const EN: {
     readonly boxHostChars: '"{name}": host has invalid characters';
     readonly boxHostTwice: '"{name}": another box already uses the host {host}';
     readonly boxGone: "This box is not in the list any more. Press Refresh and try again.";
+    readonly boxFoldersList: "shared folders must be a list";
+    readonly boxFoldersMax: "at most {n} shared folders per box";
+    readonly boxFolderHere: "the folder on this PC needs its full path";
+    readonly boxFolderThere: "the folder on the box needs its full path (start with /)";
+    readonly boxFolderChars: "a folder path is too long or has invalid characters";
+    readonly boxFolderTwice: "{folder} is already in the list";
     readonly boxNeedsToken: "login required: add this box's dsh token";
     readonly boxNeedsPlugin: "dsh-oh-my-claude missing or too old on this box";
     readonly boxStatus: "the box answered with an error (HTTP {status})";

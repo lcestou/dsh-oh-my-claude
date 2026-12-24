@@ -68,11 +68,15 @@ import {
   makeDirAt,
   linkTarget,
   readAt,
+  transcriptDirName,
   writeAt,
 } from "./remote-fs.js";
 import type { FsBox } from "./remote-fs.js";
 import type { TranscriptListItem } from "./transcript.js";
 import { isMemoryName } from "./memory.js";
+import { validateFolderRules } from "./box-folders.js";
+import type { FolderRule } from "./box-folders.js";
+import { mappedFolder } from "./adapter/config.js";
 import { localSettingsRoot, repoRoot } from "./repo.js";
 import { managedDir } from "./instructions.js";
 import { asSessionId, asWorkspaceId, CLAUDE_UPDATERS, CLAUDE_UPDATE_TICK } from "./dsh.js";
@@ -114,6 +118,7 @@ import {
   writeJson,
   resolveClaudeHome,
   replaceFile,
+  serialQueue,
 } from "./state.js";
 import { boxProviderId } from "./accounts.js";
 import type { Account } from "./accounts.js";
@@ -150,6 +155,7 @@ import { testGateRoutes } from "./routes/test-gate.js";
 import { subagentLimitsRoutes } from "./routes/subagent-limits.js";
 import { memoryRoutes } from "./routes/memory.js";
 import { trustRoutes } from "./routes/trust.js";
+import { boxFoldersRoutes } from "./routes/box-folders.js";
 import { statusProblem, statusRoutes } from "./routes/status.js";
 import { acceptProgramRoutes } from "./routes/accept-program.js";
 import type { AcceptReply } from "./adapter/accept-program.js";
@@ -653,6 +659,8 @@ export interface SshBox {
   host: string;
   /** How the host is reached, when it is a tunnel address rather than a plain ssh host. */
   via?: "tailscale" | "wireguard";
+  /** Folders of this PC the box has under another path; absent when there are none. */
+  folders?: Array<FolderRule>;
 }
 
 /** The provider id a box mounts under: `claude-code-<slug of name>`, so each box is an independent
@@ -717,11 +725,39 @@ export function validateSshBoxes(input: unknown): ValidatedSshBoxes {
     ids.add(id);
     hosts.add(host);
     const via = b.via === "tailscale" || b.via === "wireguard" ? b.via : undefined;
-    boxes.push(via === undefined ? { name, host } : { name, host, via });
+    const folders = validateFolderRules(b.folders ?? []);
+
+    if (folders.error !== undefined) {
+      return { error: folders.error };
+    }
+
+    const box: SshBox = { name, host };
+
+    if (via !== undefined) {
+      box.via = via;
+    }
+
+    if (folders.rules.length > 0) {
+      box.folders = folders.rules;
+    }
+
+    boxes.push(box);
   }
 
   return { boxes };
 }
+
+/** `boxes` with the folder rules each host has in `before`. A box list never carries rules of its
+ *  own: they have their own save (`PUT /box-folders`), so an old tab's list cannot undo one. */
+const keepingFolders = (
+  boxes: ReadonlyArray<SshBox>,
+  before: ReadonlyArray<SshBox>,
+): Array<SshBox> =>
+  boxes.map(({ folders: _sent, ...box }) => {
+    const folders = before.find((b) => b.host === box.host)?.folders;
+
+    return folders === undefined ? box : { ...box, folders };
+  });
 
 /** Read the SSH-boxes file and return the validated list, or [] when it is missing or corrupt, so
  *  a box list never throws on a gone or malformed file. */
@@ -2142,6 +2178,10 @@ export interface RouteCtx {
   validMemoryName: typeof validMemoryName;
   withoutSubagents: typeof withoutSubagents;
   workspaceAt: (cwd: string | null) => RemoteWorkspace | undefined;
+  farFolderAt: (
+    url: URL,
+    cwd: string | null,
+  ) => Pick<RemoteWorkspace, "host" | "remoteCwd"> | undefined;
   workspaceDiff: SessionRouteOptions["workspaceDiff"];
   workspaceRegistry: () => WorkspaceRegistry | undefined;
   writeWithBackup: typeof writeWithBackup;
@@ -2627,9 +2667,18 @@ const claudeHomeOf = async (box: MountBox): Promise<string> =>
  * `projectDir` names for this PC, resolved against the box's `~/.claude` instead. The cwd is
  * already the remote path, since it is the directory the session runs in. Auto-memory sits under
  * the same kind of directory but is keyed by repository, not by cwd; see `memoryDirAt`.
+ * With `ids`, the directory that really holds one of those transcripts on an SSH box: a chat keeps
+ * its file where it began, also after a folder rule moved it (`transcriptDirName`).
  */
-const projectDirAt = async (box: MountBox, cwd: string): Promise<string> =>
-  join(await claudeHomeOf(box), "projects", projectDirName(cwd));
+const projectDirAt = async (
+  box: MountBox,
+  cwd: string,
+  ids: ReadonlyArray<string> = [],
+): Promise<string> => {
+  const projects = join(await claudeHomeOf(box), "projects");
+
+  return join(projects, await transcriptDirName(box, projects, projectDirName(cwd), ids));
+};
 
 /** What the event stream needs from the adapter; see `SessionRouteOptions.events`. */
 export interface EventsDeps {
@@ -3246,6 +3295,10 @@ export function registerSessionRoutes(
    *  chain so it cannot land after a reconcile and put a dropped row back in memory. */
   let rwChain: Promise<unknown> = Promise.resolve();
 
+  /** One read-and-write of the SSH box list at a time: two tabs saving together would otherwise each
+   *  start from the same list, and the second would drop what the first added. */
+  const sshBoxesQueue = serialQueue();
+
   const withRwFile = <T>(fn: () => Promise<T>): Promise<T> => {
     const p = rwChain.then(fn, fn);
     rwChain = p.catch(() => {});
@@ -3341,6 +3394,19 @@ export function registerSessionRoutes(
     await writeFile(join(importedDir, `${id}.jsonl`), read.text, "utf8");
   };
 
+  /** The folder on a box that `cwd` stands for, so project files may be written there: a remote
+   *  workspace's, or the one a folder rule of the request's box names. Undefined on this PC, and
+   *  for a folder the box was told nothing about. */
+  const farFolderAt = (
+    url: URL,
+    cwd: string | null,
+  ): Pick<RemoteWorkspace, "host" | "remoteCwd"> | undefined => {
+    const host = boxOf(url).sshHost;
+    const there = host && cwd !== null ? mappedFolder(host, cwd) : undefined;
+
+    return workspaceAt(cwd) ?? (host && there ? { host, remoteCwd: there } : undefined);
+  };
+
   /** Decide which box and path a cwd-scoped read runs against: a remote workspace's real remote
    *  path, else the request's own mount. A string cwd answers a string one: a workspace is only
    *  ever found for a non-null cwd, and its remote cwd is a string. */
@@ -3352,7 +3418,10 @@ export function registerSessionRoutes(
     if (ws === undefined) {
       const box = boxOf(url);
 
-      return { box, cwd: cwd === null ? null : await farCwd(box, cwd) };
+      return {
+        box,
+        cwd: cwd === null ? null : await farCwd(box, farFolderAt(url, cwd)?.remoteCwd ?? cwd),
+      };
     }
 
     const box = instanceForHost?.(ws.host) ?? { configDir, command: commandOf(), sshHost: ws.host };
@@ -3737,6 +3806,7 @@ export function registerSessionRoutes(
       validMemoryName,
       withoutSubagents,
       workspaceAt,
+      farFolderAt,
       workspaceDiff,
       workspaceRegistry,
       writeWithBackup,
@@ -3753,6 +3823,30 @@ export function registerSessionRoutes(
       acceptProgramRoutes({ ROUTE_PREFIX, json, readBody, acceptProgram }),
       memoryRoutes({ ROUTE_PREFIX, json }),
       trustRoutes({ ROUTE_PREFIX, json, readBody, trustFolder, checkTrust }),
+      boxFoldersRoutes({
+        ROUTE_PREFIX,
+        json,
+        run,
+        readBody,
+        sshBoxes: async () => (sshBoxesPath ? readSshBoxes(sshBoxesPath) : []),
+        updateBoxes: async (change) => {
+          if (!sshBoxesPath) {
+            return;
+          }
+
+          await sshBoxesQueue(async () => {
+            const next = change(await readSshBoxes(sshBoxesPath));
+
+            if (next === undefined) {
+              return;
+            }
+
+            await writeJson(sshBoxesPath, next, { pretty: true });
+            await onSshBoxes?.(next);
+            events?.hub.publish({ kind: "boxes", session: null, data: {} });
+          });
+        },
+      }),
       secondOpinionRoutes(routeCtx),
       subagentLimitsRoutes({
         ROUTE_PREFIX,
@@ -3900,11 +3994,17 @@ export function registerSessionRoutes(
                   });
                 }
 
-                const before = await readSshBoxes(sshBoxesPath);
-                await writeJson(sshBoxesPath, v.boxes, {
-                  pretty: true,
-                  fits: (stored) => validateSshBoxes(stored).error === undefined,
+                const { before, listed } = await sshBoxesQueue(async () => {
+                  const was = await readSshBoxes(sshBoxesPath);
+                  const now = keepingFolders(v.boxes, was);
+                  await writeJson(sshBoxesPath, now, {
+                    pretty: true,
+                    fits: (stored) => validateSshBoxes(stored).error === undefined,
+                  });
+
+                  return { before: was, listed: now };
                 });
+
                 // A box takes its remote workspaces with it: their sessions ran over that box's
                 // ssh, and the sidebar rows would otherwise outlive the box they were pinned to.
                 // Same removal the card's own Remove does, one per row, so dsh's store tells every
@@ -3989,7 +4089,8 @@ export function registerSessionRoutes(
                 let live = true;
 
                 try {
-                  await onSshBoxes?.(v.boxes);
+                  // The file, not `listed`: a folder rule may have been saved since.
+                  await sshBoxesQueue(async () => onSshBoxes?.(await readSshBoxes(sshBoxesPath)));
                 } catch (error) {
                   live = false;
                   log("warn", `ssh-boxes reconcile: ${errorText(error)}`);
@@ -3997,7 +4098,7 @@ export function registerSessionRoutes(
 
                 events?.hub.publish({ kind: "boxes", session: null, data: {} });
 
-                return json(res, 200, { boxes: v.boxes, live });
+                return json(res, 200, { boxes: listed, live });
               }
             }
 

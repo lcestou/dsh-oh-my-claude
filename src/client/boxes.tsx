@@ -10,6 +10,9 @@ import { CopyCommand, installCommand } from "./copy-command.js";
 import { useViewRead } from "./view-read.js";
 import { ConfirmButton } from "./tune.js";
 import { boxProviderId } from "../accounts.js";
+import { BoxFolders } from "./box-folders.js";
+import type { FolderChange } from "./box-folders.js";
+import type { FolderRule } from "../box-folders.js";
 import { BoxColourSwatch, useBoxColours } from "./box-colour-swatch.js";
 import { THIS_BOX_PROVIDER } from "./box-colours.js";
 import type { ReactNode } from "react";
@@ -789,6 +792,7 @@ export function BoxRow({
   note,
   actions,
   swatch,
+  below,
   children,
 }: {
   testId: string;
@@ -807,6 +811,8 @@ export function BoxRow({
   note?: ReactNode;
   actions?: ReactNode;
   children?: ReactNode;
+  /** A part opened from the row, across its whole width under the text and the buttons. */
+  below?: ReactNode;
 }) {
   const dot = tone === "ok" ? T.ok : tone === "err" ? T.err : T.faint;
   // The actions sit centred on the two-line block (title, status), not hung from its top line; a
@@ -924,6 +930,7 @@ export function BoxRow({
           {actions}
         </div>
       )}
+      {below && <div style={{ flex: "1 0 100%", minWidth: 0 }}>{below}</div>}
     </div>
   );
 }
@@ -1217,6 +1224,8 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  /** The box whose shared folders are open, by host; one at a time, like the login steps. */
+  const [foldersOf, setFoldersOf] = useState<string | null>(null);
   const [openSettingsUrl, setOpenSettingsUrl] = useState<string | null>(null);
   const [me, setMe] = useState<RuntimeStatus | null>(null);
   // Each box's colour, picked or automatic; the swatches show only once there are two boxes to
@@ -1485,6 +1494,28 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
   const removeDsh = (url: string) => void saveDsh(boxes.filter((b) => b.url !== url));
   const removeSsh = (host: string) => void saveSsh(ssh.filter((b) => b.host !== host));
 
+  /** Sends one change to a box's shared folders; answers why it was refused, undefined once saved. */
+  const saveFolders = async (host: string, change: FolderChange) => {
+    setBusy(true);
+
+    try {
+      await readJson(
+        await fetch(`${ROUTE}/box-folders`, {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ host, ...change }),
+        }),
+      );
+      await loadSsh();
+
+      return undefined;
+    } catch (error_) {
+      return errorText(error_);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const removeRw = (path: string) => {
     setBusy(true);
     setError("");
@@ -1676,6 +1707,16 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
           );
         }
 
+        const shared = b.folders?.length ?? 0;
+        const foldersOpen = foldersOf === b.host;
+        const foldersId = `dsh-oh-my-claude-folders-${boxProviderId(b.name)}`;
+
+        if (shared > 0) {
+          facts.push(
+            t(shared === 1 ? "boxFolders.countOne" : "boxFolders.countOther", { n: shared }),
+          );
+        }
+
         return (
           <BoxRow
             key={`ssh:${b.host}`}
@@ -1686,6 +1727,18 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
             tone={!st ? "faint" : up && st.loggedIn ? "ok" : "err"}
             facts={facts}
             note={down ? st.reach?.hint.replaceAll("<host>", b.host) : undefined}
+            below={
+              foldersOpen && (
+                <BoxFolders
+                  id={foldersId}
+                  name={b.name}
+                  host={b.host}
+                  rules={b.folders ?? []}
+                  busy={busy}
+                  save={(change) => saveFolders(b.host, change)}
+                />
+              )
+            }
             actions={
               <>
                 {up && !st.loggedIn && login?.host !== b.host && (
@@ -1709,6 +1762,17 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
                     onAct={() => signOut("ssh-boxes", { host: b.host }, b.name)}
                   />
                 )}
+                <button
+                  type="button"
+                  style={btn}
+                  aria-expanded={foldersOpen}
+                  aria-controls={foldersOpen ? foldersId : undefined}
+                  aria-label={t("boxFolders.buttonAria", { name: b.name })}
+                  data-omc-folders-toggle={b.host}
+                  onClick={() => setFoldersOf(foldersOpen ? null : b.host)}
+                >
+                  {t("boxFolders.button")}
+                </button>
                 {up && st.binary && (
                   <BoxUpdateButton host={b.host} label={b.name} disabled={busy} onDone={refresh} />
                 )}
@@ -2180,6 +2244,8 @@ interface SshBoxData {
   host: string;
   /** How the host is reached when it is a tunnel address; the row's pill says so. */
   via?: "tailscale" | "wireguard";
+  /** Folders of this PC the box has under another path. */
+  folders?: Array<FolderRule>;
 }
 
 /** This node's tailnet, as `/tailscale/status` answers it (mirrors reach.ts's `TailscaleState`). */

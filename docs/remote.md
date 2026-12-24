@@ -80,6 +80,16 @@ dsh's Files panel lists the stand-in folder, which is empty by design. The sessi
 
 A file or image attached to a message in a session that runs on a box is copied there first, over the same ssh, into `~/.local/state/dsh-oh-my-claude/attachments/` on the box. dsh saves an attachment on this PC and writes that path into the `[File …]` handle Claude reads; the plugin swaps in the path on the box, and does the same for the saved copy an image's note names. A file that cannot be copied keeps its original handle, and Claude reports the path as unreadable; an image that cannot be copied still reaches Claude inline, with no saved-copy path to read it from again. The copy on the box takes its name only once it holds every byte, so a transfer cut short leaves nothing behind under that name. Copies on the box are never cleaned up by the plugin.
 
+### Shared folders
+
+A folder that this PC and a box both open, such as a NAS share or an sshfs mount, often has a different path on each. A session in it that runs on the box looks for this PC's path there, does not find it, and starts in the box's home. **Shared folders** on the box's row in Boxes names the pair once: `/mnt/nas/code` here is `/srv/code` there. A session in that folder, or in any folder under it, then starts in the same folder on the box, and the panel's memory, instructions, skills and project settings are read and saved there. The folder-trust check looks at the folder on the box too.
+
+The list offers folders it finds mounted on both machines, or served by one to the other. It reads `mount`, so when dsh runs on Windows it does not know that computer's mapped drives, and it misses a server the two machines call by different names; type the two paths in those cases. A folder that does not exist on its machine is refused. The deepest rule wins when one folder is inside another.
+
+Both folders are saved under their real paths, which is how dsh names a workspace and Claude Code files a chat: a link becomes its target, and a Windows drive letter such as `Z:` becomes the share's network name.
+
+Rules are saved with the box in `ssh-boxes.json`. A new rule applies to the next Claude started there: one already running stays in its folder until it ends, then its chat goes on in the new one with its history.
+
 ### What runs where
 
 Every turn runs `ssh <host> claude -p --input-format stream-json …`; the remote shell inherits none of this box's environment, so the invocation carries the workspace directory and the CLI's env with it (including any of Claude Code's privacy switches set here: `DISABLE_TELEMETRY`, `DISABLE_ERROR_REPORTING`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, `DISABLE_AUTOUPDATER`, `DISABLE_BUG_COMMAND`, `DO_NOT_TRACK`), and the stream-json wire flows through the pipe untouched, so translator, approvals and control requests all behave as if local.

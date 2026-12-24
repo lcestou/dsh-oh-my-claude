@@ -7,7 +7,9 @@ import z from "@deepseek-ai/schemastery";
 import { resolveCommand } from "../process.js";
 import { STATE_DIR } from "../state.js";
 import { versionOf } from "../report.js";
-import type { RemoteWorkspace } from "../sessions.js";
+import { folderOn } from "../box-folders.js";
+import type { FolderRule } from "../box-folders.js";
+import type { RemoteWorkspace, SshBox } from "../sessions.js";
 
 // dsh's own version for the bug report, read off the package this plugin is loaded beside.
 // Unknown when the plugin runs from a checkout without dsh's tree in reach.
@@ -52,9 +54,27 @@ export const isBelow = (path: string, dir: string): boolean =>
 export const isOrphanedStandIn = (cwd: string): boolean =>
   remoteWorkspacesKnown && isBelow(cwd, STAND_INS) && remoteWorkspaceFor(cwd) === undefined;
 
-/** The real remote path for a placeholder workspace on `host`, or `cwd` unchanged. */
+/** The folder rules of every saved SSH box, by host. Set with the box mounts, at boot and on each
+ *  save, so a rule applies to the next Claude started there without a dsh restart. */
+let folderRules = new Map<string, ReadonlyArray<FolderRule>>();
+
+/** Replace the folder rules with those of `boxes`. */
+export function setFolderRules(boxes: ReadonlyArray<SshBox>): void {
+  folderRules = new Map(boxes.map((b) => [b.host, b.folders ?? []]));
+}
+
+/** Where a folder rule puts `cwd` on `host`; undefined when no rule of that box covers it. */
+export const mappedFolder = (host: string, cwd: string): string | undefined =>
+  folderOn(folderRules.get(host) ?? [], cwd);
+
+/** The folder on `host` a session in `cwd` belongs in: a placeholder workspace's real path, else
+ *  what the box's folder rules say, else `cwd` unchanged. */
 export function remoteCwdFor(host: string, cwd: string): string {
-  return remoteWorkspaces.find((w) => w.host === host && w.path === cwd)?.remoteCwd ?? cwd;
+  return (
+    remoteWorkspaces.find((w) => w.host === host && w.path === cwd)?.remoteCwd ??
+    mappedFolder(host, cwd) ??
+    cwd
+  );
 }
 
 /** The box a turn runs on: this instance's own host when it has one, else the box a remote-workspace

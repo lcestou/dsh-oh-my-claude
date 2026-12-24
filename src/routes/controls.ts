@@ -948,7 +948,7 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
       // this path.
       const recall = full && url.searchParams.get("recall") === "1";
       const { box, cwd: at } = await targetOf(url, cwd);
-      const dir = await projectDirAt(box, at);
+      const dir = await projectDirAt(box, at, [claudeIdOf(sid), sid]);
 
       // The owner, looked up by either id: a fresh session's recall passes the workspace's newest
       // transcript id, and the session behind that transcript has a log too.

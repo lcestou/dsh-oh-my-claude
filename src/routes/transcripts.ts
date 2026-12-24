@@ -447,7 +447,8 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
         // A session whose transcript is gone (moved aside by a repair, never written) still has
         // its log; only a session with neither falls through to the workspace's newest below.
         if (scope === "session" && sid) {
-          const own = await sessionPromptTurns(box, await projectDirAt(box, at), sid, claudeIdOf);
+          const dir = await projectDirAt(box, at, [claudeIdOf(sid), sid]);
+          const own = await sessionPromptTurns(box, dir, sid, claudeIdOf);
 
           prompts = await promptsOf(sid, own);
           files = own !== undefined || prompts.length > 0 ? 1 : 0;
@@ -741,7 +742,7 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
       const { box, cwd: at } = await targetOf(url, cwd);
 
       const dirs = box.sshHost
-        ? [join(await projectDirAt(box, at), `${id}.jsonl`)]
+        ? [join(await projectDirAt(box, at, [id]), `${id}.jsonl`)]
         : transcriptDirs(at).map((d) => join(d, `${id}.jsonl`));
 
       const headers = {
@@ -786,7 +787,7 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
       const { box, cwd: at } = await targetOf(url, cwd);
 
       const dirs = box.sshHost
-        ? [join(await projectDirAt(box, at), `${id}.jsonl`)]
+        ? [join(await projectDirAt(box, at, [id]), `${id}.jsonl`)]
         : transcriptDirs(at).map((d) => join(d, `${id}.jsonl`));
 
       try {

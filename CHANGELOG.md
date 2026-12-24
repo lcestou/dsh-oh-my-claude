@@ -10,6 +10,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 - `titleModel: ""` titles a session with the model it runs on. The request goes to a one-shot on that model instead of the live process's `generate_session_title`, which always answers with the CLI's own small model; Claude Code's own session list is then not renamed to dsh's title. The default, `haiku`, works as before. Thanks to @soffits (#428)
 - `/compact` takes instructions in a Claude session, such as `/compact keep the file paths`. Picking it from the slash menu with Tab leaves the cursor after `/compact ` for them, and Enter with nothing typed compacts as before. Typed during a turn, a line with instructions waits in the queue; it used to go to Claude as ordinary text. On another provider's model instructions are refused, since dsh's compaction takes none, and bare `/compact` runs dsh's compaction there. Thanks to @magalz (#429)
+- Shared folders: a box can be told that a folder on this PC is another path there, such as a NAS share both have mounted. A session in it that runs on the box starts in that same folder instead of the box's home, and the panel reads and saves its project files there. Open it from the box's row in Settings → Boxes, which offers the shares it finds on both machines. Thanks to @magalz (#433)
 
 ### Changed
 

@@ -163,6 +163,19 @@ export declare function writeAt(box: FsBox, path: string, text: string): Promise
  * rather than assumed: the account there is often not the account here.
  */
 export declare function homeAt(box: FsBox): Promise<string>;
+/** The real path of a folder on `box`, links resolved; undefined when it cannot be entered. Rejects
+ *  when the box does not answer. */
+export declare function realDirAt(box: FsBox, dir: string): Promise<string | undefined>;
+/** Prints the project directory name that holds one of `ids`: `name` when it does, else whichever
+ *  has one. Under `sh`, because zsh stops on a pattern that matches nothing. */
+export declare const transcriptDirScript: (projects: string, name: string, ids: ReadonlyArray<string>) => string;
+/**
+ * The project directory name on `box` that holds the transcript of one of `ids`, `name` when none
+ * is found. The CLI resumes a chat from any folder and goes on writing the file it began, so a chat
+ * that ran in the box's home before a folder rule covered it is still filed under the home. This PC
+ * answers `name` without looking, and so does a box that cannot be asked.
+ */
+export declare function transcriptDirName(box: FsBox, projects: string, name: string, ids: ReadonlyArray<string>, run?: typeof ssh): Promise<string>;
 /** Enters `cwd` the way `sshInvocation` does before it starts Claude, and says whether it could. */
 export declare const farCwdScript: (cwd: string) => string;
 /**

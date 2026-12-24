@@ -43,7 +43,7 @@ export function settingsRoutes(c: RouteCtx): RouteHandler {
       settingsTexts,
       targetOf,
       userSettingsPathOf,
-      workspaceAt,
+      farFolderAt,
       writeWithBackup,
     } = c;
 
@@ -75,7 +75,7 @@ export function settingsRoutes(c: RouteCtx): RouteHandler {
         // write is an ssh write like any other. Any other session on a box still has a
         // local cwd that need not exist there, which is what this refuses.
         const target = await targetOf(url, cwd);
-        const workspace = workspaceAt(cwd);
+        const workspace = farFolderAt(url, cwd);
 
         if (target.box.sshHost && scope !== "user" && workspace === undefined) {
           return json(res, 400, {

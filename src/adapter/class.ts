@@ -214,6 +214,7 @@ import { CLOCK_SLACK_MS } from "../cron-time.js";
 import {
   copyToAt,
   farCwd,
+  transcriptDirName,
   homeAt,
   plainSizeAt,
   readFromAt,
@@ -5130,7 +5131,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   ): Promise<{ untrusted: boolean; ships: Array<string>; repo: string }> {
     const ws = remoteWorkspaceFor(cwd);
     const box: FsBox = { sshHost: boxFor(this.config.sshHost, ws?.host) };
-    const at = ws?.remoteCwd ?? cwd;
+    // The folder the turn runs in, so a shared folder is judged by its path on the box.
+    const at = remoteCwdFor(box.sshHost ?? "", cwd);
     let verdict: FolderTrust;
 
     try {
@@ -5672,7 +5674,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // 60 s, not the Changes tab's 10: the first turn after a spawn waits on MCP servers loading.
       diff: () => this.workspaceDiff(sessionId, 60_000),
       read: async (path) => {
-        const top = await (root ??= checkoutRoot(box, ws?.remoteCwd ?? cwd));
+        const top = await (root ??= checkoutRoot(box, remoteCwdFor(box.sshHost ?? "", cwd)));
+
         const at = join(top, path);
         // A link's target, or a file a linked directory takes out of the checkout, is not sent.
         const bytes = await plainSizeAt(box, top, at);
@@ -8745,7 +8748,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     try {
       const home = box.sshHost ? `${await homeAt(box)}/.claude` : this.claudeHome;
       const cwd = await farCwd(box, remoteCwdFor(box.sshHost ?? "", proc.cwd));
-      const path = `${home}/projects/${projectDirName(cwd)}/${id}.jsonl`;
+      const projects = `${home}/projects`;
+      const dir = await transcriptDirName(box, projects, projectDirName(cwd), [id]);
+      const path = `${projects}/${dir}/${id}.jsonl`;
       // One at a time: a dsh start asks for every session whose Claude still runs, at once.
       folded = await this.scheduleReads(() => foldScheduleCalls(box, path));
     } catch (error) {
@@ -8838,9 +8843,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return undefined;
     }
 
-    const dir = projectDirName(await farCwd(box, remoteCwdFor(host, cwd)));
+    const projects = `${home}/.claude/projects`;
+    const own = projectDirName(await farCwd(box, remoteCwdFor(host, cwd)));
+    const dir = await transcriptDirName(box, projects, own, [id]);
 
-    return { box, path: `${home}/.claude/projects/${dir}/${id}.jsonl` };
+    return { box, path: `${projects}/${dir}/${id}.jsonl` };
   }
 
   /** Put every loaded session this instance has run under watch, and poll the ones already

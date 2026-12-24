@@ -19,6 +19,7 @@ import { en as pickerEn, zh as pickerZh } from "./i18n/picker.js";
 import { en as updatesEn, zh as updatesZh } from "./i18n/updates.js";
 import { en as accountsEn, zh as accountsZh } from "./i18n/accounts.js";
 import { en as boxColoursEn, zh as boxColoursZh } from "./i18n/box-colours.js";
+import { en as boxFoldersEn, zh as boxFoldersZh } from "./i18n/box-folders.js";
 import { en as testGateEn, zh as testGateZh } from "./i18n/test-gate.js";
 import { en as secondOpinionEn, zh as secondOpinionZh } from "./i18n/second-opinion.js";
 import { en as subagentsEn, zh as subagentsZh } from "./i18n/subagents.js";
@@ -39,6 +40,7 @@ const OWN_EN = {
   ...updatesEn,
   ...accountsEn,
   ...boxColoursEn,
+  ...boxFoldersEn,
   ...testGateEn,
   ...secondOpinionEn,
   ...subagentsEn,
@@ -65,6 +67,7 @@ export const ZH = {
   ...updatesZh,
   ...accountsZh,
   ...boxColoursZh,
+  ...boxFoldersZh,
   ...testGateZh,
   ...secondOpinionZh,
   ...subagentsZh,

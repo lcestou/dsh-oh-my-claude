@@ -1,5 +1,5 @@
 import z from "@deepseek-ai/schemastery";
-import type { RemoteWorkspace } from "../sessions.js";
+import type { RemoteWorkspace, SshBox } from "../sessions.js";
 export declare const DSH_VERSION: string | null;
 /** Replace the redirect map: the boot read and every panel edit land here. Exported so the offline
  * suite can drive the two lookups below without a dsh mount. */
@@ -15,7 +15,12 @@ export declare const isBelow: (path: string, dir: string) => boolean;
  * 2026-09-17), and on an ssh box's own provider it would have run in the far `$HOME` instead.
  */
 export declare const isOrphanedStandIn: (cwd: string) => boolean;
-/** The real remote path for a placeholder workspace on `host`, or `cwd` unchanged. */
+/** Replace the folder rules with those of `boxes`. */
+export declare function setFolderRules(boxes: ReadonlyArray<SshBox>): void;
+/** Where a folder rule puts `cwd` on `host`; undefined when no rule of that box covers it. */
+export declare const mappedFolder: (host: string, cwd: string) => string | undefined;
+/** The folder on `host` a session in `cwd` belongs in: a placeholder workspace's real path, else
+ *  what the box's folder rules say, else `cwd` unchanged. */
 export declare function remoteCwdFor(host: string, cwd: string): string;
 /** The box a turn runs on: this instance's own host when it has one, else the box a remote-workspace
  * cwd belongs to. The choice is by truthiness because `sshHost` defaults to `""`, not undefined.
