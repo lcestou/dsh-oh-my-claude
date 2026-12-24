@@ -10,6 +10,7 @@ import { ColourInput } from "./colour-input.js";
 import { t, useLocale } from "./i18n.js";
 import { BOXES_EVENT } from "./picker.js";
 import { ROUTE, T, btn, readJson } from "./shared.js";
+import { sameRead } from "./same-read.js";
 
 /** One box as the colour pickers name it: its provider id, and the host or account name the
  *  label is built from. */
@@ -19,7 +20,7 @@ export type BoxEntry = { provider: string; host: string | null; name?: string | 
  *  undefined when the read fails, so a caller keeps what it last drew rather than dropping every
  *  box but This one until the next change. */
 const loadBoxList = (): Promise<Array<BoxEntry> | undefined> =>
-  fetch(`${ROUTE}/models?all=1`)
+  sameRead(`${ROUTE}/models?all=1`)
     .then((r) => readJson<{ models?: Array<BoxEntry> }>(r))
     .then((b) => (b.models ?? []).map(({ provider, host, name }) => ({ provider, host, name })))
     .catch(() => undefined);

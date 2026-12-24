@@ -3,6 +3,7 @@
 import { t, useLocale } from "./i18n.js";
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { bodyLayer, useSettledOpen } from "./body-layer.js";
 import { useDismissOnOutsidePointer } from "@deepseek-ai/dsh-client-ui-primitives";
 import {
   ROUTE,
@@ -528,7 +529,9 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
   // which makes it the containing block for a fixed descendant, and the dialog drew 770px below
   // the pill, off the bottom of the screen (owner, 2026-11-03). The window insets need the viewport.
   const [open, setOpen] = useState(false);
-  const openRef = useRef(open);
+  const settled = useSettledOpen(open);
+  // What the pill's `aria-expanded` says, once the dialog is up.
+  const openRef = useRef(settled);
   const pillRef = useRef<HTMLElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const anchorName = `--omc-cost-${useId().replaceAll(/[^\w-]/g, "")}`;
@@ -558,19 +561,18 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
       panelRef.current?.focus({ preventScroll: true });
     }
   }, [open]);
-  // dsh's Back-to-bottom button steps aside while the dialog is open. A mark on the body, set before
-  // paint, stands in for `body:has([data-omc-cost-dialog])`: a `:has()` on the body made Chrome
+  // dsh's Back-to-bottom button steps aside while the dialog is open. A mark on the body stands in for `body:has([data-omc-cost-dialog])`: a `:has()` on the body made Chrome
   // restyle the whole page whenever dsh drew a button anywhere, several times a session switch
   // (2026-12-11).
   useLayoutEffect(() => {
-    if (!open) {
+    if (!settled) {
       return undefined;
     }
 
     document.body.setAttribute("data-omc-cost-open", "");
 
     return () => document.body.removeAttribute("data-omc-cost-open");
-  }, [open]);
+  }, [settled]);
 
   // A cost that left the row takes its dialog with it.
   if (!text && open) {
@@ -602,11 +604,11 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
   useLayoutEffect(() => {
     textRef.current = text;
     titleRef.current = title;
-    openRef.current = open;
+    openRef.current = settled;
     overRef.current = over;
     syncRef.current();
     // The refs keep one identity for the component's life, so listing them reruns nothing.
-  }, [text, title, open, over, textRef, titleRef, openRef, overRef]);
+  }, [text, title, settled, over, textRef, titleRef, openRef, overRef]);
   // A layout effect, so the frame it asks for is the one that first paints the session.
   useLayoutEffect(() => {
     let inline: HTMLSpanElement | undefined;
@@ -1006,7 +1008,7 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
               {subscription && <p data-omc-cost-note="">{t("main.cost.subscriptionNote")}</p>}
             </div>
           </div>,
-          document.body,
+          bodyLayer(),
         )}
     </>
   );

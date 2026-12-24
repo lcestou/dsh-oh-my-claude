@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactElement } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -20,6 +20,7 @@ import { t, useLocale } from "./i18n.js";
 import { Tooltip } from "@deepseek-ai/dsh-client-ui-primitives";
 import { Spark } from "./spark.js";
 import { TuneBody } from "./tune.js";
+import { bodyLayer, useSettledOpen } from "./body-layer.js";
 import { easeMs, markHint, readHints, useFitAbove, useHeightEase } from "./panel/shared.js";
 import { useKeepFocus } from "./keep-focus.js";
 import { RestoreBody, panelOpenTab, useTranscripts } from "./panel/restore.js";
@@ -128,16 +129,28 @@ export function OhMyClaudeControl({ sessionId, ctx }: RestoreButtonProps) {
       live = false;
     };
   }, [restorable, entry?.blank]);
-  // dsh's composer card, found when the panel opens: the panel is portalled into it and sits over
+  // dsh's composer card, found when the panel opens: the panel is anchored to it and sits over
   // the composer the way dsh's own slash menu does. `data-composer-card` is the hook dsh's menu
   // dismisses by, so it is as stable as that menu. Null on a host without it: the panel then
   // floats fixed above the control, as before.
   const [card, setCard] = useState<HTMLElement | null>(null);
   // Phone sheet (fallback only): fixed, above the control, wherever the composer sits.
   const [above, setAbove] = useState(0);
+  // Ties the panel, drawn in the body layer, to the card it sits over, as cost.tsx does for its pill.
+  const anchorName = `--omc-panel-${useId().replaceAll(/[^\w-]/g, "")}`;
+  // Declared before the fit below, which measures where the panel's bottom landed.
+  useLayoutEffect(() => {
+    if (open) {
+      card?.style.setProperty("anchor-name", anchorName);
+    }
+
+    return () => {
+      card?.style.removeProperty("anchor-name");
+    };
+  }, [open, card, anchorName]);
   // A phone gets up to 640 px, which is all the room above the composer on an 844 px screen: its
   // tab strip takes three 44 px rows, and under the 400 px desktop cap the body kept about 300.
-  const maxHeight = useFitAbove(panelRef, narrow ? 640 : 400, open);
+  const maxHeight = useFitAbove(panelRef, narrow ? 640 : 400, open, card);
   // The strip scrolls on a low screen: the tab the panel opens on can be past its edge.
   useEffect(() => {
     if (open && low) {
@@ -147,22 +160,25 @@ export function OhMyClaudeControl({ sessionId, ctx }: RestoreButtonProps) {
   useHeightEase(panelRef, open);
   useKeepFocus(panelRef, open);
 
+  // What the page outside the panel is told, once the panel is up (body-layer.ts).
+  const settled = useSettledOpen(open);
+
   // dsh's chat width handles sit at the edges of the conversation column, outside this panel's
   // box, so a panel above them still leaves them hoverable and the column resizes under an open
   // dialog. They are dsh's own elements: mark the body instead, and the plugin's style block
   // switches their pointer events off for as long as the panel is mounted.
   useEffect(() => {
-    if (open) {
+    if (settled) {
       document.body.dataset.omcPanelOpen = "1";
     }
 
     return () => {
       // Only the instance that set the mark takes it off.
-      if (open) {
+      if (settled) {
         delete document.body.dataset.omcPanelOpen;
       }
     };
-  }, [open]);
+  }, [settled]);
 
   useEffect(() => {
     if (open) {
@@ -267,7 +283,7 @@ export function OhMyClaudeControl({ sessionId, ctx }: RestoreButtonProps) {
   // Restore only fits a blank session; the Restore body hides itself for the same reason.
   const blank = ctx.sessions.list.getSnapshot()?.byId[sessionId]?.blank !== false;
 
-  // Over the composer, like dsh's slash menu: absolute in the card, 4 px above it, its full width,
+  // Over the composer, like dsh's slash menu: anchored to the card, 4 px above it, its full width,
   // on dsh's menu surface (the `--dsw-specific-menu` fill and the prominent elevation), 20 px
   // corners. z-index 100 is what dsh gives that menu. Without a card (an older host), fall back to
   // a fixed float centred in the viewport by insets (`100vw` counts the scrollbar; an inset cannot
@@ -275,12 +291,13 @@ export function OhMyClaudeControl({ sessionId, ctx }: RestoreButtonProps) {
   // overflow hidden so the body is the only scroller and the tab strip cannot scroll out of it.
   const panelStyle: CSSProperties = card
     ? {
-        position: "absolute",
-        left: 0,
-        right: 0,
+        position: "fixed",
+        positionAnchor: anchorName,
+        left: "anchor(left)",
+        right: "anchor(right)",
         // On a low screen it covers the text field too, down to the row of buttons that holds its own:
         // above the composer two lines of a tab were left.
-        bottom: low ? 52 : "calc(100% + 4px)",
+        bottom: low ? "calc(anchor(bottom) + 52px)" : "calc(anchor(top) + 4px)",
         maxHeight,
         zIndex: 100,
         background: `var(--dsw-specific-menu, ${T.card})`,
@@ -380,7 +397,7 @@ export function OhMyClaudeControl({ sessionId, ctx }: RestoreButtonProps) {
           }}
           aria-label="Oh My Claude"
           aria-haspopup="dialog"
-          aria-expanded={open}
+          aria-expanded={settled}
           data-omc-panel-trigger=""
           {...(pulse ? { "data-omc-pulse": "" } : {})}
           onClick={() => {
@@ -513,7 +530,15 @@ export function OhMyClaudeControl({ sessionId, ctx }: RestoreButtonProps) {
               // first and last. Only the selected tab is in the Tab order, so arrows are how a
               // keyboard user moves. "Next" is next in the list, not the next row, matching ARIA APG.
               onKeyDown={(e) => {
-                // Only these four keys are ours; every other key keeps its default, so focus can
+                // The strip is the panel's last stop and the panel the last thing in the page: from
+                // the trigger, the browser's own Tab goes on to the control after it.
+                if (e.key === "Tab" && !e.shiftKey) {
+                  rootRef.current?.querySelector("button")?.focus({ preventScroll: true });
+
+                  return;
+                }
+
+                // Only these four keys are ours; any other key keeps its default, so focus can
                 // still leave the strip.
                 if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) {
                   return;
@@ -602,6 +627,6 @@ export function OhMyClaudeControl({ sessionId, ctx }: RestoreButtonProps) {
   );
 }
 
-/** Render `node` inside dsh's composer card when one was found, else in place. */
+/** Render `node` in the body layer, over dsh's composer card, when one was found, else in place. */
 const portal = (card: HTMLElement | null, node: ReactElement) =>
-  card ? createPortal(node, card) : node;
+  card ? createPortal(node, bodyLayer()) : node;
