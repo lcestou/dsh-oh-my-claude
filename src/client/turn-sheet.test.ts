@@ -89,8 +89,15 @@ for (const [, name, body] of frames) {
 // A ramp's flat colour is set inline and means "slow" or "stuck": the lighter copy must not sweep it.
 assert.match(
   (inHead as FakeStyle | null)?.textContent ?? "",
-  /\[style\*="--omc-row-bg"\]>\[data-omc-glow\]\{display:none\}/,
+  /\[style\*="--omc-row-tint"\]>\[data-omc-glow\]\{display:none\}/,
   "a flat tint hides the sweep",
+);
+
+// Text drawn as a clipped background stayed behind in the wrong place on a phone, a second verb.
+assert.doesNotMatch(
+  (inHead as FakeStyle | null)?.textContent ?? "",
+  /\[data-omc-turn-line\]\{[^}]*(?:background|transparent)/,
+  "the running line is plain coloured text",
 );
 
 console.log("turn-sheet.test.ts: all checks passed");
