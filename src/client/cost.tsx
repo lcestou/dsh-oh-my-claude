@@ -584,9 +584,16 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
       return undefined;
     }
 
-    document.body.setAttribute("data-omc-cost-open", "");
+    // The pill's state in the same step, not with the next repaint of the pill: each of the two
+    // restyles the whole conversation.
+    const tell = (is: boolean) => {
+      document.body.toggleAttribute("data-omc-cost-open", is);
+      pillRef.current?.querySelector("button")?.setAttribute("aria-expanded", String(is));
+    };
 
-    return () => document.body.removeAttribute("data-omc-cost-open");
+    tell(true);
+
+    return () => tell(false);
   }, [settled]);
 
   // A cost that left the row takes its dialog with it.

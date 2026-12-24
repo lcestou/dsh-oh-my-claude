@@ -10,6 +10,7 @@ import {
   lastTurns,
   OPEN_GRACE_MS,
   openStream,
+  STALE_MS,
   seed,
   seedOnReturn,
   streamCovers,
@@ -93,6 +94,7 @@ const counter = () => {
 {
   openStream("a");
   assert.equal(streamOpening("a"), true);
+  assert.equal(streamCovers("idle", "a"), true, "its snapshot is on the way");
   assert.equal(
     streamOpening("b"),
     false,
@@ -305,6 +307,8 @@ const counter = () => {
   assert.equal(FakeSource.last, first, "which is kept");
 
   const now = Date.now;
+  Date.now = () => now() + STALE_MS;
+  assert.equal(streamCovers("idle", "back"), false, "nor one that went silent");
   Date.now = () => now() + 31_000;
   const idle = counter();
   const turns = counter();
