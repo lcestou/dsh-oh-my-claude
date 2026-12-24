@@ -127,6 +127,21 @@ assert.ok(child.includes("send_message in dsh text means mcp__dsh__send_message,
 
 assert.ok(!mixed.includes("send_message"), "not offered, so not named");
 
+// Waiting goes to the tool that ends at the first notice; job_output is named only when offered.
+const waiting = dshToolsGuidance([...bash, schema("wait_agent")]);
+
+assert.ok(waiting.includes("To wait for jobs or children, call `mcp__dsh__wait_agent` with"));
+
+const asked = Number(/timeout_ms: (\d+)/.exec(waiting)?.[1]);
+
+assert.ok(asked >= 600_000 && asked < 3_600_000, "a full wait ends before the prompt cache does");
+
+assert.ok(waiting.includes("nor wait on several with `mcp__dsh__job_output`"));
+
+assert.ok(!mixed.includes("wait_agent"), "not offered, so not named");
+
+assert.ok(!dshToolsGuidance([schema("wait_agent")]).includes("job_output"));
+
 const engine = dshToolsGuidance(bash, ["ToolSearch"]);
 
 assert.ok(engine.includes("Every command goes through `mcp__dsh__bash`"));

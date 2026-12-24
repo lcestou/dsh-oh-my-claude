@@ -411,6 +411,19 @@ export function dshToolsGuidance(
     );
   }
 
+  // dsh runs parallel `job_output` waits in turn, and `wait_agent` returns at whichever notice comes
+  // first. dsh's own prompt says not to poll, but Claude does not get that prompt. 50 minutes, not
+  // the hour dsh allows: Claude's prompt cache lasts one hour, and a full wait outlived it.
+  if (byName.has("wait_agent")) {
+    out.push(
+      `To wait for jobs or children, call \`${bridgedName("wait_agent")}\` with \`timeout_ms: 3000000\`:`,
+      "the first notice ends it, and a job's notice usually holds its output. Never sleep or poll",
+      byName.has("job_output")
+        ? `for them, nor wait on several with \`${bridgedName("job_output")}\`, which runs one wait at a time.`
+        : "for them.",
+    );
+  }
+
   return out.join(" ");
 }
 
