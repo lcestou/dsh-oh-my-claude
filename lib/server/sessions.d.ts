@@ -8,6 +8,7 @@ import { ClaudeUpdater } from "./claude-update.js";
 import type { Reach } from "./reach.js";
 import type { FsBox } from "./remote-fs.js";
 import type { TranscriptListItem } from "./transcript.js";
+import type { FolderRule } from "./box-folders.js";
 import type { JsonValue, PluginContext, SessionPersistence, WorkspaceRegistry } from "./dsh.js";
 import type { FallbackRecord, HookRun, LiveTask } from "./translator.js";
 import type { SteerAttachment } from "./process.js";
@@ -174,6 +175,8 @@ export interface SshBox {
     host: string;
     /** How the host is reached, when it is a tunnel address rather than a plain ssh host. */
     via?: "tailscale" | "wireguard";
+    /** Folders of this PC the box has under another path; absent when there are none. */
+    folders?: Array<FolderRule>;
 }
 /** The provider id a box mounts under: `claude-code-<slug of name>`, so each box is an independent
  * instance with its own login, state and process registry, the way a hand-written mount would be. */
@@ -716,6 +719,7 @@ export interface RouteCtx {
     validMemoryName: typeof validMemoryName;
     withoutSubagents: typeof withoutSubagents;
     workspaceAt: (cwd: string | null) => RemoteWorkspace | undefined;
+    farFolderAt: (url: URL, cwd: string | null) => Pick<RemoteWorkspace, "host" | "remoteCwd"> | undefined;
     workspaceDiff: SessionRouteOptions["workspaceDiff"];
     workspaceRegistry: () => WorkspaceRegistry | undefined;
     writeWithBackup: typeof writeWithBackup;
@@ -780,8 +784,10 @@ declare const claudeHomeOf: (box: MountBox) => Promise<string>;
  * `projectDir` names for this PC, resolved against the box's `~/.claude` instead. The cwd is
  * already the remote path, since it is the directory the session runs in. Auto-memory sits under
  * the same kind of directory but is keyed by repository, not by cwd; see `memoryDirAt`.
+ * With `ids`, the directory that really holds one of those transcripts on an SSH box: a chat keeps
+ * its file where it began, also after a folder rule moved it (`transcriptDirName`).
  */
-declare const projectDirAt: (box: MountBox, cwd: string) => Promise<string>;
+declare const projectDirAt: (box: MountBox, cwd: string, ids?: ReadonlyArray<string>) => Promise<string>;
 /** What the event stream needs from the adapter; see `SessionRouteOptions.events`. */
 export interface EventsDeps {
     hub: EventHub;

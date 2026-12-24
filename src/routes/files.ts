@@ -49,7 +49,7 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
       targetOf,
       validId,
       validMemoryName,
-      workspaceAt,
+      farFolderAt,
       writeWithBackup,
     } = c;
 
@@ -191,7 +191,7 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
       // Outside a remote workspace a box session can run in the box's home, where a project skill
       // would land among the user's own. Settings refuse a project write there for the same reason.
 
-      const workspace = workspaceAt(cwd);
+      const workspace = farFolderAt(url, cwd);
 
       if (boxOf(url).sshHost && scope === "project" && workspace === undefined) {
         return json(res, 400, { error: serverText("projectSkillNotOnBox") });
