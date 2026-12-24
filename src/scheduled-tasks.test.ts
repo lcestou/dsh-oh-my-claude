@@ -119,17 +119,21 @@ const madeAt = Date.parse("2026-09-07T02:00:02.000Z");
   );
 }
 
-// A one-shot at a pinned time is listed until it fires; the CLI deletes it then.
+// A one-shot at a pinned time is listed until it fires; the CLI deletes it then. A cron line is in
+// local time, so the pin is worked out from `madeAt` to be ahead of it in every time zone.
 {
+  const due = new Date(madeAt + 90 * 60_000);
+  due.setSeconds(0, 0);
+  const fires = due.getTime();
+  const pinned = `${due.getMinutes()} ${due.getHours()} ${due.getDate()} ${due.getMonth() + 1} *`;
+
   const folded = transcript([
     {
       name: "CronCreate",
-      input: { cron: "30 3 7 9 *", prompt: "remind", recurring: false },
+      input: { cron: pinned, prompt: "remind", recurring: false },
       result: "Scheduled one-shot job bb22 (Sep 7 3:30am).",
     },
   ]);
-
-  const fires = new Date(2026, 8, 7, 3, 30).getTime();
 
   assert.equal(sessionTasksFrom(folded, 0, fires - 1).length, 1);
   assert.equal(sessionTasksFrom(folded, 0, fires + 1).length, 0);

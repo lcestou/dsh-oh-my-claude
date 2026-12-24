@@ -52,7 +52,6 @@ import {
   sideQuestionsIn,
   stepContextFor,
   typedStepContext,
-  forkTranscriptText,
   forkPoint,
   userPromptCount,
   keepsLiveTurn,
@@ -504,6 +503,8 @@ import { join as joinPath } from "node:path";
 import { STATE_DIR } from "./state.js";
 import { LINEUP_PROBE_ARGS, withCustomModels } from "./adapter/catalog.js";
 import { removeOnExit, tempDir } from "./test-tmp.js";
+import { forkTranscriptTo } from "./transcript.js";
+import type { ForkPoint } from "./transcript.js";
 import type { McpBridge } from "./mcp.js";
 import type { Decision, SessionOptions } from "./adapter/types.js";
 
@@ -3237,6 +3238,18 @@ console.log("ok");
 }
 
 {
+  const forkDir = tempDir("omc-fork-");
+
+  /** The copy a fork of a transcript holding `text` gets. */
+  const forkText = async (text: string, from: string, to: string, at: number | ForkPoint) => {
+    const src = joinPath(forkDir, "src.jsonl");
+    const dest = joinPath(forkDir, "dest.jsonl");
+    await writeFile(src, text);
+    assert.equal(await forkTranscriptTo(src, dest, from, to, at), true);
+
+    return readFile(dest, "utf8");
+  };
+
   const line = (o: any) => JSON.stringify(o);
 
   const src = [
@@ -3270,7 +3283,7 @@ console.log("ok");
     }),
   ].join("\n");
 
-  const cut = forkTranscriptText(src, "OLD", "NEW", 1);
+  const cut = await forkText(src, "OLD", "NEW", 1);
   assert.equal(
     cut.split("\n").filter(Boolean).length,
     3,
@@ -3279,11 +3292,11 @@ console.log("ok");
   assert.doesNotMatch(cut, /OLD/);
   assert.match(cut, /"sessionId":"NEW"/);
   assert.equal(
-    forkTranscriptText(src, "OLD", "NEW", 0).split("\n").filter(Boolean).length,
+    (await forkText(src, "OLD", "NEW", 0)).split("\n").filter(Boolean).length,
     5,
     "keep <= 0 keeps everything",
   );
-  assert.equal(forkTranscriptText(src, "OLD", "NEW", 9).split("\n").filter(Boolean).length, 5);
+  assert.equal((await forkText(src, "OLD", "NEW", 9)).split("\n").filter(Boolean).length, 5);
   // A skill body is a user row nobody typed (`isMeta`), and so is a task notice
   // (`promptSource: "system"`): neither is a prompt to cut at.
   const row = (v: Record<string, JsonValue>) => JSON.stringify({ sessionId: "OLD", ...v });
@@ -3297,7 +3310,7 @@ console.log("ok");
   ].join("\n");
 
   assert.equal(
-    forkTranscriptText(withMeta, "OLD", "NEW", 1).split("\n").filter(Boolean).length,
+    (await forkText(withMeta, "OLD", "NEW", 1)).split("\n").filter(Boolean).length,
     4,
     "a fork at turn 1 keeps all of turn 1",
   );
@@ -3390,12 +3403,12 @@ console.log("ok");
 
   assert.deepEqual(forkPoint(history(2)).anchors?.[0], { toolUseId: "toolu_3", after: [] });
   assert.deepEqual(
-    keptPrompts(forkTranscriptText(transcript, "OLD", "NEW", forkPoint(history(2)))),
+    keptPrompts(await forkText(transcript, "OLD", "NEW", forkPoint(history(2)))),
     ["one", "[Oh My Claude] dsh restarted and reattached", "two"],
     "a fork after turn two keeps turn two whole and nothing after",
   );
   assert.deepEqual(
-    keptPrompts(forkTranscriptText(transcript, "OLD", "NEW", forkPoint(history(2)).keep)),
+    keptPrompts(await forkText(transcript, "OLD", "NEW", forkPoint(history(2)).keep)),
     ["one", "[Oh My Claude] dsh restarted and reattached"],
     "counting from the start, the plugin notice made the cut a turn short",
   );
@@ -3420,7 +3433,7 @@ console.log("ok");
   // A history whose calls the transcript does not hold falls back to counting.
   assert.deepEqual(
     keptPrompts(
-      forkTranscriptText(transcript, "OLD", "NEW", {
+      await forkText(transcript, "OLD", "NEW", {
         keep: 1,
         anchors: [{ toolUseId: "toolu_gone", after: [] }],
       }),
@@ -3453,7 +3466,7 @@ console.log("ok");
   ].join("\n");
 
   assert.deepEqual(
-    keptPrompts(forkTranscriptText(textOnlyThree, "OLD", "NEW", forkPoint(tail))),
+    keptPrompts(await forkText(textOnlyThree, "OLD", "NEW", forkPoint(tail))),
     ["one", "[Oh My Claude] dsh restarted and reattached", "two", "three"],
     "the mid-turn message does not push the cut a turn late",
   );
@@ -3470,7 +3483,7 @@ console.log("ok");
   });
 
   assert.deepEqual(
-    keptPrompts(forkTranscriptText(transcript, "OLD", "NEW", forkPoint(lateAnswer))),
+    keptPrompts(await forkText(transcript, "OLD", "NEW", forkPoint(lateAnswer))),
     ["one", "[Oh My Claude] dsh restarted and reattached", "two"],
     "the later turn's call is not kept",
   );
@@ -3495,7 +3508,7 @@ console.log("ok");
 
   assert.deepEqual(
     keptPrompts(
-      forkTranscriptText(repeats, "OLD", "NEW", {
+      await forkText(repeats, "OLD", "NEW", {
         keep: 2,
         anchors: [{ toolUseId: "toolu_1", after: ["ok"] }],
       }),
@@ -3505,7 +3518,7 @@ console.log("ok");
   );
   assert.deepEqual(
     keptPrompts(
-      forkTranscriptText(
+      await forkText(
         [...turn("one", "toolu_1"), ...textTurn("ok"), ...textTurn("ok\nmore")].join("\n"),
         "OLD",
         "NEW",
@@ -3517,7 +3530,7 @@ console.log("ok");
   );
   assert.deepEqual(
     keptPrompts(
-      forkTranscriptText(
+      await forkText(
         [...turn("one", "toolu_1"), ...textTurn("ok"), ...textTurn("ok"), ...textTurn("ok")].join(
           "\n",
         ),
@@ -3542,10 +3555,7 @@ console.log("ok");
     row({ type: "user", message: { role: "user", content: "second" } }),
   ].join("\n");
 
-  assert.equal(
-    forkTranscriptText(compacted, "OLD", "NEW", 1).split("\n").filter(Boolean).length,
-    3,
-  );
+  assert.equal((await forkText(compacted, "OLD", "NEW", 1)).split("\n").filter(Boolean).length, 3);
 }
 
 {
@@ -7199,7 +7209,8 @@ console.log("command-catalog-live ok");
 // saved before the stamps counts as seen now, and a restore re-bridges names without stamping them.
 {
   const dir = tempDir("omc-catalog-age-");
-  const now = 1_800_000_000_000;
+  // The real clock: `loadCommandCatalog` ages the names against it.
+  const now = Date.now();
 
   await writeFile(joinPath(dir, "commands.json"), JSON.stringify(["gone-repo-cmd", "llama"]));
   await saveCommandCatalog(dir, ["llama"], now);

@@ -30,6 +30,7 @@ import {
   CLI_ECHO,
   lastModelOf,
   listTranscripts,
+  foldTranscriptAt,
   readTranscript,
   settingsEvents,
   spaced,
@@ -2943,7 +2944,9 @@ export interface SessionRouteOptions {
 }
 
 /** The transcript of a dsh session, read from the box it runs on: under its Claude id (sessions the
- *  adapter started) or its own id (sessions restored from a transcript), whichever exists. */
+ *  adapter started) or its own id (sessions restored from a transcript), whichever exists. Without
+ *  what its subagents said (`readTranscript` adds that): the Rewind and Tasks tabs do not show it,
+ *  and 26 of them took up to 5 s to read. */
 async function sessionTranscript(
   box: MountBox,
   dir: string,
@@ -2951,7 +2954,7 @@ async function sessionTranscript(
   claudeIdOf: (id: string) => string,
 ): Promise<FoldedTranscript | undefined> {
   for (const id of [claudeIdOf(sessionId), sessionId]) {
-    const folded = await readTranscript(box, join(dir, `${id}.jsonl`));
+    const folded = await foldTranscriptAt(box, join(dir, `${id}.jsonl`));
 
     if (folded !== undefined) {
       return folded;

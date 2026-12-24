@@ -946,7 +946,7 @@ const FORK_ANCHORS = 20;
 const userTexts = (messages: Array<LooseMessage>): Array<string> =>
   messages.flatMap((m) => (m.role === "user" ? [textOf(m.content)] : []));
 
-/** Where a fork's Claude copy is cut, from the fork's history (`forkTranscriptText`): the kept
+/** Where a fork's Claude copy is cut, from the fork's history (`forkTranscriptTo`): the kept
  *  part is everything up to the last assistant message. `anchors` are its newest Claude Code tool
  *  calls (`toolu_` ids; dsh's own tools are logged under dsh's ids, which the transcript never
  *  holds), each with the texts of the user messages that follow it there; `keep`, every prompt

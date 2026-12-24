@@ -3,10 +3,11 @@
 // the next, and the plugin counted each new process from zero, so the first turn after a relaunch
 // or a dsh restart was stored with everything the session had cost so far. This puts such a
 // record back to its own share, from what the transcript and the neighbouring records still say.
-import { access, copyFile, readFile, readdir, writeFile } from "node:fs/promises";
+import { access, copyFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { costStatesOf } from "./process.js";
 import type { RunningTotals } from "./process.js";
+import { eachLineAt } from "./remote-fs.js";
 
 /** The part of a stored turn the repair reads and rewrites. */
 export interface StoredTurn {
@@ -191,7 +192,15 @@ export async function repairStoredTurns(host: RepairHost): Promise<RepairReport 
     }
 
     const path = transcripts.get(host.claudeIdOf(id)) ?? transcripts.get(id);
-    const text = path === undefined ? "" : await readFile(path, "utf8").catch(() => "");
+    const totals: Array<RunningTotals> = [];
+
+    // A line at a time: a transcript can be hundreds of megabytes. One that cannot be read has none.
+    if (path !== undefined) {
+      await eachLineAt({}, path, (line) => void totals.push(...costStatesOf(line))).catch(() => {
+        totals.length = 0;
+      });
+    }
+
     // Read again after the await and rewritten at once: a turn that ended meanwhile is in the list.
     const list = host.buffer.get(id);
 
@@ -199,7 +208,7 @@ export async function repairStoredTurns(host: RepairHost): Promise<RepairReport 
       continue;
     }
 
-    const fixed = repairTurns(list, costStatesOf(text), list.length < host.ring);
+    const fixed = repairTurns(list, totals, list.length < host.ring);
 
     if (fixed.repaired === 0) {
       continue;

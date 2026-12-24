@@ -1,7 +1,6 @@
 import type { PluginContext } from "./dsh.js";
 import { ADAPTER_CURRENT } from "./dsh.js";
 export { markBusy, takeInterrupted } from "./state.js";
-export { forkTranscriptText } from "./transcript.js";
 export { Translator, type TranslatorBlock, type FallbackRecord, type ToolResultMeta, } from "./translator.js";
 import type { Config } from "./adapter/config.js";
 export { boxFor, Config, isOrphanedStandIn, localConfig, remoteCwdFor, remoteWorkspaceFor, setRemoteWorkspaces, } from "./adapter/config.js";

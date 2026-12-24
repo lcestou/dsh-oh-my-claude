@@ -360,15 +360,19 @@ const LINES_CHUNK_BYTES = 256 * 1024;
  * answers false when there is no file. A local file is never held whole, and the event loop runs
  * between its pieces, so the size of the file is not the length of a freeze. One on a box arrives
  * whole over ssh and is small (`ssh`'s buffer cap). Throws when the box cannot be reached.
+ * `afterPiece` is awaited once the lines of a piece were handed over, so a caller that writes them
+ * elsewhere holds one piece at a time; answering false ends the read there.
  */
 export async function eachLineAt(
   box: FsBox,
   path: string,
   onLine: (line: string) => void,
+  afterPiece?: () => Promise<boolean>,
 ): Promise<boolean> {
   if (box.sshHost) {
     const file = await readAt(box, path);
     file?.text.split("\n").forEach((line) => onLine(line));
+    await afterPiece?.();
 
     return file !== null;
   }
@@ -408,9 +412,14 @@ export async function eachLineAt(
 
       (rest + piece.slice(0, cut)).split("\n").forEach((line) => onLine(line));
       rest = piece.slice(cut + 1);
+
+      if ((await afterPiece?.()) === false) {
+        return true;
+      }
     }
 
     onLine(rest + decoder.end());
+    await afterPiece?.();
   } finally {
     await file.close();
   }

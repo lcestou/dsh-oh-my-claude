@@ -15,8 +15,6 @@ import { loadClientLocale } from "./client-locale.js";
 
 export { markBusy, takeInterrupted } from "./state.js";
 
-export { forkTranscriptText } from "./transcript.js";
-
 export {
   Translator,
   type TranslatorBlock,

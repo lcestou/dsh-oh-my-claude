@@ -255,16 +255,6 @@ export const updateRunEnd = (
   return run && !run.failed && run.to !== null ? "declined" : "failed";
 };
 
-/** The newest published version of `name`; see `latestRelease`. */
-export async function latestVersion(
-  name: string,
-  fetchFn: FetchFn = fetch,
-  now = Date.now(),
-  timeoutMs = 2500,
-): Promise<string | undefined> {
-  return (await latestRelease(name, fetchFn, now, timeoutMs))?.version;
-}
-
 /** Test seam: forget what was read. */
 export function forgetLatest(): void {
   cache.clear();

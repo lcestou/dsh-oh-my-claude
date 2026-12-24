@@ -145,8 +145,9 @@ export declare function typedMessagesOf(rec: Rec): Array<string>;
 export declare function foldTranscript(text: string): FoldedTranscript;
 /** `foldTranscript` for a file, or undefined when there is none. The file is read a piece at a time
  *  and each row parsed as it arrives, so other sessions keep streaming meanwhile: read and folded
- *  whole, a 308 MB transcript held the event loop for 2.6 s (2026-12-22). Throws what `readAt`
- *  throws. */
+ *  whole, a 308 MB transcript held the event loop for 2.6 s (2026-12-22). One on an SSH box waits
+ *  for no other: it is small, and a box that does not answer would hold up the ones here. Throws
+ *  what `readAt` throws. */
 export declare function foldTranscriptAt(box: FsBox, path: string): Promise<FoldedTranscript | undefined>;
 /** Only the calls that make or cancel a schedule and their results, folded as one turn. Every other
  *  line is passed over unparsed: a dsh start reads this for each session whose Claude is still
@@ -295,6 +296,11 @@ export interface ForkPoint {
  * by up to 1,119 rows (2026-12-01). Past the anchor the prompt rows are matched by text (see
  * `ForkPoint`). With no such call in the transcript, it falls back to cutting before the (keep+1)-th
  * prompt row; keep <= 0 keeps everything.
+ *
+ * Read twice, a piece at a time: once to find the cut, once to copy the lines before it. Held whole,
+ * a 442 MB transcript took 3.7 GB and stopped every session for 8 s (2026-12-23), and one past 512 MB
+ * could not be read at all. `dest` appears whole or not at all, readable by this user only. Answers
+ * false when there is no `src`; throws when it cannot be read or `dest` cannot be written.
  */
-export declare function forkTranscriptText(text: string, fromId: string, toId: string, at: number | ForkPoint): string;
+export declare function forkTranscriptTo(src: string, dest: string, fromId: string, toId: string, at: number | ForkPoint): Promise<boolean>;
 export {};

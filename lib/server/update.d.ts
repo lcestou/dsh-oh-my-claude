@@ -60,8 +60,6 @@ export declare const updateRunEnd: (run: {
     to: string | null;
     failed?: boolean;
 } | undefined) => "done" | "declined" | "failed";
-/** The newest published version of `name`; see `latestRelease`. */
-export declare function latestVersion(name: string, fetchFn?: FetchFn, now?: number, timeoutMs?: number): Promise<string | undefined>;
 /** Test seam: forget what was read. */
 export declare function forgetLatest(): void;
 export {};

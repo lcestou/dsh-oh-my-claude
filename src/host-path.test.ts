@@ -33,6 +33,7 @@ import { hostPath } from "./host-path.js";
     "adapter/config.ts", // the stand-in folder under STATE_DIR
     "remote-fs.ts", // local branches and `localCrumbs`
     "routes/status.ts", // state files, and transcripts in this PC's folders
+    "turn-repair.ts", // this PC's transcripts and its marker under STATE_DIR
     "usage.ts", // state files
   ]);
 

@@ -75,8 +75,20 @@ const folder = (name: string, record: object) => {
   writeFileSync(path, `${row(1)}\n${other}${row(2)}\n`);
   assert.deepEqual(await costStateAt(path, 90), { costUsd: 2, apiMs: 7 }, "from the last part");
   writeFileSync(path, `${row(1)}\n${row(3)}\n${other}`);
-  assert.deepEqual(await costStateAt(path, 90), { costUsd: 3, apiMs: 7 }, "from the whole file");
+  assert.deepEqual(
+    await costStateAt(path, 90),
+    { costUsd: 3, apiMs: 7 },
+    "further back than one piece",
+  );
   assert.deepEqual(await costStateAt(path), { costUsd: 3, apiMs: 7 }, "a short file");
+  // Wherever the pieces are cut, a torn last row included, the answer is the whole file's.
+  const small = `${row(4)}\n{"é":1}\n${row(5)}\n{"text":"é"}\n{"type":"cost-state","tot`;
+  writeFileSync(path, small);
+
+  for (let piece = 1; piece <= Buffer.byteLength(small) + 1; piece++) {
+    assert.deepEqual(await costStateAt(path, piece), { costUsd: 5, apiMs: 7 }, `piece ${piece}`);
+  }
+
   writeFileSync(path, other);
   assert.equal(await costStateAt(path, 90), undefined);
 }

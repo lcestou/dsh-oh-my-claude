@@ -25,13 +25,8 @@ export const en = {
   "tune.think.32k": "Ultrathink · 32k",
   "tune.savedNote":
     "Saved to Claude Code's settings.json; each takes effect the next time Claude spawns.",
-  "tune.toolActivity": "Tool activity",
-  "tune.toolInline": "Inline",
-  "tune.toolRows": "Native rows",
   "tune.rowsLocked":
     "Native rows are off: the rows this plugin writes are in a shape this dsh no longer loads ({reason}), so a session using them would not reopen. A plugin update fixes that, not a dsh one; the switch unlocks by itself once it lands.",
-  "tune.toolHelp":
-    "Inline: text and tool calls show as text, live, in the order they happen. Native rows: dsh's own tool cards, with the text streaming live between them. Each steer starts a new step in rows mode. Applies from your next message, no restart.",
   "tune.outputStyle": "Output style",
   "tune.default": "Default",
   "tune.styleConcise": "Concise",
@@ -134,13 +129,8 @@ export const zh = {
   "tune.think.10k": "深度思考 · 10k",
   "tune.think.32k": "超级思考 · 32k",
   "tune.savedNote": "保存到 Claude Code 的 settings.json；每项在 Claude 下次启动时生效。",
-  "tune.toolActivity": "工具活动",
-  "tune.toolInline": "内联",
-  "tune.toolRows": "原生卡片",
   "tune.rowsLocked":
     "原生卡片已关闭：本插件写入的卡片格式此 dsh 已不再加载（{reason}），使用它们的会话将无法重新打开。这需要插件更新而不是 dsh 更新；更新到位后此开关会自动解锁。",
-  "tune.toolHelp":
-    "内联：文本和工具调用以文本形式实时显示，按发生的顺序排列。原生卡片：使用 dsh 自己的工具卡片，文本会在卡片之间实时流式显示。原生卡片模式下每次插话都会开始一个新步骤。从你的下一条消息起生效，无需重启。",
   "tune.outputStyle": "输出风格",
   "tune.default": "默认",
   "tune.styleConcise": "简洁",

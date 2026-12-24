@@ -243,7 +243,7 @@ import {
 import { knownRefusal } from "../session-repair.js";
 import { healLog, rawLogPath } from "../session-heal.js";
 import type { HealHost } from "../session-heal.js";
-import { forkTranscriptText } from "../transcript.js";
+import { forkTranscriptTo } from "../transcript.js";
 import { buildMirror } from "../claude-home.js";
 import { anthropicStatus, degradedNote, peekStatus } from "../anthropic-status.js";
 import { Translator, HOOK_RUNS_KEPT, applyTaskPatch } from "../translator.js";
@@ -2498,24 +2498,16 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       ? parentId
       : claudeSessionId(parentId);
 
-    let text;
-
-    try {
-      text = await readFile(
-        join(this.claudeHome, "projects", projectDirName(parentCwd), `${parentClaude}.jsonl`),
-        "utf8",
-      );
-    } catch {
-      return false;
-    }
-
     const at = forkPoint(options.messages);
-
-    const dest = join(this.claudeHome, "projects", projectDirName(cwd), `${id}.jsonl`);
+    const projects = join(this.claudeHome, "projects");
+    const src = join(projects, projectDirName(parentCwd), `${parentClaude}.jsonl`);
+    const dest = join(projects, projectDirName(cwd), `${id}.jsonl`);
 
     try {
-      await mkdir(dirname(dest), { recursive: true });
-      await writeFile(dest, forkTranscriptText(text, parentClaude, id, at));
+      // No transcript here (it never ran, or it is on an SSH box) is nothing to copy, not a fault.
+      if (!(await forkTranscriptTo(src, dest, parentClaude, id, at))) {
+        return false;
+      }
     } catch (error) {
       this.log("warn", `fork transcript copy failed: ${errorText(error)}`);
 

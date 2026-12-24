@@ -77,7 +77,13 @@ export function serialQueue(): <T>(work: () => Promise<T>) => Promise<T> {
 
   return (work) => {
     const run = tail.then(work);
-    tail = run.catch(() => {});
+
+    // Settles with nothing: the queue would else keep the last answer until the next task, and one
+    // can be a whole transcript.
+    tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
 
     return run;
   };

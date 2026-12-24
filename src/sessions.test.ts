@@ -317,7 +317,7 @@ import type {
   });
   assert.ok(routes.handler());
 
-  const { send } = await serveRoutes(routes.handler);
+  const { origin, send } = await serveRoutes(routes.handler);
 
   /** One request to the routes, its body parsed as JSON. */
   const respond = async (method: string, url: string, body?: string) => {
@@ -598,6 +598,32 @@ import type {
   assert.equal(file, transcript, "the download is the file as it sits on disk");
   r = await respond("GET", "/dsh-oh-my-claude/transcript?id=00000000-0000-0000-0000-000000000000");
   assert.equal(r.error, "transcript not found");
+
+  // Longer than one piece, and not valid text at the end: the bytes come as they are. One that opens
+  // but cannot be read is still answered with an error.
+  const long = Buffer.concat([Buffer.from("设计\r\n".repeat(60_000)), Buffer.from([0xff, 0xe8])]);
+  await writeFile(join(tmp, "imported", "33333333-2222-3333-4444-555555555555.jsonl"), long);
+  await mkdir(join(tmp, "imported", "44444444-2222-3333-4444-555555555555.jsonl"));
+
+  const down = await globalThis.fetch(
+    origin + "/dsh-oh-my-claude/transcript?id=33333333-2222-3333-4444-555555555555",
+  );
+
+  assert.equal(down.status, 200);
+  assert.equal(down.headers.get("content-type"), "application/x-ndjson; charset=utf-8");
+  assert.equal(
+    down.headers.get("content-disposition"),
+    'attachment; filename="33333333-2222-3333-4444-555555555555.jsonl"',
+  );
+  assert.equal(down.headers.get("cache-control"), "no-store");
+  assert.ok(Buffer.from(await down.arrayBuffer()).equals(long));
+
+  const bad = await globalThis.fetch(
+    origin + "/dsh-oh-my-claude/transcript?id=44444444-2222-3333-4444-555555555555",
+  );
+
+  assert.equal(bad.status, 500);
+  assert.match(await bad.text(), /"error":"EISDIR/);
 
   // Rewind prompt list: user prompts of the session's transcript, newest first, by uuid.
   await mkdir(join(tmp, "claude", "projects", projectDirName(cwd)), { recursive: true });

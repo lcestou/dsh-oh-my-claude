@@ -185,38 +185,15 @@ const makeSnippet = (text: string, firstWord: string, radius: number): string =>
   return truncateBytes(`${head}${body}${tail}`, 400);
 };
 
-/** One searchable record of a transcript: what `recordText` reads off a line. */
+/** One searchable record of a transcript: what `recordText` reads off a line. A transcript's
+ *  searchable text is about 1% of its bytes (5.8 M characters in 780 MB on the owner's box,
+ *  2026-12-03), so these are what a search keeps between queries. */
 export type SearchRecord = NonNullable<ReturnType<typeof recordText>>;
 
-/** Every searchable record of a transcript's whole text, in order. A transcript's searchable text
- *  is about 1% of its bytes (5.8 M characters in 780 MB on the owner's box, 2026-12-03), so these
- *  are what a search keeps between queries. */
-function searchRecords(text: string): Array<SearchRecord> {
-  const out: Array<SearchRecord> = [];
-
-  for (const line of text.split("\n")) {
-    const record = recordText(line);
-
-    if (record) {
-      out.push(record);
-    }
-  }
-
-  return out;
-}
-
-/** Search one transcript's whole text, line by line. Every word must appear in the same record,
- *  case-insensitive. Returns one hit for the session, not one per record: `count` is how many
- *  records matched, and the snippet comes from the first. */
-export function searchTranscript(
-  text: string,
-  words: Array<string>,
-  snippetRadius?: number,
-): TranscriptHit | undefined {
-  return searchInRecords(searchRecords(text), words, snippetRadius);
-}
-
-/** `searchTranscript` over records already read off a transcript. */
+/** Search one transcript's records, already read off it. Every word must appear in the same record,
+ *  case-insensitive (`words` are lowercase, as `queryWords` gives them). Returns one hit for the
+ *  session, not one per record: `count` is how many records matched, and the snippet comes from the
+ *  first. */
 export function searchInRecords(
   records: ReadonlyArray<SearchRecord>,
   words: Array<string>,

@@ -6,12 +6,15 @@ import {
   forgetLatest,
   isNewer,
   latestRelease,
-  latestVersion,
   profileFromPath,
   updateCommand,
   updateOffer,
   updateRunEnd,
 } from "./update.js";
+
+/** Only the version of what `latestRelease` answers; undefined when it has no release. */
+const latestVersion = async (...args: Parameters<typeof latestRelease>) =>
+  (await latestRelease(...args))?.version;
 
 // Version order: numbers first, then a release beats its own prerelease; junk is never newer.
 assert.equal(isNewer("1.0.0", "1.0.1"), true);
