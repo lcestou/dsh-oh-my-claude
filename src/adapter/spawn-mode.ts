@@ -25,6 +25,15 @@ export const KEEPER_OFF = "keeperOff";
  *  ordinary restart: the owner's box was detached 4 to 5 s between dispose and the new adoption. */
 export const ORPHAN_FLOOR_MS = 5 * 60_000;
 
+/** The longest wait `setTimeout` holds, about 24.8 days. Past it Node fires after 1 ms, so a limit
+ *  set very high to mean "never" would act at once. */
+export const TIMER_MAX_MS = 2 ** 31 - 1;
+
+/** How long a keeper waits, alone and silent, before it ends Claude: `processIdleMs`, held between
+ *  `ORPHAN_FLOOR_MS` and what a timer can hold. */
+export const orphanMsFor = (processIdleMs: number): number =>
+  Math.min(Math.max(processIdleMs, ORPHAN_FLOOR_MS), TIMER_MAX_MS);
+
 /** The `spawn` key as the switch reads it: `node` and `dsh` win, while `keeper` (the default the
  *  README once told people to paste) and unset both leave the switch in charge. */
 export function configuredSpawn(configured: SpawnSetting | undefined): "node" | "dsh" | null {

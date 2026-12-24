@@ -165,6 +165,18 @@ const probes: Array<ContractProbe> = [
   }
 }
 
+// A Claude session that waits for an answer: dsh draws its warning dot in place of the running
+// glyph, and Diagnostics counted that as a hook dsh had moved.
+{
+  const page = docOf({
+    '[role="treeitem"][data-omc-claude]': 1,
+    '[role="treeitem"][data-omc-claude] [data-state="warning"]': 1,
+  });
+
+  const row = checkContract(page).find((r) => r.id === "running-row");
+  assert.equal(row?.skipped, true, "a row waiting for an answer owes no running glyph");
+}
+
 // A session in its first turn: dsh has drawn the prompt, its anchor and the running status line,
 // and none of the prose, ring, cost stat or closing row a finished turn leaves. Measured live on
 // dsh 0.2.3-alpha.3 and alpha.4 (2026-12-08), where those five read as missing before they waited

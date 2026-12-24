@@ -8,7 +8,7 @@ import { SecondOpinionCard, SecondOpinionRow } from "./second-opinion.js";
 import { MemoryGateBlock } from "./memory-gate-setting.js";
 import { installLocale, t, useLocale } from "./i18n.js";
 import { reportLocale } from "./report-locale.js";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SessionData } from "./shared.js";
 import {
   ROUTE,
@@ -90,6 +90,7 @@ import { mountSelectionActions } from "./selection-actions.js";
 import { startBoxColours } from "./box-colour-swatch.js";
 import { reportError, reportWarning } from "./console-report.js";
 import { onBodyMutation } from "./dom.js";
+import { useKeepFocus } from "./keep-focus.js";
 
 export { type SessionData, isOwnedActive, fmtCost, fmtDuration, cacheShare };
 
@@ -256,8 +257,11 @@ export function apply(ctx: ClientCtx) {
     const [openChangelog, setOpenChangelog] = useState(false);
     const [openReport, setOpenReport] = useState(false);
 
+    const root = useRef<HTMLDivElement>(null);
+    useKeepFocus(root, true);
+
     return (
-      <div data-omc-settings="">
+      <div ref={root} data-omc-settings="">
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
           <Spark size={16} />
           <h2 id="dsh-oh-my-claude-heading" style={{ margin: 0, fontSize: 18 }}>

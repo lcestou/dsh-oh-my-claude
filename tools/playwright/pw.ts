@@ -23,6 +23,7 @@ export type Locator = {
   locator(selector: string, where?: Find): Locator;
   count(): Promise<number>;
   click(how?: { force?: boolean; timeout?: number }): Promise<void>;
+  dblclick(): Promise<void>;
   hover(): Promise<void>;
   fill(value: string): Promise<void>;
   innerText(): Promise<string>;

@@ -95,7 +95,8 @@ export interface ResultFrame {
     api_error_status?: number;
     subtype?: string;
 }
-/** The result's own words, for the error text and the login match. */
+/** The result's own words, for the error text and the login match: its text, else its errors, else
+ *  its subtype. Never empty: dsh refuses a failure without a message and shows that refusal. */
 export declare const resultMessage: (result: ResultFrame) => string;
 /** A turn that failed because the box's Claude has no usable login: the CLI's own wording, or the
  *  API's 401 once a stored token has been revoked. The one test both the error text and the login
@@ -164,6 +165,14 @@ export declare function forgetSteers(proc: {
 }): void;
 /** Whether an aborted stream should interrupt Claude: always, except a dsh shutdown under a keeper. */
 export declare function interruptOnAbort(kind: string | undefined, spawn: string): boolean;
+/** Whether a request Claude waits on is left open because dsh is going down: its keeper hands the
+ *  request to the next dsh, which asks again. Only a process that keeps unanswered lines can do
+ *  that; on any other the closing dialog still answers, or Claude would wait for good. */
+export declare const leftForNextBoot: (signal: AbortSignal | undefined, proc: {
+    child?: {
+        ack?: unknown;
+    };
+}) => boolean;
 /** The `kind` in an abort signal's `{ kind }` reason, which is disposed, aborted or cancelled, or
  * undefined for a plain abort, so a caller can tell a dispose from a user cancel. */
 export declare function abortKind(signal: AbortSignal | undefined): string | undefined;

@@ -20,6 +20,7 @@ import { Tooltip } from "@deepseek-ai/dsh-client-ui-primitives";
 import { Spark } from "./spark.js";
 import { TuneBody } from "./tune.js";
 import { easeMs, markHint, readHints, useFitAbove, useHeightEase } from "./panel/shared.js";
+import { useKeepFocus } from "./keep-focus.js";
 import { RestoreBody, panelOpenTab, useTranscripts } from "./panel/restore.js";
 import { MemoryBody } from "./panel/memory.js";
 import { InstructionsBody } from "./panel/instructions.js";
@@ -136,6 +137,7 @@ export function OhMyClaudeControl({ sessionId, ctx }: RestoreButtonProps) {
   // tab strip takes three 44 px rows, and under the 400 px desktop cap the body kept about 300.
   const maxHeight = useFitAbove(panelRef, narrow ? 640 : 400, open);
   useHeightEase(panelRef, open);
+  useKeepFocus(panelRef, open);
 
   // dsh's chat width handles sit at the edges of the conversation column, outside this panel's
   // box, so a panel above them still leaves them hoverable and the column resizes under an open
@@ -158,15 +160,6 @@ export function OhMyClaudeControl({ sessionId, ctx }: RestoreButtonProps) {
     if (open) {
       ensurePanelStyle(); // hover, focus and active rules for everything inside; idempotent
     }
-
-    // One frame after mount, so the browser has a closed style to transition away from.
-    const frame = open ? requestAnimationFrame(() => setShown(true)) : undefined;
-
-    return () => {
-      if (frame !== undefined) {
-        cancelAnimationFrame(frame);
-      }
-    };
   }, [open]);
   // False when an outside click closed the panel: that click already moved focus where the person
   // wanted it, and pulling it back to the trigger lit up the trigger's tooltip.
@@ -182,7 +175,10 @@ export function OhMyClaudeControl({ sessionId, ctx }: RestoreButtonProps) {
   const openPanel = useCallback(() => {
     clearTimeout(closeTimer.current);
     setOpen(true);
-    setShown(false);
+    // One frame after mount, so the browser has a closed style to transition away from. Asked for
+    // here and not in an effect on `open`: a panel reopened while it is up or still fading out
+    // (the test gate's Rewind button) does not change `open`, and stayed on the page unseen.
+    requestAnimationFrame(() => setShown(true));
   }, []);
 
   useEffect(() => () => clearTimeout(closeTimer.current), []);

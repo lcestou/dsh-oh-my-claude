@@ -6439,6 +6439,14 @@ console.log("pending-notice ok");
 
 // buildRedactor masks secret-looking env values, longest first, and leaves short or unnamed ones.
 {
+  // A name with no underscore before the word is one too: libpq reads PGPASSWORD.
+  assert.equal(
+    buildRedactor({ PGPASSWORD: "hunter2hunter2", APIKEY: "abcdefgh12", SECRETARY: "Jane Doe Jr" })(
+      "hunter2hunter2 abcdefgh12 Jane Doe Jr",
+    ),
+    "[redacted:PGPASSWORD] [redacted:APIKEY] Jane Doe Jr",
+  );
+
   const redact = buildRedactor({
     MY_API_KEY: "your-key-0001",
     LONGER_TOKEN: "your-key-0001-xyz",
@@ -6998,7 +7006,7 @@ console.log("command-catalog-live ok");
   a.stateDir = restored;
   await a.bridgeCommands(["from-disk"], undefined, false);
   await a.bridgeCommands(["from-frame"], undefined);
-  await sleep(50);
+  await until(async () => (await loadCommandCatalog(restored)).length > 0);
   assert.deepEqual(await loadCommandCatalog(restored), ["from-frame"], "only a frame stamps");
 
   // A restart restores from the file without a frame, so the load itself leaves out a name no
@@ -7151,13 +7159,13 @@ console.log("command-catalog-live ok");
   assert.equal(run("status").text, serverText("ultracodeStatusOn"));
   a.processFor = () => proc;
   assert.equal(run("off").text, serverText("ultracodeOff"));
-  await sleep(30);
+  await until(() => run("status").text === serverText("ultracodeStatusOff"));
   assert.equal(run("status").text, serverText("ultracodeStatusOff"));
   assert.ok(await saved({ "ultracode-session": false }), "the session is saved as off");
   // A model that does not offer it: asked for, acknowledged, not in force.
   available = false;
   run("on");
-  await sleep(30);
+  await until(() => run("status").text === serverText("ultracodeStatusUnavailable"));
   assert.equal(run("status").text, serverText("ultracodeStatusUnavailable"));
   // A session nobody set is never sent anything.
   sent.length = 0;
@@ -7450,6 +7458,13 @@ console.log("keeper-mode ok");
   };
 
   const wait = (ms: number) => sleep(ms);
+
+  // Thirty days is more than a timer holds, and a timer handed too much fires after 1 ms.
+  idleAdapter.armIdle("s0", proc, true, 30 * 86_400_000);
+  await wait(100);
+  assert.equal(killed, 0, "a timeout past a timer's range does not kill at once");
+  assert.deepEqual(injected, [], "nor warn at once");
+  idleAdapter.clearIdle("s0");
 
   idleAdapter.armIdle("s1", proc);
   const first = idleAdapter.idleDeadlineMap.get("s1") ?? 0;

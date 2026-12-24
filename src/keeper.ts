@@ -164,12 +164,17 @@ function main(dir: string) {
   let client: Socket | undefined;
   /** Whether the attached client acknowledges the stdout lines it uses. */
   let clientAcks = false;
+  /** Whether the attached client has said hello, which is what it gets the replay for. A dsh still
+   *  booting says it late, and a line sent before that overtook every older one in the replay. */
+  let greeted = false;
   const buffer: Array<string> = [];
   /** Stdout lines sent to an acknowledging client and not acknowledged yet, by number, in order. */
   const unacked = new Map<number, string>();
   let lastOut = 0;
   let dropped = 0;
   const attached = () => client !== undefined && !client.destroyed;
+  /** Whether a line written now goes straight to the client; until its hello it waits its turn. */
+  const live = () => attached() && greeted;
   let orphanTimer: ReturnType<typeof setTimeout> | undefined;
 
   /**
@@ -216,7 +221,7 @@ function main(dir: string) {
   const send = (msg: KeeperMessage) => {
     const line = `${JSON.stringify(msg)}\n`;
 
-    if (attached()) {
+    if (live()) {
       client?.write(line);
 
       return;
@@ -235,13 +240,13 @@ function main(dir: string) {
   const sendOut = (text: string) => {
     const line = `${JSON.stringify({ t: "out", line: text, n: ++lastOut })}\n`;
 
-    if (attached()) {
+    if (live()) {
       client?.write(line);
     } else {
       armOrphan();
     }
 
-    if (attached() && !clientAcks) {
+    if (live() && !clientAcks) {
       return;
     }
 
@@ -340,6 +345,7 @@ function main(dir: string) {
 
     client = sock;
     clientAcks = false;
+    greeted = false;
     clearTimeout(orphanTimer);
     sock.on("error", () => {});
     log(`attach buffered=${buffer.length} unacked=${unacked.size} dropped=${dropped}`);
@@ -368,6 +374,7 @@ function main(dir: string) {
 
       if (msg.t === "hello") {
         clientAcks = msg.acks === true;
+        greeted = true;
         sock.write(
           `${JSON.stringify({ t: "hello", pid: process.pid, claudePid: child.pid, buffered: buffer.length + unacked.size, dropped })}\n`,
         );

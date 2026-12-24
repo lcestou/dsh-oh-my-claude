@@ -226,6 +226,7 @@ export const en = {
   "main.usage.historyEmpty": "Usage history starts now. Each window shows here once it ends.",
   "main.compact.full": "Context {percent}% full; the next prompt carries {tokens} tokens",
   "main.compact.now": "Compact",
+  "main.compact.failed": "Couldn't start the compaction. Try again.",
   "main.compact.dismissAria": "Dismiss until the next 10%",
   "main.run.button": "Run",
   "main.run.title": "Put in the composer to run",
@@ -341,7 +342,7 @@ export const en = {
     "Offer a saved opening prompt above the composer on a blank session.",
   "main.settingsUi.selectionTitle": "Ask about a selection",
   "main.settingsUi.selectionDesc":
-    "Ask beside dsh's Quote text when you select text in the chat: it sends the passage to Claude as a side question, answered in the aside card. Needs dsh 0.2.2.",
+    "Ask beside dsh's Quote text when you select text in the chat: it sends the passage to Claude as a side question, answered in the aside card.",
   "main.settingsUi.keeperTitle": "Keep Claude running across dsh restarts",
   "main.settingsUi.keeperDesc":
     "Claude Code runs outside dsh, so a restart leaves a turn running and dsh picks it back up. Off, it runs inside dsh and closes with it, along with everything it started. A running session switches on its next turn.",
@@ -375,10 +376,10 @@ export const en = {
     "Follows the dshTools setting in the plugin config, not this card.",
   "main.settingsUi.whatClaudeLoads": "What Claude Code loads on its own",
   "main.settingsUi.ctxClaudeMd": "Your CLAUDE.md files",
-  "main.settingsUi.whatDshWritesNeverSends": "What dsh writes down but never sends",
+  "main.settingsUi.whatDshWritesNeverSends": "What dsh writes down and does not send by default",
   "main.settingsUi.ctxSystem": "dsh system prompt",
   "main.settingsUi.ctxSystemWhy":
-    "dsh records it on the session, this plugin has never passed it to Claude Code.",
+    "dsh records it on the session. It goes to Claude Code only with systemPrompt: dsh in the plugin config, or in a mode ticked under Claude as dsh's engine.",
   "main.settingsUi.ctxCaption":
     "AGENTS.md Claude Code never reads, so a repo whose only instruction file is AGENTS.md goes unguided with that box clear. The skill catalog says nothing a session can use when dsh tools are off, and it is usually the largest block on this list.",
   "main.settingsUi.engineTitle": "Claude as dsh's engine",
@@ -424,7 +425,7 @@ export const en = {
   "main.settingsUi.auto": "Auto",
   "main.settingsUi.details": "Details",
   "main.settingsUi.proxyDetails":
-    "When ANTHROPIC_BASE_URL names any host but api.anthropic.com, Claude Code assumes 200k for models that hold 1M: Opus 5, Opus 4.8 and Sonnet 5 compact early, and Fable stops compacting. On, sessions start with Claude Code's own flag for a proxy that forwards to Anthropic, run at 1M and compact against it; a session already running follows on its next message. Auto asks the base URL once per dsh run, with no key attached: a proxy that forwards hands back Anthropic's own authentication error and request id, which a gateway routing elsewhere (Bedrock, Vertex) does not, and a proxy that cannot be reached is left alone rather than assumed. Choose Off for such a gateway, or to hold a session at the window the CLI guesses. Without a base URL none of it changes anything.",
+    "When ANTHROPIC_BASE_URL names any host but api.anthropic.com, Claude Code assumes 200k for models that hold 1M: Opus 5, Opus 4.8 and Sonnet 5 compact early, and Fable stops compacting. On, sessions start with Claude Code's own flag for a proxy that forwards to Anthropic, run at 1M and compact against it; a session already running follows on its next message. Auto asks the base URL at most once a minute, with no key attached: a proxy that forwards hands back Anthropic's own authentication error and request id, which a gateway routing elsewhere (Bedrock, Vertex) does not, and a proxy that cannot be reached is left alone rather than assumed. Choose Off for such a gateway, or to hold a session at the window the CLI guesses. Without a base URL none of it changes anything.",
   "main.settingsUi.toolRowsTitle": "Native tool rows",
   "main.settingsUi.toolRowsDesc":
     "Show Claude's tool calls as dsh's own tool cards, with the text streaming between them, instead of as text inside its message. Box-wide, from your next message. Off is inline text, which never depends on dsh's log format.",
@@ -615,16 +616,16 @@ export const en = {
   "main.steer.hint": "Claude reads these after its current step.",
   "main.steer.editAria": "Edit this message",
   "main.steer.sendNow": "Send now",
-  "main.steer.sendNowAria": "Stop Claude and send this message now",
+  "main.steer.sendNowAria": "Send now: stop Claude and send this message",
   "main.steer.sendNowTitle":
     "Interrupts what Claude is doing and sends this message as the next turn, like Claude Code's own send-now key.",
   "main.steer.removeAria": "Remove this message",
   "main.steer.inputAria": "Message text",
   "main.steer.heldHint": "Held while you edit. Claude reads it once you save.",
   "main.steer.editAll": "Edit all",
-  "main.steer.editAllAria": "Edit every waiting message as one",
+  "main.steer.editAllAria": "Edit all: every waiting message as one",
   "main.steer.sendAllNow": "Send all now",
-  "main.steer.sendAllNowAria": "Stop Claude and send every waiting message now",
+  "main.steer.sendAllNowAria": "Send all now: stop Claude and send every waiting message",
   "main.steer.sent": "Edit failed: this message may have already started sending.",
   "main.steer.gone": "Claude is no longer running in this session.",
   "main.steer.error": "Could not reach Claude: {error}",
@@ -681,7 +682,6 @@ export const en = {
   "main.update.outBefore": "Claude Code ",
   "main.update.outAfter": " is out. {where} runs {installed}.",
   "main.update.notesTitle": "What changed, on Claude Code's changelog",
-  "main.update.alwaysAria": "Update on its own from now on",
   "main.update.alwaysTitle": "Install every new release without asking, from now on",
   "main.update.always": "Always update",
   // Side-question aside bubble
@@ -946,6 +946,7 @@ export const zh = {
   "main.usage.historyEmpty": "用量历史从现在开始记录，每个窗口结束后会显示在这里。",
   "main.compact.full": "上下文已满 {percent}%；下一条提示将携带 {tokens} 个 token",
   "main.compact.now": "压缩",
+  "main.compact.failed": "无法开始压缩，请重试。",
   "main.compact.dismissAria": "关闭，到下一个 10% 再提醒",
   "main.run.button": "运行",
   "main.run.title": "放入输入框以运行",
@@ -1048,7 +1049,7 @@ export const zh = {
   "main.settingsUi.starterDesc": "在空白会话的输入框上方提供一个已保存的开场提示词。",
   "main.settingsUi.selectionTitle": "选区提问",
   "main.settingsUi.selectionDesc":
-    "在对话中选中文本时，在 dsh 的「引用文本」旁显示「提问」：把选中内容作为旁问发给 Claude，回答出现在旁问卡片中。需要 dsh 0.2.2。",
+    "在对话中选中文本时，在 dsh 的「引用文本」旁显示「提问」：把选中内容作为旁问发给 Claude，回答出现在旁问卡片中。",
   "main.settingsUi.keeperTitle": "dsh 重启时保持 Claude 运行",
   "main.settingsUi.keeperDesc":
     "Claude Code 在 dsh 之外运行，重启 dsh 不会打断正在进行的回合，dsh 启动后会重新接上。关闭后，Claude Code 在 dsh 内运行，随 dsh 一起关闭，它启动的进程也一并结束。正在运行的会话会在下一个回合切换。",
@@ -1079,9 +1080,10 @@ export const zh = {
   "main.settingsUi.ctxToolsWhy": "遵循插件配置中的 dshTools 设置，而非此卡片。",
   "main.settingsUi.whatClaudeLoads": "Claude Code 自行加载的内容",
   "main.settingsUi.ctxClaudeMd": "你的 CLAUDE.md 文件",
-  "main.settingsUi.whatDshWritesNeverSends": "dsh 记录但从不发送的内容",
+  "main.settingsUi.whatDshWritesNeverSends": "dsh 记录且默认不发送的内容",
   "main.settingsUi.ctxSystem": "dsh 系统提示",
-  "main.settingsUi.ctxSystemWhy": "dsh 会把它记录在会话上，本插件从未把它传给 Claude Code。",
+  "main.settingsUi.ctxSystemWhy":
+    "dsh 会把它记录在会话上。只有在插件配置中设置 systemPrompt: dsh，或会话处于「Claude 作为 dsh 的引擎」下勾选的模式时，才会传给 Claude Code。",
   "main.settingsUi.ctxCaption":
     "Claude Code 从不读取 AGENTS.md，因此一个仅以 AGENTS.md 作为说明文件的仓库，在该项关闭时将失去指引。当 dsh 工具关闭时，技能目录对会话没有任何用处，而它通常是此列表中最大的一块。",
   "main.settingsUi.engineTitle": "Claude 作为 dsh 的引擎",
@@ -1124,7 +1126,7 @@ export const zh = {
   "main.settingsUi.auto": "自动",
   "main.settingsUi.details": "详情",
   "main.settingsUi.proxyDetails":
-    "当 ANTHROPIC_BASE_URL 指向 api.anthropic.com 以外的任何主机时，Claude Code 会对拥有 1M 窗口的模型假定为 200k：Opus 5、Opus 4.8 和 Sonnet 5 会过早压缩，而 Fable 会停止压缩。开启后，会话会带上 Claude Code 自己用于“转发到 Anthropic 的代理”的标志启动，以 1M 运行并据此压缩；已在运行的会话会在下一条消息时跟进。Auto 每次 dsh 运行询问一次 base URL，且不附带任何密钥：转发型代理会回传 Anthropic 自己的认证错误和请求 id，而路由到别处的网关（Bedrock、Vertex）不会，无法连接的代理则保持原样而非假定。对于这类网关，或想把会话保持在 CLI 猜测的窗口，请选择“关”。没有 base URL 时，这些设置都不起作用。",
+    "当 ANTHROPIC_BASE_URL 指向 api.anthropic.com 以外的任何主机时，Claude Code 会对拥有 1M 窗口的模型假定为 200k：Opus 5、Opus 4.8 和 Sonnet 5 会过早压缩，而 Fable 会停止压缩。开启后，会话会带上 Claude Code 自己用于“转发到 Anthropic 的代理”的标志启动，以 1M 运行并据此压缩；已在运行的会话会在下一条消息时跟进。“自动”每分钟最多询问一次 base URL，且不附带任何密钥：转发型代理会回传 Anthropic 自己的认证错误和请求 id，而路由到别处的网关（Bedrock、Vertex）不会，无法连接的代理则保持原样而非假定。对于这类网关，或想把会话保持在 CLI 猜测的窗口，请选择“关”。没有 base URL 时，这些设置都不起作用。",
   "main.settingsUi.toolRowsTitle": "原生工具卡片",
   "main.settingsUi.toolRowsDesc":
     "把 Claude 的工具调用显示为 dsh 自己的工具卡片，文本在卡片之间流式显示，而不是作为消息内的文本。整机生效，从你的下一条消息起。关闭则为内联文本，它从不依赖 dsh 的日志格式。",
@@ -1308,16 +1310,16 @@ export const zh = {
   "main.steer.hint": "Claude 会在当前步骤结束后读取这些消息。",
   "main.steer.editAria": "编辑这条消息",
   "main.steer.sendNow": "立即发送",
-  "main.steer.sendNowAria": "停止 Claude 并立即发送这条消息",
+  "main.steer.sendNowAria": "立即发送：停止 Claude 并发送这条消息",
   "main.steer.sendNowTitle":
     "中断 Claude 当前的工作，把这条消息作为下一轮发送，与 Claude Code 自己的立即发送快捷键相同。",
   "main.steer.removeAria": "移除这条消息",
   "main.steer.inputAria": "消息内容",
   "main.steer.heldHint": "编辑期间暂不发送。保存后 Claude 才会读取。",
   "main.steer.editAll": "全部编辑",
-  "main.steer.editAllAria": "将所有等待中的消息合并为一条编辑",
+  "main.steer.editAllAria": "全部编辑：将所有等待中的消息合并为一条",
   "main.steer.sendAllNow": "全部立即发送",
-  "main.steer.sendAllNowAria": "停止 Claude 并立即发送所有等待中的消息",
+  "main.steer.sendAllNowAria": "全部立即发送：停止 Claude 并发送所有等待中的消息",
   "main.steer.sent": "编辑失败：这条消息可能已经开始发送。",
   "main.steer.gone": "此会话中的 Claude 已不再运行。",
   "main.steer.error": "无法连接 Claude：{error}",
@@ -1371,7 +1373,6 @@ export const zh = {
   "main.update.outBefore": "Claude Code ",
   "main.update.outAfter": " 已发布。{where} 运行的是 {installed}。",
   "main.update.notesTitle": "更新内容，见 Claude Code 更新日志",
-  "main.update.alwaysAria": "从现在起自动更新",
   "main.update.alwaysTitle": "从现在起，不询问直接安装每个新版本",
   "main.update.always": "总是更新",
   "main.aside.title": "旁问",

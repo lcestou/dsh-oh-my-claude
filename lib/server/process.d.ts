@@ -1170,6 +1170,12 @@ export declare class ClaudeProcess {
      *  no live agent for the session. The next turn, which implies one, reconnects before its prompt
      *  goes out. */
     bridgeStale: boolean;
+    /** Reattached with the last dsh's turn cut short: that turn's messages are in dsh's log without a
+     *  reply, so dsh sends them again. Cleared by the next turn, which marks them as sent. */
+    cutTurn: boolean;
+    /** With `cutTurn`: that turn's prompt is known to be Claude's, or on its way to the box again, so
+     *  no output is needed as proof. Only a hold's record can say so. */
+    cutPromptHanded: boolean;
     /** Set by the idle watchdog when it kills the process. */
     idleKilled: boolean;
     /** The silence it was allowed before that kill: longer while a tool call is out. */
@@ -1249,6 +1255,13 @@ export declare class ClaudeProcess {
     /** Write a stdin line to the child, returning false when it has exited, so a line to a dead
      *  process is not silently dropped. */
     write(line: string): boolean;
+    /** The stdout index of each request of the CLI's that has no answer yet, by request id. */
+    private readonly asked;
+    /** An answer went out: the request it names counts as used now. Until then the keeper keeps it,
+     *  so a dsh that goes down with the dialog open leaves it for the next one to show. */
+    private answered;
+    /** Mark one held request as used, if it is held: answered, or withdrawn by the CLI. */
+    private release;
     /** Terminate the child while it is alive, so killing an already-dead process is a no-op. */
     kill(): void;
     /** Queue a synthetic event for the turn loop (the MCP bridge relaying a dsh tool call). */

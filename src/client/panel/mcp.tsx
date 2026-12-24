@@ -25,7 +25,7 @@ import {
 import type { ClientCtx } from "../shared.js";
 import { t, useLocale } from "../i18n.js";
 import { ConfirmButton } from "../tune.js";
-import { easeMs } from "./shared.js";
+import { easeMs, refusal } from "./shared.js";
 import { isWebUrl } from "../../web-url.js";
 
 /**
@@ -326,7 +326,9 @@ export function McpBody({
         style={{
           display: "grid",
           gridTemplateRows: showAdd ? "1fr" : "0fr",
-          transition: `grid-template-rows ${easeMs()}ms ease`,
+          // Hidden once shut: at no height its eight controls still took a Tab stop each, unseen.
+          visibility: showAdd ? "visible" : "hidden",
+          transition: `grid-template-rows ${easeMs()}ms ease, visibility ${easeMs()}ms`,
         }}
       >
         <div style={{ overflow: "hidden", minHeight: 0 }}>
@@ -754,7 +756,11 @@ function McpAddForm({
       >
         {busy ? t("panel.mcp.adding") : t("panel.add")}
       </button>
-      {error && <span style={{ ...meta, display: "block", marginTop: 4 }}>{error}</span>}
+      {error && (
+        <span {...refusal} style={{ ...meta, display: "block", marginTop: 4 }}>
+          {error}
+        </span>
+      )}
     </div>
   );
 }

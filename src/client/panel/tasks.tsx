@@ -246,6 +246,8 @@ function LiveTasksSection({ sessionId }: { sessionId: string }) {
   const [spent, setSpent] = useState(0);
   const [output, setOutput] = useState<Record<string, string>>({});
   const [note, setNote] = useState<Record<string, string>>({});
+  // The tasks a Stop or Output is out for: a second Stop would be refused, and say so on the row.
+  const [acting, setActing] = useState<Array<string>>([]);
   // A Stop or Output click outlives the tab when the panel closes before the route answers; the
   // answer then has no row to land on, and is dropped rather than set on a gone section.
   const mounted = useRef(true);
@@ -291,6 +293,8 @@ function LiveTasksSection({ sessionId }: { sessionId: string }) {
 
   /** Stops a task or reads its output. Never rejects: a refusal or a failure is the row's note. */
   const act = async (task: LiveTask, kind: "stop" | "output") => {
+    setActing((cur) => [...cur, task.id]);
+
     try {
       const b = await readJson<{ ok: boolean; output?: string; error?: string }>(
         await fetch(`${ROUTE}/live-tasks/${kind}`, {
@@ -325,6 +329,10 @@ function LiveTasksSection({ sessionId }: { sessionId: string }) {
       if (mounted.current) {
         setNote((cur) => ({ ...cur, [task.id]: errorText(error_) }));
       }
+    } finally {
+      if (mounted.current) {
+        setActing((cur) => cur.filter((id) => id !== task.id));
+      }
     }
   };
 
@@ -358,6 +366,7 @@ function LiveTasksSection({ sessionId }: { sessionId: string }) {
             type="button"
             style={ghostBtn}
             data-omc-live-tasks-stop-all=""
+            disabled={live.some((task) => acting.includes(task.id))}
             onClick={() => {
               for (const task of live) {
                 void act(task, "stop");
@@ -423,6 +432,7 @@ function LiveTasksSection({ sessionId }: { sessionId: string }) {
                   style={compactBtn}
                   data-omc-live-task-output=""
                   aria-label={`${t("panel.tasks.output")}: ${task.description}`}
+                  disabled={acting.includes(task.id)}
                   onClick={() => void act(task, "output")}
                 >
                   {t("panel.tasks.output")}
@@ -435,6 +445,7 @@ function LiveTasksSection({ sessionId }: { sessionId: string }) {
                   style={compactBtn}
                   data-omc-live-task-stop=""
                   aria-label={`${t("panel.tasks.stop")}: ${task.description}`}
+                  disabled={acting.includes(task.id)}
                   onClick={() => void act(task, "stop")}
                 >
                   {t("panel.tasks.stop")}

@@ -366,9 +366,10 @@ export function saveCommandCatalog(
 }
 
 /**
- * Holds: the Claude processes this instance left running on SSH boxes, keyed by dsh session id,
- * with the log offset each was read to. A restart reattaches from here (see `hold.ts`). The shape
+ * Holds: the Claude processes this instance left running on SSH boxes, keyed by dsh session id (one
+ * still being ended, by its own name), with how far turns have used each one's log. A restart reattaches from here (see `hold.ts`). The shape
  * is `hold.ts`'s `HoldRecord`; it is kept loose here so this module does not import the process one.
+ * A message the box has not confirmed is in there as typed, so only this user can read the file.
  */
 const HOLDS_FILE = (dir: string) => join(dir, "holds.json");
 const holdsQueue = serialQueue();
@@ -395,7 +396,7 @@ export function saveHold(dir: string, sessionId: string, record: unknown): Promi
   const run = holdsQueue(async () => {
     const all = await loadHolds(dir);
     all[sessionId] = record;
-    await writeJson(HOLDS_FILE(dir), all);
+    await writeJson(HOLDS_FILE(dir), all, { mode: 0o600 });
   });
 
   return run;
@@ -422,7 +423,7 @@ export function dropHold(dir: string, sessionId: string, name?: string): Promise
     }
 
     delete all[sessionId];
-    await writeJson(HOLDS_FILE(dir), all);
+    await writeJson(HOLDS_FILE(dir), all, { mode: 0o600 });
   });
 
   return run;
@@ -1294,12 +1295,21 @@ export function saveSessionRepairs(dir: string, next: SessionRepairsFile): Promi
   return run;
 }
 
-/** Replace one session's entry: read, set, write, serialized so two heals cannot lose each
- *  other's verdict. */
+/** Replace one session's entry; see `recordRepairs`. */
 export function recordRepair(dir: string, id: string, record: SessionRepairRecord): Promise<void> {
+  return recordRepairs(dir, { [id]: record });
+}
+
+/** Replace the entries of `records`, keyed by session id: read, set, write, serialized so two heals
+ *  cannot lose each other's verdict. Each call reads and writes the whole record once, however many
+ *  entries it carries. */
+export function recordRepairs(
+  dir: string,
+  records: Record<string, SessionRepairRecord>,
+): Promise<void> {
   const run = repairsQueue(async () => {
     const file = await loadSessionRepairs(dir);
-    file.logs[id] = record;
+    Object.assign(file.logs, records);
     await writeJson(SESSION_REPAIRS_FILE(dir), file);
   });
 
@@ -1629,8 +1639,9 @@ export function saveContextSizes(
   return run;
 }
 
-/** Whole name segments only: `GH_TOKEN`, `DB_PASSWORD`, `API_KEY` match; `SECRETARY` does not. */
-const SECRET_NAME = /(^|_)(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?)(_|$)/i;
+/** The word has to end a name segment: `GH_TOKEN`, `API_KEY` and `PGPASSWORD` match; `SECRETARY`
+ *  does not. */
+const SECRET_NAME = /(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?)(_|$)/i;
 
 /**
  * A replacer that masks the values of secret-looking environment variables (`*KEY`, `*TOKEN`,

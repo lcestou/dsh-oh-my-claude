@@ -58,6 +58,7 @@ import type { Reach } from "./reach.js";
 import { spawn } from "node:child_process";
 import {
   childPath,
+  eachLineAt,
   farCwd,
   homeAt,
   isEnoent,
@@ -93,7 +94,7 @@ import type { FallbackRecord, HookRun, LiveTask } from "./translator.js";
 import { errorText } from "./process.js";
 import type { SteerAttachment } from "./process.js";
 import { currentLogVersion, loadSessionCatalog } from "./rows-probe.js";
-import { serverText } from "./locale.js";
+import { scopeNeedsDirText, serverText } from "./locale.js";
 import { knownRefusal } from "./session-repair.js";
 import { healLog, probeLoad, rawLogPath, sweepRefusedLogs } from "./session-heal.js";
 import { pruneDeletedSessions } from "./state-prune.js";
@@ -170,9 +171,6 @@ const LIST_WARM = Symbol.for("dsh-oh-my-claude.listWarm");
 /** After the heal sweep has started, so a boot's wakes and the sweep go first. */
 const LIST_WARM_DELAY_MS = 20_000;
 
-/** How long after `session/created` the kept session list is dropped a second time. */
-const SESSION_LOG_GRACE_MS = 2000;
-
 /** How long a thinking figure counts as current. The CLI sends one frame per delta while the model
  *  thinks, so anything older than a beat or two means it stopped and the status row should stop
  *  saying so. Generous enough to survive a slow delta, short enough that the word does not linger. */
@@ -208,18 +206,23 @@ const SEARCH_LIMIT = 100;
  * The files among `files` that mention `word`, case-insensitively: what `grep -ilF` answers, for
  * a box that has no grep (a Windows host). A file that cannot be read is left out.
  *
- * ponytail: reads every listed transcript whole, one at a time, and the scan after it reads the
- * matches a second time. Fine for the hundreds of files a box holds; stream them if a Windows box
- * with thousands of transcripts makes search slow.
+ * shortcut: reads every listed transcript to its end, one at a time, and the scan after it reads
+ * the matches a second time. Fine for the hundreds of files a box holds; stop at the first match
+ * if a Windows box with thousands of transcripts makes search slow.
  */
 async function filesMentioning(files: ReadonlyArray<string>, word: string): Promise<Array<string>> {
   const needle = word.toLowerCase();
   const found: Array<string> = [];
 
   for (const file of files) {
-    const text = await readFile(file, "utf8").catch(() => "");
+    let mentions = false;
 
-    if (text.toLowerCase().includes(needle)) {
+    // By lines, so a long transcript does not hold the event loop while it is read.
+    await eachLineAt({}, file, (line) => {
+      mentions ||= line.toLowerCase().includes(needle);
+    }).catch(() => {});
+
+    if (mentions) {
       found.push(file);
     }
   }
@@ -1992,7 +1995,7 @@ export interface RouteCtx {
   knownCwd: typeof knownCwd;
   listAllTranscripts: typeof listAllTranscripts;
   /** dsh's sessions from the kept index (`cachedSessionList`). */
-  sessionList: () => ReturnType<SessionPersistence["list"]>;
+  sessionList: () => ReturnType<typeof cachedSessionList>;
   liveCount: SessionRouteOptions["liveCount"];
   liveTasks: SessionRouteOptions["liveTasks"];
   taskTokens: SessionRouteOptions["taskTokens"];
@@ -2009,7 +2012,11 @@ export interface RouteCtx {
   modelsUpdated: SessionRouteOptions["modelsUpdated"];
   setCustomModels: SessionRouteOptions["setCustomModels"];
   mtimeOf: typeof mtimeOf;
-  notOnBox: (url: URL, what: string, cwd?: string | null) => string | undefined;
+  notOnBox: (
+    url: URL,
+    what: "plugin changes" | "MCP server changes",
+    cwd?: string | null,
+  ) => string | undefined;
   onLoginStatus: SessionRouteOptions["onLoginStatus"];
   openTranscript: typeof openTranscript;
   openTranscriptOnce: typeof openTranscriptOnce;
@@ -3446,17 +3453,20 @@ export function registerSessionRoutes(
       }, HEAL_SWEEP_DELAY_MS).unref?.();
     }
 
-    // A session dsh makes or loads may own a transcript the kept session list does not know. It
-    // is dropped again a moment later in case dsh announces the session before its log is on disk.
-    // One later drop covers a burst: each new session pushes it back, so 20 subagents spawned at
-    // once drop the list once more after the last, not 20 more times.
-    let graceTimer: ReturnType<typeof setTimeout> | undefined;
+    // A session dsh makes or loads may own a transcript the kept session list does not know. This
+    // runs inside dsh's own announcement, where a throw would veto the session.
+    ctx.on?.("session/created", (session) => {
+      const header = isRec(session) && isRec(session.header) ? session.header : {};
 
-    ctx.on?.("session/created", () => {
-      forgetSessionList(sessionPersistence);
-      clearTimeout(graceTimer);
-      graceTimer = setTimeout(() => forgetSessionList(sessionPersistence), SESSION_LOG_GRACE_MS);
-      graceTimer.unref?.();
+      if (typeof header.id === "string" && typeof header.cwd === "string") {
+        addToSessionList(sessionPersistence, {
+          id: header.id,
+          cwd: header.cwd,
+          origin: stringOf(header.origin),
+        });
+      } else {
+        forgetSessionList(sessionPersistence);
+      }
     });
 
     // Once per process, read every transcript list and dsh's sessions ahead of the first Sessions
@@ -3486,7 +3496,7 @@ export function registerSessionRoutes(
       const cwd = await sessionCwd(session, sessionPersistence);
 
       if (pluginScopeNeedsCwd(scope) && cwd === null) {
-        return { error: `${scope} scope needs a session open in a directory` };
+        return { error: scopeNeedsDirText(scope) };
       }
 
       return { scope, cwd: cwd ?? undefined };
@@ -3501,9 +3511,9 @@ export function registerSessionRoutes(
     // The cwd matters as much as the named provider: a remote workspace's directory is on its box
     // whichever model the session runs, so a local mount would happily run the verb here, against a
     // placeholder dir, and report success for a box that never changed.
-    const notOnBox = (url: URL, what: string, cwd: string | null = null): string | undefined =>
+    const notOnBox: RouteCtx["notOnBox"] = (url, what, cwd = null) =>
       (workspaceAt(cwd)?.host ?? boxOf(url).sshHost)
-        ? `${what} do not reach an SSH box yet`
+        ? serverText(what === "plugin changes" ? "pluginsNotOnBox" : "mcpNotOnBox")
         : undefined;
 
     // A reload the live process refused counts as not applied: the file is written, the next
@@ -4714,7 +4724,7 @@ export async function sessionCwd(
 
 /** One `list()` of dsh's sessions as it answered, with the cwds they are in and each one's cwd. */
 interface SessionIndex {
-  entries: Awaited<ReturnType<SessionPersistence["list"]>>;
+  entries: ReadonlyArray<StoredHeader | { header: StoredHeader }>;
   cwds: Set<string>;
   byId: Map<string, string>;
   /** When the `list()` behind it was asked for. */
@@ -4745,8 +4755,8 @@ const sessionBuilds = new WeakMap<
  * dsh's sessions, kept between requests. `list()` reads every session header, 90 ms for about 3,000
  * sessions on the owner's box (2026-12-03), and the settings, files, tasks, status, session-list,
  * history and recall routes each need it. The index is built again when `has` says it lacks what
- * the caller asks about, once it is `SESSION_INDEX_MS` old, and after `forgetSessionList` (dsh's
- * `session/created`, and the plugin's own write of a session log). dsh has no way to delete a
+ * the caller asks about, once it is `SESSION_INDEX_MS` old, and after `forgetSessionList` (the
+ * plugin's own write of a session log); dsh's `session/created` adds to it (`addToSessionList`). dsh has no way to delete a
  * session, only to archive it, so a session gone since (a log removed by hand) counts for at most
  * `SESSION_INDEX_MS`; `knownCwd` guards where a browser may write settings. A `list()` that rejects
  * is not kept, and the rejection reaches the caller.
@@ -4832,6 +4842,27 @@ export async function cachedSessionList(
   sessions: SessionPersistence,
 ): Promise<SessionIndex["entries"]> {
   return (await sessionIndex(sessions, () => true)).entries;
+}
+
+/** Puts a session dsh just announced into the kept index. Dropping the index instead made the next
+ *  lookup read every stored session: about 0.7 s of dsh's main thread for 4,800 sessions, after
+ *  every burst of subagents (2026-12-22). A `list()` in flight may lack the session, so its answer
+ *  is not kept. */
+export function addToSessionList(
+  sessions: SessionPersistence,
+  header: StoredHeader & { cwd: string },
+): void {
+  const kept = sessionIndexes.get(sessions);
+
+  if (sessionBuilds.has(sessions)) {
+    sessionForgets.set(sessions, (sessionForgets.get(sessions) ?? 0) + 1);
+  }
+
+  if (kept !== undefined && !kept.byId.has(header.id)) {
+    kept.entries = [...kept.entries, header];
+    kept.cwds.add(header.cwd);
+    kept.byId.set(header.id, header.cwd);
+  }
 }
 
 /** Drops the kept index, so the next lookup reads dsh's sessions again: a session was made. */

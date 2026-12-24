@@ -10,10 +10,46 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 - `titleModel: ""` titles a session with the model it runs on. The request goes to a one-shot on that model instead of the live process's `generate_session_title`, which always answers with the CLI's own small model; Claude Code's own session list is then not renamed to dsh's title. The default, `haiku`, works as before. Thanks to @soffits (#428)
 
+### Changed
+
+- Green, amber and red words are dark enough to read in light mode, and red is light enough in dark mode. On white, amber read at 2.2:1 and green at 2.3:1; each is now at least 4.5:1.
+
 ### Fixed
 
 - Adding an MCP server in the panel accepts an env var or header named `error`. It used to fail with only the value shown, and the server was not added.
 - The Instructions tab says "Loading…" until a slow SSH box answers. It used to say "No instructions for this workspace." while it was still asking, and also when the box failed to answer.
+- Sending a message right after Stop no longer shows the stopped reply again or fails the new turn, and Stop works while Claude is still starting or reconnecting.
+- An approval, question or plan review left open when dsh restarts is shown again. It used to be answered "deny". This covers Claude processes on this computer and on SSH boxes.
+- When dsh is killed while Claude works, and Claude has written something since, the prompt is no longer sent a second time after the restart.
+- After a dsh restart, Claude's output appears in the order it was written.
+- A usage limit hit by a subagent no longer marks a turn that finished as stopped by the limit, and a limit that resets in more than 24 days is waited for in full.
+- A failed turn that came with no message names the kind of failure Claude Code reported.
+- A tab no longer misses an update that arrives while a large one is still being sent.
+- A message or an approval answer sent while an SSH box is out of reach arrives once the box is back, also when dsh restarts in between. It used to be lost while the chat showed it as sent.
+- A reply that Claude finished on an SSH box while dsh was restarting is shown after the restart.
+- Ending a Claude Code process on an SSH box is repeated until the box has taken it, also after a dsh restart, and works when the box's login shell is dash. It is given up after 7 days without reaching the box.
+- A session on an SSH box that was rebooted no longer waits for good when another program has Claude's old process number, and Claude is not started on a box whose disk is full, where dsh could not find it again.
+- A very long line from an SSH box, such as a tool result with images, no longer freezes dsh for seconds.
+- A box with thousands of stored sessions no longer spends many seconds of CPU on the start-up check of their logs, and opening a session or starting subagents no longer makes the plugin read every stored session again.
+- Opening prompt history, pressing Up to recall a prompt, opening the Tasks or Rewind tab, or searching sessions no longer freezes every open session for seconds when a transcript is very long. A 308 MB one held dsh for 2.6 seconds and now holds it for about 0.2.
+- With terminal sync on, a turn interrupted with Esc in a terminal shows up in dsh, and no longer slows down every later update of that session.
+- `/btw`, `/temporary` and `/ultracode` work from the first message on a new install. They were unknown until Claude had answered once, so `/temporary` typed first went to Claude as a message.
+- `/temporary` says that a dsh restart turns it off, and answers in Chinese on a Chinese page.
+- Secrets in variables named without an underscore, such as `PGPASSWORD`, are masked too.
+- A very long `idleTimeoutMs` or `processIdleMs` no longer ends Claude at once.
+- The MCP tab accepts only server names Claude Code takes, can remove a server whose name holds a dot or a space, and shows its refusals in Chinese on a Chinese page.
+- With `titleModel` empty, the skill report runs on the session's own model.
+- The Claude Code auto-update choice and the skipped version survive a crash while they are being saved.
+- A proxy's sign-in page in place of dsh's answer shows an error. It used to take down the panel tab or the Settings page.
+- The Memory, Rewind and Skills tabs, the second opinion setting and the model list say Loading, or what went wrong. They used to say there was nothing.
+- The reason an action was refused scrolls into view in the panel, and a screen reader says it.
+- A double click no longer confirms Remove, ends a session that is working, or sends End and Stop twice.
+- The panel stays visible when something asks for it while it is already open, and keyboard focus stays in the panel and in Settings when a button goes off or away.
+- Escape that belongs to a Chinese or Japanese input method no longer closes the panel or drops the edit of a waiting message. That edit starts in its text box.
+- The Compact card comes back and says so when the compaction could not start, and Diagnostics says why an MCP server could not be reconnected.
+- Diagnostics no longer reports a missing dsh hook while a session waits for an answer.
+- "Always update", "Send now", "Edit all" and "Send all now" can be pressed by voice control.
+- Settings texts for the proxy switch, the dsh system prompt and the free memory wait say what the plugin does.
 
 ## [1.8.1] - 2026-12-20
 

@@ -16,7 +16,7 @@ import {
   asHoldRecord,
   reattachDelay,
 } from "./hold.js";
-import type { RunOnBox } from "./hold.js";
+import type { HoldPosition, RunOnBox } from "./hold.js";
 import type { SubprocessHandle } from "./process.js";
 import { tempDir } from "./test-tmp.js";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -51,7 +51,7 @@ assert.equal(
   assert.match(s, /CLAUDE_CODE_MAX_CONTEXT_TOKENS=\S*128000/);
   assert.match(
     s,
-    /setsid sh -c '.*' "\$d" 1>>"\$d"\/out\.log 2>>"\$d"\/err\.log & echo \$! >"\$d"\/pid; /,
+    /setsid sh -c '.*' "\$d" 1>>"\$d"\/out\.log 2>>"\$d"\/err\.log & echo "\$!" >"\$d"\/pid; /,
   );
   assert.match(s, /exec 0<>"\$0"\/in; env /, "the inner sh opens the FIFO read-write for the cli");
   // The inner script is single-quoted once more for the far shell, so each of its own quotes
@@ -68,10 +68,10 @@ assert.equal(
 {
   const s = holdAttachScript("abc-1", 120);
   assert.match(s, new RegExp(`\\[ -f "\\$d"/pid \\] \\|\\| exit ${GONE}; `));
-  assert.match(s, new RegExp(`printf '${READY}\\\\n'; exec 3<&0; cat <&3 >"\\$d"/in & c=\\$!; `));
+  assert.match(s, new RegExp(`printf '${READY}\\\\n'; exec 3<&0; \\(.*\\) & c=\\$!; `));
   assert.match(
     s,
-    /if \[ -f "\$d"\/exit \]; then tail -c \+121 "\$d"\/out\.log; else tail -c \+121 -f --pid="\$p" "\$d"\/out\.log; fi; kill "\$c" 2>\/dev\/null; /,
+    /if \[ -f "\$d"\/exit \] \|\| .*; then tail -c \+121 "\$d"\/out\.log; else tail -c \+121 -f --pid="\$p" "\$d"\/out\.log; fi; kill "\$c" 2>\/dev\/null; /,
     "an exit file ends the tail whatever the pid says",
   );
   assert.match(s, new RegExp(`sed 's/\\^/${ERR}/'`));
@@ -88,7 +88,7 @@ assert.equal(
 
 assert.match(
   holdKillScript("n"),
-  /kill -TERM -- -"\$p" 2>\/dev\/null; sleep 5; kill -KILL -- -"\$p"/,
+  /kill -s TERM -- -"\$p" 2>\/dev\/null; sleep 5; kill -s KILL -- -"\$p"/,
 );
 
 // Line sorting: nothing counts before READY (a login banner), then output, stderr and the exit.
@@ -159,6 +159,13 @@ const fakeRunner = (): { run: RunOnBox; sshes: Array<FakeSsh> } => {
   return { run, sshes };
 };
 
+/** What was written to an attach, without the name each handle gives itself. */
+const frames = (written: Array<string>) =>
+  written.map((frame) => frame.replace(/^(\d+ \d+) [0-9a-f]{12}\n/, "$1 client\n"));
+
+/** A hold nobody has read yet. */
+const START: HoldPosition = { offset: 0, ahead: [] };
+
 // Polls stop at the first answer; the budget (1000 ticks, 5 s) is for a box under load, where the
 // fake cli took more than half a second to answer and the suite failed for no fault of the code.
 const tick = () => sleep(5);
@@ -177,8 +184,8 @@ const tick = () => sleep(5);
   const h = holdHandle(
     run,
     "abc-1",
-    10,
-    (o) => offsets.push(o),
+    { offset: 10, ahead: [] },
+    (p) => offsets.push(p.offset),
     () => exited++,
   );
 
@@ -192,10 +199,16 @@ const tick = () => sleep(5);
   sshes[0]!.out.write("banner line\n");
   sshes[0]!.out.write(`${READY}\n`);
   await tick();
-  assert.deepEqual(sshes[0]!.written, ['{"type":"user"}\n'], "the queued prompt lands after READY");
+  assert.deepEqual(
+    frames(sshes[0]!.written),
+    ['1 16 client\n{"type":"user"}\nend\n'],
+    "the queued prompt lands after READY",
+  );
   sshes[0]!.out.write('{"a":1}\n{"b":"é"}\n'); // 7 + 1 and 10 + 1 bytes in the file (é is two)
   await tick();
   assert.deepEqual(lines, ['{"a":1}\n', '{"b":"é"}\n']);
+  h.ack?.(0);
+  h.ack?.(1);
   assert.deepEqual(offsets, [18, 29]);
   // The ssh drops with no exit line: the CLI is still there, come back from byte 29.
   sshes[0]!.end(255);
@@ -206,7 +219,11 @@ const tick = () => sleep(5);
   h.stdin.write("steer\n");
   sshes[1]!.out.write(`${READY}\n`);
   await tick();
-  assert.deepEqual(sshes[1]!.written, ["steer\n"]);
+  // The first was never confirmed on the connection that dropped, so it goes out again.
+  assert.deepEqual(frames(sshes[1]!.written), [
+    '1 16 client\n{"type":"user"}\nend\n',
+    "2 6 client\nsteer\nend\n",
+  ]);
   sshes[1]!.out.write(`${ERR}last words\n${EXIT}7\n`);
   await tick();
   const outcome = await h.done;
@@ -224,11 +241,12 @@ const tick = () => sleep(5);
   const { run, sshes } = fakeRunner();
   const offsets: Array<number> = [];
   const lines: Array<string> = [];
-  const h = holdHandle(run, "frag-1", 0, (o) => offsets.push(o));
+  const h = holdHandle(run, "frag-1", START, (p) => offsets.push(p.offset));
   h.stdout.on("data", (d) => lines.push(String(d)));
   sshes[0]!.out.write(`${READY}\n{"a":1}\n{"par`);
   await tick();
   assert.deepEqual(lines, ['{"a":1}\n'], "the fragment is not a line");
+  h.ack?.(0);
   assert.deepEqual(offsets, [8]);
   sshes[0]!.end(255);
   await sleep(2100);
@@ -245,7 +263,7 @@ const tick = () => sleep(5);
   const { run, sshes } = fakeRunner();
   const offsets: Array<number> = [];
   const lines: Array<string> = [];
-  const h = holdHandle(run, "utf8-1", 0, (o) => offsets.push(o));
+  const h = holdHandle(run, "utf8-1", START, (p) => offsets.push(p.offset));
   h.stdout.on("data", (d) => lines.push(String(d)));
   sshes[0]!.out.write(`${READY}\n`);
   const line = '{"text":"café ✓"}';
@@ -255,6 +273,7 @@ const tick = () => sleep(5);
   sshes[0]!.out.write(bytes.subarray(cut));
   await tick();
   assert.deepEqual(lines, [`${line}\n`], "the line reaches dsh as the CLI wrote it");
+  h.ack?.(0);
   assert.deepEqual(offsets, [bytes.length]);
   h.terminate();
 }
@@ -262,7 +281,7 @@ const tick = () => sleep(5);
 // A far dir that is gone ends the handle at once, as a failure, with no reattach loop.
 {
   const { run, sshes } = fakeRunner();
-  const h = holdHandle(run, "gone-1", 0, () => {});
+  const h = holdHandle(run, "gone-1", START, () => {});
   const errs: Array<string> = [];
   h.stderr.on("data", (d) => errs.push(String(d)));
   sshes[0]!.end(GONE);
@@ -276,12 +295,12 @@ const tick = () => sleep(5);
 // terminate() runs the kill script on a second ssh; the exit still arrives through the attached one.
 {
   const { run, sshes } = fakeRunner();
-  const h = holdHandle(run, "k-1", 0, () => {});
+  const h = holdHandle(run, "k-1", START, () => {});
   sshes[0]!.out.write(`${READY}\n`);
   await tick();
   h.terminate();
   assert.equal(sshes.length, 2);
-  assert.match(sshes[1]!.script, /kill -TERM -- -"\$p"/);
+  assert.match(sshes[1]!.script, /kill -s TERM -- -"\$p"/);
   h.terminate();
   assert.equal(sshes.length, 2, "a second terminate does not run a second kill");
   sshes[0]!.out.write(`${EXIT}143\n`);
@@ -336,7 +355,7 @@ const tick = () => sleep(5);
     // First attach: write, read, drop the ssh; second attach from the offset sees only what is new.
     const offsets: Array<number> = [];
     const seen: Array<string> = [];
-    const h1 = holdHandle(sh, name, 0, (o) => offsets.push(o));
+    const h1 = holdHandle(sh, name, START, (p) => offsets.push(p.offset));
     h1.stdout.on("data", (d) => seen.push(String(d)));
     h1.stdin.write("1\n");
 
@@ -345,6 +364,7 @@ const tick = () => sleep(5);
     }
 
     assert.deepEqual(seen, ['{"got":1}\n'], "the fake cli answered through the FIFO and the log");
+    h1.ack?.(0);
     const off = offsets.at(-1)!;
     assert.equal(
       off,
@@ -352,7 +372,7 @@ const tick = () => sleep(5);
       "offset is the file's byte length",
     );
     // Ending the attach's shell is the ssh dropping; the cli keeps its FIFO and its log.
-    const h2 = holdHandle(sh, name, off, () => {});
+    const h2 = holdHandle(sh, name, { offset: off, ahead: [] }, () => {});
     const seen2: Array<string> = [];
     h2.stdout.on("data", (d) => seen2.push(String(d)));
     h2.stdin.write("2\n");

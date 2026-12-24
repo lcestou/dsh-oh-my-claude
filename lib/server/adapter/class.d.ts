@@ -15,8 +15,7 @@ import type { Agent, ImageAttachmentRef, JsonValue, PluginContext, SessionContro
 import type { ToolMode, ToolModeInfo } from "../rows-probe.js";
 import type { SpawnModeInfo, SpawnSetting } from "./spawn-mode.js";
 import type { FsBox } from "../remote-fs.js";
-import { sshRunner } from "../hold.js";
-import type { HoldRecord } from "../hold.js";
+import type { HoldRecord, RunOnBox } from "../hold.js";
 import type { HealHost } from "../session-heal.js";
 import { Translator } from "../translator.js";
 import type { UntrustedFolder } from "./trust.js";
@@ -752,6 +751,16 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
         text: string;
     } | undefined;
     /**
+     * Put the commands in dsh's menu at boot, where no init frame has come yet: the plugin's own
+     * three, then the catalog saved on disk. A box where Claude never ran has no catalog and still
+     * needs the three: `/temporary` typed before the first turn went to Claude as a message. The
+     * load answers `[]` on any failure; a failed bridge rejects.
+     */
+    restoreCommands(): Promise<void>;
+    /** Register the plugin's own three commands, each once, and answer dsh's command service;
+     *  undefined when the bridge is off, on a second mount, or before dsh mounts the service. */
+    registerOwnCommands(): PluginContext["commands"];
+    /**
      * Register Claude Code's slash commands (from the CLI's init frame) as dsh `/commands`. The
      * handler hands the line to Claude as the next prompt, where the CLI expands the skill or
      * custom command the way the terminal does; dsh keeps its own command of the same name.
@@ -1146,6 +1155,10 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  (`list_permission_rules`, `get_hooks_listing`), read-only. Both or neither: the readout is one
      *  section pair and a half-answer would read as an empty half. */
     permissionReadout(sessionId: string): Promise<PermissionReadoutReply>;
+    /** The model the skill report's one-shot names: the live process's, else `titleModel`, else,
+     *  with that left empty, the one the session's log says it runs on here. Undefined leaves the
+     *  CLI's own default: a log that cannot be read, or that names no model of this provider. */
+    skillReportModel(sessionId: string): string | undefined;
     /**
      * The CLI's own context breakdown (`/context` in the TUI) for a session with a live process;
      * answered between turns as well as inside one. 5 s: the CLI replies at once when it reads stdin.
@@ -1378,8 +1391,14 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * handle through its stderr and exit, as a local spawn error would.
      */
     holdOn(host: string, cwd: string, sessionId: string, spec: ClaudeProcessSpec, command: string, args: Array<string>): SubprocessHandle;
-    /** Attach to a hold and keep its record's offset current (at most once a second). */
-    attachHold(run: ReturnType<typeof sshRunner>, record: HoldRecord): SubprocessHandle;
+    /** What runs a hold's scripts on `host`: ssh. A field so a test can play the box. */
+    runnerFor: (host: string) => RunOnBox;
+    /** Write a hold's record under `key`. A failure (a full disk here) is logged: unhandled, it would
+     *  end dsh, and all it costs is a line shown or sent again after a restart. */
+    private keepHold;
+    /** Attach to a hold and keep its record current: at once for a message to Claude, which a box out
+     *  of reach leaves nowhere else, and at most once a second for the rest. */
+    attachHold(run: RunOnBox, record: HoldRecord): SubprocessHandle;
     /**
      * At boot, reattach to the holds this instance left on SSH boxes. A hold whose cli has ended
      * delivers its exit line at once and drops itself; one still running is registered like an
@@ -1660,8 +1679,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * silence is the person's, and stepping away for an hour killed Claude along with the dialog. Shortly before the kill (60 s, or half the
      * timeout when it is under 120 s) a warning event is queued on the process so the turn loop draws
      * a countdown row; `warn: false` skips that for the aux stream, whose loop has no reasoning lane.
+     * A wait longer than a timer holds is cut to the longest one that fits.
      */
-    armIdle(key: string, proc: IdleTarget, warn?: boolean, timeoutMs?: number): void;
+    armIdle(key: string, proc: IdleTarget, warn?: boolean, waitMs?: number): void;
     /** Stop the watchdog for a stream: the turn ended, or a tool is running and silence is expected. */
     clearIdle(key: string): void;
     /** Push a stream's deadline out by one full timeout; false when nothing is armed under `key`. */
@@ -1671,7 +1691,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * ran on is the one whose probe was wrong, so the denial is recorded against that box. */
     dropRejectedFlag(proc: ClaudeProcess, options: SessionOptions): boolean;
     /** Ask the CLI to stop what it is running; it answers with a result and stays alive. False when
-     *  the request could not be written. */
+     *  the request could not be written. With `over`, the CLI has already sent its turn's result: an
+     *  idle CLI answers an interrupt with no result at all (probed on 2.1.355), so none is owed, and
+     *  waiting for one swallowed the next background reply's wake. */
     private interruptCli;
     /** Why a turn that neither finished nor parked ended. */
     endReason(proc: ClaudeProcess, options: SessionOptions, idle: boolean): FinishReason;

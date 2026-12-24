@@ -215,7 +215,8 @@ export const DSH_CONTRACT: ReadonlyArray<ContractProbe> = [
     // running glyph, the node the accent rule in turn-status.tsx paints. dsh 0.2.3-alpha.3 drew it
     // as an svg and alpha.4 as a span; only the attribute pair survived, so that is the match.
     selector: '[role="treeitem"][data-omc-claude] [data-state="ongoing"][aria-hidden="true"]',
-    needs: '[role="treeitem"][data-omc-claude]',
+    // A row that waits for an answer shows dsh's warning dot instead of the running glyph.
+    needs: `[role="treeitem"][data-omc-claude]:not(:has([data-state="warning"]))`,
     detects: "exact",
   },
   {

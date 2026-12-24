@@ -5,6 +5,8 @@
 import { strict as assert } from "node:assert";
 import { spawn } from "node:child_process";
 import { rmSync } from "node:fs";
+import { connect } from "node:net";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { attachKeeper, pidAlive, readKeeperInfo, spawnKeeper } from "./process.js";
 import { tempDir } from "./test-tmp.js";
@@ -98,6 +100,36 @@ b.ack?.(1);
 b.ack?.(2);
 
 await wait(100);
+
+// A dsh still busy booting connects some time before it says hello. What Claude writes in between
+// waits its turn: sent at once it overtook the older lines of the replay, and was then forgotten.
+const early = connect(join(dir, "keeper.sock"));
+
+const seenEarly: Array<string> = [];
+
+createInterface({ input: early, crlfDelay: Infinity }).on("line", (l) => {
+  const msg = JSON.parse(l);
+  seenEarly.push(msg.t === "out" ? JSON.parse(msg.line).type : msg.t);
+});
+
+early.write(`${JSON.stringify({ t: "in", line: "go\n" })}\n`);
+
+// Nothing to poll for on the side that must stay silent: long enough for the turn's five lines.
+await wait(400);
+
+const beforeHello = [...seenEarly];
+
+early.write(`${JSON.stringify({ t: "hello" })}\n`);
+
+await until(() => seenEarly.length >= 6);
+
+assert.deepEqual(beforeHello, [], "no line goes out ahead of the hello");
+
+assert.deepEqual(
+  seenEarly,
+  ["hello", "system", "assistant-1", "tool", "assistant-2", "result"],
+  "and every one follows it, in order",
+);
 
 const c = await attachKeeper(dir, 2000);
 const seenByC = lines(c.stdout);
