@@ -770,6 +770,28 @@ const toolUseIdOf = (msg: JsonRpcRequest): string | undefined => {
     : undefined;
 };
 
+/** The answer to a request that asks nothing of the session: the connection's handshake, a ping, or
+ *  null for a notification. Undefined for every other request. */
+const greeting = (msg: JsonRpcRequest, version: string): JsonRpcReply | null | undefined => {
+  if (msg.id === undefined) {
+    return null;
+  }
+
+  if (msg.method === "initialize") {
+    return {
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        protocolVersion: str(msg.params?.protocolVersion) ?? PROTOCOL,
+        capabilities: { tools: {} },
+        serverInfo: { name: "dsh", version },
+      },
+    };
+  }
+
+  return msg.method === "ping" ? { jsonrpc: "2.0", id: msg.id, result: {} } : undefined;
+};
+
 /** One JSON-RPC request against the tools visible to `agent`. Returns null for notifications. */
 export async function handleRpc(
   msg: JsonRpcRequest,
@@ -817,19 +839,13 @@ export async function handleRpc(
   /** The reply for a failed dsh tool: logged, and answered with the stack, as it always was. */
   const failed = (e: unknown): JsonRpcReply => errorReply(msg.id, logged(e));
 
-  if (msg.id === undefined) {
-    return null;
+  const greeted = greeting(msg, version);
+
+  if (greeted !== undefined) {
+    return greeted;
   }
 
   switch (msg.method) {
-    case "initialize":
-      return reply({
-        protocolVersion: str(msg.params?.protocolVersion) ?? PROTOCOL,
-        capabilities: { tools: {} },
-        serverInfo: { name: "dsh", version },
-      });
-    case "ping":
-      return reply({});
     case "tools/list":
       return reply({
         tools: bridgedSchemas(tools, agent, hidden)
@@ -1024,6 +1040,20 @@ export interface BridgeOptions {
 /** A cut turn can be continued a minute or more after dsh is back (seen: 70 to 105 s from the
  *  keeper's adoption, with a restart resumer), so a call held for the agent waits well past that. */
 const AGENT_WAIT_MS = 180_000;
+
+/** How often a request held for dsh's services looks for them again. */
+const MOUNT_POLL_MS = 100;
+
+/** The dsh side of the bridge: what a request is answered with once dsh's services are up. */
+interface Mounted {
+  tools: DshToolsRegistry;
+  openHost: OpenHost;
+  promptHost: PromptHost;
+  /** Whether the session has no agent now and a request of it would be held for one. */
+  awaits: (sessionId: string) => boolean;
+  /** The session's agent, waited for when dsh is expected to bring it back. */
+  agentFor: (sessionId: string, signal: AbortSignal) => Promise<Agent | undefined>;
+}
 
 /** A JSON-RPC body is any JSON object; the bridge reads three fields off it. */
 const asRpc = (body: Record<string, JsonValue>): JsonRpcRequest => ({
@@ -1232,6 +1262,12 @@ async function startLoopback(
   return undefined;
 }
 
+/** Whether this is DSH Desktop, whose launcher provides a gate on the web server routes before any
+ *  profile plugin loads. Read by name, so a host without it (every plain `dsh web`) answers
+ *  undefined and runs exactly the path it always has. */
+const desktopGate = (host: PluginContext): boolean =>
+  host.get?.("desktopBrowserAccess") !== undefined;
+
 /** Wires the MCP bridge up once the required services are injected, and keeps the bridge key
  *  stable across dsh restarts so a keeper-mode claude that outlived dsh still authenticates.
  *  Under DSH Desktop, new Claude processes are pointed at the bridge's own loopback listener,
@@ -1267,7 +1303,191 @@ export function registerMcpBridge(
       ? undefined
       : (portFile ?? (keyFile ? join(dirname(keyFile), "mcp-port") : undefined));
 
+  // Requests being answered or held, by session, for `openCalls`.
+  const open = new Map<string, number>();
+  // `mounted` is what a request needs of dsh, while dsh has all of it; `gone` says the plugin is
+  // unloading, when nothing held is worth holding any longer.
+  const dsh: { mounted?: Mounted | undefined; gone: boolean } = { gone: false };
+
+  /** `dsh.mounted` once dsh has the services, or undefined past the wait, when the client gives up or
+   *  the plugin unloads. A connection's handshake is let go as soon as its session is known to be
+   *  one dsh brings back. Polled: a boot holds a handful of requests for a minute at most. */
+  const mountedFor = async (sessionId: string, greets: boolean, signal: AbortSignal) => {
+    const until = Date.now() + agentWaitMs;
+
+    while (!dsh.mounted && !dsh.gone && !signal.aborted && Date.now() < until) {
+      if (greets && awaitsAgent?.(sessionId)) {
+        break;
+      }
+
+      await sleep(MOUNT_POLL_MS, undefined, { ref: false });
+    }
+
+    return dsh.mounted;
+  };
+
+  /** Answers one request of a Claude process. Up from the moment dsh's web server is, which can be
+   *  a minute before the services behind it: with no route there, dsh's own gate answered 401, and
+   *  Claude Code took that for a sign-in, spent its reconnects on it and dropped every dsh tool. */
+  const serve = async (req: IncomingMessage, res: ServerResponse) => {
+    if (!keyMatches(req.headers[KEY_HEADER], key)) {
+      return send(res, 403, { error: "forbidden" });
+    }
+
+    if (req.method !== "POST") {
+      return send(res, 405, { error: "POST only" });
+    }
+
+    const sessionId = decodeURIComponent(
+      (req.url ?? "").slice(MCP_PATH.length + 1).split("?")[0] ?? "",
+    );
+
+    const controller = new AbortController();
+    // Node fires the request's own "close" once the body is consumed; the response's
+    // fires when the client actually goes away.
+    res.on("close", () => {
+      if (!res.writableFinished) {
+        controller.abort();
+      }
+    });
+    open.set(sessionId, (open.get(sessionId) ?? 0) + 1);
+
+    try {
+      // The body is read before any wait, so the server's request timeout never cuts a call that
+      // is only waiting.
+      const msg = asRpc(await readBody(req, BODY_LIMIT));
+      const greeted = greeting(msg, version);
+      const host = await mountedFor(sessionId, greeted !== undefined, controller.signal);
+
+      // Claude Code gives a connection 30 s, and dsh can need longer to bring the agent back. The
+      // handshake says nothing about the session, so one dsh is bringing back gets it at once.
+      const awaited = host ? host.awaits(sessionId) : awaitsAgent?.(sessionId) === true;
+
+      if (greeted !== undefined && awaited) {
+        return greeted === null ? send(res, 202) : send(res, 200, greeted);
+      }
+
+      if (!host) {
+        return send(res, 503, { error: "dsh is still starting" });
+      }
+
+      // Right after a restart dsh has no agent for a session until its turn is continued,
+      // while the Claude process that outlived dsh is still mid-turn.
+      // Answering its calls 404 meanwhile made it give up its own turn for broken tools.
+      const agent = await host.agentFor(sessionId, controller.signal);
+
+      if (!agent) {
+        return send(res, 404, { error: `no live agent for session ${sessionId}` });
+      }
+
+      const out = await handleRpc(msg, {
+        tools: host.tools,
+        agent,
+        signal: controller.signal,
+        version,
+        open: (args) => openSession(host.openHost, agent, args, controller.signal),
+        prompt: (args) => promptSession(host.promptHost, agent, args, controller.signal),
+        wait: (args) => waitSession(host.openHost, agent, args, controller.signal),
+        relay: relay
+          ? (name, args, signal, toolUseId) => relay(sessionId, name, args, signal, toolUseId)
+          : undefined,
+        mode: mode ? () => mode(sessionId) : undefined,
+        hidden: builtins ? hiddenFor(builtins(sessionId)) : HIDDEN,
+        alwaysLoad: dshLoading?.(sessionId) === true,
+        log,
+        attachments: ctx.attachments,
+      });
+
+      return out === null ? send(res, 202) : send(res, 200, out);
+    } catch (error) {
+      log("warn", `mcp bridge: ${errorText(error)}`);
+
+      return send(res, 400, { error: errorText(error) });
+    } finally {
+      const left = (open.get(sessionId) ?? 1) - 1;
+
+      if (left > 0) {
+        open.set(sessionId, left);
+      } else {
+        open.delete(sessionId);
+      }
+    }
+  };
+
+  /** Starts the loopback listener serving the bridge; undefined when no port would bind. */
+  const listen = () =>
+    startLoopback(
+      log,
+      (req, res) => {
+        serve(req, res).catch((error: unknown) =>
+          log("warn", `mcp bridge loopback: ${errorText(error)}`),
+        );
+      },
+      loopPortFile,
+    );
+
+  // DSH Desktop's listener, up with the route and as long as it: what Claude processes get there,
+  // since it answers on 127.0.0.1 no matter what gate sits on the web server routes.
+  let early: ReturnType<typeof listen> | undefined;
+  // The same once it listens, so an unload frees its port at once for the mount that follows.
+  let listener: Awaited<ReturnType<typeof listen>>;
+
+  /** Starts Desktop's listener, or answers with the one already starting or started. */
+  const desktopListener = () =>
+    (early ??= listen().then((l) => {
+      // Unloaded while it started: nobody is left to close it.
+      if (dsh.gone) {
+        l?.close();
+      }
+
+      listener = l;
+
+      return l;
+    }));
+
   return new Promise((resolve, reject) => {
+    // The route needs only the web server, so it does not wait for the services below.
+    ctx.inject?.(["webServer"], (host) => {
+      const { webServer } = host;
+
+      if (!webServer) {
+        return;
+      }
+
+      dsh.gone = false;
+
+      try {
+        host.effect?.(() => {
+          // The CLI carries no login cookie; `serve` checks the bridge key instead.
+          const off = webServer.register({
+            kind: "prefix",
+            path: MCP_PATH,
+            auth: "anonymous",
+            handler: serve,
+          });
+
+          return () => {
+            dsh.gone = true;
+            listener?.close();
+            listener = undefined;
+            early = undefined;
+
+            if (typeof off === "function") {
+              off();
+            }
+          };
+        });
+      } catch (error) {
+        // Rejecting hands the caller its "bridge unavailable" path.
+        reject(error instanceof Error ? error : new Error(errorText(error)));
+
+        return;
+      }
+
+      if (desktopGate(host)) {
+        void desktopListener();
+      }
+    });
     ctx.inject?.(
       ["webServer", "tools", "agents", "sessions", "sessionController", "workspaceRegistry"],
       // The body runs async (the loopback listen) but inject takes a sync callback.
@@ -1288,8 +1508,6 @@ export function registerMcpBridge(
           // Claude process dsh dropped for good (its session deleted under a keeper) pays one wait,
           // not one per call. An agent created for the session clears it.
           const gaveUp = new Set<string>();
-          // Requests being answered or held, by session, for `openCalls`.
-          const open = new Map<string, number>();
           host.on?.(
             "agent/created",
             (payload) => {
@@ -1359,101 +1577,19 @@ export function registerMcpBridge(
             return agent;
           };
 
-          const serve = async (req: IncomingMessage, res: ServerResponse) => {
-            if (!keyMatches(req.headers[KEY_HEADER], key)) {
-              return send(res, 403, { error: "forbidden" });
-            }
-
-            if (req.method !== "POST") {
-              return send(res, 405, { error: "POST only" });
-            }
-
-            const sessionId = decodeURIComponent(
-              (req.url ?? "").slice(MCP_PATH.length + 1).split("?")[0] ?? "",
-            );
-
-            const controller = new AbortController();
-            // Node fires the request's own "close" once the body is consumed; the response's
-            // fires when the client actually goes away.
-            res.on("close", () => {
-              if (!res.writableFinished) {
-                controller.abort();
-              }
-            });
-            open.set(sessionId, (open.get(sessionId) ?? 0) + 1);
-
-            try {
-              // The body is read before any wait for the agent, so the server's request timeout
-              // never cuts a call that is only waiting.
-              const msg = asRpc(await readBody(req, BODY_LIMIT));
-              // Right after a restart dsh has no agent for a session until its turn is continued,
-              // while the Claude process that outlived dsh is still mid-turn.
-              // Answering its calls 404 meanwhile made it give up its own turn for broken tools.
-              const agent = await agentFor(sessionId, controller.signal);
-
-              if (!agent) {
-                return send(res, 404, { error: `no live agent for session ${sessionId}` });
-              }
-
-              const out = await handleRpc(msg, {
-                tools,
-                agent,
-                signal: controller.signal,
-                version,
-                open: (args) => openSession(openHost, agent, args, controller.signal),
-                prompt: (args) => promptSession(promptHost, agent, args, controller.signal),
-                wait: (args) => waitSession(openHost, agent, args, controller.signal),
-                relay: relay
-                  ? (name, args, signal, toolUseId) =>
-                      relay(sessionId, name, args, signal, toolUseId)
-                  : undefined,
-                mode: mode ? () => mode(sessionId) : undefined,
-                hidden: builtins ? hiddenFor(builtins(sessionId)) : HIDDEN,
-                alwaysLoad: dshLoading?.(sessionId) === true,
-                log,
-                attachments: ctx.attachments,
-              });
-
-              return out === null ? send(res, 202) : send(res, 200, out);
-            } catch (error) {
-              log("warn", `mcp bridge: ${errorText(error)}`);
-
-              return send(res, 400, { error: errorText(error) });
-            } finally {
-              const left = (open.get(sessionId) ?? 1) - 1;
-
-              if (left > 0) {
-                open.set(sessionId, left);
-              } else {
-                open.delete(sessionId);
-              }
-            }
-          };
-
-          // Desktop provides this service from its launcher, before any profile plugin loads, and
-          // gates on it per request; its presence is the gate. Read by name so a host without it
-          // (every plain `dsh web`) answers undefined and runs exactly the path it always has.
-          const gated = host.get?.("desktopBrowserAccess") !== undefined;
-
-          // The loopback listener is what new Claude processes get there: it answers on 127.0.0.1
-          // no matter what gate sits on the web server routes.
-          /** Starts the loopback listener serving the bridge; undefined when no port would bind. */
-          const listen = () =>
-            startLoopback(
-              log,
-              (req, res) => {
-                serve(req, res).catch((error: unknown) =>
-                  log("warn", `mcp bridge loopback: ${errorText(error)}`),
-                );
-              },
-              loopPortFile,
-            );
+          const gated = desktopGate(host);
 
           // dsh's web server listens inside its own service start, so on the dsh lines this supports
           // it has a port by the time this runs; with none, the route has no URL yet and the
           // loopback listener serves instead.
           const webBase = webServerBase(webServer);
-          let loopback = gated || webBase === undefined ? await listen() : undefined;
+
+          let loopback = gated
+            ? await desktopListener()
+            : webBase === undefined
+              ? await listen()
+              : undefined;
+
           let disposed = false;
 
           // Where Claude reaches the bridge first: the loopback listener when one runs, else the
@@ -1481,27 +1617,32 @@ export function registerMcpBridge(
           // effect that cannot register would leave the listener holding the port with no owner.
           try {
             host.effect?.(() => {
-              // The CLI carries no login cookie; `serve` checks the bridge key instead.
-              const off = webServer.register({
-                kind: "prefix",
-                path: MCP_PATH,
-                auth: "anonymous",
-                handler: serve,
-              });
+              dsh.mounted = {
+                tools,
+                openHost,
+                promptHost,
+                awaits: (id) =>
+                  !agents.get(asSessionId(id)) && !gaveUp.has(id) && awaitsAgent?.(id) === true,
+                agentFor,
+              };
 
               return () => {
                 disposed = true;
-                loopback?.close();
+                dsh.mounted = undefined;
 
-                if (typeof off === "function") {
-                  off();
+                // Desktop's listener stays: it holds calls while a service behind it is replaced.
+                if (!gated) {
+                  loopback?.close();
                 }
               };
             });
           } catch (error) {
             // Rejecting hands the caller its "bridge unavailable" path instead of a promise that
             // never settles.
-            loopback?.close();
+            if (!gated) {
+              loopback?.close();
+            }
+
             reject(error instanceof Error ? error : new Error(errorText(error)));
 
             return undefined;
