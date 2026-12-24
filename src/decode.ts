@@ -40,8 +40,13 @@ export const isFileRef = (v: unknown): v is { attachmentId: string; name: string
   typeof v.name === "string" &&
   typeof v.bytes === "number";
 
-/** True for a `result` frame of any outcome; anything unparsable or of another type is false. */
+/** True for a `result` frame of any outcome; anything unparsable or of another type is false.
+ *  Asked of every streamed line, so one without the word is not parsed. */
 export function isResultLine(line: string): boolean {
+  if (!line.includes('"result"')) {
+    return false;
+  }
+
   try {
     const parsed: unknown = JSON.parse(line);
 

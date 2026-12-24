@@ -826,7 +826,8 @@ export class Translator {
   /** IANA zone for reset clocks: the browser's when dsh stamped one, else the box's. */
   timeZone: string | undefined;
   hostLabel: string | undefined;
-  /** Set when this turn's model needs a router the box is not behind: see `finishReason`. */
+  /** This turn's model by name, when it needs a router the box is not behind (`finishReason`).
+   *  The turn looks it up once the CLI reports a failure, before that result is translated. */
   routerOnly: string | undefined;
   /** Set when this turn's key came from a settings file: see `finishReason`. */
   settingsKey: SettingsKey | undefined;
@@ -989,7 +990,6 @@ export class Translator {
     onTask,
     onHookRun,
     hostLabel,
-    routerOnly,
     settingsKey,
     via,
     statusNote,
@@ -1023,8 +1023,6 @@ export class Translator {
     onHookRun?: (run: HookRun) => void;
     /** The box a remote turn runs on, so a logged-out error names it, not this local host. */
     hostLabel?: string;
-    /** This turn's model by name, when only a router answers for it and the box is not routed. */
-    routerOnly?: string;
     /** Set when this turn's key came from a settings file, so a 401 is not about the login. */
     settingsKey?: SettingsKey;
     /** The router or gateway this turn goes to, when it is not Anthropic. */
@@ -1045,7 +1043,6 @@ export class Translator {
     this.refusalEnded = false;
     this.timeZone = timeZone;
     this.hostLabel = hostLabel;
-    this.routerOnly = routerOnly;
     this.settingsKey = settingsKey;
     this.via = via;
     this.statusNote = statusNote;
