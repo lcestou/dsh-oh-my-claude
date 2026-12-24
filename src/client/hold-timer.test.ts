@@ -6,21 +6,28 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 const wait = (ms: number) => sleep(ms);
 
+/** Polls `cond` every 5 ms for up to two seconds. */
+const until = async (cond: () => boolean) => {
+  for (let i = 0; i < 400 && !cond(); i++) {
+    await sleep(5);
+  }
+};
+
 {
   let fired = 0;
-  const timer = holdTimer(60, () => fired++);
-  await wait(80);
+  const timer = holdTimer(300, () => fired++);
+  await wait(320);
   assert.equal(fired, 0, "starts paused");
   timer.run();
   await wait(20);
   timer.pause();
-  await wait(120);
+  await wait(320);
   assert.equal(fired, 0, "a pause holds it past its length");
   timer.run();
-  await wait(100);
+  await until(() => fired > 0);
   assert.equal(fired, 1, "resumes and fires once");
   timer.run();
-  await wait(80);
+  await wait(320);
   assert.equal(fired, 1, "never fires twice");
 }
 
@@ -40,19 +47,19 @@ const wait = (ms: number) => sleep(ms);
   let fired = 0;
 
   const timer = holdTimer(
-    50,
+    500,
     () => fired++,
     () => clock,
   );
 
   timer.run();
-  clock = 40;
+  clock = 400;
   timer.pause();
   clock = 1000;
   timer.run();
   await wait(5);
-  assert.equal(fired, 0, "10 ms still to go");
-  await wait(40);
+  assert.equal(fired, 0, "100 ms still to go");
+  await until(() => fired > 0);
   assert.equal(fired, 1);
 }
 

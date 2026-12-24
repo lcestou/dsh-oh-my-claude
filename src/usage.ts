@@ -7,6 +7,7 @@ import { execFile } from "node:child_process";
 import { authHeaders, authHeadersFrom, STATE_DIR, writeJson } from "./state.js";
 import { errorText, shqCommand, sshArgs } from "./process.js";
 import { cliEnvFor } from "./sessions.js";
+import { serverText } from "./locale.js";
 import type { PluginContext } from "./dsh.js";
 import z from "@deepseek-ai/schemastery";
 import { readFile } from "node:fs/promises";
@@ -110,6 +111,8 @@ export type UsageReply =
   | {
       ok: false;
       error: string;
+      /** The login is missing or expired: older figures must not stand in for this one. */
+      loggedOut?: true;
       windows?: undefined;
       host?: string;
       email?: string | null;
@@ -396,7 +399,7 @@ export async function readUsage(
     : await authHeaders(home);
 
   if (!headers?.Authorization) {
-    return { ok: false, error: "needs a Claude Code login" };
+    return { ok: false, loggedOut: true, error: serverText("usageNeedsLogin") };
   }
 
   try {
@@ -406,19 +409,19 @@ export async function readUsage(
     });
 
     if (r.status === 401) {
-      return { ok: false, error: "login expired: run claude auth login" };
+      return { ok: false, loggedOut: true, error: serverText("usageLoginExpired") };
     }
 
     if (r.status === 429) {
       return {
         ok: false,
-        error: "usage endpoint rate limited",
+        error: serverText("usageLimited"),
         retryAfterMs: retryAfterMs(r.headers?.get("retry-after")),
       };
     }
 
     if (r.status !== 200) {
-      return { ok: false, error: `HTTP ${r.status}` };
+      return { ok: false, error: serverText("usageStatus", { status: String(r.status) }) };
     }
 
     const payload: unknown = await r.json();
@@ -507,7 +510,7 @@ export function readUsageBreakdown(
     const done = (stdout: string) =>
       resolve({ ok: true, fetchedAt: Date.now(), windows: parseUsageBreakdown(stdout) });
 
-    const fail = () => resolve({ ok: false, error: "usage breakdown unavailable" });
+    const fail = () => resolve({ ok: false, error: serverText("usageBreakdownNone") });
 
     if (sshHost) {
       const remote = `COLUMNS=1000 TERM=dumb ${shqCommand(command)} -p '/usage'`;
@@ -673,9 +676,7 @@ export function parseUsageMemo(text: string): Record<string, UsageMemo> | undefi
 /** The last good reply of this memo, flagged stale, in place of `error`; the error itself when
  *  nothing is known, or when the login is gone (that one the panel must say). */
 const fallback = (m: UsageMemo, error: UsageReply): UsageReply =>
-  m.reply && !(!error.ok && /^(login expired|needs a Claude Code login)/.test(error.error))
-    ? { ...m.reply, stale: true as const }
-    : error;
+  m.reply && !(!error.ok && error.loggedOut) ? { ...m.reply, stale: true as const } : error;
 
 /**
  * The plan-usage reader behind the route: one read of the endpoint per CACHE_MS per login however
@@ -748,7 +749,7 @@ export function createUsageReader(
     const t0 = now();
 
     if (t0 < m.limitedUntil) {
-      return fallback(m, { ok: false, error: "usage endpoint rate limited" });
+      return fallback(m, { ok: false, error: serverText("usageLimited") });
     }
 
     if (m.reply && t0 - m.at < CACHE_MS) {

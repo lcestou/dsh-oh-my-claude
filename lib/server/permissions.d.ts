@@ -23,11 +23,12 @@ export declare function readPermissionRules(text: string): PermissionRules;
 /**
  * Add or remove one rule, leaving every other key where it was. Adding a rule already in the list
  * changes nothing, and removing the last rule of a kind takes the key with it, so the file does not
- * collect empty arrays.
+ * collect empty arrays. A refusal names which text was wrong, the rule or the file, and the caller
+ * words it: this runs in the browser too, where the server's strings do not.
  */
 export declare function setPermissionRule(text: string, kind: PermissionKind, rule: string, action: "add" | "remove"): {
     text: string;
     error?: undefined;
 } | {
-    error: string;
+    error: "rule" | "settings";
 };

@@ -366,10 +366,14 @@ export declare class Translator {
     /** Emit a whole block at once, block-start then delta then block-end, for text that arrives in one
      *  piece rather than streamed in fragments. */
     wholeBlock(blockType: ContentBlockType, text: string): Array<StreamChunk>;
+    /** `read`, for a frame whose fields may not be what this version knows: a Claude Code update that
+     *  gives a field another type costs that frame and one log line, not the turn and the answer
+     *  behind it. A `result` still throws, since a turn that skipped its end would wait for it. */
+    translate(event: ClaudeEvent): Array<StreamChunk>;
     /** Map one Claude Code stream-json event into the StreamChunks the client renders, or [] when the
      *  event carries nothing to show. Handshake and benign events return [], and the many system
      *  subtypes ride the reasoning lane so they read as model activity rather than as chat text. */
-    translate(event: ClaudeEvent): Array<StreamChunk>;
+    private read;
     /** One summed usage chunk for the step that is ending, or nothing when none can be proven.
      *
      *  Called once per `stream()` call, right before its `finish`. The result frame is only a

@@ -393,6 +393,7 @@ import {
   modeForAccess,
   permissionModeFor,
   defaultModesFor,
+  missingFlags,
   probeCli,
   renameTitle,
   rowsSupported,
@@ -2456,11 +2457,22 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       this.log("info", `claude ${cli.version}, stdin input ${usesStdin(cli.flags) ? "on" : "off"}`);
     }
 
-    // Which binary a turn was measured against, once per target. The plugin's logger goes to dsh's
+    // Which binary a turn was measured against, once per target and version. The plugin's logger goes to dsh's
     // console, which nothing on a box keeps; resume.log is the plugin's own file and is where a
     // "wrong flags for that box" report can be answered with evidence instead of a guess.
-    if (!this.probeTraced.has(targetHost ?? "")) {
-      this.probeTraced.add(targetHost ?? "");
+    const traced = `${targetHost ?? ""} ${cli.version}`;
+
+    if (!this.probeTraced.has(traced)) {
+      this.probeTraced.add(traced);
+      const missing = missingFlags(cli.flags);
+
+      if (missing.length > 0) {
+        this.log(
+          "warn",
+          `claude ${cli.version} on ${targetHost ?? hostname()} does not list ${missing.join(", ")}; sessions run without`,
+        );
+      }
+
       void trace(
         join(this.stateDir, "resume.log"),
         `probe ${targetHost ?? "local"}: claude ${cli.version}, ${cli.flags?.size ?? "unknown"} flags, cwd ${cwd}`,
@@ -3899,7 +3911,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     );
 
     if (how !== "restore" && how !== "drop" && how.text.trim() === "" && kept.length === 0) {
-      return { ok: false, reason: "error", error: "text must be non-empty" };
+      return { ok: false, reason: "error", error: serverText("steerBlank") };
     }
 
     clearTimeout(hold.timer);
@@ -3923,7 +3935,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       back.set(holdId, { ...hold, timer: this.holdTimer(sessionId, holdId) });
       this.publishAsides(sessionId);
 
-      return { ok: false, reason: "error", error: "session not reachable" };
+      return { ok: false, reason: "error", error: serverText("sessionUnreachable") };
     }
 
     const first = hold.messages[0];
@@ -4054,7 +4066,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     if (!agent?.cancel || !agent.whenIdle) {
       await this.releaseHold(sessionId, held.holdId, "restore");
 
-      return { ok: false, reason: "error", error: "this dsh cannot cut a turn short" };
+      return { ok: false, reason: "error", error: serverText("steerNoCut") };
     }
 
     agent.cancel({ kind: "user" }, { keepInbox: true });
@@ -4107,7 +4119,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     });
 
     if (!conv.ok) {
-      return { ...reply, ok: false, error: `files rewound, conversation not: ${conv.error}` };
+      return { ...reply, ok: false, error: serverText("rewindHalf", { error: conv.error }) };
     }
 
     return reply;
@@ -4418,7 +4430,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return { ok: true };
     }
 
-    return { ok: false, error: "the CLI answered without a sign-in page" };
+    return { ok: false, error: serverText("mcpNoAuthPage") };
   }
 
   /** Pin one MCP server's tools back to asking, or clear the pin
@@ -5168,7 +5180,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const cli = await probeCli(execFile, this.commandFor(host), host);
 
     if (!cli.flags) {
-      return { ok: false, error: "skill report failed to start: no claude binary on this box" };
+      return { ok: false, error: serverText("skillReportNoCli") };
     }
 
     // Without --no-session-persistence a one-shot leaves a transcript under the workspace's project
@@ -5233,14 +5245,16 @@ export class ClaudeCodeAdapter extends LlmAdapter {
               return skillDoctorReply(
                 event && event.type === "result" ? event : null,
                 !persist,
-                `skill report failed to start: ${(proc.stderr || proc.stray).trim() || `claude exited ${proc.exitCode}`}`,
+                serverText("skillReportNotStarted", {
+                  error: (proc.stderr || proc.stray).trim() || `claude exited ${proc.exitCode}`,
+                }),
               );
             }
           }
         })(),
         new Promise<SkillDoctorReply>((resolve) => {
           timer = setTimeout(
-            () => resolve({ ok: false, error: "the skill report timed out" }),
+            () => resolve({ ok: false, error: serverText("skillReportTimeout") }),
             20_000,
           );
         }),
@@ -5393,7 +5407,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const found = await this.agentFor(sessionId);
 
     if (!found) {
-      return { ok: false, error: "session not reachable" };
+      return { ok: false, error: serverText("sessionUnreachable") };
     }
 
     try {
@@ -6772,6 +6786,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         onExit: (p) => this.processExited(spec.sessionId, key2, p),
       });
 
+      proc.cutPromptHanded = info.prompted;
       proc.key = specKey(procSpec);
       proc.resuming = true;
       this.adoptedTrust(spec.sessionId, procSpec);
@@ -8537,6 +8552,15 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
   }
 
+  /** `messages` without a prompt that was stopped before it drew a reply. dsh lists it again beside
+   *  whatever comes next, and an aside or a terminal's turn must not start that work again. */
+  private withoutStopped(sessionId: string, messages: SessionOptions["messages"]) {
+    return dropSent(
+      messages,
+      this.processes.get(registryKey(this.providerId, sessionId))?.stoppedPrompt,
+    );
+  }
+
   /**
    * How this dsh request continues the session's Claude process, if at all:
    * - `relay`: parked on relayed tool call(s) and dsh brought every result: answer them, keep going.
@@ -8559,6 +8583,19 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         const session = this.ctx?.sessions?.get?.(asSessionId(options.sessionId));
 
         for (const key of keysOfTurnBefore(session?.snapshotEvents() ?? [])) {
+          live.sent.add(key);
+        }
+      }
+    }
+
+    // The prompt a Stop cut before any reply is Claude's already. With nothing beside it, dsh is
+    // running that same turn again, and it goes out.
+    if (live?.stoppedPrompt) {
+      const filter = { sent: live.stoppedPrompt };
+      live.stoppedPrompt = undefined;
+
+      if (hasPendingInput(options.messages, filter) || wakeOnlyTurn(options.messages, filter)) {
+        for (const key of filter.sent) {
           live.sent.add(key);
         }
       }
@@ -9086,7 +9123,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // Nothing else was typed and no step is waiting on us: the aside is the whole turn.
       const midTurn = held?.alive === true && (held.relays.size > 0 || held.parked !== undefined);
 
-      if (!midTurn && !hasPendingInput(messages, { sent: held?.sent })) {
+      const typed = this.withoutStopped(options.sessionId, messages);
+
+      if (!midTurn && !hasPendingInput(typed, { sent: held?.sent })) {
         yield* new Translator({ toolActivity: false }).wholeBlock(
           "text",
           `Asked as a side question. The answer opens in the ✻ aside bubble.`,
@@ -9109,7 +9148,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       options = { ...options, messages };
       yield* this.streamMirror(options.sessionId, stream);
 
-      if (!typedAfterMirror(messages)) {
+      if (!typedAfterMirror(this.withoutStopped(options.sessionId, messages))) {
         yield { type: "finish", reason: { kind: "stop" } };
         setTimeout(() => void this.pumpMirror(options.sessionId), 1000).unref?.();
 
@@ -9133,7 +9172,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         mirrorReply(flight.turn, this.config.toolTextLimit),
       );
 
-      if (!typedAfterMirror(messages)) {
+      if (!typedAfterMirror(this.withoutStopped(options.sessionId, messages))) {
         yield { type: "finish", reason: { kind: "stop" } };
         // The next exchange, once dsh has closed this turn: a followup sent while it closes would
         // ride in as a steer. ponytail: a fixed second stands in for a turn/end hook dsh does not
@@ -9663,6 +9702,13 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         return proc.kill();
       }
 
+      // From the write on, the prompt is Claude's; one held back by this Stop goes out next time.
+      if (cont.mode === "prompt" && opened && !wakeOnly) {
+        proc.stoppedPrompt = new Set(
+          afterLastAssistant(options.messages).flatMap((m) => steerKey(m) ?? []),
+        );
+      }
+
       // A process that ignores the interrupt is killed after a grace period, except under a keeper:
       // there the idle watchdog already ends a hung process, and a kill here cost a respawn on
       // every model switch (2026-09-06 21:08: abort kind=none, kill at +5 s, "claude exited 143").
@@ -10181,6 +10227,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       this.awaitingInput.delete(options.sessionId);
       this.publishAwaiting();
       proc.busy = false;
+      proc.dropStoppedTail?.();
       this.publishProcesses();
       proc.lastUsed = Date.now();
       void this.watchTranscript(options.sessionId, prep.cwd, prep.session?.id);

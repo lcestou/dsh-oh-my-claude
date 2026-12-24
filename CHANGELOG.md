@@ -20,13 +20,16 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - The Instructions tab says "Loading…" until a slow SSH box answers. It used to say "No instructions for this workspace." while it was still asking, and also when the box failed to answer.
 - Sending a message right after Stop no longer shows the stopped reply again or fails the new turn, and Stop works while Claude is still starting or reconnecting.
 - An approval, question or plan review left open when dsh restarts is shown again. It used to be answered "deny". This covers Claude processes on this computer and on SSH boxes.
-- When dsh is killed while Claude works, and Claude has written something since, the prompt is no longer sent a second time after the restart.
+- A prompt is no longer sent to Claude a second time when dsh restarts before the answer is finished, also when Claude had only been thinking and you type before it answers.
+- A prompt you stopped before Claude wrote anything is no longer sent again with your next message, and the text of an answer you stopped no longer appears a second time above the next one.
 - After a dsh restart, Claude's output appears in the order it was written.
+- A connection that is cut between dsh and a running Claude Code process no longer raises an uncaught exception in dsh.
 - A usage limit hit by a subagent no longer marks a turn that finished as stopped by the limit, and a limit that resets in more than 24 days is waited for in full.
 - A failed turn that came with no message names the kind of failure Claude Code reported.
 - A tab no longer misses an update that arrives while a large one is still being sent.
+- Switching back to a long session is faster on a phone, and its cost and permission mode are there at once. They used to be blank for up to a second, and every panel asked for its data again while the page was still drawing.
 - A message or an approval answer sent while an SSH box is out of reach arrives once the box is back, also when dsh restarts in between. It used to be lost while the chat showed it as sent.
-- A reply that Claude finished on an SSH box while dsh was restarting is shown after the restart.
+- A reply that Claude finished on an SSH box or under a saved account while dsh was restarting appears by itself after the restart, without typing a message first.
 - Ending a Claude Code process on an SSH box is repeated until the box has taken it, also after a dsh restart, and works when the box's login shell is dash. It is given up after 7 days without reaching the box.
 - A session on an SSH box that was rebooted no longer waits for good when another program has Claude's old process number, and Claude is not started on a box whose disk is full, where dsh could not find it again.
 - A very long line from an SSH box, such as a tool result with images, no longer freezes dsh for seconds.
@@ -46,8 +49,17 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - A double click no longer confirms Remove, ends a session that is working, or sends End and Stop twice.
 - The panel stays visible when something asks for it while it is already open, and keyboard focus stays in the panel and in Settings when a button goes off or away.
 - Escape that belongs to a Chinese or Japanese input method no longer closes the panel or drops the edit of a waiting message. That edit starts in its text box.
-- The Compact card comes back and says so when the compaction could not start, and Diagnostics says why an MCP server could not be reconnected.
+- The Compact card comes back and says why when the compaction could not start, and Diagnostics says why an MCP server could not be reconnected.
 - Diagnostics no longer reports a missing dsh hook while a session waits for an answer.
+- When dsh does not answer, or no longer accepts the browser, the panel and Settings say so in plain words. They used to show `Failed to fetch` or `HTTP 401`.
+- Errors about boxes, remote workspaces, transcripts, tasks, skill reports and usage come in the page's language and say what to do, in place of texts like `unknown box` or `connect ECONNREFUSED`.
+- Log out of a box says why it failed, and a Claude Code update stops spinning after 200 seconds when the box stops answering.
+- A Claude Code update that ends without saying which version is installed is offered again. It used to be hidden until the next release.
+- A Claude Code update that failed, for example with no network, is offered again with Retry. It used to disappear until the next release.
+- A box list or added-models list with an entry the plugin cannot read, or a settings file it may not open, is kept beside the new one. The next save used to overwrite it.
+- Waiting a full hour for a subagent no longer ends as a failed call. The plugin's limit for a dsh tool was the same hour, and is now 70 minutes.
+- A Claude Code notice in a shape the plugin does not know no longer costs the answer that follows it, and the log names any option an updated Claude Code no longer lists.
+- Diagnostics checks six more places where a dsh update could break a feature.
 - "Always update", "Send now", "Edit all" and "Send all now" can be pressed by voice control.
 - Settings texts for the proxy switch, the dsh system prompt and the free memory wait say what the plugin does.
 

@@ -194,7 +194,9 @@ h.coalesce("s1", () => ({ kind: "live-turn", session: "s1", data: { tokens: 3 } 
 
 assert.equal(a.chunks.length, 1, "nothing goes out before the window ends");
 
-await sleep(300);
+for (let i = 0; i < 400 && a.chunks.length < 2; i++) {
+  await sleep(5);
+}
 
 assert.equal(a.chunks.length, 2, "one frame after the window");
 

@@ -7,6 +7,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate as tick } from "node:timers/promises";
+import { MessageId } from "@deepseek-ai/dsh-llm";
+import { asSessionId } from "../dsh.js";
 import {
   fakeClaudeProcess,
   fakePluginContext,
@@ -147,6 +149,46 @@ const prep = fakePrep({ input: prompt });
   assert.equal(cli.proc.interruptOwed, false, "the answer settled the debt");
 }
 
+// The CLI's whole answer lands while the stopped step is still closing. Nobody reads it there, and
+// the next turn must not draw the stopped reply a second time.
+{
+  const cli = held("closing", [...opening("m1"), delta("a")]);
+  adapter.acquire = async () => ({ prep, proc: cli.proc });
+  const stop = new AbortController();
+
+  for await (const chunk of adapter.stream(userTurn("closing", "go", { signal: stop.signal }))) {
+    if (stop.signal.aborted) {
+      break;
+    }
+
+    if (chunk.type === "text-delta") {
+      stop.abort();
+      cli.say([delta("STOPPED"), ...interruptAnswer]);
+    }
+  }
+
+  const chunks: Array<object> = [];
+
+  const second = (async () => {
+    for await (const chunk of adapter.stream(userTurn("closing", "say PEAR"))) {
+      chunks.push(chunk);
+    }
+  })();
+
+  while (cli.prompts.length < 2) {
+    await tick();
+  }
+
+  cli.say([...opening("m2"), delta("PEAR"), ...ending("m2", "PEAR")]);
+  await second;
+
+  const text = chunks.flatMap((c) =>
+    "text" in c && "type" in c && c.type === "text-delta" ? [c.text] : [],
+  );
+
+  assert.deepEqual(text, ["PEAR"], "only the new prompt's reply is drawn");
+}
+
 // A Stop while the process was still being prepared: the prompt never goes out, and the process
 // is left as it was for the next one.
 {
@@ -234,6 +276,154 @@ const prep = fakePrep({ input: prompt });
   }
 
   assert.equal(woken, 1, "the background reply wakes the session");
+}
+
+// A Stop while Claude thinks: no reply, so dsh sends the stopped prompt along with the next one.
+// Claude has it already; one held back by the Stop it does not have.
+{
+  /** Stop session `id`'s turn as `when` says, then list what the next request would hand over. */
+  const next = async (id: string, when: "written" | "held back", ids: ReadonlyArray<string>) => {
+    const cli = held(id);
+    const stop = new AbortController();
+    adapter.acquire = async () => ({ prep, proc: cli.proc });
+
+    adapter.reconnectIfStale = async () => {
+      if (when === "held back") {
+        stop.abort();
+      }
+    };
+
+    const turn = (async () => {
+      for await (const _ of adapter.stream(userTurn(id, "go", { signal: stop.signal }))) {
+        // only the end matters
+      }
+    })();
+
+    if (when === "written") {
+      while (cli.prompts.length === 0) {
+        await tick();
+      }
+
+      stop.abort();
+      cli.say([{ type: "result", subtype: "error_during_execution", is_error: true }]);
+    }
+
+    await turn;
+    adapter.reconnectIfStale = async () => {};
+
+    const messages = ids.map((key) => ({
+      id: MessageId(key),
+      role: "user" as const,
+      content: [{ type: "text" as const, text: "go" }],
+      source: { kind: "user" as const },
+    }));
+
+    const cont = adapter.continuationFor({ ...userTurn(id), sessionId: asSessionId(id), messages });
+
+    return [cont.mode, ...(cont.options.messages ?? []).map((m) => m.id)];
+  };
+
+  assert.deepEqual(
+    await next("t1", "written", ["u-t1", "new"]),
+    ["prompt", "new"],
+    "the stopped prompt is not sent twice",
+  );
+  assert.deepEqual(
+    await next("t2", "held back", ["u-t2", "new"]),
+    ["prompt", "u-t2", "new"],
+    "one that never went out goes with the next",
+  );
+  assert.deepEqual(
+    await next("t3", "written", ["u-t3"]),
+    ["prompt", "u-t3"],
+    "the same turn run again is sent, not waited for",
+  );
+}
+
+// The same Stop, then a side question: it is the whole turn, and the stopped work does not start again.
+{
+  const cli = held("btw");
+  const stop = new AbortController();
+  const asked: Array<string> = [];
+  adapter.acquire = async () => ({ prep, proc: cli.proc });
+
+  adapter.askSideQuestion = (_session, question) => {
+    asked.push(question);
+  };
+
+  const turn = (async () => {
+    for await (const _ of adapter.stream(userTurn("btw", "go", { signal: stop.signal }))) {
+      // only the end matters
+    }
+  })();
+
+  while (cli.prompts.length === 0) {
+    await tick();
+  }
+
+  stop.abort();
+  cli.say([{ type: "result", subtype: "error_during_execution", is_error: true }]);
+  await turn;
+
+  const messages = [
+    ["u-btw", "go"],
+    ["aside", "/btw what time is it"],
+  ].map(([id = "", text = ""]) => ({
+    id: MessageId(id),
+    role: "user" as const,
+    content: [{ type: "text" as const, text }],
+    source: { kind: "user" as const },
+  }));
+
+  for await (const _ of adapter.stream({ ...userTurn("btw"), messages })) {
+    // only what was asked and written matters
+  }
+
+  assert.equal(asked.length, 1, "the side question is asked");
+  assert.equal(cli.prompts.length, 1, "and the stopped prompt is not written again");
+}
+
+// What a closing turn drops with the answer to its Stop: its own output, and nothing older.
+{
+  const { proc } = held("tail");
+
+  const older = [
+    JSON.stringify(delta("BACKGROUND")),
+    JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "BACKGROUND" }),
+  ];
+
+  const notice = JSON.stringify({
+    type: "system",
+    subtype: "task_notification",
+    task_id: "t",
+    status: "completed",
+  });
+
+  const answer = JSON.stringify({
+    type: "result",
+    subtype: "error_during_execution",
+    is_error: true,
+  });
+
+  const used: Array<number> = [];
+
+  /** Close a turn that had `stale` background results to read when its Stop was answered. */
+  const close = (stale: number) => {
+    used.length = 0;
+    proc.used = (index: number) => used.push(index);
+    proc.queue.lines = [...older, JSON.stringify(delta("STOPPED")), notice, answer];
+    proc.queuedIndexes = [10, 11, 12, 13, 14];
+    proc.staleResults = stale;
+    proc.interruptAnswer = answer;
+    proc.dropStoppedTail();
+
+    return [...proc.queue.lines];
+  };
+
+  assert.deepEqual(close(1), [...older, notice], "the unread background reply stays");
+  assert.deepEqual(proc.queuedIndexes, [10, 11, 13], "with its lines still unacknowledged");
+  assert.deepEqual(used, [12, 14], "and the stopped output counts as used");
+  assert.deepEqual(close(0), [notice], "with none owed, all but the notice goes");
 }
 
 rmSync(adapter.stateDir, { recursive: true, force: true });

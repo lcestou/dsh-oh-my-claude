@@ -1621,7 +1621,7 @@ export function ToolRowsSwitch() {
       wrote();
       setInfo(answer);
     } catch (error) {
-      setErr(error instanceof Error ? error.message : String(error));
+      setErr(errorText(error));
     }
   };
 
@@ -2402,7 +2402,7 @@ export function TerminalSyncSwitch() {
       wrote();
       setOn(b.enabled);
     } catch (error) {
-      setErr(error instanceof Error ? error.message : String(error));
+      setErr(errorText(error));
     }
   };
 

@@ -383,7 +383,7 @@ export function submitSshLoginCode(
       if (Date.now() - submittedAt > timeoutMs) {
         proc.child.kill();
 
-        return { done: false, error: lastLine(proc.out) || "login did not finish" };
+        return { done: false, error: lastLine(proc.out) || serverText("loginNotCompleted") };
       }
     }
   })();

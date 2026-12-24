@@ -747,8 +747,8 @@ export declare function elicitationResult(request: ElicitationRequest, response:
         selected?: Array<string>;
     }>;
 }, requestId: string): Record<string, JsonValue>;
-/** True for a `result` frame of any outcome; anything unparsable or of another type is false. */
-export declare function isResultLine(line: string): boolean;
+/** True for the CLI's notice that a background task ended; a text that mentions the name is not. */
+export declare function isTaskNotice(line: string): boolean;
 /** True for the CLI's `background_tasks_changed` frame, the snapshot of its live background tasks;
  *  a tool's text that merely mentions the name is another frame type and is false. */
 export declare function isBackgroundTasksFrame(line: string): boolean;
@@ -944,6 +944,9 @@ export interface KeeperInfo {
     /** Who ended Claude: a kill message from dsh, Claude itself, the keeper crashing, or the keeper's
      *  orphan timer (nobody attached for orphanMs); null while it runs. */
     endedBy: "client" | "child" | "keeper-crash" | "orphan" | null;
+    /** Claude was given a prompt whose result no turn has used. False from a keeper that an older
+     *  plugin started, which does not say. */
+    prompted: boolean;
 }
 /** The keeper record in a spawn directory, or undefined when it is missing or damaged. */
 export declare function readKeeperInfo(dir: string): KeeperInfo | undefined;
@@ -1148,6 +1151,8 @@ export declare class ClaudeProcess {
      *  init frame and an `assistant` frame saying "Compaction canceled."), which the next turn would
      *  otherwise read as its own and draw. */
     interruptMark?: number;
+    /** The interrupt's answer, when it landed with a turn still attached (`dropStoppedTail`). */
+    interruptAnswer?: string;
     /** A `/compact` dsh asked for (`compactOnCli`) is running. It holds `busy` like a turn, but no
      *  turn is reading: a line written to stdin now would start a turn of its own after it. */
     compacting: boolean;
@@ -1174,8 +1179,12 @@ export declare class ClaudeProcess {
      *  reply, so dsh sends them again. Cleared by the next turn, which marks them as sent. */
     cutTurn: boolean;
     /** With `cutTurn`: that turn's prompt is known to be Claude's, or on its way to the box again, so
-     *  no output is needed as proof. Only a hold's record can say so. */
+     *  no output is needed as proof. A hold's record says so, and a keeper's. */
     cutPromptHanded: boolean;
+    /** The messages (`steerKey`) of a turn that a person stopped after they were written. dsh sends
+     *  them again when the turn drew no reply, but the CLI keeps a stopped prompt, in its memory and
+     *  in its transcript (probed on 2.1.356). Cleared by the next turn. */
+    stoppedPrompt: ReadonlySet<string> | undefined;
     /** Set by the idle watchdog when it kills the process. */
     idleKilled: boolean;
     /** The silence it was allowed before that kill: longer while a tool call is out. */
@@ -1293,6 +1302,12 @@ export declare class ClaudeProcess {
      *  queued `result`. A turn that opens now has that turn's `result` still to come, and must read
      *  up to it before the queue is its own. */
     idleTurnOpen(): boolean;
+    /** Called as a turn closes. The answer to its Stop can land in that same moment: `busy` still set,
+     *  so `noteIdleResult` left it to the turn, which reads no more. What is unread up to and with
+     *  that answer is the stopped turn's, and the next turn would draw it as its own. Kept for that
+     *  next turn: the rest of a background reply the stopped turn had not read to its end
+     *  (`staleResults`), and the notice that a background task ended. */
+    dropStoppedTail(): void;
     /** Count buffered `result` events with no turn reading them, so the loop can tell a real reply
      *  from a stale background-task completion. */
     countStaleResults(): number;

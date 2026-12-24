@@ -170,6 +170,13 @@ const START: HoldPosition = { offset: 0, ahead: [] };
 // fake cli took more than half a second to answer and the suite failed for no fault of the code.
 const tick = () => sleep(5);
 
+/** Polls `cond` every 5 ms for up to ten seconds: a reattach waits two of its own first. */
+const until = async (cond: () => boolean) => {
+  for (let i = 0; i < 2000 && !cond(); i++) {
+    await sleep(5);
+  }
+};
+
 // The handle: a prompt written before READY waits and lands after it; output moves the offset by
 // the file's bytes; an ssh that ends without an exit line reattaches from that offset (the test
 // waits out the 2 s delay); the exit line ends the handle with the far exit code, and stderr
@@ -212,7 +219,7 @@ const tick = () => sleep(5);
   assert.deepEqual(offsets, [18, 29]);
   // The ssh drops with no exit line: the CLI is still there, come back from byte 29.
   sshes[0]!.end(255);
-  await sleep(2100);
+  await until(() => sshes.length > 1);
   assert.equal(sshes.length, 2, "reattached once");
   assert.match(sshes[1]!.script, /tail -c \+30 /, "from the offset the last attach reached");
   assert.equal(exited, 0, "a dropped ssh is not an exit");
@@ -249,7 +256,7 @@ const tick = () => sleep(5);
   h.ack?.(0);
   assert.deepEqual(offsets, [8]);
   sshes[0]!.end(255);
-  await sleep(2100);
+  await until(() => sshes.length > 1);
   assert.match(sshes[1]!.script, /tail -c \+9 /, "reattached from the last full line");
   sshes[1]!.out.write(`${READY}\n{"part":2}\n${EXIT}0\n`);
   await tick();
@@ -444,3 +451,5 @@ const sample: SubprocessHandle = fakeRunner().run("true");
 assert.equal(Object.prototype.toString.call(sample.done), "[object Promise]");
 
 console.log("hold ok");
+
+process.exit(0); // the kill script of the last attach may still be in its five-second wait

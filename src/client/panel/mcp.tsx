@@ -21,6 +21,7 @@ import {
   inputStyle,
   pill,
   errorText,
+  shownError,
 } from "../shared.js";
 import type { ClientCtx } from "../shared.js";
 import { t, useLocale } from "../i18n.js";
@@ -169,12 +170,14 @@ export function McpBody({
       setNote(
         t("panel.mcp.nameMsg", {
           name: serverName,
-          msg: r.ok ? t("panel.mcp.reconnectedMsg") : (r.error ?? t("panel.plugins.actionFailed")),
+          msg: r.ok
+            ? t("panel.mcp.reconnectedMsg")
+            : shownError(r.error ?? t("panel.plugins.actionFailed")),
         }),
       );
       await load();
     } catch (error) {
-      setNote(error instanceof Error ? error.message : String(error));
+      setNote(errorText(error));
     } finally {
       setBusy(null);
     }
@@ -224,14 +227,17 @@ export function McpBody({
         void load();
       } else {
         setNote(
-          t("panel.mcp.nameMsg", { name: serverName, msg: r.error ?? t("panel.mcp.loginFailed") }),
+          t("panel.mcp.nameMsg", {
+            name: serverName,
+            msg: shownError(r.error ?? t("panel.mcp.loginFailed")),
+          }),
         );
       }
     } catch (error) {
       setNote(
         t("panel.mcp.nameMsg", {
           name: serverName,
-          msg: error instanceof Error ? error.message : t("panel.mcp.loginFailed"),
+          msg: errorText(error),
         }),
       );
     } finally {
@@ -257,12 +263,12 @@ export function McpBody({
           ? t("panel.mcp.removed", { name: serverName, spawn: spawnNote() })
           : t("panel.mcp.nameMsg", {
               name: serverName,
-              msg: r.error ?? t("panel.plugins.actionFailed"),
+              msg: shownError(r.error ?? t("panel.plugins.actionFailed")),
             }),
       );
       await load();
     } catch (error) {
-      setNote(error instanceof Error ? error.message : String(error));
+      setNote(errorText(error));
     } finally {
       setBusy(null);
     }
@@ -289,12 +295,12 @@ export function McpBody({
         setNote(
           t("panel.mcp.nameMsg", {
             name: serverName,
-            msg: r.error ?? t("panel.plugins.actionFailed"),
+            msg: shownError(r.error ?? t("panel.plugins.actionFailed")),
           }),
         );
       }
     } catch (error) {
-      setNote(error instanceof Error ? error.message : String(error));
+      setNote(errorText(error));
     } finally {
       setBusy(null);
     }
@@ -606,7 +612,7 @@ function McpAddForm({
       );
 
       if (!r.ok) {
-        return setError(r.error ?? t("panel.mcp.addFailed"));
+        return setError(shownError(r.error ?? t("panel.mcp.addFailed")));
       }
 
       setName("");
@@ -618,7 +624,7 @@ function McpAddForm({
       setConnector("");
       onAdded();
     } catch (error_) {
-      setError(error_ instanceof Error ? error_.message : String(error_));
+      setError(errorText(error_));
     } finally {
       setBusy(false);
     }

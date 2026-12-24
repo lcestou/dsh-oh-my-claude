@@ -292,14 +292,14 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
       const record = (await loadSessionRepairs(STATE_DIR)).logs[id];
 
       if (record === undefined || record.verdict !== "unknown") {
-        return json(res, 404, { error: "no refused log recorded for this session" });
+        return json(res, 404, { error: serverText("noRefusedLog") });
       }
 
       const header = (await sessionPersistence.list()).map(headerOf).find((h) => h.id === id);
       const cwd = header?.cwd;
 
       if (!cwd) {
-        return json(res, 404, { error: "dsh does not list this session" });
+        return json(res, 404, { error: serverText("sessionNotListed") });
       }
 
       const dirs = transcriptDirs(cwd);
@@ -378,7 +378,7 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
       const remote = Boolean(box.sshHost);
 
       if (scope !== "session" && remote) {
-        return json(res, 400, { error: "history runs on this box only" });
+        return json(res, 400, { error: serverText("historyLocalOnly") });
       }
 
       const fold = async () => {
@@ -487,11 +487,11 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
       // project directories and never reads `cwd`, so refusing it because the panel's
       // workspace filter happens to name a remote one blocks a search that would work.
       if (scope === "workspace" && workspaceAt(cwd) !== undefined) {
-        return json(res, 400, { error: "search runs on this box only" });
+        return json(res, 400, { error: serverText("searchLocalOnly") });
       }
 
       if (searching) {
-        return json(res, 429, { error: "a search is already running" });
+        return json(res, 429, { error: serverText("searchRunning") });
       }
 
       searching = true;
@@ -723,7 +723,7 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
         return;
       }
 
-      return json(res, 404, { error: "transcript not found" });
+      return json(res, 404, { error: serverText("transcriptNotFound") });
     }
 
     // Same lookup as /transcript, answered as one Markdown document for reading or sharing
@@ -765,7 +765,7 @@ export function transcriptsRoutes(c: RouteCtx): RouteHandler {
         return json(res, 502, { error: errorText(error) });
       }
 
-      return json(res, 404, { error: "transcript not found" });
+      return json(res, 404, { error: serverText("transcriptNotFound") });
     }
 
     return UNHANDLED;

@@ -25,6 +25,7 @@ import {
   sortSkillCosts,
   errorText,
   stateText,
+  shownError,
 } from "../shared.js";
 import type { ClientCtx, SkillState, UsageBreakdownReply } from "../shared.js";
 import { t, useLocale } from "../i18n.js";
@@ -151,7 +152,7 @@ export function PluginManagerBlock({
       );
 
       if (!r.ok) {
-        setError(r.error ?? t("panel.plugins.actionFailed"));
+        setError(shownError(r.error ?? t("panel.plugins.actionFailed")));
 
         return false;
       }
@@ -161,7 +162,7 @@ export function PluginManagerBlock({
 
       return true;
     } catch (error_) {
-      setError(error_ instanceof Error ? error_.message : String(error_));
+      setError(errorText(error_));
 
       return false;
     } finally {
@@ -221,7 +222,9 @@ export function PluginManagerBlock({
           </div>
         )}
         {plugins.length === 0 && marketplaces.length === 0 && (
-          <span style={{ ...meta, fontSize: 12 }}>{t("panel.plugins.empty")}</span>
+          <span style={{ ...meta, fontSize: 12, whiteSpace: "normal" }}>
+            {t("panel.plugins.empty")}
+          </span>
         )}
         {plugins.map((p) => (
           <div key={p.key} style={{ display: "flex", gap: 8, alignItems: "center" }}>
@@ -494,7 +497,7 @@ export function SkillsBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
       setSaved(body.text);
       setMtime(body.mtime);
     } catch (error) {
-      setErr(error instanceof Error ? error.message : String(error));
+      setErr(errorText(error));
     }
   };
 
@@ -521,7 +524,7 @@ export function SkillsBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
       note(r.live === true);
       refresh();
     } catch (error) {
-      setErr(error instanceof Error ? error.message : String(error));
+      setErr(errorText(error));
     } finally {
       setBusy("");
     }
@@ -556,7 +559,7 @@ export function SkillsBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
       await openEdit(r.path, name);
       setCreating(false);
     } catch (error) {
-      setErr(error instanceof Error ? error.message : String(error));
+      setErr(errorText(error));
     } finally {
       setBusy("");
     }
@@ -579,7 +582,7 @@ export function SkillsBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
       note(r.live === true);
       refresh();
     } catch (error) {
-      setErr(error instanceof Error ? error.message : String(error));
+      setErr(errorText(error));
     } finally {
       setBusy("");
     }
@@ -602,7 +605,7 @@ export function SkillsBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
       note(r.live === true);
       refresh();
     } catch (error) {
-      setErr(error instanceof Error ? error.message : String(error));
+      setErr(errorText(error));
     } finally {
       setBusy("");
     }
@@ -847,7 +850,7 @@ export function SkillsBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
           </div>
         </div>
       )}
-      {skills.length === 0 && (
+      {skills.length === 0 && err === "" && (
         <span
           data-omc-skills-none=""
           style={{ ...meta, padding: "2px 0", display: "block", whiteSpace: "normal" }}

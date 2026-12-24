@@ -35,6 +35,7 @@ import { StarterCard } from "./settings-card.js";
 import { holdTimer } from "./hold-timer.js";
 import type { HoldTimer } from "./hold-timer.js";
 import { isNode } from "./dom-guards.js";
+import { updateRunEnd } from "../update.js";
 
 /** Slot wrapper: reads the live draft through dsh's own input hook before handing the card its props.
  *  The hook comes in as a prop, so the read has to happen in a component dsh renders, not in the
@@ -384,7 +385,7 @@ export function SteerCard({
       setFailed({
         id,
         text: t("main.steer.error", {
-          error: error instanceof Error ? error.message : String(error),
+          error: errorText(error),
         }),
       });
     } finally {
@@ -664,14 +665,14 @@ export function SteerCard({
 export function CompactCard({
   percent,
   tokens,
-  refused,
+  error,
   onCompact,
   onDismiss,
 }: {
   percent: number;
   tokens: number;
-  /** The last Compact did not reach the session: the card is back and says so. */
-  refused: boolean;
+  /** Why the last press sent nothing; "" when there is nothing to say. */
+  error: string;
   onCompact: () => void;
   onDismiss: () => void;
 }) {
@@ -700,11 +701,6 @@ export function CompactCard({
         </span>
         <span style={{ flex: "1 1 14em", minWidth: 0 }}>
           {t("main.compact.full", { percent: Math.floor(percent), tokens: kTokens(tokens) })}
-          {refused && (
-            <span role="alert" style={{ display: "block", color: T.err }}>
-              {t("main.compact.failed")}
-            </span>
-          )}
         </span>
         <span style={{ display: "flex", alignItems: "center", gap: 8, marginLeft: "auto" }}>
           <button
@@ -740,6 +736,15 @@ export function CompactCard({
           </button>
         </span>
       </div>
+      {error !== "" && (
+        <div
+          role="alert"
+          data-omc-compact-error=""
+          style={{ color: T.err, fontSize: 12, marginTop: 4 }}
+        >
+          {t("main.compact.failed", { error })}
+        </div>
+      )}
     </div>
   );
 }
@@ -999,6 +1004,7 @@ interface UpdateOutcome {
   from: string | null;
   to: string | null;
   note?: string;
+  failed?: boolean;
 }
 
 /** The card above the composer when a newer Claude Code is out for the box this session runs on.
@@ -1066,6 +1072,13 @@ export function ClaudeUpdateCard({
     let live = true;
     const startedAt = Date.now();
 
+    /** Ends the wait after 200 s, whether the box still says busy or stopped answering at all. */
+    const giveUpLate = () => {
+      if (live && Date.now() - startedAt > 200_000) {
+        fail(t("main.update.noAnswer200"));
+      }
+    };
+
     const tick = async () => {
       try {
         const s = await readJson<{ busy: boolean; log: Array<UpdateOutcome> }>(await fetch(url));
@@ -1075,9 +1088,7 @@ export function ClaudeUpdateCard({
         }
 
         if (s.busy) {
-          if (Date.now() - startedAt > 200_000) {
-            fail(t("main.update.noAnswer200"));
-          }
+          giveUpLate();
 
           return;
         }
@@ -1091,9 +1102,10 @@ export function ClaudeUpdateCard({
         }
 
         setOutcome(last);
-        setPhase(last.ok ? "done" : last.to !== null && last.note ? "declined" : "failed");
+        setPhase(updateRunEnd(last));
       } catch {
-        // a missed poll is retried on the next tick
+        // a missed poll is retried on the next tick, up to the same limit
+        giveUpLate();
       }
     };
 

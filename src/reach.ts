@@ -8,6 +8,7 @@
  * read as one ssh error string in the row.
  */
 import { stringOf, isRec } from "./decode.js";
+import { serverText } from "./locale.js";
 import type { SshBox } from "./sessions.js";
 
 export type ReachStage =
@@ -314,11 +315,11 @@ export function validateTailnetJoin(raw: {
   const authKey = (stringOf(raw.authKey) ?? "").trim();
 
   if (loginServer && !/^https?:\/\/[A-Za-z0-9.:_-]+(\/[A-Za-z0-9._/-]*)?$/.test(loginServer)) {
-    return { error: "login server must be an http(s) URL" };
+    return { error: serverText("tailscaleServer") };
   }
 
   if (authKey && !/^[A-Za-z0-9_+/=.-]{8,200}$/.test(authKey)) {
-    return { error: "that does not look like a pre-auth key" };
+    return { error: serverText("tailscaleKey") };
   }
 
   return { value: { loginServer, authKey } };

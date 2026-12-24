@@ -110,3 +110,5 @@ a.processes.delete(registryKey("claude-code", "cr1"));
   assert.ok(Date.now() - live.lastUsed < 1000, "the revive refreshed lastUsed");
   c.processes.delete(registryKey("claude-code", "cr3"));
 }
+
+process.exit(0); // the fake never answers `list_models`, whose 10 s timer would hold the run open

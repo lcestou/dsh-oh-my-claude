@@ -148,8 +148,15 @@ assert.equal(!noHeader.ok && noHeader.retryAfterMs, 60_000);
   const reply = (status: number, json: () => Promise<object> = async () => ({})) =>
     readUsage(async () => ({ status, json }), home);
 
-  assert.deepEqual(await reply(401), { ok: false, error: "login expired: run claude auth login" });
-  assert.deepEqual(await reply(503), { ok: false, error: "HTTP 503" });
+  assert.deepEqual(await reply(401), {
+    ok: false,
+    loggedOut: true,
+    error: "login expired: run claude auth login",
+  });
+  assert.deepEqual(await reply(503), {
+    ok: false,
+    error: "Anthropic answered with an error (HTTP 503)",
+  });
 
   const html = await reply(200, async () => {
     throw new SyntaxError("Unexpected token <");
@@ -618,7 +625,7 @@ console.log("breakdown-cache ok");
   );
 
   const bare = await fresh(home);
-  assert.deepEqual(!bare.ok && bare.error, "usage endpoint rate limited");
+  assert.match(bare.ok ? "" : bare.error, /^Anthropic limits how often/);
 
   // repeated 429s back off longer, up to a ceiling; a long Retry-After wins
   assert.equal(backoffMs(undefined, 1), 60_000);
@@ -632,11 +639,13 @@ console.log("breakdown-cache ok");
     writeFileSync(join(second, ".credentials.json"), readFileSync(join(home, ".credentials.json")));
     let disk = "";
     let writes = 0;
+    let landed = 0;
 
     const slowFirst = async (_file: string, value: unknown) => {
       const text = JSON.stringify(value);
       await sleep(writes++ === 0 ? 50 : 0);
       disk = text;
+      landed++;
     };
 
     const ok = async () => ({
@@ -646,7 +655,9 @@ console.log("breakdown-cache ok");
 
     const both = createUsageReader(join(dir, "order.json"), ok, () => clock, slowFirst);
     await Promise.all([both(home), both(second)]);
-    await sleep(120);
+
+    await until(() => landed > 1);
+
     assert.equal(writes, 2);
     // every login's reply, not just the slow first write's snapshot (which predates the second reply)
     const onDisk: Record<string, UsageMemo> = JSON.parse(disk).entries;

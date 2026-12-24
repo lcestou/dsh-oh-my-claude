@@ -169,6 +169,14 @@ const GUARDED_FLAGS = [
   "--strict-mcp-config",
 ];
 
+/** The flags of `GUARDED_FLAGS` that `--help` stopped listing: a Claude Code update dropped or hid
+ *  them, so sessions run without what they did. Empty when the probe gave no answer.
+ *  `--thinking-display` has never been listed. */
+export const missingFlags = (flags: Set<string> | null): Array<string> =>
+  flags === null
+    ? []
+    : GUARDED_FLAGS.filter((flag) => flag !== "--thinking-display" && !flags.has(flag));
+
 /** The flag in `error: unknown option '--x'`, however the CLI wrapped the line. */
 export function unknownFlagIn(text: string): string | undefined {
   return /unknown option '(--[a-zA-Z][\w-]*)'/.exec(text)?.[1];
@@ -643,7 +651,7 @@ export function buildArgs({
       url: mcp.url,
       headers: { [KEY_HEADER]: `\${${KEY_ENV}}` },
       // Under `isolate` the per-server field would otherwise cut isolate's longer limit back to the
-      // hour: the CLI takes this field over MCP_TOOL_TIMEOUT for the server's total too.
+      // 70 minutes: the CLI takes this field over MCP_TOOL_TIMEOUT for the server's total too.
       timeout: Number((config.isolate ? ISOLATED_ENV : CHILD_ENV).MCP_TOOL_TIMEOUT),
     };
 

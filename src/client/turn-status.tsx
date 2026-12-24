@@ -28,7 +28,6 @@ import { openStream, pollEvery, streamOpening, streamSession, subscribe } from "
 import type { LiveTurnBody } from "./events.js";
 import { useHintFlag } from "./hints.js";
 import { changedElements, onBodyMutation, pageIsDark, setText } from "./dom.js";
-import type { Face } from "./dom.js";
 import type { SettingsFile } from "./boxes.js";
 import { isObj } from "./boxes.js";
 import {
@@ -294,13 +293,13 @@ type LabelFace = Pick<
   "fontSize" | "fontWeight" | "fontFamily" | "lineHeight" | "letterSpacing"
 >;
 
-/** The last face read, and the page state it was read under. */
-let faceCache: { key: string; face: LabelFace } | undefined;
+/** Every face read, by the kind of row and the page state it was read under. */
+const faceCache = new Map<string, LabelFace>();
 
-/** Forget the cached face, for a resize that may cross a media query dsh sizes its text by. Reading
+/** Forget the cached faces, for a resize that may cross a media query dsh sizes its text by. Reading
  *  the viewport width into the key instead would itself force a layout. */
 const forgetFace = () => {
-  faceCache = undefined;
+  faceCache.clear();
 };
 
 /**
@@ -328,8 +327,10 @@ const labelFace = (row: HTMLElement, label: HTMLElement): LabelFace => {
     document.body.style.cssText,
   ].join("|");
 
-  if (faceCache?.key === key) {
-    return faceCache.face;
+  const known = faceCache.get(key);
+
+  if (known) {
+    return known;
   }
 
   const c = getComputedStyle(shimmer ?? label);
@@ -342,7 +343,7 @@ const labelFace = (row: HTMLElement, label: HTMLElement): LabelFace => {
     letterSpacing: c.letterSpacing,
   };
 
-  faceCache = { key, face };
+  faceCache.set(key, face);
 
   return face;
 };
@@ -1379,12 +1380,7 @@ const CLOSING_MARK = "data-omc-turn-closing";
  * pass stops visiting it. Writes only when the text changes, since every write is a mutation the
  * observer brings straight back here.
  */
-const paintClosing = (
-  group: HTMLElement,
-  sessionId: string,
-  newest: boolean,
-  faceOf: (label: HTMLElement) => Face,
-): void => {
+const paintClosing = (group: HTMLElement, sessionId: string, newest: boolean): void => {
   if (group.querySelector(":scope > [data-omc-turn-line]") !== null) {
     return;
   }
@@ -1432,7 +1428,7 @@ const paintClosing = (
     line.setAttribute(CLOSING_MARK, "1");
     // Copied from dsh's label, as the running line does: a sibling inherits the button's type, not
     // the label's, and would read at a different size from the text it replaces.
-    const face = faceOf(label);
+    const face = labelFace(group, label);
     line.style.fontSize = face.fontSize;
     line.style.fontWeight = face.fontWeight;
     line.style.fontFamily = face.fontFamily;
@@ -1624,23 +1620,10 @@ export function watchTurnStatus(ctx: ClientCtx) {
       return;
     }
 
-    // Every label shares one face: read it once per pass, before this pass writes anything, so a
-    // page opening on fifty finished turns recalculates style once rather than once per turn.
-    let face: Face | undefined;
-
-    const faceOf = (label: HTMLElement): Face => {
-      if (face === undefined) {
-        const { fontSize, fontWeight, fontFamily, lineHeight } = getComputedStyle(label);
-        face = { fontSize, fontWeight, fontFamily, lineHeight };
-      }
-
-      return face;
-    };
-
     for (const group of document.querySelectorAll<HTMLElement>(
       `button[data-turn-process]:not([${CLOSED_MARK}])`,
     )) {
-      paintClosing(group, sid, group === newestGroup, faceOf);
+      paintClosing(group, sid, group === newestGroup);
     }
   };
 

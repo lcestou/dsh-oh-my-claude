@@ -13,20 +13,21 @@
  * exits) but no turn uses it, and without this the reply it read was gone after the restart
  * (automagik#62). A client without acks gets the old behavior: a line it was sent is gone.
  */
-import { isRec } from "./decode.js";
+import { isPromptLine, isRec, isResultLine } from "./decode.js";
+import { readLines } from "./read-lines.js";
 import { spawn } from "node:child_process";
 import {
   appendFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
 import type { Socket } from "node:net";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
 import { SOCKET_PATH_MAX } from "./keeper-socket.js";
 
 const BUFFER_LINES = 20_000; // ~ a long tool-heavy turn; older lines drop with a notice line
@@ -170,6 +171,15 @@ function main(dir: string) {
   const buffer: Array<string> = [];
   /** Stdout lines sent to an acknowledging client and not acknowledged yet, by number, in order. */
   const unacked = new Map<number, string>();
+  /** Numbers of the lines in `unacked` that end a turn. */
+  const results = new Set<number>();
+  /** A user message reached Claude and no result has been used since, as `HoldMail.prompted` says
+   *  for a box: the next dsh must not send it again out of its own log. Only for a client that
+   *  acknowledges, as nothing would clear it for another. */
+  let prompted = false;
+  /** The last stdout line there was when that message was written. A result up to it ends an older
+   *  turn, one Claude ran on its own, and says nothing about this message. */
+  let promptedAfter = 0;
   let lastOut = 0;
   let dropped = 0;
   const attached = () => client !== undefined && !client.destroyed;
@@ -238,6 +248,7 @@ function main(dir: string) {
   // A stdout line goes out numbered. Detached, it waits in `unacked` like a sent one, so a replay
   // keeps one order; sent to a client that acknowledges, it stays until acknowledged.
   const sendOut = (text: string) => {
+    const ends = text.includes('"type":"result"') && isResultLine(text);
     const line = `${JSON.stringify({ t: "out", line: text, n: ++lastOut })}\n`;
 
     if (live()) {
@@ -254,13 +265,17 @@ function main(dir: string) {
       const oldest = unacked.keys().next().value;
 
       if (oldest !== undefined) {
-        unacked.delete(oldest);
+        used(oldest);
       }
 
       dropped++;
     }
 
     unacked.set(lastOut, line);
+
+    if (ends) {
+      results.add(lastOut);
+    }
   };
 
   /** Set by this keeper's first write of keeper.json; until then the file is the previous keeper's. */
@@ -298,7 +313,7 @@ function main(dir: string) {
     }
 
     writeFileSync(
-      infoPath,
+      `${infoPath}.tmp`,
       JSON.stringify({
         pid: process.pid,
         claudePid: child.pid,
@@ -308,18 +323,44 @@ function main(dir: string) {
         // Why Claude ended, for the boot that finds this keeper dead: "client" means a kill
         // message from dsh, "child" means Claude exited on its own.
         endedBy,
+        prompted,
       }),
     );
+    // Renamed into place: a dsh that boots while it is written would drop a half-written record's
+    // keeper, and Claude with it.
+    renameSync(`${infoPath}.tmp`, infoPath);
     claimed = true;
+  };
+
+  /** Record that Claude has a prompt, or that its answer was used. */
+  const setPrompted = (now: boolean) => {
+    if (prompted === now) {
+      return;
+    }
+
+    prompted = now;
+
+    try {
+      writeInfo();
+    } catch (error) {
+      log(`keeper.json: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+
+  /** Forget stdout line `n`: a turn used it, or the buffer has no room for it. */
+  const used = (n: number) => {
+    unacked.delete(n);
+
+    if (results.delete(n) && n > promptedAfter) {
+      setPrompted(false);
+    }
   };
 
   log(`start pid=${process.pid} claudePid=${child.pid}`);
   writeInfo();
 
-  createInterface({ input: child.stdout, crlfDelay: Infinity }).on("line", sendOut);
-  createInterface({ input: child.stderr, crlfDelay: Infinity }).on("line", (line) =>
-    send({ t: "err", line }),
-  );
+  readLines(child.stdout, sendOut);
+  readLines(child.stderr, (line) => send({ t: "err", line }));
   // `close`, not `exit`: `exit` fires before stdout and stderr are drained, and the reader above
   // emits their remaining lines after it. dsh ends its stream on `t:"exit"`, so a turn whose final
   // `result` frame is still in the pipe would lose it and end as "claude exited 0: no output".
@@ -356,7 +397,7 @@ function main(dir: string) {
         armOrphan();
       }
     });
-    createInterface({ input: sock, crlfDelay: Infinity }).on("line", (raw) => {
+    readLines(sock, (raw) => {
       // The only client is this plugin's attachKeeper; fields are checked before use.
       let got: unknown;
 
@@ -393,6 +434,7 @@ function main(dir: string) {
 
         if (!clientAcks) {
           unacked.clear();
+          results.clear();
         }
 
         for (const l of buffer) {
@@ -407,11 +449,16 @@ function main(dir: string) {
         }
       } else if (msg.t === "ack" && typeof msg.n === "number") {
         if (client === sock) {
-          unacked.delete(msg.n);
+          used(msg.n);
         }
       } else if (msg.t === "in" && typeof msg.line === "string") {
         if (!exit) {
           child.stdin.write(msg.line);
+
+          if (isPromptLine(msg.line)) {
+            promptedAfter = lastOut;
+            setPrompted(clientAcks);
+          }
         }
       } else if (msg.t === "kill") {
         log(`kill`);

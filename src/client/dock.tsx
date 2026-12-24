@@ -13,6 +13,8 @@ import {
   isClaudeSession,
   claudeProviderOf,
   DOCK_CARD,
+  errorText,
+  shownError,
   readJson,
 } from "./shared.js";
 import type { ClientCtx } from "./shared.js";
@@ -530,7 +532,7 @@ export function AsideBubble({
   const compactAt = compactThreshold(compactAtHint);
   const [context, setContext] = useState<{ percentage: number; totalTokens: number } | null>(null);
   const [compactDismissed, setCompactDismissed] = useState(-1);
-  const [compactRefused, setCompactRefused] = useState(false);
+  const [compactError, setCompactError] = useState("");
   useEffect(() => {
     let live = true;
     // Each compaction is pushed: a read sent before one answers with the figure it replaced.
@@ -673,13 +675,14 @@ export function AsideBubble({
     return null;
   }
 
-  /** Sends Compact and puts the card away; a refusal brings it back with a line. Never rejects. */
+  /** Sends Compact and puts the card away; a refusal brings it back with the reason: the route
+   *  answers 200 with `ok: false` for a session it cannot reach. Never rejects. */
   const compact = async () => {
-    setCompactRefused(false);
+    setCompactError("");
     setCompactDismissed(compactBucket);
 
     try {
-      const r = await readJson<{ ok: boolean }>(
+      const r = await readJson<{ ok: boolean; error?: string }>(
         await fetch(`${ROUTE}/compact`, {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -690,11 +693,12 @@ export function AsideBubble({
       if (r.ok) {
         return;
       }
-    } catch {
-      // the line below says it
+
+      setCompactError(r.error ?? t("common.unknownError"));
+    } catch (error) {
+      setCompactError(errorText(error));
     }
 
-    setCompactRefused(true);
     setCompactDismissed(-1);
   };
 
@@ -709,7 +713,7 @@ export function AsideBubble({
   };
 
   const copy = (it: AsideItem) => {
-    const text = it.answer ?? it.error ?? it.question;
+    const text = it.answer ?? (it.error === undefined ? it.question : shownError(it.error));
     // A refused clipboard write shows no Copied mark and nothing else.
     void (async () => {
       try {
@@ -814,7 +818,7 @@ export function AsideBubble({
         <CompactCard
           percent={compactCard.percentage}
           tokens={compactCard.totalTokens}
-          refused={compactRefused}
+          error={compactError}
           onCompact={() => void compact()}
           onDismiss={() => setCompactDismissed(compactBucket)}
         />
@@ -936,7 +940,7 @@ export function AsideBubble({
                     {t("main.aside.thinking")}
                   </div>
                 ) : it.error ? (
-                  <div style={{ color: T.err, fontSize: 12 }}>{it.error}</div>
+                  <div style={{ color: T.err, fontSize: 12 }}>{shownError(it.error)}</div>
                 ) : (
                   <div style={{ color: T.text, fontSize: 13, whiteSpace: "pre-wrap" }}>
                     {it.answer}

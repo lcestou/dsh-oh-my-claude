@@ -17,7 +17,7 @@ import { delimiter, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PassThrough, Writable } from "node:stream";
 import type { Readable } from "node:stream";
-import { createInterface } from "node:readline";
+import { readLines } from "./read-lines.js";
 import type {
   AskUserQuestionItem,
   ImageAttachmentRef,
@@ -28,7 +28,7 @@ import type { ContextSizes, ContextSource } from "./context-sources.js";
 import { STATE_DIR } from "./state.js";
 import { SOCKET_PATH_MAX, keeperSocketPath } from "./keeper-socket.js";
 import { isWebUrl } from "./web-url.js";
-import { isJsonValue, isRec, stringOf } from "./decode.js";
+import { isJsonValue, isRec, isResultLine, stringOf } from "./decode.js";
 import { SLICE_NAME } from "./subagent-hints.js";
 import { ScheduleHolds } from "./schedule-hold.js";
 
@@ -76,7 +76,9 @@ function toolResultBlockText(b: unknown): string {
  *  given, only `cli` is rewritten to sdk-cli in print mode, and an unknown one counts as `other` in
  *  its telemetry and as the plain CLI everywhere else. */
 export const CHILD_ENV = {
-  MCP_TOOL_TIMEOUT: "3600000",
+  // Past the hour dsh lets `wait_agent` wait: at exactly that, a full wait ended as a failed call,
+  // and took the calls made beside it along.
+  MCP_TOOL_TIMEOUT: "4200000",
   CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING: "1",
   CLAUDE_CODE_ENTRYPOINT: "dsh-oh-my-claude",
   // The CLI stops suggesting the next prompt once any plan window passes its 75% warning (its
@@ -1713,12 +1715,16 @@ export function elicitationResult(
   return Object.keys(content).length > 0 ? { action: "accept", content } : { action: "cancel" };
 }
 
-/** True for a `result` frame of any outcome; anything unparsable or of another type is false. */
-export function isResultLine(line: string): boolean {
+/** True for the CLI's notice that a background task ended; a text that mentions the name is not. */
+export function isTaskNotice(line: string): boolean {
+  if (!line.includes("task_notification")) {
+    return false;
+  }
+
   try {
     const parsed: unknown = JSON.parse(line);
 
-    return isRec(parsed) && parsed.type === "result";
+    return isRec(parsed) && parsed.type === "system" && parsed.subtype === "task_notification";
   } catch {
     return false;
   }
@@ -2133,6 +2139,9 @@ export interface KeeperInfo {
   /** Who ended Claude: a kill message from dsh, Claude itself, the keeper crashing, or the keeper's
    *  orphan timer (nobody attached for orphanMs); null while it runs. */
   endedBy: "client" | "child" | "keeper-crash" | "orphan" | null;
+  /** Claude was given a prompt whose result no turn has used. False from a keeper that an older
+   *  plugin started, which does not say. */
+  prompted: boolean;
 }
 
 /** The keeper record in a spawn directory, or undefined when it is missing or damaged. */
@@ -2164,6 +2173,7 @@ export function readKeeperInfo(dir: string): KeeperInfo | undefined {
         p.endedBy === "orphan"
           ? p.endedBy
           : null,
+      prompted: p.prompted === true,
     };
   } catch {
     return undefined;
@@ -2345,7 +2355,7 @@ export function attachKeeper(dir: string, timeoutMs = 5000): Promise<SubprocessH
           resolveDone?.({ exitCode: code, signal });
         };
 
-        createInterface({ input: sock, crlfDelay: Infinity }).on("line", (raw) => {
+        readLines(sock, (raw) => {
           // The peer is this plugin's keeper.ts; each field is checked before use.
           let msg: Record<string, unknown>;
 
@@ -2795,6 +2805,8 @@ export class ClaudeProcess {
    *  init frame and an `assistant` frame saying "Compaction canceled."), which the next turn would
    *  otherwise read as its own and draw. */
   interruptMark?: number;
+  /** The interrupt's answer, when it landed with a turn still attached (`dropStoppedTail`). */
+  interruptAnswer?: string;
   /** A `/compact` dsh asked for (`compactOnCli`) is running. It holds `busy` like a turn, but no
    *  turn is reading: a line written to stdin now would start a turn of its own after it. */
   compacting: boolean = false;
@@ -2821,8 +2833,12 @@ export class ClaudeProcess {
    *  reply, so dsh sends them again. Cleared by the next turn, which marks them as sent. */
   cutTurn: boolean = false;
   /** With `cutTurn`: that turn's prompt is known to be Claude's, or on its way to the box again, so
-   *  no output is needed as proof. Only a hold's record can say so. */
+   *  no output is needed as proof. A hold's record says so, and a keeper's. */
   cutPromptHanded: boolean = false;
+  /** The messages (`steerKey`) of a turn that a person stopped after they were written. dsh sends
+   *  them again when the turn drew no reply, but the CLI keeps a stopped prompt, in its memory and
+   *  in its transcript (probed on 2.1.356). Cleared by the next turn. */
+  stoppedPrompt: ReadonlySet<string> | undefined = undefined;
   /** Set by the idle watchdog when it kills the process. */
   idleKilled: boolean = false;
   /** The silence it was allowed before that kill: longer while a tool call is out. */
@@ -2914,9 +2930,8 @@ export class ClaudeProcess {
     this.child.stderr?.on("data", (d) => {
       this.stderr = (this.stderr + d).slice(-2000);
     });
-    const rl = createInterface({ input: this.child.stdout, crlfDelay: Infinity });
     let lineIndex = 0;
-    rl.on("line", (line) => {
+    readLines(this.child.stdout, (line) => {
       const index = lineIndex++;
       // The CLI's own mode changes (EnterPlanMode, an approved plan) reach the plugin only here;
       // the bridge's plan-mode gate reads liveMode. The frame still queues as before.
@@ -3214,6 +3229,7 @@ export class ClaudeProcess {
       }
 
       this.interruptMark = undefined;
+      this.interruptAnswer = this.busy ? line : undefined;
 
       return;
     }
@@ -3344,6 +3360,51 @@ export class ClaudeProcess {
     }
 
     return open;
+  }
+
+  /** Called as a turn closes. The answer to its Stop can land in that same moment: `busy` still set,
+   *  so `noteIdleResult` left it to the turn, which reads no more. What is unread up to and with
+   *  that answer is the stopped turn's, and the next turn would draw it as its own. Kept for that
+   *  next turn: the rest of a background reply the stopped turn had not read to its end
+   *  (`staleResults`), and the notice that a background task ended. */
+  dropStoppedTail() {
+    const at = this.interruptAnswer ? this.queue.lines.lastIndexOf(this.interruptAnswer) : -1;
+    this.interruptAnswer = undefined;
+
+    if (at === -1) {
+      return;
+    }
+
+    const unread = this.queue.lines.splice(0, at + 1);
+
+    const older = unread
+      .slice(0, at)
+      .flatMap((l, i) => (typeof l === "string" && isResultLine(l) ? [i] : []))
+      .slice(0, this.staleResults);
+
+    const keepTo = older.at(-1) ?? -1;
+    const kept: typeof unread = [];
+    const keptIndexes: Array<number> = [];
+
+    for (const [i, line] of unread.entries()) {
+      const keep = i <= keepTo || (typeof line === "string" && isTaskNotice(line));
+
+      if (keep) {
+        kept.push(line);
+      }
+
+      // An injected line is an object and has no index of its own.
+      const index = typeof line === "string" ? this.queuedIndexes.shift() : undefined;
+
+      if (index !== undefined && keep) {
+        keptIndexes.push(index);
+      } else if (index !== undefined) {
+        this.used(index);
+      }
+    }
+
+    this.queue.lines.unshift(...kept);
+    this.queuedIndexes.unshift(...keptIndexes);
   }
 
   /** Count buffered `result` events with no turn reading them, so the loop can tell a real reply

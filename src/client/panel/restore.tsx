@@ -14,6 +14,7 @@ import {
   isOwnedActive,
   matchesQuery,
   openHere,
+  errorText,
 } from "../shared.js";
 import type { ClientCtx, SessionData } from "../shared.js";
 import { t, useLocale } from "../i18n.js";
@@ -51,7 +52,7 @@ function TranscriptRow({
     } catch (error_) {
       setError(
         t("panel.restore.failed", {
-          error: error_ instanceof Error ? error_.message : String(error_),
+          error: errorText(error_),
         }),
       );
     } finally {
@@ -242,7 +243,7 @@ export function SessionRepairsNotice({
       // dsh id, as the Restore tab's rows do; the route names the transcript for that.
       await openHere(ctx, { id: seeded.transcriptId ?? id, dsh: { id } }, cwd);
     } catch (error) {
-      setRowError({ id, text: error instanceof Error ? error.message : String(error) });
+      setRowError({ id, text: errorText(error) });
     } finally {
       setBusyId(null);
     }

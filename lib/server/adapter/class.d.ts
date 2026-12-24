@@ -1634,6 +1634,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** Reap the idle, then kill the longest-idle settled processes until a spawn fits under
      *  maxProcesses. Before each spawn only: the cap is room for the next process, not a target. */
     evict(): void;
+    /** `messages` without a prompt that was stopped before it drew a reply. dsh lists it again beside
+     *  whatever comes next, and an aside or a terminal's turn must not start that work again. */
+    private withoutStopped;
     /**
      * How this dsh request continues the session's Claude process, if at all:
      * - `relay`: parked on relayed tool call(s) and dsh brought every result: answer them, keep going.
