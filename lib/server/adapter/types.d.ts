@@ -259,6 +259,9 @@ export interface PermissionModeInfo {
     /** The next turn respawns the running process in `mode`: a Bypass pick the process cannot take
      *  live, because it was not launched in bypass. False with no process. */
     respawns: boolean;
+    /** Set while the mode is in force and the disk has not taken it: the text that says so. Not an
+     *  `error`, which reads as a pick that did not count. */
+    unsaved?: string;
 }
 export interface PermissionModeReply extends PermissionModeInfo {
     /** A live process was told; false when the override only applies at the next spawn. */

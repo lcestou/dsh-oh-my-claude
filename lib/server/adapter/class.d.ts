@@ -23,7 +23,7 @@ import { Translator } from "../translator.js";
 import type { UntrustedFolder } from "./trust.js";
 import type { StoppedTasks } from "./stopped-tasks.js";
 import type { FallbackRecord, SuggestionRow, LiveTask, LiveTaskPatch, HookRun } from "../translator.js";
-import type { FinishReason } from "@deepseek-ai/dsh-llm";
+import type { FinishReason, LlmFailure } from "@deepseek-ai/dsh-llm";
 import type { ClaudeProcessSpec, RelayResult, TurnPrep } from "../process.js";
 import type { Config } from "./config.js";
 import type { CustomModel } from "./config.js";
@@ -82,6 +82,13 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** Messages (`steerKey`) by session that a Stop took back before Claude began them. They go out
      *  with the next prompt, also through a new process: the person may write again an hour later. */
     takenBack: Map<string, ReadonlySet<string>>;
+    /** By session, the calls whose results its Claude never read, as it died while dsh ran them, and
+     *  how it ended. They go to the next Claude with the next prompt, or it would run those commands
+     *  again. Kept until then: dsh has no way to delete a session, and an archived one can come back. */
+    readonly unheard: Map<string, {
+        calls: ReadonlySet<string>;
+        failure: LlmFailure;
+    }>;
     /** Per session cut by a restart, the wait for the notice that continues it. */
     reattaching: Map<string, Promise<boolean>>;
     processes: Map<string, ClaudeProcess>;
@@ -905,6 +912,11 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** The body of `setPermissionMode` without the publish: every return path, refused or applied,
      *  ends in the same event so the capsule reads the mode the process is really in. */
     private applyPermissionMode;
+    /** How long until a permission mode the disk did not take is tried again. */
+    modeRetryMs: number;
+    /** A pick as `modeSaves` takes it. A full disk must not keep a person from holding Claude back, so
+     *  one that is no wider than the mode in force counts without being saved. */
+    private modePick;
     /** Ask a running Claude for a mode. Without its yes nobody knows where it is, since a late answer
      *  may still move it: `askedMode` is emptied then, so the next pick, report or turn asks again
      *  whatever it wants. One that asked meanwhile has the last word. */
@@ -916,6 +928,7 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * changes nothing leaves Claude where it is. A plan mode Claude entered by itself is stricter
      * than any shield but read-only and is left alone; the CLI's report that it left (`onMode`) comes
      * back here. Bypass cannot be given to a process not launched in it: the next turn respawns.
+     * Every way out tells the windows: what they show moves with the shield, also with no Claude to ask.
      */
     followShield(sessionId: string): Promise<void>;
     /**
@@ -1786,6 +1799,13 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * the turn that owns them, and clearing them from here could drop a turn that is still running.
      */
     forgetSession(sessionId: string): void;
+    /** What a session's Claude told this adapter: `forgetSession` without the config, which a
+     *  `prepare` still running may have recorded for the process it is about to start. */
+    private forgetReports;
+    /** Forget what is left of sessions whose Claude ended by itself (a crash, a kill, out of memory)
+     *  or was ended by a turn that failed: no reaper sees those. Not at the exit itself, as the turn
+     *  that lost its Claude still reads some of it, and the page reads the rest when it stops. */
+    private forgetEnded;
     /** The session id inside a registry key this adapter owns. */
     private ownSessionId;
     /** Whether Claude is in the middle of a turn that dsh has none open for, as after a restart until
@@ -1903,6 +1923,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  for the tool's answer, and the next message brings it. A CLI that does not report where the
      *  prompt stands counts as in the prompt's turn. */
     private stopDuringTool;
+    /** What a person reads when Claude exited: how to get it back when it is not installed (any more),
+     *  with the raw exit in brackets, else the exit alone. */
+    private exitText;
     /** Why a turn that neither finished nor parked ended. */
     endReason(proc: ClaudeProcess, options: SessionOptions, idle: boolean): FinishReason;
     /** The persistent turn loop: drive one session's turn end to end. Stream the chunks, relay

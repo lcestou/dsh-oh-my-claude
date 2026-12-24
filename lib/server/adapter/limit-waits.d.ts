@@ -27,6 +27,8 @@ export interface LimitHost {
 interface Wait {
     resetAt: number;
     timer: NodeJS.Timeout;
+    /** When `timer` ends the wait, by the clock on the wall. */
+    goAt: number;
     /** The time is over and the session is in line to go on. */
     due: boolean;
     /** When the refusal came. */
