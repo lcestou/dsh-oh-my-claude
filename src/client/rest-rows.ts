@@ -7,6 +7,9 @@ import { touchScreen } from "./selection-actions.js";
 /** On a finished answer, tool card or code block Chrome may skip while it is off screen. */
 const REST_MARK = "data-omc-rest";
 
+/** On our hidden sample of dsh's two text styles, answers and code. */
+const SAMPLE_MARK = "data-omc-text-sample";
+
 /** What can rest: the heavy parts. The user's messages and the turn's footer are small and open
  *  menus, which the clipping that comes with `content-visibility` would cut. */
 const RESTABLE =
@@ -15,7 +18,7 @@ const RESTABLE =
 /** The size rule is on before the mark: Chrome then remembers the size each part was drawn at, and a
  *  skipped part keeps it, so the page's height does not move. The number is never used, since a part
  *  rests only once it has been drawn. A part dsh folds away stays under dsh's own rule. */
-export const REST_CSS = `body[data-omc-claude] [data-chat-flow] :is(${RESTABLE}){contain-intrinsic-size:auto 100px}body[data-omc-claude] [${REST_MARK}]:not([hidden]){content-visibility:auto}`;
+export const REST_CSS = `body[data-omc-claude] [data-chat-flow] :is(${RESTABLE}){contain-intrinsic-size:auto 100px}body[data-omc-claude] [${REST_MARK}]:not([hidden]){content-visibility:auto}[${SAMPLE_MARK}]{position:fixed;top:0;left:0;width:max-content;visibility:hidden;pointer-events:none;contain:layout style}[${SAMPLE_MARK}] div{white-space:nowrap;font:var(--dsw-font-markdown-base)}[${SAMPLE_MARK}] div+div{font:var(--dsw-font-markdown-code-block)}`;
 
 /** The conversation and width the marks were made for; at another width a remembered size is wrong. */
 let flow: Element | null = null;
@@ -35,6 +38,34 @@ const wakeAll = (root: ParentNode): void => {
   for (const part of root.querySelectorAll(`[${REST_MARK}]`)) {
     wake(part);
   }
+};
+
+/** Drops every mark and has each part drawn again before it rests: no remembered size holds now. */
+const startOver = (): void => {
+  wakeAll(document);
+  drawn = new WeakSet();
+};
+
+/** Watches a hidden sample of dsh's text. Its size setting, another font, a web font that arrives late
+ *  and the phone's own text size all change heights at the same column width, and all of them change
+ *  the sample. It sits outside the conversation and costs nothing until its size changes; the observer
+ *  reports inside the frame, before its paint. */
+const watchTextSize = (): void => {
+  // One left by the bundle this one replaced reports to that bundle only.
+  document.querySelector(`[${SAMPLE_MARK}]`)?.remove();
+
+  const sample = document.createElement("div");
+  sample.setAttribute(SAMPLE_MARK, "");
+  sample.setAttribute("aria-hidden", "true");
+
+  for (const text of ["Sample of the text 0123", "Sample of the code 0123"]) {
+    const line = document.createElement("div");
+    line.textContent = text;
+    sample.append(line);
+  }
+
+  document.body.append(sample);
+  new ResizeObserver(startOver).observe(sample);
 };
 
 /** Wakes the parts something changed in, before the paint that shows the change. Off screen they would
@@ -82,11 +113,14 @@ export const restRows = (): void => {
   const now = document.querySelector("[data-chat-flow]");
   const wide = now?.clientWidth ?? 0;
 
+  if (flow === null && now !== null) {
+    watchTextSize();
+  }
+
   if (now !== flow || wide !== width) {
     flow = now;
     width = wide;
-    wakeAll(document);
-    drawn = new WeakSet();
+    startOver();
   }
 
   const parts = [...(now?.querySelectorAll(RESTABLE) ?? [])];

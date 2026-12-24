@@ -44,13 +44,27 @@ const querySelectorAll = (selector: string) =>
   selector === "[data-omc-rest]" ? parts.filter((p) => p.marked) : parts;
 
 const flow = { clientWidth: 380, querySelectorAll };
+let resized: (() => void) | undefined;
 let report: ((records: Array<{ target: Part; addedNodes: Array<Part> }>) => void) | undefined;
 
 Object.assign(globalThis, {
   Node: { ELEMENT_NODE: 1 },
-  document: { hidden: false, body: {}, querySelector: () => flow, querySelectorAll },
+  document: {
+    hidden: false,
+    body: { append() {} },
+    createElement: () => ({ setAttribute() {}, append() {}, dataset: {} }),
+    querySelector: (selector: string) => (selector === "[data-chat-flow]" ? flow : null),
+    querySelectorAll,
+  },
   matchMedia: () => ({ matches: true }),
   requestAnimationFrame: (run: () => void) => run(),
+  ResizeObserver: class {
+    constructor(run: () => void) {
+      resized = run;
+    }
+
+    observe() {}
+  },
   MutationObserver: class {
     constructor(run: typeof report) {
       report = run;
@@ -105,5 +119,19 @@ flow.clientWidth = 700;
 restRows();
 
 assert.deepEqual(resting(), [], "another width: every remembered size is wrong");
+
+restRows();
+
+restRows();
+
+assert.deepEqual(resting(), ["row", "code"], "drawn at the new width: they rest");
+
+resized?.();
+
+assert.deepEqual(resting(), [], "other text size or font, same width: every size is wrong too");
+
+restRows();
+
+assert.deepEqual(resting(), [], "and each part is drawn again before it rests");
 
 console.log("rest-rows.test.ts: all checks passed");
