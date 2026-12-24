@@ -3944,7 +3944,18 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       };
     }
 
-    await savePermissionMode(this.stateDir, sessionId, mode);
+    try {
+      await savePermissionMode(this.stateDir, sessionId, mode);
+    } catch (error) {
+      // A full disk must not keep a person from holding Claude back: a stricter pick counts now and
+      // is written down once the disk takes it. Any other pick is refused, as it was.
+      if (mode === null || !isPermissionMode(info.mode) || !modesUpTo(info.mode).includes(mode)) {
+        throw error;
+      }
+
+      this.log("warn", `permission mode of ${sessionId} not saved yet: ${errorText(error)}`);
+      this.saveModeLater(sessionId, mode);
+    }
 
     if (mode === null) {
       this.permissionModes.delete(sessionId);
@@ -3977,6 +3988,23 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     return { ...this.permissionModeInfo(sessionId), live: true };
+  }
+
+  /** How long until a permission mode the disk did not take is tried again. */
+  modeRetryMs = 60_000;
+
+  /** Save a mode again until the disk takes it, or another pick or a reload has the word. */
+  private saveModeLater(sessionId: string, mode: string): void {
+    setTimeout(() => {
+      if (
+        this.permissionModes.get(sessionId) === mode &&
+        (mountedInstance(this.providerId) ?? this) === this
+      ) {
+        savePermissionMode(this.stateDir, sessionId, mode).catch(() =>
+          this.saveModeLater(sessionId, mode),
+        );
+      }
+    }, this.modeRetryMs).unref();
   }
 
   /** Ask a running Claude for a mode. Without its yes nobody knows where it is, since a late answer

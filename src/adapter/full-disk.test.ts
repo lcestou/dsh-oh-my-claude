@@ -13,7 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { saveWatch, writeJson } from "../state.js";
+import { loadPermissionModes, PERMISSION_MODES_FILE, saveWatch, writeJson } from "../state.js";
 import { fakeClaudeProcess, fakePluginContext } from "../test-context.js";
 import { ClaudeCodeAdapter } from "./class.js";
 import { Config } from "./config.js";
@@ -95,6 +95,34 @@ for (
 assert.match(readFileSync(join(dir, "cli-models.json"), "utf8"), /claude-new-1/);
 
 assert.match(readFileSync(join(dir, "as-it-was"), "utf8"), /old/, "not written in place");
+
+// A person who holds Claude back is obeyed, saved or not. A wider mode that cannot be saved is not
+// given, and once the disk takes it the stricter one is on file.
+const modes = PERMISSION_MODES_FILE(dir);
+
+mkdirSync(modes);
+
+adapter.accessModes.set("s", "danger-full-access");
+
+adapter.modeRetryMs = 20;
+
+assert.equal((await adapter.setPermissionMode("s", "plan")).mode, "plan");
+
+assert.deepEqual(sent, ["plan"], "Claude was told");
+
+await assert.rejects(adapter.setPermissionMode("s", "bypassPermissions"));
+
+await assert.rejects(adapter.setPermissionMode("s", null));
+
+assert.equal(adapter.permissionModeInfo("s").mode, "plan", "still held back");
+
+rmSync(modes, { recursive: true });
+
+for (let i = 0; i < 40 && !existsSync(modes); i++) {
+  await sleep(25);
+}
+
+assert.equal((await loadPermissionModes(dir)).get("s"), "plan", "saved once the disk took it");
 
 rmSync(dir, { recursive: true, force: true });
 
