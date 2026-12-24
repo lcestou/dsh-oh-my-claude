@@ -667,7 +667,17 @@ export function SkillsBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
       // On a phone the name takes its own line and the description gets the width the name
       // and buttons left it, about five characters at 390 px before (phone-style.ts).
       data-omc-wrap=""
-      style={{ display: "flex", alignItems: "center", gap: 8, padding: "3px 0" }}
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: 8,
+        padding: "3px 0",
+        // A box has some 170 of these: the ones out of sight are not laid out. The margin leaves
+        // room for the buttons' focus ring, which a skippable row would clip.
+        contentVisibility: "auto",
+        containIntrinsicSize: "auto 30px",
+        overflowClipMargin: 4,
+      }}
       title={s.path}
     >
       <span data-omc-wrap-lead="" style={{ flex: "none", fontFamily: T.mono, fontSize: 12 }}>
