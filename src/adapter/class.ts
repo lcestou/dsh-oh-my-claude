@@ -720,7 +720,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    *  globalThis so the route registered at boot reads what a hot-reloaded adapter fills. */
   readonly turnBuffer: Map<string, Array<TurnRecord>>;
   /** Settles once the stored turn records are in `turnBuffer`, or could not be read. */
-  private readonly turnsLoaded: Promise<void>;
+  readonly turnsLoaded: Promise<void>;
   /** Set for good by a notice a pre-step listener wrote about a message with no sender
    *  (`plainMessages`): a producer writes about every message (recall cues), and from then on
    *  every mid-step message waits for its notices (`waitsForNotices`). The words a turn opens with
@@ -1288,6 +1288,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     for (const [id, list] of saved) {
       if (!this.turnBuffer.has(id)) {
         this.turnBuffer.set(id, list);
+        this.publishTurns(id);
       }
     }
 
@@ -1300,7 +1301,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       ids: new Set(saved.keys()),
       ring: TURN_RING,
       claudeIdOf: claudeSessionId,
-      save: (id) => saveTurnRecords(this.stateDir, id, this.turnBuffer.get(id) ?? []),
+      save: async (id) => {
+        await saveTurnRecords(this.stateDir, id, this.turnBuffer.get(id) ?? []);
+        this.publishTurns(id);
+      },
     });
 
     if (report && report.repaired > 0) {
@@ -5645,6 +5649,15 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    *  does not re-arm hold timers (`touch: false`); only the card's own read does. */
   private publishAsides(sessionId: string): void {
     hub.publish({ kind: "asides", session: sessionId, data: this.asidesReply(sessionId, false) });
+  }
+
+  /** A session's turn records to its streams. The page reads them only while its stream is down, so
+   *  whatever changes them calls this. Nothing is built for a session nobody has open: a boot reads
+   *  back every session at once. */
+  private publishTurns(sessionId: string): void {
+    if (hub.watched(sessionId)) {
+      hub.publish({ kind: "turns", session: sessionId, data: this.turnsReply(sessionId) });
+    }
   }
 
   /** The idle deadline for one session, coalesced to once a second: the turn loop re-arms the
@@ -10949,11 +10962,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         }
 
         this.turnBuffer.set(options.sessionId, buf);
-        hub.publish({
-          kind: "turns",
-          session: options.sessionId,
-          data: this.turnsReply(options.sessionId),
-        });
+        this.publishTurns(options.sessionId);
         void saveTurnRecords(this.stateDir, options.sessionId, buf);
 
         // Stop pressed in dsh aborts the step, and the CLI still answers with a result: that is the

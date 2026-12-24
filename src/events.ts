@@ -174,6 +174,11 @@ export class EventHub {
     }
   }
 
+  /** Whether a page has `session` open, for a caller whose event is not worth building otherwise. */
+  watched(session: string): boolean {
+    return [...this.connections].some((c) => c.session === session);
+  }
+
   /** Send `e` to every connection whose session matches, or to all when `e.session` is null. */
   publish(e: OmcEvent): void {
     const text = frame(e);
