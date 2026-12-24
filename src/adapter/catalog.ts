@@ -672,6 +672,9 @@ interface MergedRow {
   foreign?: boolean;
 }
 
+/** A full id some session asked for, which the CLI echoes back without knowing the model. */
+const isCustomRow = (c: CliModel) => c.description === "Custom model";
+
 /** Merges the CLI's model rows into the catalog, giving each known model a single stable id and
  *  name so the picker offers the same lineup whether or not the CLI has yet learned the model's
  *  short spelling. */
@@ -684,6 +687,20 @@ export function mergeCatalog(
   if (cli.length === 0 && !picker) {
     return base;
   }
+
+  // A model the API lists that the CLI's picker does not, released after every model the CLI
+  // does offer, is one the installed CLI predates: its row says so, so a reader who picks it and
+  // gets a refusal knows which update fixes it.
+  // Dated only through the base: with no CLI row found there (a stale API cache), nothing is called
+  // newer, since every dated row would be. Wrong for a real newer model in that state: unmarked.
+  const dated = cli.flatMap((c) => {
+    const at = isCustomRow(c) ? 0 : (knownRow(base, c.resolvedModel)?.createdAt ?? 0);
+
+    return at > 0 ? [at] : [];
+  });
+
+  const newestCli = dated.length > 0 ? Math.max(...dated) : Number.POSITIVE_INFINITY;
+  const newer = (b: CatalogModel) => b.createdAt !== undefined && b.createdAt > newestCli;
 
   // A CLI row is keyed by an alias (`opus`, `default`), so each row carries the id the allowlist reads.
   const fromCli = cli.map((c) => {
@@ -741,7 +758,7 @@ export function mergeCatalog(
         label,
         resized ? (sizes[c.value] ?? ROUTED_WINDOW) : window,
         c.efforts,
-        c.description,
+        isCustomRow(c) && known && newer(known) ? serverText("modelNeedsCliUpdate") : c.description,
       ),
       match: c.resolvedModel,
       routers: named || remapped,
@@ -761,19 +778,6 @@ export function mergeCatalog(
   // empty menu (seen 2026-09-10, when the CLI's lineup offered only `claude-fable-5-1[1m]`).
   const emitted = new Set(fromCli.map((r) => r.row.id));
 
-  // A model the API lists that the CLI's picker does not, released after every model the CLI
-  // does offer, is one the installed CLI predates: its row says so, so a reader who picks it and
-  // gets a refusal knows which update fixes it.
-  // Dated only through the base: with no CLI row found there (a stale API cache), nothing is called
-  // newer, since every dated row would be. Wrong for a real newer model in that state: unmarked.
-  const dated = cli.flatMap((c) => {
-    const at = knownRow(base, c.resolvedModel)?.createdAt ?? 0;
-
-    return at > 0 ? [at] : [];
-  });
-
-  const newestCli = dated.length > 0 ? Math.max(...dated) : Number.POSITIVE_INFINITY;
-  const newer = (b: CatalogModel) => b.createdAt !== undefined && b.createdAt > newestCli;
   // With a CLI lineup in hand, the CLI decides what is current. A base row stays only when the CLI
   // reaches it through an alias that keeps its own id (`default`, a `[1m]` variant), so a session
   // bound to the plain id still finds its row, or when the API lists it as newer than the CLI.

@@ -19,6 +19,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Fixed
 
+- A session running a model the installed Claude Code does not know yet no longer hides that model's newer siblings from the picker. The CLI lists the id it was given as "Custom model", and that row counted as part of its lineup. Thanks to @soffits (#446)
 - After a restart of dsh, Claudes that are still working are found before the folders of ended ones are cleared, and messages wait for that. With hundreds of ended ones a working session could be found so late that it was told to go on as if it had been cut off, which started a second Claude on it.
 - dsh is quicker right after a restart with many long sessions: their transcripts are read one after the other, and only the lines about schedules are parsed. All of them at once took 17 seconds of processor time and 1.7 GB of memory for 37 sessions.
 - Sessions that wait for a usage limit still notice that it was lifted when Claude's login has run out meanwhile. The login lasts about eight hours and only a working Claude renews it; the plugin now has Claude renew it, without a prompt. Usage no longer asks you to log in when the login only has to be renewed.
