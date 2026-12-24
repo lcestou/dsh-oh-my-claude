@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, readFileSync, statSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -711,6 +711,55 @@ console.log("mcp ok");
 
   cleanups.length = 0;
   console.log("mcp holds calls until the agent is back ok");
+}
+
+// On Desktop the web server service can be replaced while the bridge's first listener is still
+// starting. That one has no owner by then, so it closes itself and the second one serves.
+{
+  const dir = tempDir("omc-mcp-replaced-");
+  const spare = createServer();
+
+  await new Promise<void>((resolve) => {
+    spare.listen(0, "127.0.0.1", resolve);
+  });
+  const address = spare.address();
+  assert.ok(typeof address === "object" && address !== null, "a TCP listener reports AddressInfo");
+
+  await new Promise((resolve) => {
+    spare.close(resolve);
+  });
+  // The first listener takes the remembered port; the second finds it taken and gets another.
+  writeFileSync(join(dir, "mcp-port"), String(address.port));
+
+  const desktop = fakeHost(true);
+
+  const replaced = await registerMcpBridge(
+    fakePluginContext({
+      inject: (names, cb) => {
+        desktop.inject?.(names, cb);
+
+        if (names.length === 1) {
+          for (const fn of cleanups.splice(0)) {
+            fn();
+          }
+
+          desktop.inject?.(names, cb);
+        }
+      },
+    }),
+    { log: () => {}, version: "t", keyFile: join(dir, "mcp.key") },
+  );
+
+  const first = `http://127.0.0.1:${address.port}`;
+  assert.notEqual(replaced.base, first, "the second listener is the one Claude is pointed at");
+  assert.equal((await fetch(replaced.base)).status, 403, "and it answers");
+  await assert.rejects(fetch(first), "the first one is closed");
+
+  for (const fn of cleanups.splice(0)) {
+    fn();
+  }
+
+  console.log("mcp closes a listener replaced while it started ok");
 }
 
 // dsh's web server is up a while before its session controller (a minute on a busy boot). With no

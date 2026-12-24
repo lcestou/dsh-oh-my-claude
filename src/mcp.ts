@@ -1438,17 +1438,29 @@ export function registerMcpBridge(
   let listener: Awaited<ReturnType<typeof listen>>;
 
   /** Starts Desktop's listener, or answers with the one already starting or started. */
-  const desktopListener = () =>
-    (early ??= listen().then((l) => {
-      // Unloaded while it started: nobody is left to close it.
-      if (dsh.gone) {
+  const desktopListener = () => {
+    if (early) {
+      return early;
+    }
+
+    const mine: ReturnType<typeof listen> = listen().then((l) => {
+      // Unloaded while it started, and maybe mounted again since: nobody is left to close this one,
+      // and whoever waited for it gets the one that took its place.
+      if (early !== mine) {
         l?.close();
+
+        return early ?? l;
       }
 
       listener = l;
 
       return l;
-    }));
+    });
+
+    early = mine;
+
+    return mine;
+  };
 
   return new Promise((resolve, reject) => {
     // The route needs only the web server, so it does not wait for the services below.
