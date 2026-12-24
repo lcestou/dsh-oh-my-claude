@@ -252,6 +252,7 @@ import { anthropicStatus, degradedNote, peekStatus } from "../anthropic-status.j
 import { Translator, HOOK_RUNS_KEPT, applyTaskPatch } from "../translator.js";
 import { accessOf, SHIELD_EVENTS, SHIELD_WAIT_MS } from "./access.js";
 import type { Shield } from "./access.js";
+import { heardIn } from "./checkpoint.js";
 import { keysOfTurnBefore } from "./cut-turn.js";
 import {
   endedJobs,
@@ -2818,6 +2819,13 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       seeded ? undefined : this.providerId,
       dshMode,
       options.sessionId ? this.unheard.get(options.sessionId)?.calls : undefined,
+      heardIn(
+        () =>
+          options.sessionId
+            ? (this.ctx?.sessions?.get?.(asSessionId(options.sessionId))?.snapshotEvents() ?? [])
+            : [],
+        this.providerId,
+      ),
     );
 
     let prompt = buildPrompt(turns, drops, cfg.replayToolTextLimit, copies);

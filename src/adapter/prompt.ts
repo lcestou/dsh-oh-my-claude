@@ -299,11 +299,13 @@ const toolCallsOf = (m: LooseMessage): Array<{ id: string; name: string; input: 
       )
     : [];
 
-/** Where Claude's own session already holds what came before: a reply, or the checkpoint dsh folds
- *  answered history into. A compaction may leave no reply behind it (dsh 0.4 never does), and the
- *  summary then went to Claude again as part of the next prompt. */
+/** Whether a message is the checkpoint a dsh compaction puts in place of what it summed up. */
+const isCheckpoint = (m: LooseMessage): boolean => m.source?.kind === "compact-checkpoint";
+
+/** Where dsh's own history ends: a reply, or the checkpoint, which may have no reply left behind it
+ *  (dsh 0.4 folds every answered step). Whether Claude heard it is `heardIn`'s question. */
 export const endsHistory = (m: LooseMessage | undefined): boolean =>
-  m?.role === "assistant" || m?.source?.kind === "compact-checkpoint";
+  m !== undefined && (m.role === "assistant" || isCheckpoint(m));
 
 /**
  * Pick the messages that go into this call. Fresh: the whole transcript, since `claude -p` is
@@ -314,6 +316,8 @@ export const endsHistory = (m: LooseMessage | undefined): boolean =>
  * transcript Claude never saw, while Claude's own results already sit in its session, except the
  * `unheard` calls, whose Claude died before it read them.
  * `developer` keeps dsh's developer messages with text (see `isTurn`).
+ * `heard` says whether Claude has a reply or a checkpoint and all before it (`heardIn`); without
+ * it, its own replies count and a checkpoint does not.
  */
 export function selectTurns(
   messages: Array<LooseMessage> | undefined,
@@ -321,25 +325,25 @@ export function selectTurns(
   own?: string,
   developer = false,
   unheard?: ReadonlySet<string>,
+  heard: (m: LooseMessage) => boolean = (m) => m.source?.provider === own,
 ): Array<LooseMessage> {
   const all = messages ?? [];
   let start = 0;
 
   if (resuming) {
-    let last = -1;
-    let lastOwn = -1;
-    all.forEach((m, i) => {
-      if (!endsHistory(m)) {
-        return;
-      }
+    const last = all.findLastIndex((m) => m.role === "assistant");
 
-      last = i;
+    // Only a checkpoint or another model's reply leaves anything Claude may have missed.
+    const gaps =
+      own !== undefined &&
+      all.some((m) => isCheckpoint(m) || (m.role === "assistant" && m.source?.provider !== own));
 
-      if (own !== undefined && m.source?.provider === own) {
-        lastOwn = i;
-      }
-    });
-    start = (lastOwn >= 0 ? lastOwn : last) + 1;
+    const lastHeard = gaps ? all.findLastIndex((m) => endsHistory(m) && heard(m)) : last;
+
+    const checkpoint = own === undefined ? -1 : all.findIndex(isCheckpoint);
+
+    // With nothing Claude is known to have, a checkpoint is where its gap begins.
+    start = lastHeard >= 0 ? lastHeard + 1 : checkpoint >= 0 ? checkpoint : last + 1;
   }
 
   const slice = all.slice(start);
