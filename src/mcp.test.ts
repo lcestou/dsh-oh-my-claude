@@ -713,6 +713,128 @@ console.log("mcp ok");
   console.log("mcp holds calls until the agent is back ok");
 }
 
+// dsh's web server is up a while before its session controller (a minute on a busy boot). With no
+// bridge route in between, dsh's own gate answered 401, which Claude Code takes for a sign-in: it
+// used up its reconnects on that and dropped the dsh tools of every Claude that outlived dsh.
+{
+  let handler: Parameters<WebServer["register"]>[0]["handler"] | undefined;
+  let mount = (): void => assert.fail("nothing waits for dsh's services");
+
+  const web = createServer((req, res) => {
+    if (handler) {
+      void handler(req, res);
+    } else {
+      res.writeHead(401).end("unauthorized");
+    }
+  });
+
+  await new Promise<void>((resolve) => {
+    web.listen(0, "127.0.0.1", resolve);
+  });
+  const address = web.address();
+  assert.ok(typeof address === "object" && address !== null, "a TCP listener reports AddressInfo");
+  const { port } = address;
+
+  /** A host whose web server is there at once and whose other services come with `mount()`. */
+  const booting = () => {
+    const parts: Parameters<typeof fakePluginContext>[0] = {
+      webServer: {
+        port,
+        register: (route) => {
+          handler = route.handler;
+
+          return () => {
+            handler = undefined;
+          };
+        },
+      },
+      tools,
+      agents: { get: (id) => (id === "s1" ? agent : undefined) },
+      sessionController: fakeSessionController(),
+      effect: (fn) => {
+        const dispose = fn();
+
+        if (dispose) {
+          cleanups.push(dispose);
+        }
+      },
+    };
+
+    return fakePluginContext({
+      inject: (names, cb) => {
+        if (names.length === 1) {
+          cb(fakePluginContext(parts));
+        } else {
+          mount = () => cb(fakePluginContext(parts));
+        }
+      },
+    });
+  };
+
+  const keyFile = join(tmp, "mcp.key");
+
+  const options = {
+    log: () => {},
+    version: "t",
+    keyFile,
+    awaitsAgent: (id: string) => id === "s1" || id === "back",
+    agentWaitMs: 400,
+  };
+
+  const mounting = registerMcpBridge(booting(), options);
+
+  const ask = (session: string, method: string, key = plain.key) =>
+    fetch(`http://127.0.0.1:${port}${MCP_PATH}/${session}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", [KEY_HEADER]: key },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method }),
+    });
+
+  assert.equal((await ask("s1", "initialize", "wrong")).status, 403, "the key is asked for first");
+  assert.equal((await ask("s1", "initialize")).status, 200, "a surviving Claude can connect");
+
+  let served = false;
+
+  const list = ask("s1", "tools/list").then((r) => {
+    served = true;
+
+    return r;
+  });
+
+  const stranger = ask("other", "initialize");
+  // Neither may be answered before dsh's services are there; the ping is answered after both came.
+  assert.equal((await ask("s1", "ping")).status, 200);
+  assert.equal(served, false, "a request that needs dsh is held");
+  mount();
+  const bridgeUp = await mounting;
+  assert.equal((await list).status, 200, "and served once dsh has its services");
+  assert.equal(
+    (await stranger).status,
+    404,
+    "a session dsh does not bring back is refused as ever",
+  );
+  assert.equal((await ask("back", "initialize")).status, 200, "no agent yet, but one is coming");
+  assert.equal((await ask("back", "tools/list")).status, 404, "none came");
+  assert.equal((await ask("back", "initialize")).status, 404, "so its handshake is refused too");
+  assert.equal(bridgeUp.openCalls("s1"), 0);
+
+  for (const fn of cleanups.splice(0)) {
+    fn();
+  }
+
+  void registerMcpBridge(booting(), options);
+  assert.equal((await ask("s1", "tools/list")).status, 503, "past the wait: not ready, not 401");
+  const cut = ask("s1", "tools/list");
+
+  for (const fn of cleanups.splice(0)) {
+    fn();
+  }
+
+  assert.ok([401, 503].includes((await cut).status), "an unload lets go of what it held");
+  web.close();
+  console.log("mcp answers before dsh's services are up ok");
+}
+
 // Code mode: when dsh offers the model only run_code, the bridge offers exactly that and refuses
 // direct calls to anything else, so Claude reaches every tool from a run_code program.
 {
