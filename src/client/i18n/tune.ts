@@ -82,7 +82,7 @@ export const en = {
   "tune.taskOutput": "Task output",
   "tune.taskOutputAria": "Characters of subagent output Claude receives",
   "tune.outputHelp":
-    "These two size what Claude receives, between {min} and {max} characters. The plugin's own tool text limit sizes only what this panel draws.",
+    "These two size what Claude receives, between {min} and {max} characters. The plugin's own tool text limit cuts only what the chat shows.",
   "tune.attribution": "Attribution",
   "tune.noAiTrailers": "No AI trailers",
   "tune.customText": "Custom text",
@@ -183,7 +183,7 @@ export const zh = {
   "tune.taskOutput": "任务输出",
   "tune.taskOutputAria": "Claude 接收的子智能体输出字符数",
   "tune.outputHelp":
-    "这两项设定 Claude 接收的量，在 {min} 到 {max} 字符之间。插件自身的工具文本上限只影响此面板的显示。",
+    "这两项设定 Claude 接收的量，在 {min} 到 {max} 字符之间。插件自身的工具文本上限只影响对话中的显示。",
   "tune.attribution": "署名",
   "tune.noAiTrailers": "无 AI 尾注",
   "tune.customText": "自定义文本",
