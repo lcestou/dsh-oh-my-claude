@@ -48,9 +48,10 @@ const startOver = (): void => {
   drawn = new WeakSet();
 };
 
-/** Watches a hidden sample of dsh's text. Its size settings, another font and the phone's own text size all
- *  change heights at the same column width, and all of them change the sample. It sits outside the conversation and costs nothing until its size changes; the observer
- *  reports inside the frame, before its paint. */
+/** Watches a hidden sample of dsh's text. Its size settings, another font and the phone's own text
+ *  size all change heights at the same column width, and all of them change the sample. It sits
+ *  outside the conversation and costs nothing until its size changes; the observer reports inside the
+ *  frame, before its paint. */
 const watchTextSize = (): void => {
   // One left by the bundle this one replaced reports to that bundle only.
   document.querySelector(`[${SAMPLE_MARK}]`)?.remove();
@@ -61,9 +62,10 @@ const watchTextSize = (): void => {
   sample.setAttribute(SAMPLE_MARK, "");
   sample.setAttribute("aria-hidden", "true");
 
-  for (const text of ["Sample of the text 0123", "Sample of the code 0123"]) {
+  // The first line has the style of answers, the second of code.
+  for (let lines = 0; lines < 2; lines++) {
     const line = document.createElement("div");
-    line.textContent = text;
+    line.textContent = "abcdefghijklmnopqrstuvwxyz";
     sample.append(line);
     sizes.observe(line);
   }
