@@ -78,7 +78,7 @@ const read = (): Promise<{ text: string; tint: string }> =>
 
     return {
       text: el?.innerText.replaceAll(/\s+/g, " ").trim() ?? "",
-      tint: el?.style.getPropertyValue("--omc-row-bg") ?? "",
+      tint: el?.style.getPropertyValue("--omc-row-tint") ?? "",
     };
   });
 
