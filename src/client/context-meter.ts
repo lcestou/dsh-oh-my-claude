@@ -952,6 +952,10 @@ export function watchContextMeter(ctx: ClientCtx) {
           loadUsage(activeClaudeProvider(ctx)),
         ]);
 
+        if (sid !== ringSession) {
+          return;
+        }
+
         const off = hints.limitWarningsOff === true || hints.limitRingOff === true;
         ringLevel = off ? undefined : limitFor(usage, sessionModelOf(ctx, sid))?.level;
         paintRing();
@@ -973,7 +977,8 @@ export function watchContextMeter(ctx: ClientCtx) {
       void (async () => {
         const reply = await loadContext(sid);
 
-        if (!reply.ok) {
+        // Another session can be open by now, and the ring is its.
+        if (!reply.ok || sid !== ringSession) {
           return;
         }
 

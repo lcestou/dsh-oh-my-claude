@@ -27,17 +27,27 @@ subscribe("hints", (_session, data) => {
   window.dispatchEvent(new Event(HINTS_EVENT));
 });
 
-/** Fetch and parse the box-wide hints store once, memoising the promise and retrying on failure
- *  rather than caching it: until then the store as last read. Never rejects. */
-export const loadHints = (): Promise<Record<string, boolean | number>> =>
-  (hintsOnce ??= fetch(`${ROUTE}/hints`)
-    .then((r) => readJson<Record<string, boolean | number>>(r))
-    .then((hints) => (lastHints = hints))
-    .catch(() => {
-      hintsOnce = undefined; // a failed read is retried by the next reader, not cached
+/** Send the read and keep its answer as the store last read. A failure is not kept: the next reader
+ *  asks again. */
+async function fetchHints(): Promise<Record<string, boolean | number>> {
+  try {
+    lastHints = await readJson<Record<string, boolean | number>>(await fetch(`${ROUTE}/hints`));
 
-      return lastHints;
-    }));
+    return lastHints;
+  } catch (error) {
+    hintsOnce = undefined;
+
+    throw error;
+  }
+}
+
+/** The page's one read of the store, for a caller that has to know it failed: rejects then. */
+export const askHints = (): Promise<Record<string, boolean | number>> =>
+  (hintsOnce ??= fetchHints());
+
+/** The store, or after a failed read the store as last read. Never rejects. */
+export const loadHints = (): Promise<Record<string, boolean | number>> =>
+  askHints().catch(() => lastHints);
 
 /** Post `next` to the store, say so when it was not saved, and have every reader read again: after a
  *  failure they go back to what the store holds. Never rejects. */

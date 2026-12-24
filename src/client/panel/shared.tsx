@@ -2,7 +2,8 @@
 // button, and the session, workspace, and path labels. This file imports no tab file.
 import { useEffect, useLayoutEffect, useState } from "react";
 import type { CSSProperties } from "react";
-import { btn, sectionHead, nested, readJson, ROUTE, PANEL_INSET } from "../shared.js";
+import { btn, sectionHead, nested, ROUTE, PANEL_INSET } from "../shared.js";
+import { askHints } from "../hints.js";
 import { t, useLocale } from "../i18n.js";
 import { prefersReducedMotion } from "../reduced-motion.js";
 
@@ -182,9 +183,7 @@ let hintsCache: Promise<Record<string, boolean | number> | null> | undefined;
 /** Returns the cached `GET /hints` answer, fetched once and kept; resolves null on a failed
  *  read, so a box that cannot remember is treated as no hints rather than an error. */
 export const readHints = (): Promise<Record<string, boolean | number> | null> =>
-  (hintsCache ??= fetch(`${ROUTE}/hints`)
-    .then((r) => readJson<Record<string, boolean | number>>(r))
-    .catch(() => null));
+  (hintsCache ??= askHints().catch(() => null));
 
 /** Record a numbered hint (a dismissal that names what it dismissed) the way `markHint` records a
  *  flag: the box remembers it, and this tab's cache sees it without a refetch. */

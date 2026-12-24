@@ -50,6 +50,7 @@ import { COST_DIALOG_CSS } from "./cost.js";
 import { claudeWorkOn, markPanelSubagents } from "./subagent-glyphs.js";
 import { SETTINGS_EVENT } from "./picker.js";
 import { isHTMLElement, isStyleElement } from "./dom-guards.js";
+import { visibleInterval } from "./visible-interval.js";
 
 /** Default frames, played out and back on the CLI's eased 2 s cosine (see spinnerFrameAt). */
 const DEFAULT_FRAMES = ["·", "✢", "✳", "✶", "✻", "✻"] as const;
@@ -1510,7 +1511,7 @@ export function watchTurnStatus(ctx: ClientCtx) {
 
   // The same beat marks the session panel's running Claude subagent rows, whose glyphs dsh draws
   // grey and which have no slot of their own to mark them from.
-  const beat = setInterval(
+  const stopBeat = visibleInterval(
     guard(() => {
       markBody();
       markPanelSubagents(ctx);
@@ -1518,7 +1519,7 @@ export function watchTurnStatus(ctx: ClientCtx) {
     1000,
   );
 
-  whenContextGone(() => clearInterval(beat));
+  whenContextGone(stopBeat);
 
   window.addEventListener(SETTINGS_EVENT, dropSpinner);
   whenContextGone(() => window.removeEventListener(SETTINGS_EVENT, dropSpinner));

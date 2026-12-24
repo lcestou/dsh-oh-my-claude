@@ -20,7 +20,8 @@ import {
   whenContextGone,
 } from "./shared.js";
 import type { ClientCtx } from "./shared.js";
-import { lastTurns, pollEvery, seed, subscribe } from "./events.js";
+import { lastTurns, pollEvery, seed, seedOnReturn, streamCovers, subscribe } from "./events.js";
+import { visibleInterval } from "./visible-interval.js";
 import type { TurnRecord, TurnsReply } from "./events.js";
 import { paintSpeed, touchesSpeed, tokensPerSecond } from "./speed.js";
 import { Spark, sparkNode } from "./spark.js";
@@ -355,10 +356,10 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
     };
 
     // While the stream is opening for this session its snapshot carries the records.
-    const cancelFirst = seed("turns", sessionId, (fresh) => void fetchTurns(fresh));
+    let cancelFirst = seed("turns", sessionId, (fresh) => void fetchTurns(fresh));
 
-    // A new record arrives on the event stream when a turn ends; the read is the fallback: every
-    // 30 s while the stream is up, every 10 s when it is not. The same rule as the read: only
+    // A new record arrives on the event stream when a turn ends; the read is the fallback, every
+    // 10 s while the stream is down. The same rule as the read: only
     // records replace records, so an empty list never zeroes the row.
     const offTurns = subscribe("turns", (session, data) => {
       if (session !== sessionId || !alive) {
@@ -375,7 +376,11 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     const tick = () => {
-      if (visibleRef.current) {
+      // An empty list is read again even then: after a dsh restart the stored records come back
+      // without an event.
+      const covered = turnsRef.current.length > 0 && streamCovers("turns", sessionId);
+
+      if (visibleRef.current && !covered) {
         void fetchTurns();
       }
 
@@ -387,8 +392,10 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
     const onVisibility = () => {
       visibleRef.current = document.visibilityState === "visible";
 
+      cancelFirst();
+
       if (visibleRef.current) {
-        void fetchTurns();
+        cancelFirst = seedOnReturn("turns", sessionId, (fresh) => void fetchTurns(fresh));
       }
     };
 
@@ -891,13 +898,13 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
 
     // Fallback for a change no mutation reports at all (a row moved by CSS, a bubble reused), and
     // for a new speed while dsh's figure stays put.
-    const timer = setInterval(() => {
+    const stopBeat = visibleInterval(() => {
       speedDirty = true;
       sync();
     }, 1000);
 
     return () => {
-      clearInterval(timer);
+      stopBeat();
       off();
       syncRef.current = () => {};
 

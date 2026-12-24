@@ -18,7 +18,17 @@ import {
   readJson,
 } from "./shared.js";
 import type { ClientCtx } from "./shared.js";
-import { newestWins, pollEvery, seed, streamHas, subscribe } from "./events.js";
+import {
+  newestWins,
+  pollEvery,
+  seed,
+  seedOnReturn,
+  streamCovers,
+  streamHas,
+  subscribe,
+  wakeStream,
+} from "./events.js";
+import { visibleInterval } from "./visible-interval.js";
 import type {
   AcceptNeed,
   AsideItem,
@@ -30,6 +40,7 @@ import type {
 } from "./events.js";
 import { Spark } from "./spark.js";
 import { compactThreshold } from "./nudge.js";
+import { onProcessChange } from "./process-change.js";
 import { startWatch, stepRestore, withdrawnSince } from "./steer-restore.js";
 import type { RestoreWatch } from "./steer-restore.js";
 import { useHintValue, useHintFlag } from "./hints.js";
@@ -207,7 +218,6 @@ export function AsideBubble({
   // Only the newest card starts open; the rest fold to their header row, so a stack of answers costs
   // the composer one line each rather than a screen. A click flips a card either way.
   const [toggled, setToggled] = useState<Set<string>>(() => new Set());
-  const visibleRef = useRef(true);
   // Read on every render, so the check below runs once the provider binding (briefly undefined
   // during a restart) says Claude.
   const claude = isClaudeSession(ctx, sessionId);
@@ -365,15 +375,26 @@ export function AsideBubble({
       }
     };
 
-    const cancelAsides = seed("asides", sessionId, readOnce);
-    const cancelUpdate = seed("claude-update", sessionId, readOnce);
+    let cancelAsides = () => {};
+    let cancelUpdate = () => {};
 
-    // Both wait: the fallback clock starts now, so the keepalive read an open steer edit needs
-    // (the hold's idle timer is re-armed by this read and by the snapshot) keeps its 30 s rate.
-    if (!mountRead) {
-      updatePending = true;
-      lastRead = Date.now();
-    }
+    /** Wait for the opening stream's snapshot, or read now when there is none on the way. */
+    const seedBoth = () => {
+      cancelAsides();
+      cancelUpdate();
+      mountRead = false;
+      cancelAsides = seed("asides", sessionId, readOnce);
+      cancelUpdate = seed("claude-update", sessionId, readOnce);
+
+      // Both wait: the fallback clock starts now, so the keepalive read an open steer edit needs
+      // (the hold's idle timer is re-armed by this read and by the snapshot) keeps its 30 s rate.
+      if (!mountRead) {
+        updatePending = true;
+        lastRead = Date.now();
+      }
+    };
+
+    seedBoth();
 
     // The snapshot's update card for every mount: this dock takes the one for the provider it
     // would have named in its read, `updateBoxOf`'s three cases. Once the dock's own read went out
@@ -423,11 +444,9 @@ export function AsideBubble({
       }
     });
 
-    let timer: ReturnType<typeof setTimeout> | undefined;
-
-    /** Checked each second; reads only once the rate has passed since the last read. A first tick
-     *  that always read a second after mount doubled the read on every session switch, while the
-     *  stream it was the fallback for was already up (2026-12-11). */
+    /** Checked each second in view; reads only once the rate has passed since the last read. A first
+     *  tick that always read a second after mount doubled the read on every session switch, while
+     *  the stream it was the fallback for was already up (2026-12-11). */
     const tick = () => {
       const running = ctx.sessions.list.getSnapshot()?.byId[sessionId]?.running === true;
 
@@ -439,24 +458,22 @@ export function AsideBubble({
       const late =
         !updatePending && !readAsClaude && claudeProviderOf(ctx, sessionId) !== undefined;
 
-      if (visibleRef.current && (due || late)) {
+      if (due || late) {
         void fetchItems();
       }
-
-      timer = setTimeout(tick, 1000);
     };
 
-    timer = setTimeout(tick, 1000);
-
     const onVisibility = () => {
-      visibleRef.current = document.visibilityState === "visible";
-
-      if (visibleRef.current) {
-        void fetchItems();
+      if (!document.hidden) {
+        // A stream that stayed up still leaves the read: it re-arms an open steer edit's hold.
+        wakeStream();
+        seedBoth();
       }
     };
 
     document.addEventListener("visibilitychange", onVisibility);
+    // After the listener above, whose read or wait is what the first beat back then counts from.
+    const stopTick = visibleInterval(tick, 1000);
 
     return () => {
       alive = false;
@@ -464,10 +481,7 @@ export function AsideBubble({
       cancelUpdate();
       offUpdate();
       offAsides();
-
-      if (timer !== undefined) {
-        clearTimeout(timer);
-      }
+      stopTick();
 
       document.removeEventListener("visibilitychange", onVisibility);
     };
@@ -534,6 +548,8 @@ export function AsideBubble({
   const [context, setContext] = useState<{ percentage: number; totalTokens: number } | null>(null);
   const [compactDismissed, setCompactDismissed] = useState(-1);
   const [compactError, setCompactError] = useState("");
+  /** Whether the card is on screen, for the effect below, which must not restart when it changes. */
+  const compactUp = useRef(false);
   useEffect(() => {
     let live = true;
     // Each compaction is pushed: a read sent before one answers with the figure it replaced.
@@ -586,15 +602,13 @@ export function AsideBubble({
 
     // A Claude process that ends while the session is idle (the idle reaper, End in the panel)
     // leaves no live process to ask, and the route then answers `ok: false`, which hides the card.
-    // The process list event says so; it fires for every session's process changes, so the read is
-    // debounced like the one above.
     const offProcesses =
       compactOff || running
         ? undefined
-        : subscribe("processes", () => {
-            clearTimeout(timer);
-            timer = setTimeout(() => void readContext(), 1500);
-          });
+        : onProcessChange(
+            () => compactUp.current,
+            () => void readContext(),
+          );
 
     return () => {
       live = false;
@@ -612,6 +626,10 @@ export function AsideBubble({
     compactBucket !== compactDismissed
       ? context
       : null;
+
+  useEffect(() => {
+    compactUp.current = compactCard !== null;
+  }, [compactCard]);
 
   // The Run button on shell snippets lives outside React (a body scan); it borrows this entry's
   // composer while the entry is on screen.
@@ -997,8 +1015,8 @@ export function IdleChip({ sessionId }: { sessionId: string }) {
     let count: ReturnType<typeof setTimeout> | undefined;
 
     /** Puts a deadline from the read or the stream on screen; none or 0 hides the chip. Counts down
-     *  by itself from the last minute on: a silent process sends no new deadline, and the read
-     *  behind it is 30 s apart, so the seconds stood still. */
+     *  by itself from the last minute on: a silent process sends no new deadline, so the seconds
+     *  stood still. */
     const show = (deadline: number | null | undefined) => {
       clearTimeout(count);
       const left = deadline ? deadline - Date.now() : null;
@@ -1030,10 +1048,10 @@ export function IdleChip({ sessionId }: { sessionId: string }) {
     };
 
     // While the stream is opening for this session its snapshot carries the deadline.
-    const cancelFirst = seed("idle", sessionId, (fresh) => void fetchIdle(fresh));
+    let cancelFirst = seed("idle", sessionId, (fresh) => void fetchIdle(fresh));
 
     // The deadline arrives on the event stream (once a second while a turn re-arms it); the read
-    // is the fallback: every 30 s while the stream is up, every 5 s when it is not.
+    // is the fallback, every 5 s while the stream is down.
     const offIdle = subscribe("idle", (session, data) => {
       if (session === sessionId && alive) {
         show(data.deadline);
@@ -1043,7 +1061,7 @@ export function IdleChip({ sessionId }: { sessionId: string }) {
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     const tick = () => {
-      if (visibleRef.current) {
+      if (visibleRef.current && !streamCovers("idle", sessionId)) {
         void fetchIdle();
       }
 
@@ -1055,8 +1073,10 @@ export function IdleChip({ sessionId }: { sessionId: string }) {
     const onVisibility = () => {
       visibleRef.current = document.visibilityState === "visible";
 
+      cancelFirst();
+
       if (visibleRef.current) {
-        void fetchIdle();
+        cancelFirst = seedOnReturn("idle", sessionId, (fresh) => void fetchIdle(fresh));
       }
     };
 

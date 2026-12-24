@@ -650,6 +650,47 @@ export function streamHas(kind: keyof EventData, session: string): boolean {
   );
 }
 
+/** Whether the stream answers for `kind` in `session`, so a fallback read would only repeat it: its
+ *  snapshot is on the way, or it is up and has delivered the kind. Only for a kind the server
+ *  publishes on every change. */
+export const streamCovers = (kind: keyof EventData, session: string): boolean =>
+  streamOpening(session) || (streamUp() && streamHas(kind, session));
+
+/** Longest silence of a live stream, a little over the server's 25 s heartbeat (HEARTBEAT_MS). */
+const WAKE_STALE_MS = 30_000;
+
+/**
+ * Open the stream again at once when a tab that comes back into view holds one that may be dead. A
+ * phone that slept drops the connection without telling the browser, so the page looked connected
+ * for up to a minute while every widget sent its own read. A stream that is opening, or was heard
+ * from within one heartbeat, is left alone, so every widget can call this on the same return.
+ */
+export function wakeStream(): void {
+  const alive =
+    source?.readyState === EventSource.OPEN && Date.now() - lastMessageAt < WAKE_STALE_MS;
+
+  // A source that closed for good is the beat's to reopen (watchEventStream).
+  if (source === undefined || !graceOver || alive) {
+    return;
+  }
+
+  source.close();
+  source = undefined;
+  openStream(openSession);
+}
+
+/** A widget's read when its tab comes back into view: none when the stream stayed alive and has
+ *  delivered `kind`, else as `seed`, behind a stream opened again for it. Returns the cancel. */
+export function seedOnReturn(
+  kind: keyof EventData,
+  session: string,
+  read: (fresh: () => boolean) => void,
+): () => void {
+  wakeStream();
+
+  return streamHas(kind, session) ? () => {} : seed(kind, session, read);
+}
+
 /**
  * A widget's first read of `kind` for `session`, for a widget that also subscribes to `kind`.
  * While the stream is connecting for that session and no frame of the kind has landed, the read
