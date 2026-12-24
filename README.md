@@ -59,7 +59,9 @@ Once an SSH box is saved, dsh's own Add workspace dialog gains a box dropdown: a
 
 ## Install
 
-You need the Claude Code CLI on `PATH` and logged in (`claude --version` works, `claude` opens without asking you to sign in), and dsh 0.3 (0.3.0-alpha.1 or newer). On dsh 0.2.3, install 1.7.6 (`dsh-oh-my-claude@dsh-0.2.3`); on dsh 0.2.2-alpha.2 through 0.2.3-alpha.2, install 1.7.1 (`dsh-oh-my-claude@1.7.1`); on dsh 0.2.0 or 0.2.1, install 1.5.14 (`dsh-oh-my-claude@dsh-0.2.1`); on dsh 0.1.x, install the npm tag for your line from the Compatibility table below. Nothing else: no API key, no Node build step.
+You need the Claude Code CLI on `PATH` and logged in (`claude --version` works, `claude` opens without asking you to sign in), and dsh 0.3 (0.3.0-alpha.1 or newer). On dsh 0.2.3, install 1.7.6 (`dsh-oh-my-claude@dsh-0.2.3`); on dsh 0.2.2-alpha.2 through 0.2.3-alpha.2, install 1.7.1 (`dsh-oh-my-claude@1.7.1`); on dsh 0.2.0 or 0.2.1, install 1.5.14 (`dsh-oh-my-claude@dsh-0.2.1`); on dsh 0.1.x, install the npm tag for your line from the Compatibility table below. For `dsh web` you also need `pnpm` on `PATH` (`npm install -g pnpm`), which dsh uses to install plugins; DSH Desktop brings its own. Nothing else: no API key, no Node build step.
+
+A new dsh first asks you to sign in to DeepSeek or add an API key. Close that window: Claude needs neither.
 
 **From dsh's Plugins page**, in the web app or DSH Desktop:
 
@@ -69,7 +71,7 @@ You need the Claude Code CLI on `PATH` and logged in (`claude --version` works, 
 
 It loads without a restart. Reload the page and "Oh My Claude" appears in the model picker with the models your login can use. Pick one and chat.
 
-**From a terminal**, then restart dsh however you run it (stop `dsh web` and start it again, or quit and reopen DSH Desktop):
+**From a terminal**, for `dsh web` (DSH Desktop keeps its own plugins, so use its Plugins page), then stop `dsh web` and start it again:
 
 ```sh
 dsh plugin --profile web add dsh-oh-my-claude

@@ -61,7 +61,9 @@
 
 ## 安装
 
-需要 Claude Code CLI 在 `PATH` 上并已登录（`claude --version` 能运行，打开 `claude` 不会要求登录），以及 dsh 0.3（0.3.0-alpha.1 或更新版本）。dsh 0.2.3 请安装 1.7.6（`dsh-oh-my-claude@dsh-0.2.3`）；dsh 0.2.2-alpha.2 至 0.2.3-alpha.2 请安装 1.7.1（`dsh-oh-my-claude@1.7.1`）；dsh 0.2.0 或 0.2.1 请安装 1.5.14（`dsh-oh-my-claude@dsh-0.2.1`）；dsh 0.1.x 请按下方兼容性表格安装对应的 npm 标签。别的都不需要：没有 API key，没有 Node 构建步骤。
+需要 Claude Code CLI 在 `PATH` 上并已登录（`claude --version` 能运行，打开 `claude` 不会要求登录），以及 dsh 0.3（0.3.0-alpha.1 或更新版本）。dsh 0.2.3 请安装 1.7.6（`dsh-oh-my-claude@dsh-0.2.3`）；dsh 0.2.2-alpha.2 至 0.2.3-alpha.2 请安装 1.7.1（`dsh-oh-my-claude@1.7.1`）；dsh 0.2.0 或 0.2.1 请安装 1.5.14（`dsh-oh-my-claude@dsh-0.2.1`）；dsh 0.1.x 请按下方兼容性表格安装对应的 npm 标签。使用 `dsh web` 时，`PATH` 上还需要 `pnpm`（`npm install -g pnpm`），dsh 用它安装插件；DSH Desktop 自带 pnpm。别的都不需要：没有 API key，没有 Node 构建步骤。
+
+新装的 dsh 会先请你登录 DeepSeek 或添加 API key。关掉那个窗口即可：Claude 两样都不需要。
 
 **通过 dsh 的插件页面**，在 Web 应用或 DSH Desktop 中：
 
@@ -71,7 +73,7 @@
 
 无需重启就会加载。刷新页面后，模型选择器里会出现 "Oh My Claude"，列出你的登录可用的模型。选一个就能开始对话。
 
-**通过终端**，然后用你自己的方式重启 dsh（停止 `dsh web` 再重新启动，或退出并重新打开 DSH Desktop）：
+**通过终端**，适用于 `dsh web`（DSH Desktop 的插件是分开的，请用它的插件页面），然后停止 `dsh web` 再重新启动：
 
 ```sh
 dsh plugin --profile web add dsh-oh-my-claude
