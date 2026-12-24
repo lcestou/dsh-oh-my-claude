@@ -1376,6 +1376,11 @@ export function registerMcpBridge(
       // Answering its calls 404 meanwhile made it give up its own turn for broken tools.
       const agent = await host.agentFor(sessionId, controller.signal);
 
+      // A client that left during either wait gets nothing run for it.
+      if (controller.signal.aborted) {
+        return undefined;
+      }
+
       if (!agent) {
         return send(res, 404, { error: `no live agent for session ${sessionId}` });
       }

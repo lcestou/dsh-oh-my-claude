@@ -720,7 +720,20 @@ console.log("mcp ok");
   let handler: Parameters<WebServer["register"]>[0]["handler"] | undefined;
   let mount = (): void => assert.fail("nothing waits for dsh's services");
 
+  // Told when the bridge sees a client leave before its answer.
+  let left = (): void => {};
+  // The dsh tools run, and whether dsh has made the agent of the session named "late".
+
+  let ran = 0;
+  let late = false;
+
   const web = createServer((req, res) => {
+    res.on("close", () => {
+      if (!res.writableFinished) {
+        left();
+      }
+    });
+
     if (handler) {
       void handler(req, res);
     } else {
@@ -748,8 +761,21 @@ console.log("mcp ok");
           };
         },
       },
-      tools,
-      agents: { get: (id) => (id === "s1" ? agent : undefined) },
+      tools: {
+        getAll: tools.getAll,
+        get: (name) =>
+          name === echo.name
+            ? {
+                ...echo,
+                execute: (args, exec) => {
+                  ran++;
+
+                  return echo.execute(args, exec);
+                },
+              }
+            : undefined,
+      },
+      agents: { get: (id) => (id === "s1" || (late && id === "late") ? agent : undefined) },
       sessionController: fakeSessionController(),
       effect: (fn) => {
         const dispose = fn();
@@ -777,7 +803,7 @@ console.log("mcp ok");
     log: () => {},
     version: "t",
     keyFile,
-    awaitsAgent: (id: string) => id === "s1" || id === "back",
+    awaitsAgent: (id: string) => id === "s1" || id === "back" || id === "late",
     agentWaitMs: 400,
   };
 
@@ -793,6 +819,35 @@ console.log("mcp ok");
   assert.equal((await ask("s1", "initialize", "wrong")).status, 403, "the key is asked for first");
   assert.equal((await ask("s1", "initialize")).status, 200, "a surviving Claude can connect");
 
+  /** Sends a tool call that is held, then drops its connection; back once the bridge saw that. */
+  const callAndLeave = async (session: string, meanwhile = (): void => {}) => {
+    const client = new AbortController();
+
+    const call = fetch(`http://127.0.0.1:${port}${MCP_PATH}/${session}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", [KEY_HEADER]: plain.key },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: echo.name, arguments: { prompt: "hi" } },
+      }),
+      signal: client.signal,
+    });
+
+    // Answered after the call sent before it was read.
+    assert.equal((await ask(session, "ping")).status, 200);
+
+    const gone = new Promise<void>((resolve) => {
+      left = resolve;
+    });
+
+    meanwhile();
+    client.abort();
+    await assert.rejects(call);
+    await gone;
+  };
+
   let served = false;
 
   const list = ask("s1", "tools/list").then((r) => {
@@ -805,8 +860,26 @@ console.log("mcp ok");
   // Neither may be answered before dsh's services are there; the ping is answered after both came.
   assert.equal((await ask("s1", "ping")).status, 200);
   assert.equal(served, false, "a request that needs dsh is held");
+  await callAndLeave("s1");
   mount();
   const bridgeUp = await mounting;
+
+  /** Back once the bridge is done with every request of the session. */
+  const settled = async (session: string) => {
+    while (bridgeUp.openCalls(session) > 0) {
+      await new Promise((resolve) => {
+        setImmediate(resolve);
+      });
+    }
+  };
+
+  await settled("s1");
+  assert.equal(ran, 0, "a call whose client left just before the services came does not run");
+  await callAndLeave("late", () => {
+    late = true;
+  });
+  await settled("late");
+  assert.equal(ran, 0, "nor one whose client left as its agent came back");
   assert.equal((await list).status, 200, "and served once dsh has its services");
   assert.equal(
     (await stranger).status,
