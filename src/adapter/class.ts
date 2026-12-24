@@ -655,6 +655,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** Messages (`steerKey`) by session that a Stop took back before Claude began them. They go out
    *  with the next prompt, also through a new process: the person may write again an hour later. */
   takenBack = takenBackMessages();
+  /** By session, the Claude that died while dsh ran tools for it, and the calls whose results it never
+   *  read. They go to the next Claude with the next prompt, or it would run those commands again. */
+  private unheard = new Map<string, ClaudeProcess>();
   /** Per session cut by a restart, the wait for the notice that continues it. */
   reattaching = new Map<string, Promise<boolean>>();
   processes: Map<string, ClaudeProcess>;
@@ -2809,6 +2812,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       session?.resuming ?? false,
       seeded ? undefined : this.providerId,
       dshMode,
+      options.sessionId ? this.unheard.get(options.sessionId)?.unheardCalls : undefined,
     );
 
     let prompt = buildPrompt(turns, drops, cfg.replayToolTextLimit, copies);
@@ -5271,6 +5275,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     this.noteExitStopped(sessionId, p.stoppedByPerson, replaced ? current.startedAt : Infinity);
 
     if (current === p) {
+      if (p.unheardCalls.size > 0) {
+        this.unheard.set(sessionId, p);
+      }
+
       this.processes.delete(key);
       this.publishProcesses();
       this.sessionTasks.delete(sessionId);
@@ -10023,6 +10031,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       new Set(afterLastAssistant(cont.options.messages).flatMap((m) => steerKey(m) ?? [])),
     );
     this.takenBack.delete(cont.options.sessionId);
+    this.unheard.delete(cont.options.sessionId);
     proc.promptSentAt = Date.now();
     notifier.cancel(cont.options.sessionId);
     // The guess was for the prompt that just went out; the result that follows brings a new one,
@@ -10392,6 +10401,19 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     const cont = this.continuationFor(options, forceFresh);
     options = cont.options;
+
+    // dsh brings what its tool answered and nothing else, and the Claude that asked is gone.
+    const unheard = this.unheard.get(options.sessionId);
+
+    if (cont.mode === "prompt" && unheard && !hasPendingInput(options.messages)) {
+      const fresh = afterLastAssistant(options.messages);
+
+      if ([...unheard.unheardCalls].some((id) => toolResultFor(fresh, id))) {
+        yield { type: "finish", reason: this.endReason(unheard, options, false) };
+
+        return;
+      }
+    }
 
     const goingOn = cont.mode === "prompt" ? this.childrenGoingOn(options) : [];
 

@@ -311,7 +311,8 @@ export const endsHistory = (m: LooseMessage | undefined): boolean =>
  * provider), so the turns another model made while the session ran elsewhere reach Claude too;
  * without that its transcript skipped from its own last reply to the new prompt. A tool result
  * rides along only when the call it answers is in the same slice: another model's tool use is
- * transcript Claude never saw, while Claude's own results already sit in its session.
+ * transcript Claude never saw, while Claude's own results already sit in its session, except the
+ * `unheard` calls, whose Claude died before it read them.
  * `developer` keeps dsh's developer messages with text (see `isTurn`).
  */
 export function selectTurns(
@@ -319,6 +320,7 @@ export function selectTurns(
   resuming: boolean,
   own?: string,
   developer = false,
+  unheard?: ReadonlySet<string>,
 ): Array<LooseMessage> {
   const all = messages ?? [];
   let start = 0;
@@ -346,7 +348,9 @@ export function selectTurns(
   return slice.filter((m) => {
     const callId = resultCallId(m);
 
-    return callId === undefined ? isTurn(m, developer) : calls.has(callId);
+    return callId === undefined
+      ? isTurn(m, developer)
+      : calls.has(callId) || unheard?.has(callId) === true;
   });
 }
 

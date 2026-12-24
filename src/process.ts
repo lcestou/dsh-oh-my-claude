@@ -3009,6 +3009,8 @@ export class ClaudeProcess {
   stray: string;
   sent: Set<string>;
   relays: Map<string, RelayEvent>;
+  /** The relayed calls that were open when the child ended: it never read what dsh answered. */
+  unheardCalls: ReadonlySet<string> = new Set();
   exitCode: number | undefined;
   queue: LineQueue;
   /** The stdout index of each line in `queue`, in order, for `used` once nextEvent takes it. */
@@ -3319,6 +3321,7 @@ export class ClaudeProcess {
       r.reject(new Error(`claude exited ${this.exitCode} while dsh ran its tool call`));
     }
 
+    this.unheardCalls = new Set(this.relays.keys());
     this.relays.clear();
 
     try {
