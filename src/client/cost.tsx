@@ -21,6 +21,7 @@ import {
 } from "./shared.js";
 import type { ClientCtx } from "./shared.js";
 import { lastTurns, pollEvery, seed, subscribe } from "./events.js";
+import { visibleInterval } from "./visible-interval.js";
 import type { TurnRecord, TurnsReply } from "./events.js";
 import { paintSpeed, touchesSpeed, tokensPerSecond } from "./speed.js";
 import { Spark, sparkNode } from "./spark.js";
@@ -891,13 +892,13 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
 
     // Fallback for a change no mutation reports at all (a row moved by CSS, a bubble reused), and
     // for a new speed while dsh's figure stays put.
-    const timer = setInterval(() => {
+    const stopBeat = visibleInterval(() => {
       speedDirty = true;
       sync();
     }, 1000);
 
     return () => {
-      clearInterval(timer);
+      stopBeat();
       off();
       syncRef.current = () => {};
 
