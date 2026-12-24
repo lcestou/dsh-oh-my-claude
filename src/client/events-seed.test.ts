@@ -215,7 +215,13 @@ const counter = () => {
 // one does not make its widgets wait.
 {
   openStream("hung");
-  await sleep(OPEN_GRACE_MS + 100);
+
+  // Its time, or longer on a busy machine: the timer that ends it runs late there.
+  for (let i = 0; i < 100 && streamOpening("hung"); i++) {
+    await sleep(100);
+  }
+
+  assert.equal(streamOpening("hung"), false, "its time ran out");
   openStream("after-hung");
   assert.equal(streamOpening("after-hung"), false, "a stream that hung unheard costs one wait");
   FakeSource.last?.frame("idle", "after-hung");

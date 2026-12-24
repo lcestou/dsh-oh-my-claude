@@ -1,4 +1,5 @@
 import type { StoredWait } from "../state.js";
+import type { NearFull } from "../usage.js";
 /** Between two sessions that go on. Every one starts a Claude, and after a weekly limit all of them
  *  are due at the same instant (14 notices in 10 ms, 10 Claudes at once, seen 2026-12-23). */
 export declare const LIMIT_PACE_MS = 5000;
@@ -13,9 +14,12 @@ export interface LimitHost {
     /** Whether the session was moved to another mount: its wait here is over. */
     elsewhere: (sessionId: string) => boolean;
     parentOf: (sessionId: string) => Promise<string | undefined>;
-    proceed: (sessionId: string) => Promise<LimitOutcome>;
-    /** The reset of a window that still holds the session, `open` when none does, or `unknown`. */
-    standing: (sessionId: string) => Promise<number | "open" | "unknown">;
+    /** `holds` turns false once a message or a new refusal ended the wait this is for. */
+    proceed: (sessionId: string, holds: () => boolean) => Promise<LimitOutcome>;
+    /** The reset of a window that still holds the session, `open` when none does, or `unknown`.
+     *  `model` is the one it was refused on, for a session dsh has not loaded since. */
+    standing: (sessionId: string, model: string | undefined, near: NearFull | undefined) => Promise<number | "open" | "unknown">;
+    modelOf: (sessionId: string) => string | undefined;
     /** Keep the wait for the next dsh, or forget it. */
     save: (sessionId: string, wait: StoredWait | undefined) => void;
     note: (line: string) => void;
@@ -25,9 +29,11 @@ interface Wait {
     timer: NodeJS.Timeout;
     /** The time is over and the session is in line to go on. */
     due: boolean;
-    /** The limit was seen to stand, so a later look that finds it gone means it was lifted. A wait
-     *  whose limit the usage figures never show is left to its own time. */
-    seen: boolean;
+    /** When the refusal came. */
+    since: number;
+    /** How often in a row the session went on before `resetAt` and was refused again. */
+    early: number;
+    model: string | undefined;
     /** `resetAt` is a guess: the refusal named no time. */
     blind: boolean;
     tries: number;
@@ -36,9 +42,11 @@ interface Wait {
     /** Which throttled turn in a row this wait follows; 0 for a usage limit. */
     throttled: number;
 }
+/** `retryMs` tries before `resetAt`, which stays the time to fall back on. */
 type ArmOptions = {
     atLeastMs?: number;
-} & Partial<Pick<Wait, "seen" | "blind" | "tries" | "named" | "throttled">>;
+    retryMs?: number;
+} & Partial<Pick<Wait, "since" | "early" | "model" | "blind" | "tries" | "named" | "throttled">>;
 /** `ids` family by family, a lead after its subagents: its notice then names the ones that already
  *  go on, and it does not start their work again. Families keep the order of their first member. */
 export declare function familyOrder(ids: ReadonlyArray<string>, parents: ReadonlyMap<string, string>): Array<string>;
@@ -53,10 +61,16 @@ export declare class LimitWaits {
     /** The time a session was let go on for, until its turn begins: refused after all, with no time
      *  named, it waits for that one again. */
     private wentFor;
+    /** How often in a row each session went on before its reset, until a turn of its is answered. */
+    private earlyTries;
     /** The lead of each subagent that was throttled or stood in the line. */
     private parents;
     private running;
     private look;
+    /** When the planned look comes; Infinity with none planned. */
+    private lookAt;
+    /** Looks in a row that got no answer. */
+    private misses;
     /** Holds nothing yet: the adapter arms what the last dsh left on disk. */
     constructor(host: LimitHost);
     /** Continue the session once `resetAt` (plus a grace) has passed, in place of any wait it had. */
@@ -79,9 +93,16 @@ export declare class LimitWaits {
     refused(sessionId: string, resetAt: number | undefined, before: number | undefined): void;
     /** The time the session waits for, or was just let go on for; undefined when it does neither. */
     until(sessionId: string): number | undefined;
+    /** From which share on a window with the reset the session waits for still holds it, before that
+     *  reset; undefined once its time is over, or when no refusal named it. */
+    near(sessionId: string): NearFull | undefined;
+    /** Whether the figures count for this wait yet: they are newer than the refusal, and the pause
+     *  after starts that came too early is over. A clock set back does not prolong it. */
+    private counts;
     /** Forget the session's wait and answer the time it was for, as `until` does. */
     clear(sessionId: string): number | undefined;
-    /** The subagents of `leadId` that are in line to go on, or go on soon after a throttled turn. */
+    /** The subagents of `leadId` that are in line to go on, or go on soon after a throttled turn, and
+     *  that it has not been told of (`name`). */
     childrenInLine(leadId: string): Array<string>;
     /** The lead of this subagent in line has been told that it goes on. */
     name(sessionId: string): void;
@@ -97,10 +118,12 @@ export declare class LimitWaits {
     private run;
     /** Continue one session when its moment comes, unless a message or a reload was quicker. */
     private next;
-    /** Look at the usage in `ms`, unless a look is already planned. */
+    /** Look at the usage in `ms`, unless a look is planned that comes sooner. */
     private lookIn;
-    /** Let sessions go on whose limit was lifted before its time, and give a guessed wait the real
-     *  time once the usage figures name it. */
+    /** Look at the usage and plan the next look while a session still waits. Never rejects. */
+    private lookAndPlan;
+    /** Let every waiting session go on that no window holds any more, whatever time it was told, and
+     *  give a guessed wait the real time once the figures name it. True when one got no answer. */
     private lookNow;
 }
 export {};

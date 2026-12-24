@@ -11,6 +11,7 @@ import {
   parseUsageBreakdown,
   readUsage,
   registerUsageRoute,
+  limitStanding,
   stillLimitedUntil,
   usageCredits,
   usageWindows,
@@ -226,7 +227,24 @@ assert.equal(!noHeader.ok && noHeader.retryAfterMs, 60_000);
   assert.equal(stillLimitedUntil(ok([fable]), now, "claude-opus-5-6"), undefined);
   assert.equal(stillLimitedUntil(ok([fable]), now, "claude-fable-5-2"), now + 9000);
   assert.equal(stillLimitedUntil(ok([win(99, now + 5000)]), now), undefined);
+  /** What a wait for `resetAt` asks for. */
+  const near = (resetAt: number) => ({ resetAt, percent: 90 });
+  // The refusal named this reset: figures a little behind still show that limit.
+  assert.equal(stillLimitedUntil(ok([win(99, now + 5000)]), now, undefined, near(now)), now + 5000);
+  assert.equal(stillLimitedUntil(ok([win(3, now + 5000)]), now, undefined, near(now)), undefined);
+  assert.equal(stillLimitedUntil(ok([win(99, now + 5e6)]), now, undefined, near(now)), undefined);
   assert.equal(stillLimitedUntil(ok([win(100, now - 1)]), now), undefined);
+  // A session not loaded yet names no model: a nearly full week of one may be what it waits for.
+  const soon = Date.now() + 5000;
+  const week = { ...win(99, soon), model: "Fable" };
+  assert.equal(limitStanding(ok([week]), undefined, near(soon)), "unknown");
+  assert.equal(limitStanding(ok([week]), undefined), "open");
+  assert.equal(limitStanding(ok([week]), "claude-fable-5-2", near(soon)), soon);
+  assert.equal(limitStanding(ok([week]), "claude-opus-5-6", near(soon)), "open");
+  assert.equal(
+    limitStanding({ ...ok([week]), extraUsage: true }, undefined, near(soon)),
+    "unknown",
+  );
   assert.equal(stillLimitedUntil(ok([win(100, null)]), now), undefined);
   assert.equal(stillLimitedUntil({ ok: false, error: "x" }, now), undefined);
   assert.equal(

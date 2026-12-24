@@ -1483,6 +1483,10 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * adopted keeper, with the same wake and bridge reconnect.
      */
     adoptHolds(): Promise<void>;
+    /** Whether a keeper directory with a spec and no record belongs to a keeper still coming up:
+     *  another dsh's, or one a process of this dsh waits for (a hot reload during its start), or the
+     *  server of this same profile (`keeperHolder`). One of a dsh that is gone is not: nobody would send its Claude the prompt. */
+    private isStarting;
     /**
      * At boot, reattach to keepers whose Claude process is still alive (a dsh restart left them
      * running) and register them as this instance's processes. One with output waiting gets a
@@ -1511,7 +1515,8 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     busyAtBoot(): Promise<ReadonlySet<string>>;
     private bootBusy;
     /** After a boot reattach: a session whose turn was running when the last dsh went down (its busy
-     *  mark is still set) is woken with the reconnect notice to show what it did meanwhile. One whose
+     *  mark is still set) is woken with the reconnect notice to show what it did meanwhile, or with
+     *  the restart notice when its Claude never got the prompt. One whose
      *  turn had ended, by a Stop, an abort or on its own, gets no "continue": a wake here opened a
      *  turn nobody asked for (2026-11-16: a subagent its parent had interrupted resumed its cancelled
      *  task). A reply Claude finished on its own in the gap (a background task done, answered) is
@@ -1875,7 +1880,7 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  before the notice goes out; a probe that cannot answer lets the wake try. Extra usage turned
      *  on meanwhile needs no detection: a prompt cancels the wait, and once Claude runs, its own
      *  rate_limit_event says whether credits cover the overflow. */
-    continueAfterLimit(sessionId: string, probe?: () => Promise<UsageReply>): Promise<LimitOutcome>;
+    continueAfterLimit(sessionId: string, probe?: () => Promise<UsageReply>, holds?: () => boolean): Promise<LimitOutcome>;
     /** The provider a session runs on, resolved the way dsh's session controller does: the newest
      *  pick in its log, else the provider its last request ran on, else the box's default model.
      *  Undefined when the session cannot be read; the default is not guessed then, because

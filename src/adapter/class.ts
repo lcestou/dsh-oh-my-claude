@@ -3,12 +3,19 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { access, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync, watch } from "node:fs";
 import { dirname } from "../host-path.js";
 import { hostname, tmpdir, totalmem } from "node:os";
 import { basename, join } from "../host-path.js";
-import type { FarEnv, Spawner, SubprocessHandle, CliModel, WaitingSteer } from "../process.js";
+import type {
+  FarEnv,
+  Spawner,
+  SubprocessHandle,
+  CliModel,
+  WaitingSteer,
+  KeeperSpec,
+} from "../process.js";
 import { acceptProgram, acceptProgramPath, runCli, withAcceptProgram } from "./accept-program.js";
 import type { AcceptReply } from "./accept-program.js";
 import type { CliProblem } from "../cli-problem.js";
@@ -47,7 +54,7 @@ import { hub } from "../events.js";
 import type { OmcEvent } from "../events.js";
 import { gateHookFor } from "./test-gate.js";
 import { managedDir } from "../instructions.js";
-import { readUsage, stillLimitedUntil } from "../usage.js";
+import { limitStanding, readUsage } from "../usage.js";
 import type { UsageReply } from "../usage.js";
 import { endStep, takeFailure } from "./failed-step.js";
 import type { RetryRule } from "./failed-step.js";
@@ -95,6 +102,7 @@ import {
   farTokenLine,
   attachKeeper,
   keeperHolder,
+  KEEPER_START_MS,
   launchKeeper,
   lazyHandle,
   pidAlive,
@@ -839,7 +847,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // Waits armed before a restart: re-arm them, no earlier than the boot resume nudge.
     restoreQuietly(async () => {
       for (const [id, { at, ...kept }] of await loadLimitWaits(this.stateDir)) {
-        this.limitWaits.arm(id, at, { ...kept, atLeastMs: RESUME_DELAY_MS + LIMIT_GRACE_MS });
+        this.limitWaits.arm(id, at, {
+          since: 0,
+          ...kept,
+          atLeastMs: RESUME_DELAY_MS + LIMIT_GRACE_MS,
+        });
       }
     });
     // What each session asked for before a restart: unconfirmed again until a process says.
@@ -6753,6 +6765,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       const dir = `${this.keeperDir(sessionId)}-${stamp}`;
       const unit = `omc-keeper-${basename(dir)}`;
       const slice = this.keeperSlice(sessionId);
+      const start = new AbortController();
 
       return lazyHandle(
         spawnKeeper(
@@ -6772,8 +6785,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
             owner: this.keeperOwner,
             orphanMs: orphanMsFor(this.config.processIdleMs),
           },
-          (argv) => launchKeeper(argv, unit, slice),
+          (argv, onGone) => launchKeeper(argv, unit, slice, onGone),
+          KEEPER_START_MS,
+          start.signal,
         ),
+        () => start.abort(),
       );
     };
   }
@@ -6815,6 +6831,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     const far = this.farEnv(host, spec.routed, spec.window);
 
+    // Set by a Stop that comes before the box has answered; the session may have a newer hold by the
+    // time this one does, whose record must stay.
+    let calledOff = false;
+
     const started = new Promise<SubprocessHandle>((resolve, reject) => {
       const s = run(holdStartScript(holdId, cwd, command, args, far));
       let out = "";
@@ -6834,12 +6854,17 @@ export class ClaudeCodeAdapter extends LlmAdapter {
           return;
         }
 
-        this.keepHold(sessionId, record);
+        if (!calledOff) {
+          this.keepHold(sessionId, record);
+        }
+
         resolve(this.attachHold(run, record));
       })();
     });
 
-    return lazyHandle(started);
+    return lazyHandle(started, () => {
+      calledOff = true;
+    });
   }
 
   /** What runs a hold's scripts on `host`: ssh. A field so a test can play the box. */
@@ -7003,6 +7028,24 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
   }
 
+  /** Whether a keeper directory with a spec and no record belongs to a keeper still coming up:
+   *  another dsh's, or one a process of this dsh waits for (a hot reload during its start), or the
+   *  server of this same profile (`keeperHolder`). One of a dsh that is gone is not: nobody would send its Claude the prompt. */
+  private async isStarting(dir: string, spec: KeeperSpec): Promise<boolean> {
+    const awaited =
+      !ownsKeeper(this.keeperOwner, spec.owner) ||
+      keeperHolder(dir) !== undefined ||
+      this.processes.get(registryKey(this.providerId, spec.sessionId))?.starting === true;
+
+    if (!awaited) {
+      return false;
+    }
+
+    const written = await stat(join(dir, "spec.json")).catch(() => undefined);
+
+    return written !== undefined && Date.now() - written.mtimeMs < KEEPER_START_MS;
+  }
+
   /**
    * At boot, reattach to keepers whose Claude process is still alive (a dsh restart left them
    * running) and register them as this instance's processes. One with output waiting gets a
@@ -7040,6 +7083,17 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     for (const dir of dirs) {
       const info = readKeeperInfo(dir);
       const spec = readKeeperSpec(dir);
+
+      // Still starting, for another dsh or for this one before a hot reload: it has a spec and no
+      // record yet. Without its spec it could not come up.
+      if (!info && spec && (await this.isStarting(dir, spec))) {
+        // Looked at again, in case the dsh that waits for it is one shutting down.
+        if (keeperHolder(dir) !== undefined) {
+          left.add(dir);
+        }
+
+        continue;
+      }
 
       if (
         !info ||
@@ -7193,6 +7247,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       });
 
       proc.cutPromptHanded = info.prompted;
+      proc.unheard = info.unheard;
       proc.key = specKey(procSpec);
       proc.resuming = true;
       this.adoptedTrust(spec.sessionId, procSpec);
@@ -7292,7 +7347,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   private bootBusy: Promise<ReadonlySet<string>> | undefined;
 
   /** After a boot reattach: a session whose turn was running when the last dsh went down (its busy
-   *  mark is still set) is woken with the reconnect notice to show what it did meanwhile. One whose
+   *  mark is still set) is woken with the reconnect notice to show what it did meanwhile, or with
+   *  the restart notice when its Claude never got the prompt. One whose
    *  turn had ended, by a Stop, an abort or on its own, gets no "continue": a wake here opened a
    *  turn nobody asked for (2026-11-16: a subagent its parent had interrupted resumed its cancelled
    *  task). A reply Claude finished on its own in the gap (a background task done, answered) is
@@ -7303,11 +7359,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     if (interrupted.has(sessionId)) {
       proc.cutTurn = true;
       proc.turnOpen = true;
+
+      const drained = proc.unheard
+        ? this.drainAdopted(proc, sessionId, undefined, undefined, RESTART_TEXT, () => true)
+        : this.drainAdopted(proc, sessionId);
+
       this.reattaching.set(
         sessionId,
-        this.drainAdopted(proc, sessionId).then(
-          (woke) => woke || this.startWaiting(proc, sessionId),
-        ),
+        drained.then((woke) => woke || this.startWaiting(proc, sessionId)),
       );
 
       return;
@@ -10577,6 +10636,18 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // that result is queued behind the ones the turn still has to skip.
       const over = !opened || tr.finished || (proc.countStaleResults?.() ?? 0) > proc.staleResults;
 
+      // Claude has yet to start, so it has read nothing and hears no interrupt: call the start off
+      // and give the prompt out with the next one.
+      if (proc.starting) {
+        if (proc.promptKeys.size > 0) {
+          this.takenBack.set(options.sessionId, proc.promptKeys);
+        }
+
+        proc.stoppedByPerson = byPerson;
+
+        return proc.kill();
+      }
+
       this.takeBackPrompt(options.sessionId, proc);
 
       if (!this.interruptCli(proc, over)) {
@@ -11332,25 +11403,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         );
       },
       parentOf: async (sessionId) => (await this.subagentLink(sessionId))?.parentId,
-      proceed: (sessionId) => this.continueAfterLimit(sessionId),
-      standing: async (sessionId) => {
-        const reply = await this.usageForLimit(sessionId);
-
-        // Extra usage switched on lets Claude go on for money: the person's message starts that.
-        if (!reply.ok || reply.extraUsage) {
-          return "unknown";
-        }
-
-        const model = this.limitModel(sessionId);
-        const until = stillLimitedUntil(reply, Date.now(), model);
-
-        // A session dsh has not loaded names no model, and a full window of one may be its own.
-        const unsure =
-          model === undefined &&
-          reply.windows.some((w) => w.model !== undefined && w.usedPercent >= 100);
-
-        return until ?? (unsure ? "unknown" : "open");
-      },
+      proceed: (sessionId, holds) => this.continueAfterLimit(sessionId, undefined, holds),
+      standing: async (sessionId, model, near) =>
+        limitStanding(
+          await this.usageForLimit(sessionId),
+          this.limitModel(sessionId) ?? model,
+          near,
+        ),
+      modelOf: (sessionId) => this.limitModel(sessionId),
       save: (sessionId, wait) => {
         saveLimitWait(this.stateDir, sessionId, wait).catch(() => {});
       },
@@ -11365,7 +11425,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const host = this.hostLabelFor(sessionId);
     const kept = this.limitUsage.get(host ?? "");
 
-    if (kept && Date.now() - kept.at < 60_000) {
+    // Either way round: a clock set back must not keep an old answer.
+    if (kept && Math.abs(Date.now() - kept.at) < 60_000) {
       return kept.reply;
     }
 
@@ -11395,6 +11456,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   async continueAfterLimit(
     sessionId: string,
     probe: () => Promise<UsageReply> = () => this.usageForLimit(sessionId),
+    holds: () => boolean = () => true,
   ): Promise<LimitOutcome> {
     const log = join(this.stateDir, "resume.log");
 
@@ -11426,11 +11488,23 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return "gone";
     }
 
-    const until = stillLimitedUntil(await probe(), Date.now(), this.limitModel(sessionId));
+    const usage = await probe();
+
+    // A message was typed and answered while the figures were read.
+    if (!holds()) {
+      return "gone";
+    }
+
+    // Before the reset only figures that show room let it go on: a failed reading does not, nor does
+    // extra usage, which would spend money nobody asked for.
+    const near = this.limitWaits.near(sessionId);
+    const standing = limitStanding(usage, this.limitModel(sessionId), near);
+    const held = standing === "unknown" ? near?.resetAt : standing;
+    const until = held === "open" ? undefined : held;
 
     if (until !== undefined) {
       await trace(log, `limit wait ${sessionId}: still at the cap, re-armed`);
-      this.limitWaits.arm(sessionId, until, { seen: true });
+      this.limitWaits.arm(sessionId, until);
 
       return "waits";
     }

@@ -14,8 +14,9 @@
  * argument at 128 KiB, so a skill or memory file past about 96 KB failed with `spawn E2BIG`.
  */
 import { execFile } from "node:child_process";
-import { createReadStream } from "node:fs";
+import { constants, createReadStream } from "node:fs";
 import {
+  access,
   lstat,
   mkdir,
   open,
@@ -29,15 +30,18 @@ import {
 import { serverText } from "./locale.js";
 import { StringDecoder } from "node:string_decoder";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, relative, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import nodePath from "node:path";
 import { pipeline } from "node:stream/promises";
 import { nodeSpawner, shq, sshArgs } from "./process.js";
 import type { SubprocessHandle } from "./process.js";
+import { CLAUDE_HOME } from "./state.js";
 
 /** The part of a mount this module needs: an empty `sshHost` means this PC. */
 export interface FsBox {
   sshHost?: string;
+  /** This account's Claude config folder on this PC; absent, the default one. */
+  configDir?: string;
 }
 
 /** A file as the panel reads it: its text, and when it last changed. */
@@ -139,6 +143,59 @@ export function splitDirs(out: string): DirLevel {
 export const childPath = (dir: string, name: string): string =>
   dir.endsWith("/") ? `${dir}${name}` : `${dir}/${name}`;
 
+/** `linkTarget` for a box: sets `$r` to the file a save replaces. A box whose `readlink` has no `-f`
+ *  replaces the link. */
+const linkTargetScript = (path: string): string => {
+  const [p, dir] = [shq(path), shq(dirname(path))];
+
+  return (
+    `r=${p}; if [ -L ${p} ]; then q=$(readlink -f -- ${p} 2>/dev/null); d=$(cd -- ${dir} && pwd -P); ` +
+    `if [ -f "$q" ] && [ -w "$(dirname -- "$q")" ]; then case ${p} in ` +
+    `"$HOME"/.claude/skills/*|"$HOME"/.claude/plugins/*) ;; "$HOME"/.claude/*) r=$q;; esac; ` +
+    `case "$q" in "$d"/*) r=$q;; esac; if [ ${dir} = "$HOME" ]; then r=$q; fi; fi; fi;`
+  );
+};
+
+/** Whether `path` is somewhere below `dir`, both absolute. */
+const isUnder = (dir: string, path: string): boolean => {
+  const rest = relative(dir, path);
+
+  return rest !== "" && rest !== ".." && !rest.startsWith(`..${sep}`) && !isAbsolute(rest);
+};
+
+/**
+ * The file a save of `path` replaces: `path` itself, or what it links to, so that a `CLAUDE.md` kept
+ * in a dotfiles folder stays a link. Followed only where the link is the person's own (directly in the
+ * home folder, or in their Claude config folder) or stays below its own folder (`CLAUDE.md` beside
+ * `AGENTS.md`). A link a downloaded project or skill brought along could point a save at the
+ * person's own settings; such a link is replaced. So is one into a folder nobody can write in, such
+ * as a Nix store.
+ */
+export async function linkTarget(
+  path: string,
+  home = homedir(),
+  claudeHome = CLAUDE_HOME,
+): Promise<string> {
+  try {
+    if (!(await lstat(path)).isSymbolicLink()) {
+      return path;
+    }
+
+    const dir = dirname(path);
+    const [target, realDir] = await Promise.all([realpath(path), realpath(dir)]);
+
+    await access(dirname(target), constants.W_OK);
+
+    const downloaded = ["skills", "plugins"].some((d) => isUnder(join(claudeHome, d), path));
+    const own = dir === home || (isUnder(claudeHome, path) && !downloaded);
+
+    return own || isUnder(realDir, target) ? target : path;
+  } catch {
+    // no file yet, a link to nothing, or a target that cannot be replaced: written in its place
+    return path;
+  }
+}
+
 /**
  * Back the file up the way a local write does, then replace it through a temp file so a dropped
  * connection cannot leave a half-written settings file the CLI would refuse to start on.
@@ -154,10 +211,10 @@ export const childPath = (dir: string, name: string): string =>
 export const writeScript = (path: string): string =>
   // `$$` is the remote shell's pid: two writes to one path at once would otherwise share a temp
   // name, and the second `mv` would find the file the first one already moved.
-  `mkdir -p ${shq(dirname(path))} && t=${shq(`${path}.tmp`)}.$$ && ` +
+  `mkdir -p ${shq(dirname(path))} && { ${linkTargetScript(path)} t="$r.tmp.$$"; } && ` +
   `{ [ ! -e ${shq(path)} ] || { cp -pf -- ${shq(path)} ${shq(`${path}.bak`)} || true; ` +
   `cp -p -- ${shq(path)} "$t" && chmod u+w "$t" || { rm -f -- "$t"; umask 077; }; }; } && ` +
-  `base64 -d > "$t" && mv -- "$t" ${shq(path)} && ` +
+  `base64 -d > "$t" && mv -- "$t" "$r" && ` +
   `{ stat -c %Y -- ${shq(path)} 2>/dev/null || stat -f %m -- ${shq(path)} 2>/dev/null || echo 0; }`;
 
 /** Delete, and stay silent about a file that was already gone. */

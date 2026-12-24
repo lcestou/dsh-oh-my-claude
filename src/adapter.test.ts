@@ -4930,6 +4930,7 @@ console.log("ok");
     windows: Array<any>,
     extraUsage = false,
     lastEnd?: string,
+    near?: { resetAt: number; percent: number },
   ) => {
     const calls: Array<string> = [];
 
@@ -4944,6 +4945,7 @@ console.log("ok");
       limitWaits: {
         arm: (id: string, at: number) => calls.push(`arm ${id} ${at}`),
         isThrottled: () => lastEnd !== undefined,
+        near: () => near,
       },
       ctx: {
         sessions: {
@@ -4985,6 +4987,19 @@ console.log("ok");
   assert.deepEqual(await run(undefined, [{ label: "w", usedPercent: 40, resetsAt: later }]), [
     "wake s limit",
   ]);
+  const almost = [{ label: "w", usedPercent: 99, resetsAt: later }];
+  assert.deepEqual(
+    await run("claude-code", almost, false, undefined, { resetAt: later, percent: 90 }),
+    [`arm s ${later}`],
+  );
+  assert.deepEqual(await run("claude-code", almost), ["wake s limit"]);
+  const early = { resetAt: later, percent: 99 };
+  assert.deepEqual(
+    await run("claude-code", [], true, undefined, early),
+    [`arm s ${later}`],
+    "extra usage on before the reset: the person starts that",
+  );
+  assert.deepEqual(await run("claude-code", [], false, undefined, early), ["wake s limit"]);
   assert.deepEqual(await run(undefined, full, true), ["wake s limit"], "extra usage on: continue");
   assert.deepEqual(await run("claude-code", [], false, "error"), ["wake s throttle"]);
   assert.deepEqual(await run("claude-code", [], false, "completed"), [], "the turn was retried");
@@ -7568,13 +7583,13 @@ console.log("hook-rows ok");
 
 // A systemd-run that exists but cannot reach its bus exits 1 at once: fall back to a detached
 // keeper. A scope that ends later, or cleanly, is the keeper's own life ending.
-assert.equal(scopeFailed(1, 40), true, "installed, no user bus");
+assert.equal(scopeFailed(1, false), true, "installed, no user bus");
 
-assert.equal(scopeFailed(1, 60_000), false, "the keeper ended after a long life");
+assert.equal(scopeFailed(1, true), false, "the keeper ran and ended");
 
-assert.equal(scopeFailed(0, 40), false, "a clean exit is not a refusal");
+assert.equal(scopeFailed(0, false), false, "a clean exit is not a refusal");
 
-assert.equal(scopeFailed(null, 40), false, "killed by a signal");
+assert.equal(scopeFailed(null, false), false, "killed by a signal");
 
 // keeper mode: the default spawn, one keeper dir per provider id and dsh session, stable across calls.
 {

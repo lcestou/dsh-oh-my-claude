@@ -535,22 +535,64 @@ export function readUsageBreakdown(
   });
 }
 
+/** How far the usage figures and a refusal may differ about one reset. */
+const SAME_RESET_MS = 10 * 60_000;
+
+/** A window with this reset counts as full from `percent` on: a refusal named it. */
+export interface NearFull {
+  resetAt: number;
+  percent: number;
+}
+
+/** Whether a window is at its cap, or near enough when a refusal named its reset. */
+function isFull(w: { usedPercent: number; resetsAt: number | null }, near?: NearFull): boolean {
+  const isNamed =
+    near !== undefined &&
+    w.resetsAt !== null &&
+    Math.abs(w.resetsAt - near.resetAt) <= SAME_RESET_MS;
+
+  return w.usedPercent >= (isNamed ? near.percent : 100);
+}
+
+/** What the usage figures say about a waiting session on `model`: the reset of the window that holds
+ *  it, `open` when none does, `unknown` when they cannot tell. */
+export function limitStanding(
+  reply: UsageReply,
+  model: string | undefined,
+  near?: NearFull,
+): number | "open" | "unknown" {
+  // Extra usage switched on lets Claude go on for money: the person's message starts that.
+  if (!reply.ok || reply.extraUsage) {
+    return "unknown";
+  }
+
+  // A session dsh has not loaded names no model, and a full window of one may be its own.
+  const unsure =
+    model === undefined && reply.windows.some((w) => w.model !== undefined && isFull(w, near));
+
+  return stillLimitedUntil(reply, Date.now(), model, near) ?? (unsure ? "unknown" : "open");
+}
+
 /** The reset instant of a window still at its cap, or undefined when nothing blocks a request of a
- *  session on `model`: a full week of another model does not hold it up. A reply that could not be read answers undefined too: the wake then finds out by trying. */
+ *  session on `model`: a full week of another model does not hold it up. A reply that could not be read answers undefined too: the wake then finds out by trying.
+ *  `near` is for a caller that watches a limit before its reset. */
 export function stillLimitedUntil(
   reply: UsageReply,
   now = Date.now(),
   model?: string,
+  near?: NearFull,
 ): number | undefined {
   if (!reply.ok || reply.extraUsage) {
     return undefined;
   }
 
-  const resets = reply.windows.flatMap((w) =>
-    w.usedPercent >= 100 && w.resetsAt !== null && w.resetsAt > now && bindsModel(w, model)
-      ? [w.resetsAt]
-      : [],
-  );
+  const resets = reply.windows.flatMap((w) => {
+    if (w.resetsAt === null || w.resetsAt <= now || !bindsModel(w, model)) {
+      return [];
+    }
+
+    return isFull(w, near) ? [w.resetsAt] : [];
+  });
 
   return resets.length > 0 ? Math.max(...resets) : undefined;
 }

@@ -18,6 +18,8 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Fixed
 
+- A message no longer fails with "keeper … did not answer" when the computer is so busy that starting Claude takes longer than eight seconds. It waits up to two minutes, and still fails at once when Claude's helper process ends before it is ready. Stop works during that wait, and the stopped prompt goes out with your next message.
+- A session whose Claude was still starting when dsh went down goes on after the restart. It used to stand still until somebody wrote in it.
 - When a turn fails after Claude has written something (a refusal, an overloaded server, a usage limit, a Claude process that died), that text stays in the chat with the error below it. It used to disappear and could only be read in Trajectory.
 - The Changes tab shows a file name with an accent, a quote, a tab or a backslash as it is on disk. `ñ.txt` used to read `"\303\261.txt"`, and the second opinion could not open a new file with such a name.
 - The second opinion shows what it found in a file whose name holds a space. Such a finding was dropped.
@@ -38,6 +40,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - The Restore tab says why its list could not be read and offers to try again. It used to say there was nothing to restore.
 - Adding an MCP server and joining a tailnet with a key no longer put the server's tokens or the key on a command line, where every account on that computer could read them in the process list.
 - A failed command no longer shows its whole command line, which could hold a key. A failed Tailscale join shows Tailscale's own reason.
+- Saving a settings or instructions file that is a symbolic link, such as a `~/CLAUDE.md` kept in a dotfiles folder, writes the file it points to. The link used to be replaced by a plain copy. A link inside a project that points out of its own folder is still replaced, so that a downloaded project cannot steer a save into your own files.
 - Saving `settings.json` or an instructions file from the panel keeps the file's permissions, on this computer and on SSH boxes. A file closed to other accounts used to become readable by them.
 - The plugin's folder on an SSH box, which holds Claude's output and your attachments, is open to your account only.
 - Phone notices reach a webhook written as `https://user:password@host/…`. They used to fail, and the password went to the log.
@@ -53,7 +56,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - After a usage limit resets, waiting sessions go on one every five seconds. They all started in the same second.
 - A session whose continue notice was queued when dsh went down again, before its turn began, goes on after the next start. It stayed idle until somebody typed.
 - After a usage limit resets, a lead is told which of its subagents go on by themselves, so it does not hand out their work again.
-- A usage limit lifted before its time is noticed within ten minutes, and the waiting sessions go on. That now also works when it was lifted while dsh was down; the sessions used to wait until the old time, which can be days.
+- A usage limit lifted before its time is noticed within ten minutes, and the waiting sessions go on, also a session that was stopped shortly before the limit was lifted. That now also works when it was lifted while dsh was down; the sessions used to wait until the old time, which can be days.
 - Stop now also reaches Claude when it works on its own, after a background task for example, and waits for a dsh tool. Claude used to keep that turn open, other tools it had started ran on, and a message waiting behind it was answered after the Stop.
 - A turn that ends because the API is overloaded or "temporarily limiting requests" is tried again by itself after 2 minutes, then later each time, up to six times in a row. The session used to stand still until somebody wrote in it. The failed turn says how long it waits, and turning off `continueAfterLimit` turns this off too.
 - A full weekly limit of another model no longer holds up a session, and with usage credits used up a session waits for the plan's reset, which can be days before the credits renew.

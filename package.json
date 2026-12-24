@@ -88,6 +88,7 @@
   "files": [
     "src",
     "!src/**/*.test.ts",
+    "!src/test-clock.ts",
     "!src/test-context.ts",
     "!src/test-dsh.ts",
     "lib",

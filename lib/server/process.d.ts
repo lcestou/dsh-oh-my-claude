@@ -97,6 +97,9 @@ export interface SubprocessHandle {
      *  on arrival. A keeper keeps a line until then and replays it to the next dsh; a plain child
      *  has nothing to keep. */
     ack?(index: number): void;
+    /** True while the child is still being started: it has read nothing, and `terminate` calls the
+     *  start off. Absent on a handle that is there at once. */
+    starting?(): boolean;
 }
 /** One line of the CLI's stream-json stdout, in the shapes this plugin reads. */
 export type ClaudeEvent = {
@@ -972,6 +975,8 @@ export interface KeeperInfo {
     /** Claude was given a prompt whose result no turn has used. False from a keeper that an older
      *  plugin started, which does not say. */
     prompted: boolean;
+    /** No user message ever reached this Claude. False from a keeper that does not say. */
+    unheard: boolean;
 }
 /** The keeper record in a spawn directory, or undefined when it is missing or damaged. */
 export declare function readKeeperInfo(dir: string): KeeperInfo | undefined;
@@ -994,15 +999,17 @@ export declare function keeperHolder(dir: string): number | undefined;
 /**
  * Attach to a keeper's socket and present it as a SubprocessHandle: stdin lines become `in`
  * messages, `out`/`err` lines feed the readable sides, `exit` settles `done`, terminate sends
- * `kill`. Rejects when the socket does not answer within `timeoutMs`. Records this process as the
- * keeper's holder (see `keeperHolder`).
+ * `kill`. Rejects when the socket does not answer within `timeoutMs`, or sooner once `gone` says
+ * the keeper ended. Records this process as the keeper's holder (see `keeperHolder`).
  */
-export declare function attachKeeper(dir: string, timeoutMs?: number): Promise<SubprocessHandle>;
+export declare function attachKeeper(dir: string, timeoutMs?: number, gone?: () => boolean): Promise<SubprocessHandle>;
 /**
  * A SubprocessHandle that is usable at once while the real one is still being attached: stdin
  * writes queue until then, stdout/stderr are piped through, done and terminate follow the real one.
+ * With `cancel`, a terminate that comes before the real one calls it and ends this handle at once;
+ * a real one that turns up all the same is ended, and what was queued for it is not written.
  */
-export declare function lazyHandle(pending: Promise<SubprocessHandle>): SubprocessHandle;
+export declare function lazyHandle(pending: Promise<SubprocessHandle>, cancel?: () => void): SubprocessHandle;
 /** The keeper's record of the process it babysits, written at spawn and read after a restart. */
 export interface KeeperSpec {
     command: string;
@@ -1029,12 +1036,12 @@ export declare function scopeArgv(argv: Array<string>, unit: string, slice?: str
 /** Launch the keeper in its own systemd user scope when possible (a service restart's cgroup kill
  *  then misses it), else as a detached process with its own group. `slice` places the scope in that
  *  user slice (Settings → Lighter subagents); the detached fallback (macOS, Windows, no user bus) has no
- *  slices and ignores it. */
-export declare function launchKeeper(argv: Array<string>, unit: string, slice?: string): void;
-/** Whether a `systemd-run --scope` that exited with `code` after `elapsedMs` failed to start the
- *  keeper rather than outliving it. A keeper stays up at least three seconds after its Claude dies,
- *  so a non-zero exit inside two seconds is systemd-run refusing, not the keeper ending. */
-export declare function scopeFailed(code: number | null, elapsedMs: number): boolean;
+ *  slices and ignores it. `onGone` is called when the keeper has ended or could not be started. */
+export declare function launchKeeper(argv: Array<string>, unit: string, slice?: string, onGone?: () => void): void;
+/** Whether a `systemd-run --scope` that exited with `code` failed to start the keeper rather than
+ *  outliving it. `ran` is whether the keeper wrote its log, the first thing it does; time does not
+ *  tell, since a refusal can take seconds on a busy box. */
+export declare function scopeFailed(code: number | null, ran: boolean): boolean;
 /**
  * Runtime flags every keeper starts with. `--lite-mode` makes V8 trade speed for memory: a keeper
  * only relays lines, and one runs per Claude process, so a swarm of sessions pays for each. Measured
@@ -1045,11 +1052,17 @@ export declare function scopeFailed(code: number | null, elapsedMs: number): boo
  * or nothing, and a heap cap would risk the keeper's buffer while no dsh is attached.
  */
 export declare const KEEPER_RUNTIME_FLAGS: ReadonlyArray<string>;
+/** How long a new keeper may take to answer. Normally about a second; 37 s was measured on
+ *  2026-12-23 on a box at load 130, where the former 8 s failed the turn. One that ends before it
+ *  answers fails at once (`launch`'s `onGone`), so only a slow start waits this long. */
+export declare const KEEPER_START_MS = 120000;
 /**
  * Start a keeper for one Claude process and attach to it. `launch` runs the keeper command line
- * (plain detached spawn, or a systemd user scope so a service restart's cgroup kill misses it).
+ * (plain detached spawn, or a systemd user scope so a service restart's cgroup kill misses it) and
+ * calls its second argument if the keeper ends. A keeper given up on, because it is too slow or
+ * `signal` calls it off, is dropped (`dropKeeper`).
  */
-export declare function spawnKeeper(dir: string, spec: KeeperSpec, launch: (argv: Array<string>) => void): Promise<SubprocessHandle>;
+export declare function spawnKeeper(dir: string, spec: KeeperSpec, launch: (argv: Array<string>, onGone: () => void) => void, startMs?: number, signal?: AbortSignal): Promise<SubprocessHandle>;
 /** How a child is started: locally, or on a box over ssh. The adapter holds one per provider. */
 export type Spawner = (command: string, args: Array<string>, cwd: string, envOverride?: Record<string, string>) => SubprocessHandle;
 /** What the steer card shows of a message's file or image: enough to name it, never its bytes. */
@@ -1209,6 +1222,9 @@ export declare class ClaudeProcess {
     /** With `cutTurn`: that turn's prompt is known to be Claude's, or on its way to the box again, so
      *  no output is needed as proof. A hold's record says so, and a keeper's. */
     cutPromptHanded: boolean;
+    /** With `cutTurn`: this Claude never got a prompt, since the last dsh went down while it started.
+     *  It has nothing to show, so the turn is continued as one whose Claude is gone. */
+    unheard: boolean;
     /** The messages (`steerKey`) of a turn that a person stopped after they were written. dsh sends
      *  them again when the turn drew no reply, but the CLI keeps a stopped prompt, in its memory and
      *  in its transcript (probed on 2.1.356). Cleared by the next turn. */
@@ -1323,6 +1339,8 @@ export declare class ClaudeProcess {
     private answered;
     /** Mark one held request as used, if it is held: answered, or withdrawn by the CLI. */
     private release;
+    /** Whether the child is still being started: Claude has read nothing yet. */
+    get starting(): boolean;
     /** Terminate the child while it is alive, so killing an already-dead process is a no-op. */
     kill(): void;
     /** Follow this turn's prompt through its `command_lifecycle` frames. `cancelled` also ends a prompt

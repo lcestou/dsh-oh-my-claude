@@ -2,13 +2,13 @@
 // background task; adoption leaves another dsh's keeper alone, keeps its boot nudge for it, and
 // tags an untagged keeper it takes (#241).
 import { strict as assert } from "node:assert";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { markBusy, takeInterrupted } from "../state.js";
 import type { LiveTask } from "../translator.js";
 import { ClaudeCodeAdapter } from "./class.js";
 import { Config } from "./config.js";
-import { WAKE_TEXT } from "./turn.js";
+import { RESTART_TEXT, WAKE_TEXT } from "./turn.js";
 import { registryKey } from "./types.js";
 import { fakeClaudeProcess, fakePluginContext } from "../test-context.js";
 
@@ -88,6 +88,7 @@ const WEB = "/home/u/.dsh/profiles/web";
     owner?: string,
     startedAt = Date.now(),
     prompted?: boolean,
+    heard?: boolean,
   ) => {
     const dir = join(adapter.stateDir, "keepers", name);
     mkdirSync(dir, { recursive: true });
@@ -101,6 +102,7 @@ const WEB = "/home/u/.dsh/profiles/web";
         exit: null,
         endedBy: null,
         prompted,
+        heard,
       }),
     );
     writeFileSync(
@@ -121,16 +123,45 @@ const WEB = "/home/u/.dsh/profiles/web";
 
   const foreign = keeper("0123456789abcdef-a", "s-foreign", "/home/u/.dsh/profiles/desktop");
   const oldStart = Date.now() - 3_600_000;
+
+  /** A keeper directory whose keeper has not started its Claude yet: a spec and no record. */
+  const starting = (name: string, sessionId: string, owner: string, ageMs = 0) => {
+    const dir = keeper(name, sessionId, owner);
+    rmSync(join(dir, "keeper.json"));
+    const at = (Date.now() - ageMs) / 1000;
+    utimesSync(join(dir, "spec.json"), at, at);
+
+    return dir;
+  };
+
+  const DESKTOP = "/home/u/.dsh/profiles/desktop";
+  const theirs = starting("1123456789abcdef-c", "s-their-start", DESKTOP);
+  const theirsOld = starting("2123456789abcdef-d", "s-their-dead", DESKTOP, 3_600_000);
+  const lost = starting("3123456789abcdef-e", "s-lost-start", WEB);
+  const served = starting("5123456789abcdef-0", "s-served", WEB);
+  // The process that started this test stands in for the server: alive, and not this one.
+  writeFileSync(join(served, "holder.json"), JSON.stringify({ pid: process.ppid, cmdline: "" }));
+  const awaited = starting("4123456789abcdef-f", "s-reload", WEB);
+  const reloaded = registryKey("claude-code", "s-reload");
+  adapter.processes.set(reloaded, fakeClaudeProcess({ starting: true }));
   const old = keeper("fedcba9876543210-b", "s-old", undefined, oldStart);
   // s-running had a turn going when the last dsh went down; its keeper only turns up for a later pass.
   await markBusy("s-running", true, join(adapter.stateDir, "busy.json"));
-  await adapter.adoptKeepers();
+  await markBusy("s-unheard", true, join(adapter.stateDir, "busy.json"));
+  const left = await adapter.adoptKeepers();
   assert.equal(
     adapter.processes.has(registryKey("claude-code", "s-foreign")),
     false,
     "another dsh's keeper is not adopted",
   );
   assert.ok(existsSync(foreign), "and its directory stays");
+  assert.ok(existsSync(theirs), "nor is one that still starts for it dropped");
+  assert.ok(existsSync(awaited), "or one a process of ours still waits for, after a hot reload");
+  assert.deepEqual([...left], [served], "looked at again: its server may be shutting down");
+  assert.ok(existsSync(served), "or one the server of this same profile waits for");
+  assert.equal(existsSync(theirsOld), false, "one that never came up is");
+  assert.equal(existsSync(lost), false, "and one of ours whose dsh went down");
+  adapter.processes.delete(reloaded);
   assert.ok(adapter.processes.has(registryKey("claude-code", "s-old")), "an untagged one is");
   assert.equal(
     adapter.processes.get(registryKey("claude-code", "s-old"))?.startedAt,
@@ -146,7 +177,7 @@ const WEB = "/home/u/.dsh/profiles/web";
   // The boot resume takes the busy file at 10 s; adoption only read it.
   assert.deepEqual(
     await takeInterrupted(join(adapter.stateDir, "busy.json")),
-    ["s-running"],
+    ["s-running", "s-unheard"],
     "the boot resume still finds its mark: adoption only reads it",
   );
 
@@ -156,6 +187,8 @@ const WEB = "/home/u/.dsh/profiles/web";
   // from what the first adoption read.
   const running = keeper("1111111111111111-c", "s-running", undefined, Date.now(), true);
   const stopped = keeper("2222222222222222-d", "s-stopped");
+  // Its dsh was killed while this Claude started: the prompt never left that dsh.
+  keeper("3333333333333333-e", "s-unheard", undefined, Date.now(), false, false);
   const drained: Array<[string, string | undefined, boolean | undefined]> = [];
   adapter.drainAdopted = async (_proc, id, _every, _tries, text, ready) => {
     drained.push([id, text, ready?.()]);
@@ -179,8 +212,14 @@ const WEB = "/home/u/.dsh/profiles/web";
     [
       ["s-running", undefined],
       ["s-stopped", WAKE_TEXT],
+      ["s-unheard", RESTART_TEXT],
     ],
     "the running turn gets the reconnect drain; the stopped one waits only for a reply of its own",
+  );
+  assert.equal(
+    drained.find(([id]) => id === "s-unheard")?.[2],
+    true,
+    "a Claude that never got its prompt is given it, not waited for",
   );
   assert.equal(
     drained.find(([id]) => id === "s-stopped")?.[2],

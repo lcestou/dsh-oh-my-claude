@@ -85,8 +85,12 @@ export declare function dropHold(dir: string, sessionId: string, name?: string):
 export interface StoredWait {
     /** When the wait ends, in ms since the epoch. */
     at: number;
-    /** The limit was seen standing, so finding it gone means it was lifted. */
-    seen?: boolean;
+    /** When the refusal came, in ms since the epoch. */
+    since?: number;
+    /** How often in a row the session went on before `at` and was refused again. */
+    early?: number;
+    /** The model it was refused on. */
+    model?: string;
     /** `at` is a guess: the refusal named no time. */
     blind?: boolean;
     /** The API was throttling requests, not a usage limit: how many times in a row by now. */
