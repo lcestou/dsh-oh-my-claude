@@ -53,6 +53,15 @@ export const clearsOverride = (mode: string, snap: PermissionModeState): boolean
   // server waits for a restart): the `dsh` mapping is what that server uses, so it stands in.
   mode === defaultsOf(snap)[PRESET_BY_MODE.get(mode) ?? ""];
 
+/** What to store for a pick of `mode`, by the state read right before: null to follow the shield,
+ *  else the mode. Another window can have widened the shield after this pick narrowed it, and
+ *  following that one would turn Plan into Bypass, so the mode is named then. */
+export const pickToStore = (mode: string, now: PermissionModeState): string | null =>
+  clearsOverride(mode, now) &&
+  rankOf(now.accessMode ?? "", 0) <= rankOf(PRESET_BY_MODE.get(mode) ?? "", 0)
+    ? null
+    : mode;
+
 /** Whether a pick of `mode` must leave everything as it is: the mode is already in force and its
  *  preset is looser than the shield. Only a pinned config puts a session there (a pinned Auto on
  *  Workspace Write), and sending the pick on would widen the shield to the mode's preset. Under

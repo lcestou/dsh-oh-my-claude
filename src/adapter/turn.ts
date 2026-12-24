@@ -35,6 +35,7 @@ import {
   attachmentsOf,
   CLI_COPIES,
   contextSourceOf,
+  endsHistory,
   isBlocks,
   promptTextOf,
   steerKey,
@@ -464,13 +465,14 @@ export async function loadRelayImages(
   }
 }
 
-/** Messages dsh delivered after the last assistant step. */
+/** Messages dsh delivered after the last assistant step, or after the checkpoint of a compaction
+ *  that left no reply behind it. */
 export function afterLastAssistant(messages: Array<LooseMessage> | undefined): Array<LooseMessage> {
   const list = messages ?? [];
   let last = -1;
 
   for (let i = 0; i < list.length; i++) {
-    if (list[i]?.role === "assistant") {
+    if (endsHistory(list[i])) {
       last = i;
     }
   }

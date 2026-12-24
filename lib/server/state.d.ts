@@ -19,15 +19,17 @@ export declare function stateDir(providerId: string): string;
 export declare function serialQueue(): <T>(work: () => Promise<T>) => Promise<T>;
 /** Append one line to the resume trace; best effort, never throws. */
 export declare function trace(fileOrLine: string, maybeLine?: string): Promise<void>;
+/** Put `text` in place of `file` in one step: into a temp name beside it, then renamed over it. When
+ *  that fails (a full disk) the old file stands and the temp one goes, or every save tried on a full
+ *  disk would leave one more. The temp name carries a uuid, since two writers to one path would
+ *  otherwise share it, and the loser's rename would find the file the winner already moved. */
+export declare function replaceFile(file: string, text: string, mode?: number): Promise<void>;
 /**
- * Write JSON so a crash mid-write cannot leave half a file behind: into a temp name in the same
- * directory, then rename over, which is atomic on one filesystem.
+ * Write JSON so a crash mid-write cannot leave half a file behind (`replaceFile`).
  *
  * Every store in this module is read-modify-write, and every reader treats an unparseable file as
  * empty. A truncated write is therefore not the loss of one entry but of the whole ledger: the next
- * save reads nothing and writes the map back from nothing. The temp name carries a uuid because two
- * writers to one path would otherwise share it, and the loser's rename would find the file the
- * winner already moved.
+ * save reads nothing and writes the map back from nothing.
  */
 export declare function writeJson(file: string, value: unknown, opts?: {
     pretty?: boolean;
@@ -190,7 +192,9 @@ export declare const modesUpTo: (ceiling: PermissionMode) => Array<PermissionMod
 export declare const PERMISSION_MODES_FILE: (d: string) => string;
 /** Per-session turn cost records; keyed by dsh session id; value is a ring buffer of last 50. */
 export declare const TURNS_FILE: (d: string) => string;
-/** Load the per-session permission mode overrides from disk. */
+/** Load the per-session permission mode overrides from disk. A file that is cut or has a typo still
+ *  gives every pair that stands whole in it: read as empty, it put a session held to plan back on
+ *  what its shield allows, up to bypass, with nobody asked. */
 export declare function loadPermissionModes(dir: string): Promise<Map<string, string | null>>;
 /** Save a session's permission mode override (or clear it with null); serialized read-modify-write. */
 export declare function savePermissionMode(dir: string, sessionId: string, mode: string | null): Promise<void>;
@@ -368,7 +372,8 @@ export type WatchRecord = {
 export declare function loadWatches(dir: string): Promise<Map<string, WatchRecord>>;
 /** Record where a session's watch has read up to. Queued behind any save already pending for
  *  `dir`, so saves land in the order they were called; the returned promise settles when this one
- *  has been written. */
+ *  has been written. Not `async`: callers leave the promise alone, and the one an async function
+ *  makes would carry a failed save (a full disk) to nobody, which ends dsh. */
 export declare function saveWatch(dir: string, sessionId: string, record: WatchRecord): Promise<void>;
 /** The terminal mirror: whether the plugin copies exchanges from a terminal that picked this session
  *  up with `claude /resume` into the dsh session as they land. Off unless the owner turned it on,

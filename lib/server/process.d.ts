@@ -192,7 +192,10 @@ export type ClaudeEvent = {
     attempt?: number;
     max_retries?: number;
     retry_delay_ms?: number;
-    error?: {
+    /** CLI 2.1.357 writes `error` of "api_retry" as a word, such as "overloaded", and the HTTP
+     *  status stands here; null when no answer came at all. */
+    error_status?: number | null;
+    error?: string | {
         message?: string;
         status?: number;
         formatted?: string;
@@ -1150,6 +1153,8 @@ export declare class ClaudeProcess {
     stray: string;
     sent: Set<string>;
     relays: Map<string, RelayEvent>;
+    /** The relayed calls that were open when the child ended: it never read what dsh answered. */
+    unheardCalls: ReadonlySet<string>;
     exitCode: number | undefined;
     queue: LineQueue;
     /** The stdout index of each line in `queue`, in order, for `used` once nextEvent takes it. */

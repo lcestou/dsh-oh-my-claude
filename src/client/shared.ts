@@ -1150,19 +1150,26 @@ export function useDismiss(
   }, [open, close, root]);
 }
 
-/** Return true when the viewport is narrow enough to need fixed positioning for panels. */
-export function useNarrow(): boolean {
-  const [narrow, setNarrow] = useState(() => window.matchMedia("(max-width: 640px)").matches);
+/** Whether the page matches a media query now, followed while the component is on screen. */
+function useMedia(query: string): boolean {
+  const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
   useEffect(() => {
-    const mql = window.matchMedia("(max-width: 640px)");
-    const onChange = (e: MediaQueryListEvent) => setNarrow(e.matches);
+    const mql = window.matchMedia(query);
+    const onChange = (e: MediaQueryListEvent) => setMatches(e.matches);
     mql.addEventListener("change", onChange);
 
     return () => mql.removeEventListener("change", onChange);
-  }, []);
+  }, [query]);
 
-  return narrow;
+  return matches;
 }
+
+/** Return true when the viewport is narrow enough to need fixed positioning for panels. */
+export const useNarrow = (): boolean => useMedia("(max-width: 640px)");
+
+/** Return true when little room is left above the composer: a laptop at 200 % zoom, a phone held
+ *  sideways. */
+export const useLow = (): boolean => useMedia("(max-height: 480px)");
 
 type DshSlots = {
   // The factory's disposer, when it returns one, runs when the slot's declaration goes away.

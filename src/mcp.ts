@@ -327,8 +327,11 @@ export async function openSession(
   const cwd =
     sessionOf?.header?.cwd ?? (sessionOf ? ctx.sessions.get(sessionOf.id)?.header?.cwd : undefined);
 
-  const workspaceId =
-    str(args.workspaceId) ?? ctx.workspaceRegistry.list().find((w) => w.path === cwd)?.id;
+  // dsh answers which workspace a folder belongs to; a folder that is gone belongs to none.
+  const here = async () =>
+    cwd ? await ctx.workspaceRegistry.resolveByPath(cwd).catch(() => undefined) : undefined;
+
+  const workspaceId = str(args.workspaceId) ?? (await here())?.id;
 
   const agentPreset = str(args.agentPreset);
 

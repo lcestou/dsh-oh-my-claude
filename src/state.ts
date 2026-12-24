@@ -4,7 +4,17 @@
 // boundary: JSON from disk is decoded here and typed values leave.
 import { isRec } from "./decode.js";
 import { execFile } from "node:child_process";
-import { appendFile, copyFile, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  chmod,
+  copyFile,
+  mkdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -158,15 +168,34 @@ async function keepUnreadable(file: string, fits?: (stored: unknown) => boolean)
   }
 }
 
+/** Put `text` in place of `file` in one step: into a temp name beside it, then renamed over it. When
+ *  that fails (a full disk) the old file stands and the temp one goes, or every save tried on a full
+ *  disk would leave one more. The temp name carries a uuid, since two writers to one path would
+ *  otherwise share it, and the loser's rename would find the file the winner already moved. */
+export async function replaceFile(file: string, text: string, mode?: number): Promise<void> {
+  const tmp = `${file}.tmp-${randomUUID()}`;
+
+  try {
+    await writeFile(tmp, text, { encoding: "utf8", mode });
+
+    if (mode !== undefined) {
+      await chmod(tmp, mode);
+    }
+
+    await rename(tmp, file);
+  } catch (error) {
+    await rm(tmp, { force: true }).catch(() => {});
+
+    throw error;
+  }
+}
+
 /**
- * Write JSON so a crash mid-write cannot leave half a file behind: into a temp name in the same
- * directory, then rename over, which is atomic on one filesystem.
+ * Write JSON so a crash mid-write cannot leave half a file behind (`replaceFile`).
  *
  * Every store in this module is read-modify-write, and every reader treats an unparseable file as
  * empty. A truncated write is therefore not the loss of one entry but of the whole ledger: the next
- * save reads nothing and writes the map back from nothing. The temp name carries a uuid because two
- * writers to one path would otherwise share it, and the loser's rename would find the file the
- * winner already moved.
+ * save reads nothing and writes the map back from nothing.
  */
 export async function writeJson(
   file: string,
@@ -187,14 +216,8 @@ export async function writeJson(
     await keepUnreadable(file, opts.fits);
   }
 
-  const tmp = `${file}.tmp-${randomUUID()}`;
   const text = opts.pretty ? `${JSON.stringify(value, null, 2)}\n` : JSON.stringify(value);
-  await writeFile(
-    tmp,
-    text,
-    opts.mode === undefined ? "utf8" : { encoding: "utf8", mode: opts.mode },
-  );
-  await rename(tmp, file);
+  await replaceFile(file, text, opts.mode);
 }
 
 /** Record (or clear) that a session's turn is running; serialized read-modify-write. */
@@ -849,12 +872,14 @@ const permissionModesQueue = serialQueue();
 export const TURNS_FILE = (d: string) => join(d, "turns.json");
 const turnsQueue = serialQueue();
 
-/** Load the per-session permission mode overrides from disk. */
+/** Load the per-session permission mode overrides from disk. A file that is cut or has a typo still
+ *  gives every pair that stands whole in it: read as empty, it put a session held to plan back on
+ *  what its shield allows, up to bypass, with nobody asked. */
 export async function loadPermissionModes(dir: string): Promise<Map<string, string | null>> {
-  const file = PERMISSION_MODES_FILE(dir);
+  const text = await readFile(PERMISSION_MODES_FILE(dir), "utf8").catch(() => "");
 
   try {
-    const parsed: unknown = JSON.parse(await readFile(file, "utf8"));
+    const parsed: unknown = JSON.parse(text);
     const map = new Map<string, string | null>();
 
     if (isRec(parsed)) {
@@ -867,7 +892,9 @@ export async function loadPermissionModes(dir: string): Promise<Map<string, stri
 
     return map;
   } catch {
-    return new Map();
+    const pairs = text.matchAll(/"([^"\\]+)"\s*:\s*"(\w+)"/g);
+
+    return new Map([...pairs].flatMap(([, id, mode]) => (id && mode ? [[id, mode]] : [])));
   }
 }
 
@@ -1877,12 +1904,9 @@ async function writeWatch(dir: string, sessionId: string, record: WatchRecord): 
 
 /** Record where a session's watch has read up to. Queued behind any save already pending for
  *  `dir`, so saves land in the order they were called; the returned promise settles when this one
- *  has been written. */
-export async function saveWatch(
-  dir: string,
-  sessionId: string,
-  record: WatchRecord,
-): Promise<void> {
+ *  has been written. Not `async`: callers leave the promise alone, and the one an async function
+ *  makes would carry a failed save (a full disk) to nobody, which ends dsh. */
+export function saveWatch(dir: string, sessionId: string, record: WatchRecord): Promise<void> {
   const next = (watchWrites.get(dir) ?? Promise.resolve()).then(() =>
     writeWatch(dir, sessionId, record),
   );

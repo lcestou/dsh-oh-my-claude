@@ -59,7 +59,9 @@ Once an SSH box is saved, dsh's own Add workspace dialog gains a box dropdown: a
 
 ## Install
 
-You need the Claude Code CLI on `PATH` and logged in (`claude --version` works, `claude` opens without asking you to sign in), and dsh 0.3 (0.3.0-alpha.1 or newer). On dsh 0.2.3, install 1.7.6 (`dsh-oh-my-claude@dsh-0.2.3`); on dsh 0.2.2-alpha.2 through 0.2.3-alpha.2, install 1.7.1 (`dsh-oh-my-claude@1.7.1`); on dsh 0.2.0 or 0.2.1, install 1.5.14 (`dsh-oh-my-claude@dsh-0.2.1`); on dsh 0.1.x, install the npm tag for your line from the Compatibility table below. Nothing else: no API key, no Node build step.
+You need the Claude Code CLI on `PATH` and logged in (`claude --version` works, `claude` opens without asking you to sign in), and dsh 0.3 (0.3.0-alpha.1 or newer). On dsh 0.2.3, install 1.7.6 (`dsh-oh-my-claude@dsh-0.2.3`); on dsh 0.2.2-alpha.2 through 0.2.3-alpha.2, install 1.7.1 (`dsh-oh-my-claude@1.7.1`); on dsh 0.2.0 or 0.2.1, install 1.5.14 (`dsh-oh-my-claude@dsh-0.2.1`); on dsh 0.1.x, install the npm tag for your line from the Compatibility table below. For `dsh web` you also need `pnpm` on `PATH` (`npm install -g pnpm`), which dsh uses to install plugins; DSH Desktop brings its own. Nothing else: no API key, no Node build step.
+
+A new dsh first asks you to sign in to DeepSeek or add an API key. Close that window: Claude needs neither.
 
 **From dsh's Plugins page**, in the web app or DSH Desktop:
 
@@ -69,7 +71,7 @@ You need the Claude Code CLI on `PATH` and logged in (`claude --version` works, 
 
 It loads without a restart. Reload the page and "Oh My Claude" appears in the model picker with the models your login can use. Pick one and chat.
 
-**From a terminal**, then restart dsh however you run it (stop `dsh web` and start it again, or quit and reopen DSH Desktop):
+**From a terminal**, for `dsh web` (DSH Desktop keeps its own plugins, so use its Plugins page), then stop `dsh web` and start it again:
 
 ```sh
 dsh plugin --profile web add dsh-oh-my-claude
@@ -204,12 +206,14 @@ Defaults you never have to touch, such as secret redaction in tool results and s
 
 ## Configure
 
-Settings come in two kinds. The switches under Settings → Oh My Claude and in the panel's Tune tab are saved at once and kept on the box, so every browser sees the same ones. A Tune row reaches Claude when its process next starts, except Thinking budget, which changes the running one. The keys below are install-time: they go as `config:` on the bundle row in the profile's `cordis.patch.yml` and take effect when dsh next loads the plugin, which a dsh restart does. dsh's own Plugins page lists the plugin with an on/off switch but has no form for these keys. Three keys people change first:
+Settings come in two kinds. The switches under Settings → Oh My Claude and in the panel's Tune tab are saved at once and kept on the box, so every browser sees the same ones. A Tune row reaches Claude when its process next starts, except Thinking budget, which changes the running one. The keys below are install-time: they go as `config:` on the plugin's row in the profile's `cordis.patch.yml` (for `dsh web`, `~/.dsh/profiles/web/cordis.patch.yml`) and take effect when dsh next loads the plugin, which a dsh restart does. dsh's own Plugins page lists the plugin with an on/off switch but has no form for these keys. Three keys people change first; in a new file this row replaces the `[]`:
 
 ```yaml
-permissionMode: dsh      # follow the session's shield (default), or pin one of the CLI's six modes
-# spawn: node            # unset: the Settings switch below decides; node or dsh here wins
-sshHost: ""              # "[user@]host" drives a claude on another machine over ssh
+- id: oh-my-claude
+  config:
+    permissionMode: dsh      # follow the session's shield (default), or pin one of the CLI's six modes
+    # spawn: node            # unset: the Settings switch below decides; node or dsh here wins
+    sshHost: ""              # "[user@]host" drives a claude on another machine over ssh
 ```
 
 Every key, with its default, is in [docs/configuration.md](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/configuration.md).

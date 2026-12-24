@@ -20,6 +20,16 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 ### Fixed
 
 - A session running a model the installed Claude Code does not know yet no longer hides that model's newer siblings from the picker. The CLI lists the id it was given as "Custom model", and that row counted as part of its lineup. Thanks to @soffits (#446)
+- Refresh on the Boxes card works when no other box is saved. The row for this computer said to install Claude Code and press Refresh, but the button could not be pressed, and the picker kept saying "Claude Code not found".
+- A box-wide setting that could not be saved says so, with the reason, and no other switch moves. When dsh did not answer, the other switches on the page jumped to their defaults and nothing told you why.
+- The Oh My Claude panel can be used on a low screen, such as a laptop at 200 % zoom or a phone held sideways: its tabs stay on one row that scrolls, and the panel covers the text field while it is open. On a 640 by 360 screen two lines of a tab were left before.
+- A session waiting for a usage limit goes on within about ten minutes of the computer waking up when the reset passed during sleep, also when the usage cannot be read. It used to wait as much longer as the computer had slept.
+- The permission mode under the message box is always the one in force, also after two windows pick at the same moment and after `/permission` in a session with no Claude running. A window could go on showing Plan while Claude ran in a wider mode.
+- Picking Plan or Accept edits in one window while another window picks a wider mode no longer ends in Bypass, which neither had picked.
+- A session held to Plan or another stricter mode stays there when the file of permission modes is cut or has a typo. It used to fall back to what its access shield allows.
+- When Claude Code dies while dsh runs a command for it, the turn names that as the reason, not `no user message`, and your next message brings Claude what the command answered. It used to be lost, so a finished command could run twice.
+- A full disk no longer ends dsh, and every running turn with it, when the terminal mirror is on. A save that fails leaves no part-written file behind, and keeps the model list it could not replace.
+- Picking a stricter permission mode works on a full disk: Claude is held back at once, the menu says that the pick is not saved yet, and it is saved when there is room. It used to be refused, and Claude kept the wider mode.
 - After a restart of dsh, Claudes that are still working are found before the folders of ended ones are cleared, and messages wait for that. With hundreds of ended ones a working session could be found so late that it was told to go on as if it had been cut off, which started a second Claude on it.
 - dsh is quicker right after a restart with many long sessions: their transcripts are read one after the other, and only the lines about schedules are parsed. All of them at once took 17 seconds of processor time and 1.7 GB of memory for 37 sessions.
 - Sessions that wait for a usage limit still notice that it was lifted when Claude's login has run out meanwhile. The login lasts about eight hours and only a working Claude renews it; the plugin now has Claude renew it, without a prompt. Usage no longer asks you to log in when the login only has to be renewed.
@@ -32,13 +42,16 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - The folder a finished Claude leaves in the plugin's state directory is removed after it ends, no longer only when dsh restarts. A busy day left about a thousand.
 - A prompt sent after Stop waits up to a minute for Claude to confirm the stop, no longer five seconds. On a loaded computer the new turn could show the stopped answer again and end as failed.
 - The session you have open gives its notice and the mark in the tab title too while you are in another browser tab, for a finished turn and for an approval or question. Only the other sessions did. When a safety check moves the open session to another model for good, the model picker follows.
+- While Claude Code retries a failed request, the line in the chat says why, such as `529 overloaded`, and what the status page of Anthropic reports. Since a change in the CLI it said only `API error`.
 - Run on a code block adds the command under the prompt you are typing. It used to replace it.
 - Report a problem keeps your edits when you switch the hostname on or off. The lines you had taken out came back.
 - Picking a colour for a box or the accent saves once, when you are done. Every step of a drag was saved, and an earlier shade could be the one that stayed.
 - A model's context size can be typed as `200k` or `1M`, and a size that cannot be used no longer stays in the field as if it were saved.
 - Passing through a number field in Settings with the keyboard no longer saves its default over your number when the settings could not be read.
 - Changing the model and then the thinking level for new sessions in quick succession keeps both. A slow connection could bring the old model back.
+- When Claude Code was removed while dsh runs, the failed turn says that it is not installed and how to install it, not only `spawn claude ENOENT`.
 - The card that asks to accept a changed program starts fresh for the next program. It showed the last one's failure and output.
+- A setting that cannot be saved because the disk is full says that, and what to do, in the language of dsh. It read `ENOSPC: no space left on device, write`.
 - In Accounts, an error from a failed read goes away with the next good one, and the keyboard stays in place when the Add account form opens or closes.
 - `UltraThink` in mixed case is coloured like the other spellings, and the purple of `ultracode` follows a change between light and dark.
 - A second Claude account and an SSH box follow Settings like the first one does: prompt suggestions, the tool rows, terminal sync, `/ultracode`, the router's window sizes and what of dsh's context is sent. They used to read a file of their own that Settings never wrote.

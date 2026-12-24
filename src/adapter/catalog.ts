@@ -2,8 +2,8 @@
 // Declarations here came out of src/adapter.ts unchanged, each with the comment above it.
 import { parsedWith } from "../schema-fits.js";
 import { isRec, numberValue, stringOf } from "../decode.js";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { LlmModelInfo, LlmResolvedModelInfo, ReasoningEffortId } from "@deepseek-ai/dsh-llm";
 import z from "@deepseek-ai/schemastery";
 import { brandString } from "@deepseek-ai/dsh-brand";
@@ -248,9 +248,7 @@ async function seedFromDisk() {
 /** Persist a fetched catalog for later boots. Best effort: a write that fails just misses the seed. */
 async function persistCatalog(models: Array<ReturnType<typeof M>>) {
   try {
-    const path = catalogCachePath();
-    await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, JSON.stringify(models));
+    await writeJson(catalogCachePath(), models, { ours: true });
   } catch {
     /* read-only state dir or full disk: fall through, the fetch still served this boot */
   }

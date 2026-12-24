@@ -1126,6 +1126,16 @@ export function LoginSteps({
   );
 }
 
+/** The card's Refresh. Waits only for a check already under way: with no other box saved it still
+ *  reads this box again, which is what the "Claude Code is not installed" row asks for. */
+export function RefreshButton({ busy, onRefresh }: { busy: boolean; onRefresh: () => void }) {
+  return (
+    <button type="button" style={btn} disabled={busy} onClick={onRefresh}>
+      {busy ? t("main.boxes.checkingCap") : t("main.sessions.refresh")}
+    </button>
+  );
+}
+
 /** The Boxes card: this box first, then any added machines, each probed and addable from here. */
 export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }: BoxesProps) {
   useLocale();
@@ -1536,9 +1546,7 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
         open ? (
           <>
             <span style={{ ...meta, alignSelf: "center", marginRight: "auto" }}>{summary}</span>
-            <button type="button" style={btn} disabled={busy || total === 0} onClick={refresh}>
-              {busy ? t("main.boxes.checkingCap") : t("main.sessions.refresh")}
-            </button>
+            <RefreshButton busy={busy} onRefresh={refresh} />
           </>
         ) : null
       }

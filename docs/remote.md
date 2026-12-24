@@ -28,7 +28,7 @@ Each box tints its Claude model names in its own colour: a shade of the accent u
 
 An account and an SSH box share one list of names: both mount as `claude-code-<name>`, so Work can be one or the other.
 
-Same box, several clients (laptop, phone, another PC on the LAN): run `dsh web` where Claude Code is logged in and open that URL from anywhere.
+Same box, several clients (laptop, phone, another PC on the LAN): run `dsh web --host <that box's LAN address>` where Claude Code is logged in and open the URL it prints on the other devices. Without `--host`, dsh answers only on the box itself.
 
 ## Several boxes
 

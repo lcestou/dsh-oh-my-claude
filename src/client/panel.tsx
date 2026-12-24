@@ -10,6 +10,7 @@ import {
   T,
   isOwnedActive,
   useActiveClaude,
+  useLow,
   useNarrow,
   useDismiss,
   PANEL_ACCENT,
@@ -63,6 +64,7 @@ export function OhMyClaudeControl({ sessionId, ctx }: RestoreButtonProps) {
   const rootRef = useRef<HTMLSpanElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const narrow = useNarrow();
+  const low = useLow();
   const [tab, setTab] = useState(lastTab);
   // A blank session with transcripts to restore: the panel opens on Restore, and the very first
   // time on this box the disc pulses a few times. The default tab needs no memory; the pulse is
@@ -136,6 +138,12 @@ export function OhMyClaudeControl({ sessionId, ctx }: RestoreButtonProps) {
   // A phone gets up to 640 px, which is all the room above the composer on an 844 px screen: its
   // tab strip takes three 44 px rows, and under the 400 px desktop cap the body kept about 300.
   const maxHeight = useFitAbove(panelRef, narrow ? 640 : 400, open);
+  // The strip scrolls on a low screen: the tab the panel opens on can be past its edge.
+  useEffect(() => {
+    if (open && low) {
+      document.getElementById(`omc-tab-${tab}`)?.scrollIntoView({ block: "nearest" });
+    }
+  }, [open, low, tab]);
   useHeightEase(panelRef, open);
   useKeepFocus(panelRef, open);
 
@@ -270,7 +278,9 @@ export function OhMyClaudeControl({ sessionId, ctx }: RestoreButtonProps) {
         position: "absolute",
         left: 0,
         right: 0,
-        bottom: "calc(100% + 4px)",
+        // On a low screen it covers the text field too, down to the row of buttons that holds its own:
+        // above the composer two lines of a tab were left.
+        bottom: low ? 52 : "calc(100% + 4px)",
         maxHeight,
         zIndex: 100,
         background: `var(--dsw-specific-menu, ${T.card})`,
@@ -544,8 +554,10 @@ export function OhMyClaudeControl({ sessionId, ctx }: RestoreButtonProps) {
                 paddingTop: 4,
                 gap: narrow ? 0 : 2,
                 // Wrap rather than scroll sideways: a strip that scrolls hides the tab that did not
-                // fit, and the panel is anchored to its bottom edge, so a second row grows upward.
-                flexWrap: "wrap",
+                // fit, and the panel is anchored to its bottom edge, so a second row grows upward. A
+                // low screen has no room for one.
+                flexWrap: low ? "nowrap" : "wrap",
+                overflowX: low ? "auto" : undefined,
                 rowGap: 4,
               }}
             >

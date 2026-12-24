@@ -18,6 +18,7 @@ import type {
 } from "../process.js";
 import { acceptProgram, acceptProgramPath, runCli, withAcceptProgram } from "./accept-program.js";
 import type { AcceptReply } from "./accept-program.js";
+import { cliProblem } from "../cli-problem.js";
 import type { CliProblem } from "../cli-problem.js";
 import { boxRouteKnown, boxRouteOf, boxRouteState } from "./box-route.js";
 import { numberOf } from "../plugins.js";
@@ -196,7 +197,9 @@ import {
   spawnModeFor,
 } from "./spawn-mode.js";
 import type { SpawnModeInfo, SpawnSetting } from "./spawn-mode.js";
-import { serverText } from "../locale.js";
+import { failureShown, serverText } from "../locale.js";
+import { modeSaves } from "./mode-saves.js";
+import type { ModePick } from "./mode-saves.js";
 import {
   assistantMessageText,
   foreignTurns,
@@ -249,6 +252,7 @@ import { anthropicStatus, degradedNote, peekStatus } from "../anthropic-status.j
 import { Translator, HOOK_RUNS_KEPT, applyTaskPatch } from "../translator.js";
 import { accessOf, SHIELD_EVENTS, SHIELD_WAIT_MS } from "./access.js";
 import type { Shield } from "./access.js";
+import { heardIn } from "./checkpoint.js";
 import { keysOfTurnBefore } from "./cut-turn.js";
 import {
   endedJobs,
@@ -287,7 +291,7 @@ import type {
   ToolResultMeta,
   TurnEnd,
 } from "../translator.js";
-import type { FinishReason, Message } from "@deepseek-ai/dsh-llm";
+import type { FinishReason, LlmFailure, Message } from "@deepseek-ai/dsh-llm";
 import type {
   ClaudeProcessSpec,
   RelayEvent,
@@ -655,6 +659,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** Messages (`steerKey`) by session that a Stop took back before Claude began them. They go out
    *  with the next prompt, also through a new process: the person may write again an hour later. */
   takenBack = takenBackMessages();
+  /** By session, the calls whose results its Claude never read, as it died while dsh ran them, and
+   *  how it ended. They go to the next Claude with the next prompt, or it would run those commands
+   *  again. Kept until then: dsh has no way to delete a session, and an archived one can come back. */
+  readonly unheard = new Map<string, { calls: ReadonlySet<string>; failure: LlmFailure }>();
   /** Per session cut by a restart, the wait for the notice that continues it. */
   reattaching = new Map<string, Promise<boolean>>();
   processes: Map<string, ClaudeProcess>;
@@ -852,7 +860,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     restoreQuietly(async () => {
       // Merge rather than replace: another mount may have filled the shared map already.
       for (const [id, mode] of await loadPermissionModes(this.stateDir)) {
-        if (!this.permissionModes.has(id)) {
+        // Nor over a pick the disk has not taken: the file is behind it.
+        if (!this.permissionModes.has(id) && modeSaves().why(id) === undefined) {
           this.permissionModes.set(id, mode);
         }
       }
@@ -2809,6 +2818,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       session?.resuming ?? false,
       seeded ? undefined : this.providerId,
       dshMode,
+      options.sessionId ? this.unheard.get(options.sessionId)?.calls : undefined,
+      heardIn(
+        () =>
+          options.sessionId
+            ? (this.ctx?.sessions?.get?.(asSessionId(options.sessionId))?.snapshotEvents() ?? [])
+            : [],
+        this.providerId,
+      ),
     );
 
     let prompt = buildPrompt(turns, drops, cfg.replayToolTextLimit, copies);
@@ -3883,6 +3900,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const proc = this.processes.get(registryKey(this.providerId, sessionId));
     const mode = this.getPermissionMode(sessionId, accessMode ?? undefined);
 
+    const unsaved = modeSaves().why(sessionId);
+
     return {
       mode,
       override,
@@ -3896,6 +3915,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         proc?.alive === true &&
         mode === "bypassPermissions" &&
         proc.spec.mode !== "bypassPermissions",
+      ...(unsaved !== undefined && {
+        unsaved: serverText("modeNotSaved", { why: failureShown(unsaved, hostname()) }),
+      }),
     };
   }
 
@@ -3944,13 +3966,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       };
     }
 
-    await savePermissionMode(this.stateDir, sessionId, mode);
-
-    if (mode === null) {
-      this.permissionModes.delete(sessionId);
-    } else {
-      this.permissionModes.set(sessionId, mode);
-    }
+    await modeSaves().pick(this.modePick(sessionId, mode));
 
     info = this.permissionModeInfo(sessionId);
     const proc = this.processes.get(registryKey(this.providerId, sessionId));
@@ -3977,6 +3993,34 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     return { ...this.permissionModeInfo(sessionId), live: true };
+  }
+
+  /** How long until a permission mode the disk did not take is tried again. */
+  modeRetryMs = 60_000;
+
+  /** A pick as `modeSaves` takes it. A full disk must not keep a person from holding Claude back, so
+   *  one that is no wider than the mode in force counts without being saved. */
+  private modePick(sessionId: string, mode: string | null): ModePick {
+    return {
+      sessionId,
+      mode,
+      save: (id, wanted) => savePermissionMode(this.stateDir, id, wanted),
+      counts: () => {
+        // `ceiling` is what the session gets with no mode of its own.
+        const { mode: now, ceiling } = this.permissionModeInfo(sessionId);
+
+        return isPermissionMode(now) && modesUpTo(now).some((m) => m === (mode ?? ceiling));
+      },
+      apply: () => {
+        if (mode === null) {
+          this.permissionModes.delete(sessionId);
+        } else {
+          this.permissionModes.set(sessionId, mode);
+        }
+      },
+      saved: () => (mountedInstance(this.providerId) ?? this).publishPermissionMode(sessionId),
+      retryMs: this.modeRetryMs,
+    };
   }
 
   /** Ask a running Claude for a mode. Without its yes nobody knows where it is, since a late answer
@@ -4006,6 +4050,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * changes nothing leaves Claude where it is. A plan mode Claude entered by itself is stricter
    * than any shield but read-only and is left alone; the CLI's report that it left (`onMode`) comes
    * back here. Bypass cannot be given to a process not launched in it: the next turn respawns.
+   * Every way out tells the windows: what they show moves with the shield, also with no Claude to ask.
    */
   async followShield(sessionId: string): Promise<void> {
     const proc = this.processes.get(registryKey(this.providerId, sessionId));
@@ -4015,6 +4060,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // Before dsh has loaded the session (a kept Claude reports its mode sooner than that after a
     // restart) nobody knows the shield; `session/created` comes back here.
     if (!proc?.alive || allowed === undefined) {
+      this.publishPermissionMode(sessionId);
+
       return;
     }
 
@@ -4026,6 +4073,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       ownPlan ||
       (mode === "bypassPermissions" && proc.spec.mode !== "bypassPermissions")
     ) {
+      this.publishPermissionMode(sessionId);
+
       return;
     }
 
@@ -4049,8 +4098,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return;
     }
 
-    await savePermissionMode(this.stateDir, sessionId, mode);
-    this.permissionModes.set(sessionId, mode);
+    await modeSaves().pick({ ...this.modePick(sessionId, mode), counts: () => false });
     this.publishPermissionMode(sessionId);
   }
 
@@ -4728,8 +4776,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** Persist the CLI's model list to disk under the state dir; a read-only state dir or full disk is swallowed, since the live answer still serves this boot. */
   private async persistCliModels(models: Array<CliModel>) {
     try {
-      await mkdir(this.stateDir, { recursive: true });
-      await writeFile(this.cliModelsPath(), JSON.stringify(models));
+      await writeJson(this.cliModelsPath(), models, { ours: true });
     } catch {
       /* read-only state dir or full disk: the live answer still served this boot */
     }
@@ -5244,6 +5291,13 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     this.noteExitStopped(sessionId, p.stoppedByPerson, replaced ? current.startedAt : Infinity);
 
     if (current === p) {
+      if (p.unheardCalls.size > 0) {
+        this.unheard.set(sessionId, {
+          calls: p.unheardCalls,
+          failure: { message: this.exitText(p, sessionId), code: "PROVIDER_ERROR" },
+        });
+      }
+
       this.processes.delete(key);
       this.publishProcesses();
       this.sessionTasks.delete(sessionId);
@@ -9426,13 +9480,20 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * the turn that owns them, and clearing them from here could drop a turn that is still running.
    */
   forgetSession(sessionId: string) {
+    // Safe to drop with the process: the next turn's `prepare` records the config again before
+    // anything reads it.
+    this.sessionConfigs.delete(sessionId);
+    this.forgetReports(sessionId);
+  }
+
+  /** What a session's Claude told this adapter: `forgetSession` without the config, which a
+   *  `prepare` still running may have recorded for the process it is about to start. */
+  private forgetReports(sessionId: string): void {
     this.sessionTools.delete(sessionId);
     this.childKinds.delete(sessionId);
-    // Safe to drop with the process: the next turn's `prepare` records the config again before
-    // anything reads it, and a new process reports its own commands; until it does, any `/name`
-    // goes as a command, as on a session's first process.
+    // A new process reports its own commands; until it does, any `/name` goes as a command, as on
+    // a session's first process.
     this.sessionCommands.delete(sessionId);
-    this.sessionConfigs.delete(sessionId);
     this.sessionPluginErrors.delete(sessionId);
     this.sessionPluginWarnings.delete(sessionId);
     this.sessionTasks.delete(sessionId);
@@ -9440,6 +9501,31 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     this.sessionFallbacks.delete(sessionId);
     this.permissionAsks.delete(sessionId);
     this.inputSettled(sessionId);
+  }
+
+  /** Forget what is left of sessions whose Claude ended by itself (a crash, a kill, out of memory)
+   *  or was ended by a turn that failed: no reaper sees those. Not at the exit itself, as the turn
+   *  that lost its Claude still reads some of it, and the page reads the rest when it stops. */
+  private forgetEnded(): void {
+    const told = [
+      this.sessionTools,
+      this.childKinds,
+      this.sessionCommands,
+      this.sessionPluginErrors,
+      this.sessionPluginWarnings,
+      this.sessionTasks,
+      this.hookRuns,
+      this.sessionFallbacks,
+      this.permissionAsks,
+    ];
+
+    for (const id of new Set(told.flatMap((map) => [...map.keys()]))) {
+      const key = registryKey(this.providerId, id);
+
+      if (!this.processes.has(key) && !this.spawning.has(key) && !this.turnSignals.has(id)) {
+        this.forgetReports(id);
+      }
+    }
   }
 
   /** The session id inside a registry key this adapter owns. */
@@ -9501,6 +9587,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         this.publishProcesses();
       }
     }
+
+    this.forgetEnded();
   }
 
   /** The `refreshBoxHints` read in flight, so a sweep that comes while a slow read is still out
@@ -9962,6 +10050,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       new Set(afterLastAssistant(cont.options.messages).flatMap((m) => steerKey(m) ?? [])),
     );
     this.takenBack.delete(cont.options.sessionId);
+    this.unheard.delete(cont.options.sessionId);
     proc.promptSentAt = Date.now();
     notifier.cancel(cont.options.sessionId);
     // The guess was for the prompt that just went out; the result that follows brings a new one,
@@ -10180,6 +10269,28 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     signal?.addEventListener("abort", onStop, { once: true });
   }
 
+  /** What a person reads when Claude exited: how to get it back when it is not installed (any more),
+   *  with the raw exit in brackets, else the exit alone. */
+  private exitText(proc: ClaudeProcess, sessionId: string | undefined): string {
+    const far = this.hostLabelFor(sessionId);
+    const host = far ?? hostname();
+    const error = (proc.stderr || proc.stray).trim();
+
+    const exited = serverText("claudeExited", {
+      code: String(proc.exitCode),
+      detail: error || serverText("noOutput"),
+    });
+
+    const missing =
+      // A working folder that is gone fails the spawn with the same words.
+      (/^spawn .+ ENOENT$/m.test(error) && existsSync(proc.cwd)) ||
+      cliProblem({ exit: proc.exitCode, error }, this.commandFor(far))?.kind === "missing";
+
+    return missing
+      ? `${serverText("notInstalledError", { host })} (${exited})`
+      : withAcceptProgram(exited, host);
+  }
+
   /** Why a turn that neither finished nor parked ended. */
   endReason(proc: ClaudeProcess, options: SessionOptions, idle: boolean): FinishReason {
     if (options.signal?.aborted) {
@@ -10198,19 +10309,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       };
     }
 
-    const detail = (proc.stderr || proc.stray).trim();
-    this.noteAcceptProgram(options.sessionId, detail);
+    this.noteAcceptProgram(options.sessionId, (proc.stderr || proc.stray).trim());
 
     return {
       kind: "error",
       failure: {
-        message: withAcceptProgram(
-          serverText("claudeExited", {
-            code: String(proc.exitCode),
-            detail: detail || serverText("noOutput"),
-          }),
-          this.hostLabelFor(options.sessionId) ?? hostname(),
-        ),
+        message: this.exitText(proc, options.sessionId),
         code: "PROVIDER_ERROR",
       },
     };
@@ -10331,6 +10435,24 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     const cont = this.continuationFor(options, forceFresh);
     options = cont.options;
+
+    // dsh brings what its tool answered and nothing else, and the Claude that asked is gone.
+    const unheard = this.unheard.get(options.sessionId);
+
+    if (cont.mode === "prompt" && unheard && !hasPendingInput(options.messages)) {
+      const fresh = afterLastAssistant(options.messages);
+
+      if ([...unheard.calls].some((id) => toolResultFor(fresh, id))) {
+        yield {
+          type: "finish",
+          reason: options.signal?.aborted
+            ? { kind: "aborted", failure: { message: "aborted", code: "ABORTED" } }
+            : { kind: "error", failure: unheard.failure },
+        };
+
+        return;
+      }
+    }
 
     const goingOn = cont.mode === "prompt" ? this.childrenGoingOn(options) : [];
 
@@ -12978,10 +13100,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
             failure: {
               message: proc.idleKilled
                 ? `claude produced no output for ${Math.round((proc.idleKilledAfterMs ?? this.config.idleTimeoutMs) / 1000)}s and was stopped`
-                : withAcceptProgram(
-                    `claude exited ${proc.exitCode}: ${(proc.stderr || proc.stray).trim() || "no output"}`,
-                    this.hostLabelFor(options.sessionId) ?? hostname(),
-                  ),
+                : this.exitText(proc, options.sessionId),
               code: proc.idleKilled ? "IDLE_TIMEOUT" : "PROVIDER_ERROR",
             },
           };

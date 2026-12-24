@@ -31,7 +31,7 @@
 
 **安装：**在 dsh 中打开 **插件**，点击 **添加插件**，输入 `dsh-oh-my-claude`，点击 **安装**。环境要求和其他安装方式见[安装](#安装)。
 
-插件界面跟随 dsh 的语言设置（设置 → 通用设置 → 语言）。详细文档目前只有英文版，下方链接均指向英文文档。
+插件界面支持中文和英文，跟随 dsh 的语言设置（设置 → 通用设置 → 语言），改动后立即生效。详细文档目前只有英文版，下方链接均指向英文文档。
 
 ## 功能一览
 
@@ -61,7 +61,9 @@
 
 ## 安装
 
-需要 Claude Code CLI 在 `PATH` 上并已登录（`claude --version` 能运行，打开 `claude` 不会要求登录），以及 dsh 0.3（0.3.0-alpha.1 或更新版本）。dsh 0.2.3 请安装 1.7.6（`dsh-oh-my-claude@dsh-0.2.3`）；dsh 0.2.2-alpha.2 至 0.2.3-alpha.2 请安装 1.7.1（`dsh-oh-my-claude@1.7.1`）；dsh 0.2.0 或 0.2.1 请安装 1.5.14（`dsh-oh-my-claude@dsh-0.2.1`）；dsh 0.1.x 请按下方兼容性表格安装对应的 npm 标签。别的都不需要：没有 API key，没有 Node 构建步骤。
+需要 Claude Code CLI 在 `PATH` 上并已登录（`claude --version` 能运行，打开 `claude` 不会要求登录），以及 dsh 0.3（0.3.0-alpha.1 或更新版本）。dsh 0.2.3 请安装 1.7.6（`dsh-oh-my-claude@dsh-0.2.3`）；dsh 0.2.2-alpha.2 至 0.2.3-alpha.2 请安装 1.7.1（`dsh-oh-my-claude@1.7.1`）；dsh 0.2.0 或 0.2.1 请安装 1.5.14（`dsh-oh-my-claude@dsh-0.2.1`）；dsh 0.1.x 请按下方兼容性表格安装对应的 npm 标签。使用 `dsh web` 时，`PATH` 上还需要 `pnpm`（`npm install -g pnpm`），dsh 用它安装插件；DSH Desktop 自带 pnpm。别的都不需要：没有 API key，没有 Node 构建步骤。
+
+新装的 dsh 会先请你登录 DeepSeek 或添加 API key。关掉那个窗口即可：Claude 两样都不需要。
 
 **通过 dsh 的插件页面**，在 Web 应用或 DSH Desktop 中：
 
@@ -71,7 +73,7 @@
 
 无需重启就会加载。刷新页面后，模型选择器里会出现 "Oh My Claude"，列出你的登录可用的模型。选一个就能开始对话。
 
-**通过终端**，然后用你自己的方式重启 dsh（停止 `dsh web` 再重新启动，或退出并重新打开 DSH Desktop）：
+**通过终端**，适用于 `dsh web`（DSH Desktop 的插件是分开的，请用它的插件页面），然后停止 `dsh web` 再重新启动：
 
 ```sh
 dsh plugin --profile web add dsh-oh-my-claude
@@ -176,7 +178,7 @@ dsh 只发布预发行版，客户端 API 也会在版本之间变动，所以�
 23. Claude 工作时你插话发送的消息，在 Claude 读取之前可以编辑或移除，也可以合并为一条编辑。消息上的文件或图片会保留，只修改文字。编辑期间消息不会发出。“立即发送”会打断 Claude，把这条消息作为下一轮发出。[Steering](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/how-it-works.md#dsh-tools-over-mcp)
 24. 向上滚动越过 Claude 的工作状态行（旋转图标、动词、数字）后，它会在输入框上方重复显示，回看一长轮时也不会错过 Claude 正在做的事。设置中有开关可关闭。[轮次状态](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/how-it-works.md#turn-status)
 25. 在回复中选中文本，dsh 的浮层会在「引用文本」旁多一个「提问」，手机上则显示在输入框上方的一行：把这段内容作为旁问向 Claude 提问，不占用对话本身；问题留空，Claude 会解释这段内容。[旁问](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#asides)
-26. 一轮结束后，标题处保留一行收尾，和终端里一样：`✻ 烘焙了 27s · 03:21 完成`。被你停止的一轮显示 `已中断 · 想让 Claude 改做什么？`。[轮次状态](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/how-it-works.md#turn-status)
+26. 一轮结束后，标题处保留一行收尾，和终端里一样：`✻ 烘焙了 27秒 · 03:21 完成`。被你停止的一轮显示 `已中断 · 想让 Claude 改做什么？`。[轮次状态](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/how-it-works.md#turn-status)
 27. Claude 的工具调用显示为 dsh 自己的工具卡片，和其他提供方一样，文字在卡片之间实时输出。也可以在设置中切换回行内文本（「原生工具卡片」）。[Native tool rows](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#native-tool-rows)
 28. 在工作区中新建会话时，会使用该工作区上次运行的 Claude 主机、模型和推理强度；没有记录的工作区则使用你选定的默认模型和推理强度。[按工作区记住模型](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#remember-model-per-workspace)
 29. 每次回复后，Claude 对你下一条提示的猜测显示在输入框上方：「采用」填入输入框，「发送」原样发出，你输入别的内容时它会自动收起。默认开启，与终端一致；设置中有开关可关闭。[下一条提示建议](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/panel.md#suggested-next-prompt)
@@ -204,12 +206,14 @@ dsh 只发布预发行版，客户端 API 也会在版本之间变动，所以�
 
 ## 配置
 
-设置分两类。设置 → Oh My Claude 下和面板调校标签里的开关会立即保存在本机，所以每个浏览器看到的都一样。调校标签里的项在 Claude 进程下次启动时生效；“思考预算”除外，它会立即作用于正在运行的进程。下面这些键在安装时配置：写在 profile 的 `cordis.patch.yml` 中该 bundle 行的 `config:` 下，dsh 下次加载插件时生效，重启 dsh 即可。dsh 自己的插件页面会列出这个插件并提供开关，但没有这些键的表单。最常改的三个键：
+设置分两类。设置 → Oh My Claude 下和面板调校标签里的开关会立即保存在本机，所以每个浏览器看到的都一样。调校标签里的项在 Claude 进程下次启动时生效；“思考预算”除外，它会立即作用于正在运行的进程。下面这些键在安装时配置：写在 profile 的 `cordis.patch.yml`（`dsh web` 为 `~/.dsh/profiles/web/cordis.patch.yml`）中本插件那一行的 `config:` 下，dsh 下次加载插件时生效，重启 dsh 即可。dsh 自己的插件页面会列出这个插件并提供开关，但没有这些键的表单。最常改的三个键如下；在新文件里，用这一行替换原有的 `[]`：
 
 ```yaml
-permissionMode: dsh      # 跟随会话的盾牌（默认），或固定为 CLI 的六种模式之一
-# spawn: node            # 不设置：由下方的设置开关决定；设为 node 或 dsh 则以此为准
-sshHost: ""              # "[user@]host" 通过 ssh 驱动另一台机器上的 claude
+- id: oh-my-claude
+  config:
+    permissionMode: dsh      # 跟随会话的盾牌（默认），或固定为 CLI 的六种模式之一
+    # spawn: node            # 不设置：由下方的设置开关决定；设为 node 或 dsh 则以此为准
+    sshHost: ""              # "[user@]host" 通过 ssh 驱动另一台机器上的 claude
 ```
 
 每个键及其默认值见 [docs/configuration.md](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/configuration.md)。
@@ -220,7 +224,7 @@ sshHost: ""              # "[user@]host" 通过 ssh 驱动另一台机器上的 
 
 | | 开启（`keeper`） | 关闭（`dsh`） | `node`（仅限配置） |
 |---|---|---|---|
-| dsh 重启时正在进行的回合 | 继续运行；新的 dsh 重新接上并显示它做了什么 | 结束；重启约十秒后，会话会收到一条“dsh 在此回合进行中重启”的提示并继续 | 同关闭 |
+| dsh 重启时正在进行的回合 | 继续运行；新的 dsh 重新接上并显示它做了什么 | 结束；重启约十秒后，会话会收到一条英文提示（“dsh restarted while this turn was in progress”）并继续 | 同关闭 |
 | dsh 退出后仍在运行的进程 | Claude，直到它在没有 dsh 连接且没有输出的情况下经过 `processIdleMs`（30 分钟，最少 5 分钟） | 正常退出后没有：dsh 会结束 Claude 及它启动的一切 | dsh 结束时 Claude 也结束；它启动的进程不受追踪 |
 | dsh 的环境变量 | 全部传递 | 除 `DSH_*` 外全部传递：dsh 的 subprocess 接口会过滤含 KEY、TOKEN、SECRET、PASSWORD 的变量名，插件会把它们传回 | 全部传递 |
 | SSH 主机和远程工作区 | 远端的 `claude` 托管在该主机上，同样不受重启影响；上面的空闲时限对它无效，它会一直运行，直到有 dsh 重新接上或主机重启 | 远端的 `claude` 随 ssh 连接一起结束 | 同关闭 |
