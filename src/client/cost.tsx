@@ -3,7 +3,7 @@
 import { t, useLocale } from "./i18n.js";
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { bodyLayer, useSettledOpen } from "./body-layer.js";
+import { bodyLayer, hideWithAnchor, useSettledOpen } from "./body-layer.js";
 import { useDismissOnOutsidePointer } from "@deepseek-ai/dsh-client-ui-primitives";
 import {
   ROUTE,
@@ -561,6 +561,21 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
       panelRef.current?.focus({ preventScroll: true });
     }
   }, [open]);
+  // Has the dialog look again at whether its pill is on screen; the hook below calls it for a new pill.
+  const seatRef = useRef<() => void>(() => {});
+  useLayoutEffect(() => {
+    if (!open || !panelRef.current) {
+      return undefined;
+    }
+
+    const seat = hideWithAnchor(panelRef.current, () => pillRef.current);
+    seatRef.current = seat.look;
+
+    return () => {
+      seat.stop();
+      seatRef.current = () => {};
+    };
+  }, [open]);
   // dsh's Back-to-bottom button steps aside while the dialog is open. A mark on the body stands in for `body:has([data-omc-cost-dialog])`: a `:has()` on the body made Chrome
   // restyle the whole page whenever dsh drew a button anywhere, several times a session switch
   // (2026-12-11).
@@ -824,6 +839,7 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
       }
 
       statsRow.append(inline);
+      seatRef.current();
       debug("hooked the stats row", { text: textRef.current });
       setHooked(true);
     };
@@ -845,6 +861,7 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
       body = undefined;
       trigger = undefined;
       pillRef.current = null;
+      seatRef.current();
       lastRow = undefined; // a fresh hook looks the row up again rather than trusting an old pane
       setHooked(false);
     };

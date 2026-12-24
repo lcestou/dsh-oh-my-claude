@@ -42,8 +42,8 @@ export function useFitAbove(
   return maxHeight;
 }
 
-/** useFitAbove's measuring for one mounted panel: fits now, again on resize and on any scroll
- *  (one fit per frame), and returns the cleanup that stops listening. */
+/** useFitAbove's measuring for one mounted panel: fits now, again on resize, on any scroll and
+ *  when the card under it changes size (one fit per frame), and returns the cleanup that stops listening. */
 function watchFit(
   el: HTMLElement,
   over: HTMLElement | null,
@@ -51,6 +51,11 @@ function watchFit(
   setMaxHeight: (height: number) => void,
 ): () => void {
   const fit = () => {
+    // Off the screen for an approval: nothing to measure until it is back.
+    if (over?.getClientRects().length === 0) {
+      return;
+    }
+
     let top = 0;
 
     for (let a = over; a; a = a.parentElement) {
@@ -95,6 +100,12 @@ function watchFit(
   };
 
   fit();
+  const size = new ResizeObserver(fitSoon);
+
+  if (over) {
+    size.observe(over);
+  }
+
   window.addEventListener("resize", fitSoon);
   window.addEventListener("scroll", fitSoon, true);
   window.visualViewport?.addEventListener("resize", fitSoon);
@@ -105,6 +116,7 @@ function watchFit(
       cancelAnimationFrame(queued);
     }
 
+    size.disconnect();
     window.removeEventListener("resize", fitSoon);
     window.removeEventListener("scroll", fitSoon, true);
     window.visualViewport?.removeEventListener("resize", fitSoon);

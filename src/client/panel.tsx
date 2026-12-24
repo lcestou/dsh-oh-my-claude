@@ -20,7 +20,7 @@ import { t, useLocale } from "./i18n.js";
 import { Tooltip } from "@deepseek-ai/dsh-client-ui-primitives";
 import { Spark } from "./spark.js";
 import { TuneBody } from "./tune.js";
-import { bodyLayer, useSettledOpen } from "./body-layer.js";
+import { bodyLayer, hideWithAnchor, useSettledOpen } from "./body-layer.js";
 import { easeMs, markHint, readHints, useFitAbove, useHeightEase } from "./panel/shared.js";
 import { useKeepFocus } from "./keep-focus.js";
 import { RestoreBody, panelOpenTab, useTranscripts } from "./panel/restore.js";
@@ -148,6 +148,11 @@ export function OhMyClaudeControl({ sessionId, ctx }: RestoreButtonProps) {
       card?.style.removeProperty("anchor-name");
     };
   }, [open, card, anchorName]);
+  useLayoutEffect(() => {
+    const el = panelRef.current;
+
+    return open && card && el ? hideWithAnchor(el, () => card).stop : undefined;
+  }, [open, card]);
   // A phone gets up to 640 px, which is all the room above the composer on an 844 px screen: its
   // tab strip takes three 44 px rows, and under the 400 px desktop cap the body kept about 300.
   const maxHeight = useFitAbove(panelRef, narrow ? 640 : 400, open, card);

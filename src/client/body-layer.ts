@@ -56,3 +56,37 @@ export const useSettledOpen = (open: boolean): boolean => {
 
   return settled;
 };
+
+/**
+ * Hides `card` while the element it is anchored to has no box: an approval or a question takes the
+ * composer off the screen without removing it, and a card with nothing to hang on lands past the
+ * window's edge, open and still holding keyboard focus. Hidden, it takes no focus and is not read out,
+ * and what was typed in it stays. `position-visibility` only stops the paint. `anchorNow` is asked
+ * each time, as dsh may put another element in its place; call `look` when it has. `stop` ends it.
+ */
+export const hideWithAnchor = (
+  card: HTMLElement,
+  anchorNow: () => HTMLElement | null,
+): { look: () => void; stop: () => void } => {
+  let watched: HTMLElement | null = null;
+  const size = new ResizeObserver(() => look());
+
+  const look = () => {
+    const anchor = anchorNow();
+
+    if (anchor !== watched) {
+      size.disconnect();
+      watched = anchor;
+
+      if (anchor) {
+        size.observe(anchor);
+      }
+    }
+
+    card.style.visibility = anchor && anchor.getClientRects().length > 0 ? "" : "hidden";
+  };
+
+  look();
+
+  return { look, stop: () => size.disconnect() };
+};
