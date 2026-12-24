@@ -369,9 +369,11 @@ function savedCommandStamps(dir: string): Map<string, number> {
 /** The saved catalog as name to the time (ms) an init frame last named it. A name with no stamp
  *  (a list saved before the stamps, or by an older version) counts as seen at `now`, so its first
  *  prune is a month out. Empty when `commands.json` is missing or unreadable. Never throws. */
-function commandStamps(dir: string, now: number): Map<string, number> {
-  const seen = savedCommandStamps(dir);
-
+function commandStamps(
+  dir: string,
+  now: number,
+  seen = savedCommandStamps(dir),
+): Map<string, number> {
   return new Map(savedCommandNames(dir).map((n) => [n, seen.get(n) ?? now]));
 }
 
@@ -389,17 +391,31 @@ export function loadCommandCatalog(dir: string, now = Date.now()): Array<string>
  *  write them interleaved, leaving `commands.json` from one and `commands-seen.json` from the other. */
 const catalogQueue = serialQueue();
 
+/** How old a name's stamp may be before a frame that names it again is worth a write. Claude sends
+ *  a frame with every turn, and against `COMMAND_UNSEEN_MS` a day more or less does not matter. */
+const COMMAND_RESTAMP_MS = 24 * 60 * 60 * 1000;
+
 /** Stamp `names` as named by an init frame at `now`, keep the other saved names, and drop every
  *  name no frame has named for `COMMAND_UNSEEN_MS`. Writes the names to `commands.json` and their
- *  stamps to `commands-seen.json`. A write that fails leaves the menu to the next init frame, not
- *  an error. */
+ *  stamps to `commands-seen.json`, and neither while every name is saved with a stamp from the last
+ *  day and none is due to drop. A write that fails leaves the menu to the next init frame, not an
+ *  error. */
 export function saveCommandCatalog(
   dir: string,
   names: Array<string>,
   now = Date.now(),
 ): Promise<void> {
   return catalogQueue(async () => {
-    const stamps = commandStamps(dir, now);
+    const seen = savedCommandStamps(dir);
+    const stamps = commandStamps(dir, now, seen);
+
+    const current =
+      names.every((n) => stamps.has(n) && now - (seen.get(n) ?? 0) < COMMAND_RESTAMP_MS) &&
+      [...stamps.values()].every((at) => now - at < COMMAND_UNSEEN_MS);
+
+    if (current) {
+      return;
+    }
 
     for (const name of names) {
       stamps.set(name, now);
