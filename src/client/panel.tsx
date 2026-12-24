@@ -530,7 +530,15 @@ export function OhMyClaudeControl({ sessionId, ctx }: RestoreButtonProps) {
               // first and last. Only the selected tab is in the Tab order, so arrows are how a
               // keyboard user moves. "Next" is next in the list, not the next row, matching ARIA APG.
               onKeyDown={(e) => {
-                // Only these four keys are ours; every other key keeps its default, so focus can
+                // The strip is the panel's last stop and the panel the last thing in the page: from
+                // the trigger, the browser's own Tab goes on to the control after it.
+                if (e.key === "Tab" && !e.shiftKey) {
+                  rootRef.current?.querySelector("button")?.focus({ preventScroll: true });
+
+                  return;
+                }
+
+                // Only these four keys are ours; any other key keeps its default, so focus can
                 // still leave the strip.
                 if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) {
                   return;
