@@ -33,6 +33,7 @@ import type { LoadedImage, LooseMessage, NativeCopies } from "./prompt.js";
 import { CommandRows } from "./lane.js";
 import type { MemoryGate } from "./memory-gate.js";
 import type { IdleTarget, LiveTurn, ResultFrame, TurnRecord, TurnsReply, UltracodeState } from "./turn.js";
+import type { SubagentLink } from "./wake-subagent.js";
 import type { LoadSource } from "./load.js";
 /** The LlmAdapter that drives the logged-in Claude Code CLI: it owns the live `claude` processes, bridges dsh's commands and routes into them, and mirrors their transcript back into dsh. */
 export declare class ClaudeCodeAdapter extends LlmAdapter {
@@ -65,6 +66,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** The abort signal of each session's running dsh turn, also while it waits on a dsh tool and no
      *  step of it is streaming here: aborted before the turn has ended means it was stopped. */
     turnSignals: Map<string, AbortSignal>;
+    /** Messages (`steerKey`) by session that a Stop took back before Claude began them. They go out
+     *  with the next prompt, also through a new process: the person may write again an hour later. */
+    takenBack: Map<string, ReadonlySet<string>>;
     /** Per session cut by a restart, the wait for the notice that continues it. */
     reattaching: Map<string, Promise<boolean>>;
     processes: Map<string, ClaudeProcess>;
@@ -1488,6 +1492,8 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  Stops when this instance's scope is disposed, so a short-lived second dsh (`dsh web --help`)
      *  never comes back for them. Keepers whose holder outlives the minute stay theirs. */
     readoptLeft(left: Set<string>, everyMs?: number, tries?: number): Promise<void>;
+    /** Take a session's mark out of the busy file: no turn of it is running. */
+    private markIdle;
     /** The busy file as this instance's first adoption found it, read once and kept. The boot resume
      *  takes the file at 10 s, while `readoptLeft` keeps adopting for a minute; a fresh read on a
      *  later pass would find it empty and leave a turn that was running at shutdown un-woken. */
@@ -1519,6 +1525,19 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  to another dsh on this state folder, or be archived for now, and its age removes it. A
      *  subagent's agent comes back only through its parent. */
     private restoreWaitingIn;
+    /** Keep the list of a session's running dsh jobs (`lost-jobs.ts`) in step with dsh's log. A job
+     *  dsh ends because it closes the session stays on it: nobody is told of that one. */
+    private followJob;
+    /** How long dsh has to outlive a job a signal ended before that job counts as reported. */
+    killedJobMs: number;
+    /** Cross off a job a signal ended, unless its session is closing: then it stays to be told. */
+    private forgetKilled;
+    /** At boot: tell each session which of its dsh jobs went down with the last dsh. */
+    tellLostJobs(everyMs?: number, tries?: number): Promise<void>;
+    /** One session's share of `tellLostJobs`, behind the notice that continues its cut turn. One that
+     *  was stopped gets the message in its queue, where it starts nothing; a stopped subagent dsh has
+     *  not loaded gets it at its next load. Told or not, no job is started again. */
+    private tellLostJobsIn;
     /** Every 2 s for a minute: a reply waiting in an adopted process's queue opens a dsh turn, and the
      *  answer says whether a turn took it (that wake, or a prompt that got there first). A
      *  `system` notice on its own is no reply and wakes nobody; the next turn reads it. The one
@@ -1678,6 +1697,11 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     } | undefined>;
     /** Drop processes idle past processIdleMs, then keep the live count under maxProcesses by
      *  killing the longest-idle ones that are not mid-turn. Called before each spawn. */
+    /** Sessions whose wake has said that it waits for dsh's session controller. */
+    private readonly controllerAwaited;
+    /** Trace a wake that found no agent. Until dsh mounts its session controller (a minute into a busy
+     *  boot) that is only a wait, tried again every two seconds: said once per session. */
+    private noteNoAgent;
     /** Live processes belonging to this mount; the registry is shared across mounts. */
     ownProcessCount(): number;
     /**
@@ -1692,6 +1716,10 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     forgetSession(sessionId: string): void;
     /** The session id inside a registry key this adapter owns. */
     private ownSessionId;
+    /** Whether Claude is in the middle of a turn that dsh has none open for, as after a restart until
+     *  the session is continued: its command may print nothing for minutes. Believed for as long as an
+     *  idle process is kept, so an end nobody saw does not keep it for good. */
+    private inOwnTurn;
     /**
      * Whether a settled process still does work no turn shows: a background task (a
      * `run_in_background` Bash, a background subagent) runs while the CLI writes nothing, and a
@@ -1723,6 +1751,11 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** `messages` without a prompt that was stopped before it drew a reply. dsh lists it again beside
      *  whatever comes next, and an aside or a terminal's turn must not start that work again. */
     private withoutStopped;
+    /** `messages` with what a Stop took back placed after the last reply, where the next prompt is
+     *  read from: Claude's own turn may have spoken before the Stop, and dsh logs that as a reply to
+     *  them. A turn dsh opened only to show Claude's output leaves them out, so it does not start the
+     *  stopped work. A message no longer in the session (rewound) stays gone. */
+    private withTakenBack;
     /**
      * How this dsh request continues the session's Claude process, if at all:
      * - `relay`: parked on relayed tool call(s) and dsh brought every result: answer them, keep going.
@@ -1784,6 +1817,12 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  idle CLI answers an interrupt with no result at all (probed on 2.1.355), so none is owed, and
      *  waiting for one swallowed the next background reply's wake. */
     private interruptCli;
+    /** On a Stop: ask the CLI for this turn's prompt back when Claude has not begun it. An interrupt
+     *  stops only what runs, so a prompt just written, or behind a turn of Claude's own, outlived it
+     *  and was answered after the Stop (probed on 2.1.250 and 2.1.357). Given up by the CLI, its
+     *  messages go out with the next prompt. Nothing happens on a CLI that keeps the prompt: the
+     *  interrupt then ends it like any other. */
+    private takeBackPrompt;
     /** Why a turn that neither finished nor parked ended. */
     endReason(proc: ClaudeProcess, options: SessionOptions, idle: boolean): FinishReason;
     /** The persistent turn loop: drive one session's turn end to end. Stream the chunks, relay
@@ -1867,20 +1906,14 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** The parent of a subagent's session, and whether a restart notice already waits in its inbox;
      *  undefined for any other session (a fork carries a parent too, but dsh resumes it like any
      *  root). Read from the live session when dsh holds it, else from the log without loading it. */
-    subagentLink(sessionId: string): Promise<{
-        parentId: string;
-        noticePending: boolean;
-    } | undefined>;
+    subagentLink(sessionId: string): Promise<SubagentLink | undefined>;
     /** Wake a subagent's session through its parent. dsh resumes a subagent only through subagent
      *  routing (`resolveAgent` refuses one: "owned by subagent routing"), so the notice goes as a
      *  message from the exact live parent, which cold-resumes the child from its log on the child's
      *  own model and preset. The child reports back to that parent when it finishes, as it would
      *  have without the restart. `extra`, when given, rides as a second text block in the same
      *  message (the finished-task line beside a wake notice). */
-    wakeThroughParent(sessionId: string, child: {
-        parentId: string;
-        noticePending: boolean;
-    }, text: string, extra?: string): Promise<boolean>;
+    wakeThroughParent(sessionId: string, child: SubagentLink, text: string, extra?: string): Promise<boolean>;
     /** Send `texts` to a subagent's session as a message from its parent, one text block each,
      *  loading the parent first when dsh had dropped it. False, with the reason noted, when it could
      *  not be sent. */

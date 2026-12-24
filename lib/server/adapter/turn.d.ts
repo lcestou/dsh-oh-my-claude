@@ -345,6 +345,9 @@ export declare const NATIVE_RESULT_WAIT_MS = 10000;
 export declare const DIALOG_POLL_MS = 250;
 /** After asking the CLI to interrupt, how long before falling back to killing the process. */
 export declare const INTERRUPT_GRACE_MS = 5000;
+/** How long after a stopped prompt was given up a `result` may still come, when Claude had printed
+ *  nothing. An idle CLI sends none; a turn of its own ended within 100 ms in every probe. */
+export declare const NO_RESULT_MS = 500;
 /**
  * Whether Claude's own tool calls may be appended as raw `tool/call`/`tool/result` rows. Only a
  * format-0 session (dsh before 0.1.5) takes them: from 0.1.5 the session format is versioned and

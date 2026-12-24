@@ -484,6 +484,9 @@ export type ClaudeEvent =
       duration_ms?: number;
       duration_api_ms?: number;
       num_turns?: number;
+      /** What started the turn, when it was not a prompt: `task-notification` for a turn the CLI
+       *  ran by itself because a background task ended. A prompt's result has none (2.1.357). */
+      origin?: { kind?: string };
       /** The tool calls the turn's permission checks refused; a member can be null. */
       permission_denials?: Array<{
         tool_name?: string;
@@ -540,6 +543,8 @@ export type ClaudeEvent =
   | { type: "timeout" }
   /** A heartbeat the CLI (2.1.318) can send between turns; it carries nothing to draw. */
   | { type: "keep_alive" }
+  /** Where a stdin line that carries a uuid stands: `queued`, `started`, `completed`, `cancelled`. */
+  | { type: "command_lifecycle"; command_uuid?: string; state?: string }
   /** Queued by the adapter's idle watchdog shortly before it stops a silent process. */
   | { type: "idle_warning"; silentSeconds: number; leftSeconds: number }
   | RelayEvent;
@@ -1049,6 +1054,24 @@ export interface RewindResult {
   filesChanged?: Array<string>;
   insertions?: number;
   deletions?: number;
+}
+
+/** Make `id`, written from the messages `keys`, the prompt of the turn on `proc`, and forget where the
+ *  last one stood. With no `id` the turn has written none. Not a method: a process outlives a hot
+ *  reload of the plugin, and one started by the build before has only that build's methods. */
+export function trackPrompt(
+  proc: Pick<
+    ClaudeProcess,
+    "promptId" | "promptKeys" | "promptQueued" | "promptStarted" | "onPromptDropped"
+  >,
+  id: string | undefined,
+  keys: ReadonlySet<string> = new Set(),
+): void {
+  proc.promptId = id;
+  proc.promptKeys = keys;
+  proc.promptQueued = false;
+  proc.promptStarted = false;
+  proc.onPromptDropped = undefined;
 }
 
 /** Whether a `cancel_async_message` reply says the CLI gave the message back. False for anything
@@ -2107,6 +2130,8 @@ export interface TurnPrep {
   /** dsh's own name for the access preset when the turn was prepared, for the permission asks. */
   preset?: string | undefined;
   input: string | null;
+  /** The uuid on `input`'s line, which the CLI's `command_lifecycle` frames name. */
+  promptId?: string;
   /** The context blocks the Settings switches withhold, read once when this turn was assembled. */
   drops?: ReadonlySet<ContextSource>;
   /** What Claude Code adds of its own this turn, so dsh's copies of it are left out (`NativeCopies`
@@ -2947,6 +2972,9 @@ export class ClaudeProcess {
   /** Reattached with the last dsh's turn cut short: that turn's messages are in dsh's log without a
    *  reply, so dsh sends them again. Cleared by the next turn, which marks them as sent. */
   cutTurn: boolean = false;
+  /** Claude is in a turn: it has written output of one and no `result` yet, or was reattached in the
+   *  middle of one. Says so for a turn it runs by itself too, which `busy` does not. */
+  turnOpen: boolean = false;
   /** With `cutTurn`: that turn's prompt is known to be Claude's, or on its way to the box again, so
    *  no output is needed as proof. A hold's record says so, and a keeper's. */
   cutPromptHanded: boolean = false;
@@ -2964,6 +2992,24 @@ export class ClaudeProcess {
    *  does: both end when the process does, so nothing has to remember to clear it. */
   mcpAsking: Set<string> = new Set();
   staleResults: number = 0;
+  /** The uuid of the prompt this turn wrote (`TurnPrep.promptId`); undefined on a turn that wrote
+   *  none. Kept across the steps of a turn, whose result can come several steps later. */
+  promptId: string | undefined;
+  /** The messages (`steerKey`) that prompt was written from. */
+  promptKeys: ReadonlySet<string> = new Set();
+  /**
+   * That prompt waits in the CLI behind a turn the CLI runs by itself: resumed with a background
+   * command left over, it answers that notice first. A `result` marked with an `origin` then ends
+   * only the CLI's own turn. The mark alone does not tell: a prompt written while such a turn runs a
+   * tool is taken into it, and its one result, marked the same, is the prompt's answer too (probed
+   * 2026-12-23 on 2.1.250, 2.1.299 and 2.1.357; 2.1.200 sends no such frames, and nothing is skipped).
+   */
+  promptQueued: boolean = false;
+  /** The CLI has begun to answer that prompt. Noted as the frame arrives, read by a turn or not. */
+  promptStarted: boolean = false;
+  /** Called once when the CLI gives that prompt up before beginning it: it is in neither Claude's
+   *  memory nor its transcript. Set by a Stop, forgotten with the next prompt. */
+  onPromptDropped: (() => void) | undefined = undefined;
   /** When this turn's prompt was written, for time-to-first-token; 0 once a result has read it. */
   promptSentAt: number = 0;
   /** `total_cost_usd` and `duration_api_ms` as of the last result frame. Both are running totals
@@ -3114,11 +3160,22 @@ export class ClaudeProcess {
         }
       }
 
+      if (line.includes('"command_lifecycle"')) {
+        this.notePromptState(line);
+      }
+
       // Output of a turn the CLI is running counts as use, so the idle reaper never ends a process
       // mid-turn only because no dsh turn is attached to it: an adopted keeper whose drain wake gave
       // up, or a tool that outlasts the drain window after a restart (#241 review).
       if (TURN_FRAME_TEXT.test(line)) {
         this.lastUsed = Date.now();
+
+        // A background subagent's frames name the call they belong to and come after the turn too.
+        if (isResultLine(line)) {
+          this.turnOpen = false;
+        } else if (!line.includes('"parent_tool_use_id":"')) {
+          this.turnOpen = true;
+        }
       }
 
       // Only nextEvent takes from the queue, and it takes lines in the order they were queued.
@@ -3212,6 +3269,37 @@ export class ClaudeProcess {
   kill() {
     if (this.alive) {
       this.child.terminate();
+    }
+  }
+
+  /** Follow this turn's prompt through its `command_lifecycle` frames. `cancelled` also ends a prompt
+   *  that was stopped while Claude answered it, so it means "given up" only with no `started` before.
+   *  The reply to `cancel_async_message` does not tell: 2.1.357 answers `cancelled: false` and drops
+   *  the prompt all the same (probed 2026-12-23). A line that is not JSON is left to the queue. */
+  private notePromptState(line: string): void {
+    let frame: unknown;
+
+    try {
+      frame = JSON.parse(line);
+    } catch {
+      return;
+    }
+
+    if (
+      !isRec(frame) ||
+      frame.type !== "command_lifecycle" ||
+      this.promptId === undefined ||
+      frame.command_uuid !== this.promptId
+    ) {
+      return;
+    }
+
+    if (frame.state === "started") {
+      this.promptStarted = true;
+    } else if (frame.state === "cancelled" && !this.promptStarted) {
+      const dropped = this.onPromptDropped;
+      this.onPromptDropped = undefined;
+      dropped?.();
     }
   }
 
@@ -3684,6 +3772,12 @@ export class ClaudeProcess {
 
           if (parsed.type === "control_cancel_request") {
             this.release(parsed.request_id);
+          } else if (
+            parsed.type === "command_lifecycle" &&
+            parsed.command_uuid !== undefined &&
+            parsed.command_uuid === this.promptId
+          ) {
+            this.promptQueued = parsed.state === "queued";
           }
 
           return parsed;

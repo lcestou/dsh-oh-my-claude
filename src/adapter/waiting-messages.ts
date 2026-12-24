@@ -30,6 +30,9 @@ type Waiting = Record<string, Entry>;
  *  again, and an entry nobody claims (its session deleted, say) has to go some time. */
 const KEPT_MS = 24 * 60 * 60 * 1000;
 
+/** The abort kinds that mean "do not go on". dsh's own shutdown is `disposed`. */
+const STOPS = new Set<unknown>(["user", "parent"]);
+
 /** Beside the busy file, so each mounted account keeps its own. */
 const fileIn = (dir: string): string => join(dir, "waiting-messages.json");
 
@@ -95,12 +98,24 @@ export function forgetWaiting(dir: string, sessionId: string): void {
 const isMessage = (row: unknown): row is Message =>
   isRec(row) && row.role === "user" && stringOf(row.id) !== undefined && Array.isArray(row.content);
 
-/** Whether the last turn that ended after `seq` ended by a person's Stop. */
+/** Whether a `turn/end` says the turn was cut by dsh going down: `disposed` as dsh stops, and
+ *  `interrupted` when the next load finds a turn without an end. */
+export function cutByShutdown(data: { reason?: unknown }): boolean {
+  const reason = isRec(data.reason) ? data.reason : {};
+
+  return (
+    reason.kind === "interrupted" ||
+    (reason.kind === "aborted" && isRec(reason.reason) && reason.reason.kind === "disposed")
+  );
+}
+
+/** Whether the last turn that ended after `seq` was stopped: by a person, or a subagent's by its
+ *  parent. */
 export function stoppedSince(events: ReadonlyArray<SessionEvent>, seq: number): boolean {
   const end = events.findLast((e) => e.type === "turn/end" && e.seq > seq);
   const reason = isRec(end?.data) && isRec(end.data.reason) ? end.data.reason : {};
 
-  return reason.kind === "aborted" && isRec(reason.reason) && reason.reason.kind === "user";
+  return reason.kind === "aborted" && isRec(reason.reason) && STOPS.has(reason.reason.kind);
 }
 
 /** Every message whose last word in the log is a cancel. One that was queued again since, or taken by a turn, is not among them. */

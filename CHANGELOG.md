@@ -18,6 +18,8 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Fixed
 
+- A message sent to a session whose Claude was stopped with a background command still running gets its answer. Claude first deals with the leftover command, and that used to end the turn with nothing but "Task stopped".
+- Stop right after sending now stops the message. Claude could still answer it, because Stop only reaches work that has begun. The message is taken back and goes out with the next one, also when Claude was busy with a leftover command or had already written something about it.
 - A prompt holding a Unicode line separator, common in text copied from a web page or a PDF, reaches Claude. It used to vanish without an error.
 - A dsh skill used in a session on an SSH box, or in a folder, where Claude does not have that skill reaches Claude with its instructions.
 - Questions from an MCP server show their choices, allow several where the server does, and send back the type the server asked for. A typed "yes" is no longer sent as no, and a plain confirmation is shown instead of being declined.
@@ -47,6 +49,9 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - Messages that waited in a session's queue when dsh was restarted are delivered after the restart, once each. dsh drops them when it stops.
 - Messages queued behind a Stop are still in the queue after a dsh restart, and wait for you to go on.
 - Narrowing a session's access no longer starts a new Claude on the next turn.
+- A session that was waiting in a dsh tool when dsh restarted, such as a lead waiting for a subagent or a subagent waiting for a background job, is continued after the restart like any other.
+- A Claude that works on by itself after a restart is no longer ended to make room for another one. `maxProcesses` counted it as idle.
+- After a dsh restart, a session is told once which of its dsh background jobs were lost, with their ids and commands. Nothing is run again, and a stopped session stays stopped.
 - Changing a session's access reaches a running Claude at once, wherever you change it: the shield, `/permission` or another tab.
 - When dsh's approval policy refuses a command without asking anyone, Claude is no longer told that you denied it.
 - After a dsh restart, the saved slash commands are back in the menu at once. An open tab no longer sends over a thousand requests in the first ten seconds to rebuild it.
