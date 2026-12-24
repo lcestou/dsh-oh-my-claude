@@ -160,8 +160,9 @@ export function OhMyClaudeControl({ sessionId, ctx }: RestoreButtonProps) {
   useHeightEase(panelRef, open);
   useKeepFocus(panelRef, open);
 
-  // What the page outside the panel is told, once the panel is up (body-layer.ts).
-  const settled = useSettledOpen(open);
+  // What the page outside the panel is told, once the panel is up (body-layer.ts). Taken back in the
+  // same step as the panel, which has faded out by then: focus returns to the trigger in that step.
+  const settled = useSettledOpen(open) && open;
 
   // dsh's chat width handles sit at the edges of the conversation column, outside this panel's
   // box, so a panel above them still leaves them hoverable and the column resizes under an open

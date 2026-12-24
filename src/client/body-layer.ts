@@ -30,14 +30,28 @@ const SETTLE_MS = 200;
 /**
  * `open`, a moment late: for the marks a card leaves outside the layer, its trigger's `aria-expanded`
  * and the mark on `<body>`. Each of those restyles the whole conversation too, and set along with the
- * card they held it back by a quarter of a second on a phone.
+ * card they held it back by a quarter of a second on a phone. A close waits for one paint only: focus
+ * is back on the trigger by then, and a screen reader would read it out as still expanded.
  */
 export const useSettledOpen = (open: boolean): boolean => {
   const [settled, setSettled] = useState(open);
   useEffect(() => {
-    const timer = setTimeout(() => setSettled(open), SETTLE_MS);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let frame = 0;
 
-    return () => clearTimeout(timer);
+    if (open) {
+      timer = setTimeout(() => setSettled(true), SETTLE_MS);
+    } else {
+      // A timer asked for in a frame runs after that frame is painted.
+      frame = requestAnimationFrame(() => {
+        timer = setTimeout(() => setSettled(false), 0);
+      });
+    }
+
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+    };
   }, [open]);
 
   return settled;
