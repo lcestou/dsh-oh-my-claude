@@ -99,6 +99,15 @@ try {
     (await step).map((m) => m.id),
     ["claude-c"],
   );
+
+  // The list holds a longer id that begins with the one asked for, which is another model.
+  Date.now = () => realNow() + 3 * (CATALOG_TTL_MS + 1000);
+  source = api(["claude-nova-7-1"]);
+  await Promise.all([catalogFor("claude-nova-7-1", [], undefined, source.fetch), source.open()]);
+  Date.now = () => realNow() + 4 * (CATALOG_TTL_MS + 1000);
+  source = api(["claude-nova-7", "claude-nova-7-1"]);
+  step = catalogFor("claude-nova-7", [], undefined, source.fetch);
+  assert.equal(await resolved(step, source), WAIT, "a longer id does not stand for the model");
 } finally {
   Date.now = realNow;
   rmSync(dir, { recursive: true, force: true });
