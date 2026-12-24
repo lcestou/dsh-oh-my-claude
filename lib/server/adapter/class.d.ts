@@ -1834,6 +1834,14 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  messages go out with the next prompt. Nothing happens on a CLI that keeps the prompt: the
      *  interrupt then ends it like any other. */
     private takeBackPrompt;
+    /** The finish a step sends: a failure after text is held for the turn's end (`failed-step.ts`). A
+     *  refusal reported as a failure is not: that text is never to be shown to a model. */
+    private finishOf;
+    /** Pass a Stop on to Claude while dsh runs a tool for a turn Claude began on its own: no step reads
+     *  then, so `onAbort` is not there to hear it. In a prompt's own turn nothing is sent: Claude waits
+     *  for the tool's answer, and the next message brings it. A CLI that does not report where the
+     *  prompt stands counts as in the prompt's turn. */
+    private stopDuringTool;
     /** Why a turn that neither finished nor parked ended. */
     endReason(proc: ClaudeProcess, options: SessionOptions, idle: boolean): FinishReason;
     /** The persistent turn loop: drive one session's turn end to end. Stream the chunks, relay
@@ -1846,8 +1854,8 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  Scans from the tail and stops at the newest list, so a long session pays a few events, not all. */
     restoreTodos(sessionId: string): void;
     /** The subagents that go on by themselves, when a prompt came before this lead's own notice after a
-     *  usage limit. The first thing a lead hears then is that they failed, and it would hand out their
-     *  work again. */
+     *  usage limit, or after the API throttled them and not their lead. The first thing a lead hears
+     *  then is that they failed, and it would hand out their work again. */
     private childrenGoingOn;
     /** The lead's prompt is on its way with `childIds` named, so no later notice names them again. Not
      *  sooner: a prompt that found no Claude goes out a second time and has to name them too. */

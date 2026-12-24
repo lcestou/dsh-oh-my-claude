@@ -13,7 +13,8 @@ import { fakeAgent, fakeClaudeProcess, fakePluginContext, fakeSession } from "..
 import { ClaudeCodeAdapter } from "./class.js";
 import { Config } from "./config.js";
 import { registryKey } from "./types.js";
-import { forgetWaiting, readWaiting } from "./waiting-messages.js";
+import { WAKE_TEXT } from "./turn.js";
+import { forgetWaiting, lastTurnFailed, readWaiting } from "./waiting-messages.js";
 
 const stateDir = mkdtempSync(join(tmpdir(), "omc-waiting-"));
 
@@ -340,5 +341,32 @@ dsh.append("turn/end", { turn: 2, reason: byPerson });
 await dsh.adapter.restoreWaiting(0, 1);
 
 assert.deepEqual([dsh.parked, dsh.delivered], [["late"], []]);
+
+// Whether the work still stands where it failed. A turn that only showed Claude's own words since says
+// nothing about it; one with a prompt does.
+{
+  /** A log of turns, each opened by one message and ended one way. */
+  const turns = (...list: Array<[text: string, end: string]>) =>
+    list.flatMap(([text, kind], i): Array<SessionEvent> => [
+      {
+        type: "user/message",
+        seq: i * 2,
+        time: 0,
+        data: { role: "user", content: [{ type: "text", text }], source: { kind: "user" } },
+      },
+      { type: "turn/end", seq: i * 2 + 1, time: 0, data: { turn: i, reason: { kind } } },
+    ]);
+
+  assert.equal(lastTurnFailed([]), true);
+  assert.equal(lastTurnFailed(turns(["go", "error"])), true);
+  assert.equal(lastTurnFailed(turns(["go", "error"], [WAKE_TEXT, "completed"])), true);
+  assert.equal(lastTurnFailed(turns(["go", "error"], [WAKE_TEXT, "aborted"])), false);
+  assert.equal(lastTurnFailed(turns(["go", "error"], ["again", "completed"])), false);
+
+  assert.equal(
+    lastTurnFailed(turns(["go", "error"], ["again", "completed"], [WAKE_TEXT, "completed"])),
+    false,
+  );
+}
 
 rmSync(stateDir, { recursive: true, force: true });

@@ -229,6 +229,8 @@ export type ClaudeEvent = {
     type: "assistant";
     message?: ClaudeAssistantMessage;
     parent_tool_use_id?: string | null;
+    /** The CLI's own sentence about a failed request, which the `result` frame repeats. */
+    is_api_error_message?: boolean;
 } | {
     type: "user";
     /** Blocks for a tool result. A plain string for text the CLI wrote itself: a slash
@@ -675,7 +677,8 @@ export interface WorkspaceDiff {
         }>;
     }>;
 }
-/** A `get_workspace_diff` answer as totals, per-file counts and hunks, skipping malformed entries. */
+/** A `get_workspace_diff` answer as totals, per-file counts and hunks, skipping malformed entries.
+ *  Paths lose git's quoting here, so every reader has the name the file has on disk. */
 export declare function decodeWorkspaceDiff(v: JsonValue | undefined): WorkspaceDiff;
 /** The slice of a `list_permission_rules` answer this plugin reports. `text` is the CLI's own
  *  display line, which is why nothing here re-words a rule. */

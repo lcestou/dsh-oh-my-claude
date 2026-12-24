@@ -18,6 +18,9 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Fixed
 
+- When a turn fails after Claude has written something (a refusal, an overloaded server, a usage limit, a Claude process that died), that text stays in the chat with the error below it. It used to disappear and could only be read in Trajectory.
+- The Changes tab shows a file name with an accent, a quote, a tab or a backslash as it is on disk. `ñ.txt` used to read `"\303\261.txt"`, and the second opinion could not open a new file with such a name.
+- The second opinion shows what it found in a file whose name holds a space. Such a finding was dropped.
 - The second opinion no longer sends a changed file that looks like a secret to the reviewing model when git tracks the file, such as a committed `.env`. Until now only new files were held back. Text counts as well as the name: a password, token or key on any line of the change keeps the whole file here, and the card lists it. A prompt that seems to hold a secret is not sent either.
 - A message sent to a session whose Claude was stopped with a background command still running gets its answer. Claude first deals with the leftover command, and that used to end the turn with nothing but "Task stopped".
 - Stop right after sending now stops the message. Claude could still answer it, because Stop only reaches work that has begun. The message is taken back and goes out with the next one, also when Claude was busy with a leftover command or had already written something about it.
@@ -30,6 +33,10 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - A prompt with a pasted image whose file name holds a quote comes back clean in prompt history and Rewind.
 - Rewind and prompt recall bring back only the `/skill` line you typed, without the skill's instructions sent along with it.
 - The diff of an edit that only deletes text stays after the edit is done.
+- Unsaved text in the Memory, Instructions and Skills editors is still there after the panel closes, until the page is reloaded. If the file changed in the meantime, the editor says so, and one button goes back to the file's text.
+- A box the server refuses to add leaves the form as you filled it in, next to the reason. The form used to be emptied.
+- The Restore tab says why its list could not be read and offers to try again. It used to say there was nothing to restore.
+- Adding an MCP server and joining a tailnet with a key no longer put the server's tokens or the key on a command line, where every account on that computer could read them in the process list.
 - A failed command no longer shows its whole command line, which could hold a key. A failed Tailscale join shows Tailscale's own reason.
 - Saving `settings.json` or an instructions file from the panel keeps the file's permissions, on this computer and on SSH boxes. A file closed to other accounts used to become readable by them.
 - The plugin's folder on an SSH box, which holds Claude's output and your attachments, is open to your account only.
@@ -46,7 +53,9 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - After a usage limit resets, waiting sessions go on one every five seconds. They all started in the same second.
 - A session whose continue notice was queued when dsh went down again, before its turn began, goes on after the next start. It stayed idle until somebody typed.
 - After a usage limit resets, a lead is told which of its subagents go on by themselves, so it does not hand out their work again.
-- A usage limit lifted before its time is noticed within ten minutes, and the waiting sessions go on.
+- A usage limit lifted before its time is noticed within ten minutes, and the waiting sessions go on. That now also works when it was lifted while dsh was down; the sessions used to wait until the old time, which can be days.
+- Stop now also reaches Claude when it works on its own, after a background task for example, and waits for a dsh tool. Claude used to keep that turn open, other tools it had started ran on, and a message waiting behind it was answered after the Stop.
+- A turn that ends because the API is overloaded or "temporarily limiting requests" is tried again by itself after 2 minutes, then later each time, up to six times in a row. The session used to stand still until somebody wrote in it. The failed turn says how long it waits, and turning off `continueAfterLimit` turns this off too.
 - A full weekly limit of another model no longer holds up a session, and with usage credits used up a session waits for the plan's reset, which can be days before the credits renew.
 - A plugin reload while sessions wait for a usage reset no longer sends each of them the continue notice twice, and a notice that finds dsh still starting goes out a minute later.
 - A usage limit hit by a subagent no longer marks a turn that finished as stopped by the limit, and a limit that resets in more than 24 days is waited for in full.

@@ -201,6 +201,30 @@ import {
     hunks: [],
   });
 
+  // Names as git quotes them, sent by 2.1.357: file rows and hunks carry the same ones.
+  const named = (path: string) =>
+    decodeWorkspaceDiff({
+      perFileStats: [{ path, isUntracked: true }],
+      hunks: [{ path, hunks: [{ oldStart: 1, newStart: 1, lines: ["+x"] }] }],
+    }).files.map((f) => [f.path, f.hunks.length]);
+
+  for (const [sent, name] of [
+    [String.raw`"\303\261.txt"`, "ñ.txt"],
+    [String.raw`"q\"uote.txt"`, 'q"uote.txt'],
+    [String.raw`"ta\tb.txt"`, "ta\tb.txt"],
+    [String.raw`"back\\slash.txt"`, String.raw`back\slash.txt`],
+    [String.raw`"back\\303.txt"`, String.raw`back\303.txt`],
+    [String.raw`"d\303\255r/a.txt" => "d\303\255r/\303\261.txt"`, "dír/a.txt => dír/ñ.txt"],
+    [String.raw`"p/\303\261.txt" => p/new.txt`, "p/ñ.txt => p/new.txt"],
+    [String.raw`"\"a\" => b"`, '"a" => b'],
+    ["a => b.txt", "a => b.txt"],
+    ["src/{a => b}/c.ts", "src/{a => b}/c.ts"],
+    ["sp ace.txt", "sp ace.txt"],
+    [String.raw`"\377.txt"`, String.raw`"\377.txt"`],
+  ] as const) {
+    assert.deepEqual(named(sent), [[name, 1]], sent);
+  }
+
   // No stats at all: every count is 0 and the file list is empty, not undefined.
   assert.deepEqual(decodeWorkspaceDiff(undefined), {
     filesCount: 0,

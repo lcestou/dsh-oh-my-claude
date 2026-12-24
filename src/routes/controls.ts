@@ -762,7 +762,8 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
       return json(res, reply.ok ? 200 : 409, reply);
     }
 
-    // Add a server: `claude mcp add-json`, run in the session's own directory so a
+    // Add a server: `claude mcp add-json`, its JSON on stdin because env vars and headers hold
+    // tokens and a command line is open to every account on the computer. It is run in the session's own directory so a
     // `local` or `project` scope writes into the project on screen and nowhere else.
     if (req.method === "POST" && url.pathname === `${ROUTE_PREFIX}/mcp-servers/add`) {
       const body = await readBody(req);
@@ -787,9 +788,11 @@ export function controlsRoutes(ctx: RouteCtx): RouteHandler {
 
       const result = await run(
         box.command || command || "claude",
-        ["mcp", "add-json", built.name, JSON.stringify(built.json), "-s", built.scope],
+        ["mcp", "add-json", built.name, "-", "-s", built.scope],
         cliEnvFor(box.configDir),
         cwd ?? undefined,
+        undefined,
+        JSON.stringify(built.json),
       );
 
       if (result.error) {

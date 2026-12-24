@@ -1,4 +1,10 @@
-import type { StreamChunk, ContentBlockType, LlmFailure, TokenUsage } from "@deepseek-ai/dsh-llm";
+import type {
+  StreamChunk,
+  ContentBlockType,
+  FinishReason,
+  LlmFailure,
+  TokenUsage,
+} from "@deepseek-ai/dsh-llm";
 import { isRec, stringOf } from "./decode.js";
 import { toolResultText, errorText } from "./process.js";
 import type {
@@ -10,7 +16,7 @@ import type {
 } from "./process.js";
 import { commandNames, nativeToolName } from "./adapter/cli.js";
 import type { TurnRecord } from "./adapter/turn.js";
-import { finishReason } from "./adapter/turn.js";
+import { finishReason, isThrottled } from "./adapter/turn.js";
 import { suggestRule } from "./permissions.js";
 import { OWN_TOOL_NAMES } from "./mcp-config.js";
 import { pluginErrorsOf } from "./plugins.js";
@@ -787,6 +793,17 @@ export class Translator {
   /** The result said a usage limit refused the turn. The CLI names the reset only when it changes, so
    *  a second refusal in the same process leaves `limitResetAt` empty. */
   limitRefused = false;
+  /** Text Claude wrote went out in this step, so a failure has something to keep. The CLI's own
+   *  sentence about the failure does not count. */
+  saidText = false;
+  /** That sentence, when it came after text: the failure says it again, so it is drawn only if the
+   *  turn does not fail after all. */
+  private failureText = "";
+  /** The result said the API throttled the turn (`isThrottled`). False behind a router: its refusals
+   *  are its own, and a session on one is not continued. */
+  throttled = false;
+  /** How long the session waits before it goes on after such a turn; undefined when it does not. */
+  throttleDelay: () => number | undefined;
   /** A limit's failure, held back until the CLI's own message and result frame have gone by. */
   limitFailure: (LlmFailure & { providerRetryAfterMs?: number }) | undefined;
   /** Report a refused reply as a failure (`refusalAsFailure`), not as the turn's normal end. */
@@ -948,6 +965,7 @@ export class Translator {
   constructor({
     toolActivity = true,
     continueAfterLimit = false,
+    throttleDelay = () => undefined,
     refusalAsFailure = false,
     timeZone,
     toolTextLimit = TOOL_TEXT_LIMIT,
@@ -974,6 +992,7 @@ export class Translator {
   }: {
     toolActivity?: boolean;
     continueAfterLimit?: boolean;
+    throttleDelay?: () => number | undefined;
     refusalAsFailure?: boolean;
     timeZone?: string;
     toolTextLimit?: number;
@@ -1013,6 +1032,7 @@ export class Translator {
     this.unknownSeen = new Set(); // (where:type) already warned, so schema drift warns once, not per event
     this.toolActivity = toolActivity;
     this.continueAfterLimit = continueAfterLimit;
+    this.throttleDelay = throttleDelay;
     this.limitResetAt = undefined;
     this.limitFailure = undefined;
     this.refusalAsFailure = refusalAsFailure;
@@ -1095,6 +1115,7 @@ export class Translator {
     }
 
     block.text += text;
+    this.saidText ||= block.blockType === "text" && text.trim() !== "";
     const events: Array<StreamChunk> = [];
 
     // Blocks are opened with "text", "reasoning" or "tool-call"; hidden ones never announce.
@@ -1753,6 +1774,10 @@ export class Translator {
           }
         }
 
+        if (event.is_api_error_message === true && !event.parent_tool_use_id) {
+          return this.failureSentence(event.message?.content ?? [], event.message?.id);
+        }
+
         return this.assistant(
           event.message?.content ?? [],
           event.parent_tool_use_id,
@@ -1817,6 +1842,10 @@ export class Translator {
         this.heartbeatBlocks.clear();
         events.push(...this.endThinking());
         this.closeThinking();
+
+        if (!event.is_error) {
+          events.push(...this.drawFailureText());
+        }
 
         if (this.denied > 0 && !event.is_error) {
           const n = this.denied;
@@ -1901,6 +1930,7 @@ export class Translator {
         }
 
         this.limitRefused = event.is_error === true && event.api_error === "usage_limit_reached";
+        this.throttled = this.via === undefined && isThrottled(event);
 
         // What the last step spent, before the chunk that ends the stream: dsh fails a stream that
         // emits anything "after terminal finish", and this frame is what closes the final step of
@@ -1942,7 +1972,15 @@ export class Translator {
               ? { kind: "error", failure: limit }
               : refused
                 ? { kind: "error", failure: refused }
-                : finishReason(event, this.hostLabel, this.routerOnly, this.settingsKey, this.via),
+                : this.withThrottleWait(
+                    finishReason(
+                      event,
+                      this.hostLabel,
+                      this.routerOnly,
+                      this.settingsKey,
+                      this.via,
+                    ),
+                  ),
         });
 
         return events;
@@ -1987,7 +2025,8 @@ export class Translator {
         // Right after this frame the CLI sends its own sentence as a synthetic assistant message
         // ("You've reached your Fable limit. Switch to another model, or manage usage credits at
         // …"), then the result frame. That message is the only authority on what went wrong, so
-        // the turn does not end here: it is relayed as text, and this failure rides the result
+        // the turn does not end here: it is relayed as text (`failureSentence`), and this failure
+        // rides the result.
         // The cause may be a cap, an org setting or an outage, but the user reads the CLI's
         // own words, and this row adds only which window it was and when it reopens.
         const name = serverText(LIMIT_NAMES.get(info.rateLimitType ?? "") ?? "limitUsage");
@@ -2024,6 +2063,20 @@ export class Translator {
 
         return [];
     }
+  }
+
+  /** A throttled turn's failure with the wait that follows it, so the chat does not look given up. */
+  private withThrottleWait(reason: FinishReason): FinishReason {
+    const delay = this.throttled && this.continueAfterLimit ? this.throttleDelay() : undefined;
+
+    if (delay === undefined || reason.kind !== "error") {
+      return reason;
+    }
+
+    const waiting = serverText("continuingIn", { min: String(Math.round(delay / 60_000)) });
+    const message = `${reason.failure.message} · ${waiting}`;
+
+    return { ...reason, failure: { ...reason.failure, message } };
   }
 
   /** One summed usage chunk for the step that is ending, or nothing when none can be proven.
@@ -2369,6 +2422,33 @@ export class Translator {
     this.open.set(apiIndex, opened.block);
 
     return opened.events;
+  }
+
+  /** The CLI's sentence about a failed request: kept back after text (`failureText`), drawn at once
+   *  when it is all the step has, without making it Claude's text. Under a usage limit with a
+   *  reset it is always drawn: the failure is then the plugin's own line, and only the CLI names a
+   *  spend cap or a link. */
+  private failureSentence(content: Array<ClaudeContentBlock>, id?: string): Array<StreamChunk> {
+    const said = this.saidText;
+
+    if (said && this.limitFailure?.providerRetryAfterMs === undefined) {
+      this.failureText = content.flatMap((b) => (b.type === "text" ? [b.text ?? ""] : [])).join("");
+
+      return [];
+    }
+
+    const events = this.assistant(content, undefined, id);
+    this.saidText = said;
+
+    return events;
+  }
+
+  /** Draw the sentence kept back, if any: the failure that would have said it is not this step's. */
+  drawFailureText(): Array<StreamChunk> {
+    const text = this.failureText;
+    this.failureText = "";
+
+    return text === "" ? [] : this.wholeBlock("text", text);
   }
 
   /** A whole assistant message as chunks. A subagent's message folds into one reasoning row, and

@@ -3,10 +3,10 @@ import type { Agent, SessionEvent } from "../dsh.js";
 import { hasPendingNotice, isNoticeOf } from "../state.js";
 import { endedJobs } from "./lost-jobs.js";
 import { stoppedSince } from "./waiting-messages.js";
-import { LIMIT_TEXT, RECONNECT_TEXT, RELOAD_TEXT, RESTART_TEXT } from "./turn.js";
+import { LIMIT_TEXT, RECONNECT_TEXT, RELOAD_TEXT, RESTART_TEXT, THROTTLE_TEXT } from "./turn.js";
 
 /** The notices that ask a session to go on. */
-export const CONTINUATIONS = [RESTART_TEXT, RECONNECT_TEXT, RELOAD_TEXT, LIMIT_TEXT];
+export const CONTINUATIONS = [RESTART_TEXT, RECONNECT_TEXT, RELOAD_TEXT, LIMIT_TEXT, THROTTLE_TEXT];
 
 /** Start the turn of a notice that an earlier dsh queued and did not live to run. dsh brings the
  *  queue back but starts nothing for it, so the notice is taken out and sent again. False when the

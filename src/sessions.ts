@@ -48,6 +48,7 @@ import { ClaudeUpdater, newer } from "./claude-update.js";
 import type { Exec } from "./claude-update.js";
 import {
   classifyReach,
+  joinWithKeyScript,
   loginUrlIn,
   reachScript,
   tailscaleStatus,
@@ -340,7 +341,6 @@ export function failureText(
   );
 }
 
-/** Output of a probe command, or "" plus the failure text so the panel can show why. */
 /**
  * One command's stdout, and the failure text when it did not exit 0 (`failureText`). Stdout is kept on a failure too: `claude auth
  * status` prints its JSON and exits 1 on a logged-out box, and an ssh script exits with its last
@@ -349,6 +349,7 @@ export function failureText(
  * by the timeout, never started): grep's 1 is "no match", which a timeout's empty stdout is not.
  * `missing` is set when `cmd` itself was not found (ENOENT), which callers tell apart from a CLI
  * that ran and said no.
+ * `input` goes to its stdin, for a value the process list must not show.
  */
 const run = (
   cmd: string,
@@ -356,9 +357,10 @@ const run = (
   env?: NodeJS.ProcessEnv,
   cwd?: string,
   timeout = 8000,
+  input?: string,
 ): Promise<{ out: string; error?: string; exit?: number; missing?: true }> =>
   new Promise((resolve) => {
-    execFile(cmd, args, { timeout, windowsHide: true, env, cwd }, (e, out, err) => {
+    const child = execFile(cmd, args, { timeout, windowsHide: true, env, cwd }, (e, out, err) => {
       if (!e) {
         resolve({ out, exit: 0 });
 
@@ -377,6 +379,12 @@ const run = (
         typeof e.code === "number" && !e.killed ? { out, error, exit: e.code } : { out, error },
       );
     });
+
+    if (input !== undefined) {
+      // A command that ends before it reads makes the write fail; its exit already says why.
+      child.stdin?.on("error", () => {});
+      child.stdin?.end(input);
+    }
   });
 
 /** A file at the plugin's root. Source runs from src/, the tsc build from lib/server/, so the
@@ -4021,11 +4029,12 @@ export function registerSessionRoutes(
 
               if (authKey) {
                 // `up` with a key finishes on its own: answer the state it reached.
-                const up = `sudo -n tailscale up${flags} --auth-key ${shq(authKey)} --timeout 30s 2>&1 || tailscale up${flags} --auth-key ${shq(authKey)} --timeout 30s 2>&1`;
+                const up = joinWithKeyScript(loginServer);
+                const input = `${authKey}\n`;
 
                 const r = boxHost
-                  ? await run("ssh", sshArgs(boxHost, up), undefined, undefined, 45_000)
-                  : await run("sh", ["-c", up], undefined, undefined, 45_000);
+                  ? await run("ssh", sshArgs(boxHost, up), undefined, undefined, 45_000, input)
+                  : await run("sh", ["-c", up], undefined, undefined, 45_000, input);
 
                 if (r.error) {
                   // `2>&1` puts Tailscale's own reason on stdout.

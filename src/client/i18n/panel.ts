@@ -35,6 +35,12 @@ export const en = {
   "panel.memory.lookedIn": "Looked in {dir}",
   "panel.memory.editorLabel": "Memory file",
 
+  // The file editors
+  "panel.draft.kept": "Your unsaved text from before.",
+  "panel.draft.changed":
+    "Your unsaved text from before. The file has changed since; saving replaces it.",
+  "panel.draft.drop": "Use the file's text",
+
   // Plugins and marketplaces
   "panel.plugins.mktSourcePlaceholder": "Marketplace: URL, path or owner/repo",
   "panel.plugins.mktSourceLabel": "Marketplace source",
@@ -438,6 +444,10 @@ export const zh = {
   "panel.memory.empty": "此工作区还没有记忆文件。Claude 会在了解项目的过程中写入。",
   "panel.memory.lookedIn": "查找位置：{dir}",
   "panel.memory.editorLabel": "记忆文件",
+
+  "panel.draft.kept": "这是你之前未保存的文本。",
+  "panel.draft.changed": "这是你之前未保存的文本。文件此后已更改，保存会将其覆盖。",
+  "panel.draft.drop": "使用文件中的文本",
 
   "panel.plugins.mktSourcePlaceholder": "插件市场：URL、路径或 owner/repo",
   "panel.plugins.mktSourceLabel": "插件市场来源",

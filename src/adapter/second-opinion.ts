@@ -12,6 +12,7 @@ import { STATE_DIR, writeJson } from "../state.js";
 import { textOf } from "./prompt.js";
 import type { LooseMessage } from "./prompt.js";
 import type { PluginContext } from "../dsh.js";
+import { pathLine } from "../git-path.js";
 import type { WorkspaceDiff } from "../process.js";
 import type { WorkspaceDiffReply } from "./types.js";
 import type { OpinionFinding } from "../prompts.js";
@@ -180,7 +181,7 @@ export function reviewInput(
     // Each folder and name by itself: `src/password.ts => token2.ts` sets nothing.
     const name = f.path.split(/[/\\{}]| => /).some((word) => secretText(word))
       ? "(a file whose name looks like a secret)"
-      : f.path;
+      : pathLine(f.path);
 
     if (kept !== undefined) {
       part = `--- ${name} (${f.untracked ? "new file, " : ""}${WITHHELD_NOTE[kept]})`;
@@ -225,7 +226,35 @@ export function reviewInput(
 }
 
 /** One finding line as the prompt asks for it; a leading `*` and any case are accepted. */
-const FINDING_LINE = /^\s*[-*]\s*\[(bug|risk)\]\s+(\S+)\s+(.+?)\s*$/i;
+const FINDING_LINE = /^\s*[-*]\s*\[(bug|risk)\]\s+(\S.*?)\s*$/i;
+
+/** A finding's `path[:line] text` taken apart, or undefined when it names none of `paths`. Matched
+ *  against the known paths, because a file name can hold spaces; the longest one that fits wins. */
+function placeOf(said: string, paths: ReadonlyArray<string>) {
+  const dot = said.startsWith("./") ? "./" : "";
+  const rest = said.slice(dot.length);
+
+  let path: string | undefined;
+
+  for (const p of paths.map(pathLine)) {
+    const named = rest.startsWith(p) && /^(:[\d-]+)?\s+\S/.test(rest.slice(p.length));
+
+    if (named && p.length > (path?.length ?? 0)) {
+      path = p;
+    }
+  }
+
+  if (path === undefined) {
+    return undefined;
+  }
+
+  const [line = ""] = /^(:[\d-]+)?/.exec(rest.slice(path.length)) ?? [];
+
+  return {
+    where: `${dot}${path}${line}`,
+    text: rest.slice(path.length + line.length).trim(),
+  };
+}
 
 /** The reviewer's reply as findings. "No findings." is an empty list. A finding whose path (its
  *  `where` without the `:line`) is not one of `paths` is dropped: the reviewer saw only those files,
@@ -237,14 +266,10 @@ export function parseFindings(reply: string, paths: ReadonlyArray<string>): Arra
 
   for (const line of reply.split("\n")) {
     const m = FINDING_LINE.exec(line);
-    const where = m?.[2] ?? "";
+    const place = m && placeOf(m[2] ?? "", paths);
 
-    if (m && paths.includes(where.replace(/^\.\//, "").replace(/:[\d-]+$/, ""))) {
-      out.push({
-        kind: m[1]?.toLowerCase() === "bug" ? "bug" : "risk",
-        where,
-        text: m[3] ?? "",
-      });
+    if (place) {
+      out.push({ kind: m[1]?.toLowerCase() === "bug" ? "bug" : "risk", ...place });
     }
 
     if (out.length === MAX_FINDINGS) {

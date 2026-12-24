@@ -49,6 +49,8 @@ import { gateHookFor } from "./test-gate.js";
 import { managedDir } from "../instructions.js";
 import { readUsage, stillLimitedUntil } from "../usage.js";
 import type { UsageReply } from "../usage.js";
+import { endStep, takeFailure } from "./failed-step.js";
+import type { RetryRule } from "./failed-step.js";
 import { LimitWaits } from "./limit-waits.js";
 import type { LimitHost, LimitOutcome } from "./limit-waits.js";
 import { MCP_PATH } from "../mcp.js";
@@ -248,6 +250,7 @@ import {
   noteWaiting,
   readWaiting,
   cutByShutdown,
+  lastTurnFailed,
   stoppedSince,
 } from "./waiting-messages.js";
 import { stopSettled } from "./stop-settle.js";
@@ -451,6 +454,8 @@ import {
   LIMIT_GRACE_MS,
   isContinuation,
   LIMIT_TEXT,
+  THROTTLE_TEXT,
+  isLimitNotice,
   MIRROR_TURN_TIMEOUT_MS,
   NATIVE_RESULT_WAIT_MS,
   nativeToolRows,
@@ -833,8 +838,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     this.limitWaits = new LimitWaits(this.limitHost());
     // Waits armed before a restart: re-arm them, no earlier than the boot resume nudge.
     restoreQuietly(async () => {
-      for (const [id, at] of await loadLimitWaits(this.stateDir)) {
-        this.limitWaits.arm(id, at, { atLeastMs: RESUME_DELAY_MS + LIMIT_GRACE_MS });
+      for (const [id, { at, ...kept }] of await loadLimitWaits(this.stateDir)) {
+        this.limitWaits.arm(id, at, { ...kept, atLeastMs: RESUME_DELAY_MS + LIMIT_GRACE_MS });
       }
     });
     // What each session asked for before a restart: unconfirmed again until a process says.
@@ -909,6 +914,20 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       }
     });
 
+    // The failure of a step whose text was kept (`failed-step.ts`). `global`, so that no scope dsh
+    // gives an agent keeps it from this listener: unheard, the turn would read as completed.
+    ctx.on?.(
+      "agent/turn-stopping",
+      (payload) => {
+        const failure = takeFailure((isRec(payload) ? idOf(payload.agent) : undefined) ?? "");
+
+        if (failure !== undefined) {
+          throw LlmError.fromFailure(failure);
+        }
+      },
+      { global: true },
+    );
+
     // Steers: dsh only delivers them at step boundaries, and a Claude turn has none of its own.
     // Forward them to Claude's stdin as they arrive; the CLI injects them at its next tool call.
     // Everything dsh splices mid-step goes the same way, whoever sent it: a typed steer, a child's
@@ -950,6 +969,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         }
 
         this.turnSignals.delete(sessionId);
+        takeFailure(sessionId);
       }
 
       if (
@@ -9837,6 +9857,61 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     void this.control(proc, { subtype: "cancel_async_message", message_uuid: promptId }, 5000);
   }
 
+  /** The finish a step sends: a failure after text is held for the turn's end (`failed-step.ts`). A
+   *  refusal reported as a failure is not: that text is never to be shown to a model. */
+  private finishOf(options: SessionOptions, tr: Translator, reason: FinishReason): FinishReason {
+    let rule: RetryRule | undefined;
+    let waiting: number | undefined;
+
+    try {
+      if (reason.kind === "error") {
+        rule = this.ctx?.llm?.providerRetryPolicy?.(options.provider);
+        waiting = this.ctx?.agents?.get?.(asSessionId(options.sessionId))?.inbox?.nextStep.length;
+      }
+    } catch {
+      // The mount was taken away while the turn ran: with neither, the failure goes out as it is.
+      rule = undefined;
+    }
+
+    return endStep(reason, {
+      sessionId: options.sessionId,
+      saidText: tr.saidText && !tr.refusalEnded,
+      waiting,
+      rule,
+    });
+  }
+
+  /** Pass a Stop on to Claude while dsh runs a tool for a turn Claude began on its own: no step reads
+   *  then, so `onAbort` is not there to hear it. In a prompt's own turn nothing is sent: Claude waits
+   *  for the tool's answer, and the next message brings it. A CLI that does not report where the
+   *  prompt stands counts as in the prompt's turn. */
+  private stopDuringTool({ sessionId, signal }: SessionOptions, proc: ClaudeProcess): void {
+    const onStop = () => {
+      const own = proc.promptId === undefined || proc.promptQueued;
+
+      if (!own || proc.relays.size === 0 || abortKind(signal) === "disposed") {
+        return;
+      }
+
+      // Stopped stays stopped: this turn left a wait standing that a prompt would have ended.
+      this.currentLimitWaits().clear(sessionId);
+      this.takeBackPrompt(sessionId, proc);
+
+      if (!this.interruptCli(proc)) {
+        return;
+      }
+
+      // Given up by the CLI, the prompt goes out with the next one (`takeBackPrompt`).
+      proc.stoppedPrompt = proc.promptId === undefined ? undefined : proc.promptKeys;
+      // The CLI hangs up on the calls as it stops, and that settles them. Left here, the next
+      // message would go out as their answer.
+      proc.relays.clear();
+      this.publishAsides(sessionId);
+    };
+
+    signal?.addEventListener("abort", onStop, { once: true });
+  }
+
   /** Why a turn that neither finished nor parked ended. */
   endReason(proc: ClaudeProcess, options: SessionOptions, idle: boolean): FinishReason {
     if (options.signal?.aborted) {
@@ -10160,6 +10235,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const tr = new Translator({
       toolActivity: this.config.toolActivity,
       continueAfterLimit: this.config.continueAfterLimit,
+      throttleDelay: () => this.currentLimitWaits().throttleDelay(options.sessionId),
       refusalAsFailure: this.config.refusalAsFailure,
       timeZone: clientTimeZone(options.messages),
       toolTextLimit: this.config.toolTextLimit,
@@ -10592,6 +10668,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return summary;
     };
 
+    /** The event's chunks, with the finish of a failed turn put as `finishOf` says. */
+    const translated = (event: ClaudeEvent) =>
+      tr
+        .translate(event)
+        .map((c) =>
+          c.type === "finish" ? { ...c, reason: this.finishOf(options, tr, c.reason) } : c,
+        );
+
     const dispatch = async function* (event: ClaudeEvent) {
       if (event.type === "idle_warning") {
         yield* tr.wholeBlock(
@@ -10654,13 +10738,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         }
 
         if (wakeOnly && proc.staleResults === 0) {
-          yield* tr.translate(event);
+          yield* translated(event);
 
           return "finished";
         }
 
         // Its first chunk was not the reply's.
         firstChunkAt = 0;
+        yield* tr.drawFailureText();
 
         // A leftover task's notice can end without a word from Claude: nothing to set apart.
         if (event.num_turns !== 0) {
@@ -10674,7 +10759,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         firstChunkAt = Date.now();
       }
 
-      yield* tr.translate(event);
+      yield* translated(event);
 
       // The CLI's compaction summary never rides the stream; it is in the transcript by the time
       // the boundary frame lands, or a moment after. Folded under the ✓ line the way dsh's own
@@ -10985,6 +11070,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
       if (refused && !tr.aborting && this.config.continueAfterLimit) {
         this.currentLimitWaits().refused(options.sessionId, tr.limitResetAt, waitedUntil);
+      } else if (!refused && tr.throttled) {
+        if (!tr.aborting && this.config.continueAfterLimit) {
+          this.currentLimitWaits().throttled(options.sessionId);
+        }
       } else if (!refused && outcome === "finished") {
         this.currentLimitWaits().answered(options.sessionId);
       }
@@ -10996,6 +11085,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       }
 
       if (outcome === "relayed") {
+        this.stopDuringTool(options, proc);
         yield { type: "finish", reason: { kind: "tool-calls" } };
       } else if (outcome === "parked") {
         yield { type: "finish", reason: { kind: "stop" } };
@@ -11021,7 +11111,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
           await rememberStarted(prep.session.id, false);
         }
       } else {
-        yield { type: "finish", reason: this.endReason(proc, options, proc.idleKilled) };
+        const reason = this.endReason(proc, options, proc.idleKilled);
+        yield { type: "finish", reason: this.finishOf(options, tr, reason) };
       }
     } finally {
       // The step is over, whichever way it ended, and dsh writes step/end the moment this
@@ -11184,19 +11275,25 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   }
 
   /** The subagents that go on by themselves, when a prompt came before this lead's own notice after a
-   *  usage limit. The first thing a lead hears then is that they failed, and it would hand out their
-   *  work again. */
+   *  usage limit, or after the API throttled them and not their lead. The first thing a lead hears
+   *  then is that they failed, and it would hand out their work again. */
   private childrenGoingOn(options: SessionOptions): Array<string> {
     const { sessionId } = options;
     const waits = this.currentLimitWaits();
 
-    if (waits.until(sessionId) === undefined || wakeOnlyTurn(options.messages)) {
+    if (wakeOnlyTurn(options.messages)) {
       return [];
+    }
+
+    const inLine = waits.childrenInLine(sessionId);
+
+    if (waits.until(sessionId) === undefined) {
+      return inLine;
     }
 
     const continued = ClaudeCodeAdapter.continuedChildren.get(sessionId) ?? [];
 
-    return [...new Set([...continued, ...waits.childrenInLine(sessionId)])];
+    return [...new Set([...continued, ...inLine])];
   }
 
   /** The lead's prompt is on its way with `childIds` named, so no later notice names them again. Not
@@ -11254,8 +11351,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
         return until ?? (unsure ? "unknown" : "open");
       },
-      save: (sessionId, resetAt) => {
-        saveLimitWait(this.stateDir, sessionId, resetAt).catch(() => {});
+      save: (sessionId, wait) => {
+        saveLimitWait(this.stateDir, sessionId, wait).catch(() => {});
       },
       note: (line) => {
         void trace(join(this.stateDir, "resume.log"), `limit wait ${line}`);
@@ -11344,7 +11441,19 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return "busy";
     }
 
-    const sent = await this.wake(sessionId, proc, LIMIT_TEXT);
+    const throttled = this.limitWaits.isThrottled(sessionId);
+
+    /** The session's log, read only for a throttled turn. */
+    const events = () => this.ctx?.sessions?.get?.(asSessionId(sessionId))?.snapshotEvents() ?? [];
+
+    // dsh or another plugin tried the turn again meanwhile, on this model or another.
+    if (throttled && !lastTurnFailed(events())) {
+      await trace(log, `limit wait ${sessionId}: went on without us, notice dropped`);
+
+      return "gone";
+    }
+
+    const sent = await this.wake(sessionId, proc, throttled ? THROTTLE_TEXT : LIMIT_TEXT);
     await trace(log, `limit wait ${sessionId}: fired, notice ${sent ? "sent" : "not sent"}`);
 
     return sent ? "sent" : "unsent";
@@ -11777,7 +11886,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     const { agent, how } = found;
 
-    if (text === RESTART_TEXT || text === RELOAD_TEXT || text === LIMIT_TEXT) {
+    if (text === RESTART_TEXT || text === RELOAD_TEXT || isLimitNotice(text)) {
       // A notice from a previous boot or reload may still sit in the durable inbox: do not stack
       // another (the old instance's idle wake and the new one's takeover can both reach here).
       try {

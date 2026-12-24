@@ -78,6 +78,7 @@ import {
   noticeSource,
   RECONNECT_TEXT,
   LIMIT_TEXT,
+  THROTTLE_TEXT,
   clientTimeZone,
   killAfterGrace,
   asideAnswerText,
@@ -4924,7 +4925,12 @@ console.log("ok");
   // otherwise (including extra usage on) the continue notice goes through wake.
   const dir = tempDir("dsh-oh-my-claude-limit-");
 
-  const run = async (provider: string | undefined, windows: Array<any>, extraUsage = false) => {
+  const run = async (
+    provider: string | undefined,
+    windows: Array<any>,
+    extraUsage = false,
+    lastEnd?: string,
+  ) => {
     const calls: Array<string> = [];
 
     const stub = {
@@ -4935,12 +4941,26 @@ console.log("ok");
       processes: new Map(),
       sessionProvider: () => provider,
       route: async () => ({ state: "direct" }),
-      limitWaits: { arm: (id: string, at: number) => calls.push(`arm ${id} ${at}`) },
+      limitWaits: {
+        arm: (id: string, at: number) => calls.push(`arm ${id} ${at}`),
+        isThrottled: () => lastEnd !== undefined,
+      },
+      ctx: {
+        sessions: {
+          get: () => ({
+            snapshotEvents: () => [
+              { type: "turn/end", seq: 1, data: { reason: { kind: lastEnd } } },
+            ],
+          }),
+        },
+      },
       isArchived: () => false,
       limitModel: () => undefined,
       agentFor: async () => undefined,
       wake: async (id: string, _proc: unknown, text: string) => {
-        calls.push(`wake ${id} ${text === LIMIT_TEXT ? "limit" : "?"}`);
+        calls.push(
+          `wake ${id} ${text === LIMIT_TEXT ? "limit" : text === THROTTLE_TEXT ? "throttle" : "?"}`,
+        );
 
         return true;
       },
@@ -4966,6 +4986,8 @@ console.log("ok");
     "wake s limit",
   ]);
   assert.deepEqual(await run(undefined, full, true), ["wake s limit"], "extra usage on: continue");
+  assert.deepEqual(await run("claude-code", [], false, "error"), ["wake s throttle"]);
+  assert.deepEqual(await run("claude-code", [], false, "completed"), [], "the turn was retried");
   console.log("continue-after-limit ok");
 }
 

@@ -33,6 +33,7 @@ import type { OmcKey } from "../i18n.js";
 import { ConfirmButton } from "../tune.js";
 import { SearchField } from "../search-field.js";
 import type { PluginRoster, PluginLoadError } from "../../plugins.js";
+import { DraftNote, forgetDraft, useEditorDraft } from "./editor-draft.js";
 import { FOLD_BODY, FOLD_HEAD, refusal } from "./shared.js";
 
 /** The panel's small row button (a skill's or plugin's on/off, Remove), at least 24 px tall: the
@@ -380,8 +381,6 @@ export function SkillsBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
 
   const costAc = useRef<AbortController | null>(null);
   const [editing, setEditing] = useState<{ path: string; name: string } | null>(null);
-  const [text, setText] = useState("");
-  const [saved, setSaved] = useState("");
   const [mtime, setMtime] = useState<number | undefined>(undefined);
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
@@ -400,6 +399,11 @@ export function SkillsBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
   ]
     .filter((p) => p !== "")
     .join("&");
+
+  /** The name one skill's unsaved text is kept under. */
+  const draftKey = (path: string) => `${onBox}|${path}`;
+
+  const { text, setText, saved, ...draft } = useEditorDraft(editing && draftKey(editing.path));
 
   const mounted = useRef(true);
   useEffect(() => () => void (mounted.current = false), []);
@@ -493,8 +497,7 @@ export function SkillsBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
       );
 
       setEditing({ path, name });
-      setText(body.text);
-      setSaved(body.text);
+      draft.open(draftKey(path), body.text);
       setMtime(body.mtime);
     } catch (error) {
       setErr(errorText(error));
@@ -519,7 +522,7 @@ export function SkillsBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
         }),
       );
 
-      setSaved(text);
+      draft.wrote(text);
       setMtime(r.mtime);
       note(r.live === true);
       refresh();
@@ -578,6 +581,8 @@ export function SkillsBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
           body: JSON.stringify({ session: sessionId, cwd, path: s.path }),
         }),
       );
+
+      forgetDraft(draftKey(s.path));
 
       note(r.live === true);
       refresh();
@@ -729,6 +734,7 @@ export function SkillsBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
             {t("save")}
           </button>
         </div>
+        <DraftNote note={draft.note} onDrop={draft.drop} />
         <textarea
           data-omc-skill-editor=""
           aria-label={t("panel.skills.editorLabel")}

@@ -145,6 +145,7 @@ declare const EN: {
     readonly autoBlockedOne: "Auto mode blocked {n} tool call ({reasons}). A Bash permission rule in Claude Code's settings allows such a call; permissionMode bypassPermissions skips the classifier.";
     readonly autoBlockedOther: "Auto mode blocked {n} tool calls ({reasons}). A Bash permission rule in Claude Code's settings allows such a call; permissionMode bypassPermissions skips the classifier.";
     readonly continuingAtReset: "continuing automatically when it resets";
+    readonly continuingIn: "continuing automatically in about {min} min";
     readonly hitLimit: "You've hit your {name}";
     readonly subagent: "subagent";
     readonly attemptFailed: "{who} attempt{count} failed";

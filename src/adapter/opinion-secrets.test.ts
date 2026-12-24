@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { secretName, secretText } from "./opinion-secrets.js";
+import { decodeWorkspaceDiff } from "../process.js";
 import { privateKeyText } from "../secret-text.js";
 import { plainSizeAt, plainSizeScript } from "../remote-fs.js";
 import { spawnSync } from "node:child_process";
@@ -206,6 +207,45 @@ if (process.platform !== "win32") {
   assert.deepEqual(sh(join(ws, "linked", "creds")), { code: 0, out: "outside" });
   assert.equal(sh(join(ws, "gone.txt")).code, 44);
   rmSync(dir, { recursive: true, force: true });
+}
+
+// A name git puts in quotes is held like any other, through the decoding the diff gets. The folders
+// are as git printed them (ñ, a quote, a tab, a backslash, a line break, two Japanese characters).
+{
+  const folders = [
+    String.raw`\303\261`,
+    String.raw`q\"uote`,
+    String.raw`ta\tb`,
+    String.raw`back\\slash`,
+    String.raw`new\nline`,
+    String.raw`\346\227\245\346\234\254`,
+  ];
+
+  /** Whether the file git lists as `path` is held for its name. */
+  const heldAs = (path: string) =>
+    decodeWorkspaceDiff({ perFileStats: [{ path, isUntracked: true }] }).files.map((f) =>
+      secretName(f.path),
+    );
+
+  for (const folder of folders) {
+    for (const name of [".env", ".env.local", "id_rsa", "server.pem", "db-credentials.ini"]) {
+      assert.deepEqual(heldAs(`"${folder}/${name}"`), [true], `${folder}/${name}`);
+      assert.deepEqual(
+        heldAs(`"${folder}/${name}" => plain.txt`),
+        [true],
+        `${folder}/${name} moved`,
+      );
+    }
+
+    assert.deepEqual(heldAs(`"${folder}/notes.txt"`), [false], `${folder}/notes.txt`);
+  }
+
+  assert.deepEqual(heldAs(String.raw`"\303\261.server.pem"`), [true]);
+  assert.deepEqual(
+    heldAs(String.raw`".env\n"`),
+    [true],
+    "a line break after the name hides nothing",
+  );
 }
 
 console.log("opinion-secrets ok");

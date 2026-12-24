@@ -1,6 +1,7 @@
-// Sessions a usage limit stopped, and how they go on: each once, not all in the same second, a
+// Sessions a usage limit or a throttled API stopped, and how they go on: each once, not all in the same second, a
 // subagent before its lead, and earlier than announced when the limit is lifted earlier. Who may go
 // on and the notice itself are the adapter's (`continueAfterLimit`); this file keeps the waits.
+import type { StoredWait } from "../state.js";
 import { TIMER_MAX_MS } from "./spawn-mode.js";
 import { LIMIT_GRACE_MS } from "./turn.js";
 
@@ -32,6 +33,16 @@ const BLIND_WAIT_MAX_MS = 6 * 60 * 60_000;
 /** Tries without a time before the session is left to the person: about a week. */
 const BLIND_TRIES = 32;
 
+/** The API throttled the turn, and the CLI gave up after its own ten tries, a few minutes in all:
+ *  the first wait, doubled for each throttled turn after it. */
+const THROTTLE_WAIT_MS = 2 * 60_000;
+
+const THROTTLE_WAIT_MAX_MS = 30 * 60_000;
+
+/** Throttled turns in a row that are tried again, about an hour and a half in all. After that the
+ *  session is left to the person. */
+const THROTTLE_TRIES = 6;
+
 /** The first look at the usage after a wait begins, and between two looks. */
 const LOOK_FIRST_MS = 10_000;
 
@@ -56,7 +67,7 @@ export interface LimitHost {
   /** The reset of a window that still holds the session, `open` when none does, or `unknown`. */
   standing: (sessionId: string) => Promise<number | "open" | "unknown">;
   /** Keep the wait for the next dsh, or forget it. */
-  save: (sessionId: string, resetAt: number | undefined) => void;
+  save: (sessionId: string, wait: StoredWait | undefined) => void;
   note: (line: string) => void;
 }
 
@@ -73,10 +84,12 @@ interface Wait {
   tries: number;
   /** Its lead already heard that it goes on. */
   named: boolean;
+  /** Which throttled turn in a row this wait follows; 0 for a usage limit. */
+  throttled: number;
 }
 
 type ArmOptions = { atLeastMs?: number } & Partial<
-  Pick<Wait, "seen" | "blind" | "tries" | "named">
+  Pick<Wait, "seen" | "blind" | "tries" | "named" | "throttled">
 >;
 
 /** The next free moment to continue a session, shared by all mounts and across a reload. */
@@ -117,10 +130,12 @@ export class LimitWaits {
   private waits = new Map<string, Wait>();
   /** Refusals in a row that named no time, by session. */
   private blindTries = new Map<string, number>();
+  /** Throttled turns in a row, by session. */
+  private throttles = new Map<string, number>();
   /** The time a session was let go on for, until its turn begins: refused after all, with no time
    *  named, it waits for that one again. */
   private wentFor = new Map<string, number>();
-  /** The lead of each subagent met in the line, until it goes on. */
+  /** The lead of each subagent that was throttled or stood in the line. */
   private parents = new Map<string, string>();
   private running = false;
   private look: NodeJS.Timeout | undefined;
@@ -131,13 +146,14 @@ export class LimitWaits {
   /** Continue the session once `resetAt` (plus a grace) has passed, in place of any wait it had. */
   arm(sessionId: string, resetAt: number, options: ArmOptions = {}): void {
     const { atLeastMs = 0, seen = false, blind = false, tries = 0, named = false } = options;
+    const { throttled = 0 } = options;
     clearTimeout(this.waits.get(sessionId)?.timer);
     const delay = Math.max(resetAt - Date.now() + LIMIT_GRACE_MS, atLeastMs, 0);
 
     const timer = setTimeout(
       () => {
         if (delay > TIMER_MAX_MS) {
-          this.arm(sessionId, resetAt, options);
+          this.arm(sessionId, resetAt, this.waits.get(sessionId));
         } else {
           this.fall(sessionId);
         }
@@ -146,12 +162,69 @@ export class LimitWaits {
     );
 
     timer.unref?.();
-    this.waits.set(sessionId, { resetAt, timer, due: false, seen, blind, tries, named });
-    this.host.save(sessionId, resetAt);
+    const wait: Wait = { resetAt, timer, due: false, seen, blind, tries, named, throttled };
+    this.waits.set(sessionId, wait);
+    this.keep(sessionId, wait);
+
+    if (throttled > 0) {
+      this.throttles.set(sessionId, throttled);
+    }
+
     this.lookIn(LOOK_FIRST_MS);
     this.host.note(
       `${sessionId}: armed for ${new Date(resetAt).toISOString()} (+${Math.round(delay / 1000)}s)`,
     );
+  }
+
+  /** Write the wait down for the next dsh, with what its look at the usage has to know. */
+  private keep(sessionId: string, wait: Wait): void {
+    const { resetAt: at, seen, blind, throttled } = wait;
+    this.host.save(sessionId, { at, seen, blind, throttled });
+  }
+
+  /** How long the session would wait if its turn was throttled now; undefined when it would not go on
+   *  by itself: it was tried often enough, or it waits for a usage limit already. */
+  throttleDelay(sessionId: string): number | undefined {
+    const n = this.throttles.get(sessionId) ?? 0;
+
+    return n >= THROTTLE_TRIES || this.waits.get(sessionId)?.throttled === 0
+      ? undefined
+      : Math.min(THROTTLE_WAIT_MS * 2 ** n, THROTTLE_WAIT_MAX_MS);
+  }
+
+  /** The API throttled the session's turn: try again after `throttleDelay`. Once there is none, the
+   *  count starts over, for the turn a person's message opens. */
+  throttled(sessionId: string): void {
+    const delay = this.throttleDelay(sessionId);
+    const n = this.throttles.get(sessionId) ?? 0;
+
+    if (delay === undefined) {
+      this.host.note(`${sessionId}: throttled again after ${n} tries, left alone`);
+      this.throttles.delete(sessionId);
+
+      return;
+    }
+
+    this.arm(sessionId, Date.now() + delay, { throttled: n + 1 });
+
+    // Its lead hears that it failed within the next moments, and has to hear then that it goes on.
+    this.meetLead(sessionId).catch((cause: unknown) =>
+      this.host.note(`${sessionId}: no lead read: ${String(cause)}`),
+    );
+  }
+
+  /** Note whose subagent the session is, for `childrenInLine`; nothing for any other session. */
+  private async meetLead(sessionId: string): Promise<void> {
+    const parent = await this.host.parentOf(sessionId);
+
+    if (parent !== undefined) {
+      this.parents.set(sessionId, parent);
+    }
+  }
+
+  /** Whether the session waits for a throttled API and not for a usage limit. */
+  isThrottled(sessionId: string): boolean {
+    return (this.waits.get(sessionId)?.throttled ?? 0) > 0;
   }
 
   /** Wait again after a refusal. `resetAt` is the time it named; without one, `before` (the wait this
@@ -202,10 +275,10 @@ export class LimitWaits {
     return wait.resetAt;
   }
 
-  /** The subagents of `leadId` that are in line to go on. */
+  /** The subagents of `leadId` that are in line to go on, or go on soon after a throttled turn. */
   childrenInLine(leadId: string): Array<string> {
     return [...this.parents].flatMap(([id, parent]) =>
-      parent === leadId && this.waits.get(id)?.due ? [id] : [],
+      parent === leadId && (this.waits.get(id)?.due || this.isThrottled(id)) ? [id] : [],
     );
   }
 
@@ -223,9 +296,11 @@ export class LimitWaits {
     return this.waits.get(sessionId)?.named ?? false;
   }
 
-  /** The session's turn was answered: the next refusal without a time starts from the first try. */
+  /** The session's turn was answered: the next refusal without a time, or throttled turn, starts from
+   *  the first try. */
   answered(sessionId: string): void {
     this.blindTries.delete(sessionId);
+    this.throttles.delete(sessionId);
   }
 
   /** The session is due: put it in line. */
@@ -260,14 +335,8 @@ export class LimitWaits {
           return;
         }
 
-        this.parents.clear();
-
         for (const id of due) {
-          const parent = await this.host.parentOf(id).catch(() => undefined);
-
-          if (parent !== undefined) {
-            this.parents.set(id, parent);
-          }
+          await this.meetLead(id).catch(() => {});
         }
 
         for (const id of familyOrder(due, this.parents)) {
@@ -325,6 +394,7 @@ export class LimitWaits {
         atLeastMs: UNSENT_RETRY_MS,
         seen: wait.seen,
         named: wait.named,
+        throttled: wait.throttled,
         tries: outcome === "busy" ? wait.tries : wait.tries + 1,
       });
     } else {
@@ -365,7 +435,8 @@ export class LimitWaits {
     }
 
     for (const [id, wait] of this.waits) {
-      if (wait.due || this.host.elsewhere(id)) {
+      // The usage figures say nothing about a throttled API.
+      if (wait.due || wait.throttled > 0 || this.host.elsewhere(id)) {
         continue;
       }
 
@@ -377,10 +448,14 @@ export class LimitWaits {
 
       if (standing !== "open") {
         // A window that reopens long before this wait ends is not the one it waits for.
-        wait.seen ||= standing > wait.resetAt - SAME_RESET_MS;
+        const seen = wait.seen || standing > wait.resetAt - SAME_RESET_MS;
 
         if (wait.blind) {
           this.arm(id, standing, { seen: true });
+        } else if (seen !== wait.seen) {
+          wait.seen = seen;
+          // Written down: a limit lifted while dsh is down is noticed by the next one.
+          this.keep(id, wait);
         }
       } else if (wait.seen) {
         this.host.note(`${id}: the limit was lifted early`);

@@ -200,6 +200,7 @@ const EN = {
   autoBlockedOther:
     "Auto mode blocked {n} tool calls ({reasons}). A Bash permission rule in Claude Code's settings allows such a call; permissionMode bypassPermissions skips the classifier.",
   continuingAtReset: "continuing automatically when it resets",
+  continuingIn: "continuing automatically in about {min} min",
   hitLimit: "You've hit your {name}",
   subagent: "subagent",
   attemptFailed: "{who} attempt{count} failed",
@@ -487,6 +488,7 @@ const ZH = {
   autoBlockedOther:
     "自动模式拦截了 {n} 次工具调用（{reasons}）。在 Claude Code 设置中添加 Bash 权限规则可允许这类调用；permissionMode 设为 bypassPermissions 会跳过分类器。",
   continuingAtReset: "重置后将自动继续",
+  continuingIn: "约 {min} 分钟后将自动继续",
   hitLimit: "已达到{name}",
   subagent: "子智能体",
   attemptFailed: "{who} 第{count} 次尝试失败",

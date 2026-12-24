@@ -174,6 +174,11 @@ assert.deepEqual(
   ],
 );
 
+// A file name with spaces, whose first word is another file of the diff.
+assert.deepEqual(parseFindings("- [bug] a.ts copy.ts:4 Off by one.", [...seen, "a.ts copy.ts"]), [
+  { kind: "bug", where: "a.ts copy.ts:4", text: "Off by one." },
+]);
+
 assert.equal(parseFindings(Array(7).fill("- [bug] a.ts:1 x").join("\n"), seen).length, 3);
 
 assert.deepEqual(parseFindings("- [bug] c.ts:1 Guess about an unseen file.", seen), []);

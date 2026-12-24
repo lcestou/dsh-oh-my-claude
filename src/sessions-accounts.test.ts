@@ -147,7 +147,11 @@ assert.equal(
   const dir = tempDir("omc-verb-dir-");
   const cli = join(dir, "fake-claude");
   const seen = join(dir, "seen.log");
-  writeFileSync(cli, `#!/bin/sh\necho "$1 $2 $CLAUDE_CONFIG_DIR" >> ${seen}\n`);
+  const added = join(dir, "added.log");
+  writeFileSync(
+    cli,
+    `#!/bin/sh\necho "$1 $2 $CLAUDE_CONFIG_DIR" >> ${seen}\nif [ "$2" = add-json ]; then echo "$*" > ${added}; cat >> ${added}; fi\n`,
+  );
   chmodSync(cli, 0o755);
   const project = join(dir, "project");
   mkdirSync(project);
@@ -176,7 +180,14 @@ assert.equal(
     ["/plugins/marketplace/remove", { name: "m", scope: "user" }],
     [
       "/mcp-servers/add",
-      { name: "x", scope: "user", transport: "http", url: "http://x.test", session: "s1" },
+      {
+        name: "x",
+        scope: "user",
+        transport: "http",
+        url: "http://x.test",
+        headers: "Authorization: Bearer madeup",
+        session: "s1",
+      },
     ],
     ["/mcp-servers/remove", { name: "x", session: "s1" }],
   ];
@@ -198,6 +209,14 @@ assert.equal(
     ],
     "every plugin and MCP write runs the account's CLI under the account's config dir",
   );
+
+  const [args, input] = readFileSync(added, "utf8").trim().split("\n");
+  assert.equal(args, "mcp add-json x - -s user", "a header's token is in no argument");
+  assert.deepEqual(parseJson(input ?? ""), {
+    type: "http",
+    url: "http://x.test",
+    headers: { Authorization: "Bearer madeup" },
+  });
 }
 
 console.log("sessions accounts ok");

@@ -150,6 +150,7 @@ export {
   isStaleResume,
   killAfterGrace,
   LIMIT_TEXT,
+  THROTTLE_TEXT,
   type LiveTurn,
   nativeToolRows,
   noteInterrupt,

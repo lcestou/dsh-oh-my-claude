@@ -70,7 +70,7 @@ export function OhMyClaudeControl({ sessionId, ctx }: RestoreButtonProps) {
   // update. The disc carried a dot here until #264 (@chopstick1009): it read as an unread-message
   // mark on what is a feature menu, and it came back in every new session for the same transcripts.
   const entry = ctx.sessions.list.getSnapshot()?.byId[sessionId];
-  const transcripts = useTranscripts(entry?.blank === false ? undefined : entry?.cwd);
+  const { list: transcripts } = useTranscripts(entry?.blank === false ? undefined : entry?.cwd);
   const restorable = (transcripts ?? []).filter((s) => !isOwnedActive(s)).length;
   // Still on its way for this workspace: the open-click treats that as restorable, see panelOpenTab.
   const transcriptsUnknown = transcripts === undefined;
