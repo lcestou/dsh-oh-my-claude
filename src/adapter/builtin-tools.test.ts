@@ -120,6 +120,13 @@ assert.ok(mixed.includes("Short foreground commands stay on native `Bash`"));
 
 assert.ok(!mixed.includes("without a prefix"));
 
+// dsh's text for a child names send_message bare, and Claude Code has a SendMessage of its own.
+const child = dshToolsGuidance([schema("send_message")]);
+
+assert.ok(child.includes("send_message in dsh text means mcp__dsh__send_message, never the"));
+
+assert.ok(!mixed.includes("send_message"), "not offered, so not named");
+
 const engine = dshToolsGuidance(bash, ["ToolSearch"]);
 
 assert.ok(engine.includes("Every command goes through `mcp__dsh__bash`"));

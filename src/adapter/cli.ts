@@ -355,6 +355,14 @@ export function dshToolsGuidance(
     out.push("Each returns the child's name at once; its answer arrives as a completion notice.");
   }
 
+  // dsh's messages to a child say "use send_message(...)" with no prefix: Sonnet called it so and
+  // Haiku took Claude Code's own SendMessage, which knows no dsh agent, so nothing was delivered.
+  if (allNative && byName.has("send_message")) {
+    out.push(
+      `send_message in dsh text means ${bridgedName("send_message")}, never the built-in SendMessage.`,
+    );
+  }
+
   // Code mode: dsh offers only run_code, so subagents and jobs live inside its programs and the
   // rules above never fire; the one about native Agent children still has to reach Claude.
   if (byName.has("run_code")) {
