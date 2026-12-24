@@ -7,6 +7,7 @@
 // did. The server reads the registry once a day; the pill never fetches npm itself.
 import { useEffect, useState } from "react";
 import { ACCENT, pill, readJson, T } from "./shared.js";
+import { sameRead } from "./same-read.js";
 import { REPO_URL } from "../stars.js";
 import { t, useLocale } from "./i18n.js";
 import { usePluginsPage } from "./plugins-page.js";
@@ -237,7 +238,7 @@ const loadStatus = (): Promise<PillStatus> => {
     return statusOnce.p;
   }
 
-  const p = fetch(`${ROUTE}/status`)
+  const p = sameRead(`${ROUTE}/status`)
     .then((r) => readJson<PillStatus>(r))
     .catch(() => ({}));
 

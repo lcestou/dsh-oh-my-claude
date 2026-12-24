@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { t, useLocale } from "./i18n.js";
 import { ROUTE, T, readJson, select } from "./shared.js";
+import { sameRead } from "./same-read.js";
 import { HINTS_EVENT } from "./hints.js";
 import { subscribe } from "./events.js";
 import { BOXES_EVENT } from "./picker.js";
@@ -149,7 +150,7 @@ export function NewSessionDefaultRow() {
     const loadModels = () => {
       const mine = ++latest;
 
-      fetch(`${ROUTE}/models?all=1`)
+      sameRead(`${ROUTE}/models?all=1`)
         .then((r) => readJson<{ models?: Array<PickerBox> }>(r))
         .then((b) => live && mine === latest && setBoxes(b.models ?? []))
         .catch(() => {});
