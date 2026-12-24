@@ -19,6 +19,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Fixed
 
+- Claude follows a message that you or another agent sends while it waits for a dsh tool, such as a running job or a subagent. It got the message inside the tool's result, took it for tool output and often ignored it. Thanks to @John-UNOwen (#447)
 - A session running a model the installed Claude Code does not know yet no longer hides that model's newer siblings from the picker. The CLI lists the id it was given as "Custom model", and that row counted as part of its lineup. Thanks to @soffits (#446)
 - Refresh on the Boxes card works when no other box is saved. The row for this computer said to install Claude Code and press Refresh, but the button could not be pressed, and the picker kept saying "Claude Code not found".
 - A box-wide setting that could not be saved says so, with the reason, and no other switch moves. When dsh did not answer, the other switches on the page jumped to their defaults and nothing told you why.
