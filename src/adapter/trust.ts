@@ -22,6 +22,7 @@
 import { realpath } from "node:fs/promises";
 import { dirname, join } from "../host-path.js";
 import z from "@deepseek-ai/schemastery";
+import { isBelow } from "./config.js";
 import { parsedWith } from "../schema-fits.js";
 import { homeAt, listNamesAt, readTextAt } from "../remote-fs.js";
 import type { FsBox } from "../remote-fs.js";
@@ -63,12 +64,12 @@ export interface UntrustedFolder {
 
 /** `path` with the `home` prefix written as `~`; any other path as it is. */
 export const tildePath = (path: string, home: string): string =>
-  path === home ? "~" : path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+  path === home ? "~" : isBelow(path, home) ? `~${path.slice(home.length)}` : path;
 
 /** One of `shippedConfig`'s paths as the card lists it: relative to `folder` inside it, else with
  *  `~` for the home directory. */
 export const shortPath = (path: string, folder: string, home: string): string =>
-  path.startsWith(`${folder}/`) ? path.slice(folder.length + 1) : tildePath(path, home);
+  isBelow(path, folder) ? path.slice(folder.length + 1) : tildePath(path, home);
 
 /**
  * The CLI's trust rule, read from 2.1.337's code (the 2.1.339 binary is compiled and has no

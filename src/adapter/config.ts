@@ -37,6 +37,11 @@ let remoteWorkspacesKnown = false;
 /** Where every remote workspace's stand-in folder lives. */
 const STAND_INS = join(STATE_DIR, "remote-workspaces");
 
+/** Whether `path` lies under `dir`. `dir` says whose separator to use: a box's paths, and this PC's
+ *  outside Windows, start with `/`; a Windows PC's do not. */
+export const isBelow = (path: string, dir: string): boolean =>
+  path.startsWith(`${dir}${dir.startsWith("/") ? "/" : "\\"}`);
+
 /**
  * Whether `cwd` is the stand-in of a remote workspace that no longer exists. Removing a box, or
  * deleting the workspace, drops its row and its stand-in folder, but dsh keeps the sessions and
@@ -45,7 +50,7 @@ const STAND_INS = join(STATE_DIR, "remote-workspaces");
  * 2026-09-17), and on an ssh box's own provider it would have run in the far `$HOME` instead.
  */
 export const isOrphanedStandIn = (cwd: string): boolean =>
-  remoteWorkspacesKnown && cwd.startsWith(`${STAND_INS}/`) && remoteWorkspaceFor(cwd) === undefined;
+  remoteWorkspacesKnown && isBelow(cwd, STAND_INS) && remoteWorkspaceFor(cwd) === undefined;
 
 /** The real remote path for a placeholder workspace on `host`, or `cwd` unchanged. */
 export function remoteCwdFor(host: string, cwd: string): string {
