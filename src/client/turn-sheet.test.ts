@@ -68,4 +68,22 @@ assert.deepEqual([writes, appends], [3, 1], "rules of an older bundle are replac
 // Claude writes: 16 to 17 ms a piece on a desktop with one of them as the page's only such rule.
 assert.ok(!(inHead as FakeStyle | null)?.textContent.includes(":has("), "no :has() in the sheet");
 
+// A gradient sliding behind the text is painted by the page's thread, a full frame 60 times a second
+// for as long as Claude works. `transform` and `opacity` are the two Chrome animates without it.
+const frames = [
+  ...((inHead as FakeStyle | null)?.textContent ?? "").matchAll(
+    /@keyframes (omc-(?:glow|fade|verb-\w+|word))\{((?:[^{}]*\{[^{}]*\})+)\}/g,
+  ),
+];
+
+assert.ok(frames.length > 0, "the running line has a sweep");
+
+for (const [, name, body] of frames) {
+  assert.match(
+    body ?? "",
+    /^(?:(?:from|to)\{(?:transform|opacity):[^;{}]*\})+$/,
+    `${name} moves off the page's thread`,
+  );
+}
+
 console.log("turn-sheet.test.ts: all checks passed");
