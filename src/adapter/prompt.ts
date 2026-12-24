@@ -299,6 +299,12 @@ const toolCallsOf = (m: LooseMessage): Array<{ id: string; name: string; input: 
       )
     : [];
 
+/** Where Claude's own session already holds what came before: a reply, or the checkpoint dsh folds
+ *  answered history into. A compaction may leave no reply behind it (dsh 0.4 never does), and the
+ *  summary then went to Claude again as part of the next prompt. */
+export const endsHistory = (m: LooseMessage | undefined): boolean =>
+  m?.role === "assistant" || m?.source?.kind === "compact-checkpoint";
+
 /**
  * Pick the messages that go into this call. Fresh: the whole transcript, since `claude -p` is
  * stateless. Resuming: what came after Claude's own last reply (`own` names this route's
@@ -321,7 +327,7 @@ export function selectTurns(
     let last = -1;
     let lastOwn = -1;
     all.forEach((m, i) => {
-      if (m.role !== "assistant") {
+      if (!endsHistory(m)) {
         return;
       }
 
