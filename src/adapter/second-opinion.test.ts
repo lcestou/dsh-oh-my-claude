@@ -10,6 +10,7 @@ import {
   REVIEW_CAP,
   reviewInput,
   treeMarks,
+  withheldIn,
 } from "./second-opinion.js";
 import type { WorkspaceDiff } from "../process.js";
 import type { TurnDeps } from "./second-opinion.js";
@@ -87,6 +88,76 @@ assert.equal(capped.reviewed, 1);
 assert.ok(capped.text.endsWith("(diff cut: 1 of 2 files shown)"), "the cut is named");
 
 assert.ok(!capped.text.includes("n.ts"), "the second file stays out");
+
+/** One tracked file at `path` with these diff lines, as the CLI reports it. */
+const tracked = (path: string, lines: Array<string>): WorkspaceDiff => ({
+  filesCount: 1,
+  linesAdded: 1,
+  linesRemoved: 1,
+  files: [
+    {
+      path,
+      added: 1,
+      removed: 1,
+      binary: false,
+      untracked: false,
+      hunks: [{ oldStart: 1, newStart: 1, lines }],
+    },
+  ],
+});
+
+// A changed file git tracks is held back like a new one: by its name, by its new name's old half in a
+// rename, and by a secret on any line of the diff, removed and unchanged lines too.
+for (const [path, lines] of [
+  [".env", ["-PORT=1", "+PORT=2"]],
+  ["app/.env.production", [" A=1", "+B=2"]],
+  [".env => settings.txt", [" A=1", "+B=2"]],
+  ["app/{.env => settings.txt}", [" A=1", "+B=2"]],
+  ["config/tokens.yaml", ["+a: 1"]],
+  ["src/db.ts", ['-const password = "hunter2hunter2";', "+const password = env.DB;"]],
+  ["src/db.ts", [' const apiKey = "Zx81kPq0Lm77";', "+go();"]],
+  ["notes.txt", ["+-----BEGIN OPENSSH PRIVATE KEY-----"]],
+  ["src/a.ts", ['+fetch("https://bob:s3cretpw@host/x")']],
+  ["k8s.yaml", [" - name: DB_PASSWORD", "-  value: x", "+  value: hunter2hunter2"]],
+  ["src/b.ts", [" const password =", '-  "";', '+  "correct horse battery staple";']],
+] as const) {
+  const d = tracked(path, [...lines]);
+  const held = withheldIn(d);
+  assert.equal(held.get(path), "secret", `${path} ${lines.join(" | ")} stays here`);
+  const { text } = reviewInput("r", d, [path], new Map(), held);
+  assert.equal(text, `Request:\nr\n\nDiff:\n--- ${path} (not sent: looks like a secret)`);
+}
+
+// A `.env` that git sees as one file deleted and another one new: its values are known again.
+{
+  const gone = tracked(".env", ["-FOO=hunter2hunter2"]).files;
+  const moved = tracked("src/plain.ts", ['+start("hunter2hunter2");']).files;
+  const held = withheldIn({ ...tracked("", []), files: [...gone, ...moved] });
+  assert.deepEqual([...held.keys()], [".env", "src/plain.ts"]);
+}
+
+// The name of a file goes out too.
+assert.ok(
+  !reviewInput(
+    "r",
+    tracked("logs/password=hunter2hunter2.txt", ["+a"]),
+    ["logs/password=hunter2hunter2.txt"],
+    new Map(),
+  ).text.includes("hunter2"),
+);
+
+assert.equal(withheldIn(diff([" a", "+const token = readToken(input);"])).size, 0, "code goes out");
+
+// What the person typed goes to the same provider.
+assert.ok(
+  !reviewInput(
+    "use DB_PASSWORD=hunter2hunter2 here",
+    diff([" a"]),
+    ["a.ts"],
+    new Map(),
+  ).text.includes("hunter2"),
+  "a secret in the request stays here",
+);
 
 // parseFindings: the line format, a quoted line, a leading star and any case; the cap at three;
 // a finding about a file the reviewer never saw is dropped.

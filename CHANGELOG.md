@@ -18,6 +18,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Fixed
 
+- The second opinion no longer sends a changed file that looks like a secret to the reviewing model when git tracks the file, such as a committed `.env`. Until now only new files were held back. Text counts as well as the name: a password, token or key on any line of the change keeps the whole file here, and the card lists it. A prompt that seems to hold a secret is not sent either.
 - A message sent to a session whose Claude was stopped with a background command still running gets its answer. Claude first deals with the leftover command, and that used to end the turn with nothing but "Task stopped".
 - Stop right after sending now stops the message. Claude could still answer it, because Stop only reaches work that has begun. The message is taken back and goes out with the next one, also when Claude was busy with a leftover command or had already written something about it.
 - A prompt holding a Unicode line separator, common in text copied from a web page or a PDF, reaches Claude. It used to vanish without an error.
