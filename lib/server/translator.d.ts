@@ -174,6 +174,20 @@ export declare class Translator {
     continueAfterLimit: boolean;
     /** Set when a usage limit ended the turn with a reset time in the future (ms since epoch). */
     limitResetAt: number | undefined;
+    /** The result said a usage limit refused the turn. The CLI names the reset only when it changes, so
+     *  a second refusal in the same process leaves `limitResetAt` empty. */
+    limitRefused: boolean;
+    /** Text Claude wrote went out in this step, so a failure has something to keep. The CLI's own
+     *  sentence about the failure does not count. */
+    saidText: boolean;
+    /** That sentence, when it came after text: the failure says it again, so it is drawn only if the
+     *  turn does not fail after all. */
+    private failureText;
+    /** The result said the API throttled the turn (`isThrottled`). False behind a router: its refusals
+     *  are its own, and a session on one is not continued. */
+    throttled: boolean;
+    /** How long the session waits before it goes on after such a turn; undefined when it does not. */
+    throttleDelay: () => number | undefined;
     /** A limit's failure, held back until the CLI's own message and result frame have gone by. */
     limitFailure: (LlmFailure & {
         providerRetryAfterMs?: number;
@@ -308,9 +322,10 @@ export declare class Translator {
     private fireToolCall;
     /** Every option is optional: a bare Translator shows tool activity, relays nothing and reports
      *  to no callbacks, which is what a one-shot call wants. */
-    constructor({ toolActivity, continueAfterLimit, refusalAsFailure, timeZone, toolTextLimit, relay, dshIds, dshCalls, relayed, log, onToolCall, onToolResult, onResult, redact, onInit, onProgress, onModel, noteApiKey, onTask, onHookRun, hostLabel, routerOnly, settingsKey, via, statusNote, }?: {
+    constructor({ toolActivity, continueAfterLimit, throttleDelay, refusalAsFailure, timeZone, toolTextLimit, relay, dshIds, dshCalls, relayed, log, onToolCall, onToolResult, onResult, redact, onInit, onProgress, onModel, noteApiKey, onTask, onHookRun, hostLabel, routerOnly, settingsKey, via, statusNote, }?: {
         toolActivity?: boolean;
         continueAfterLimit?: boolean;
+        throttleDelay?: () => number | undefined;
         refusalAsFailure?: boolean;
         timeZone?: string;
         toolTextLimit?: number;
@@ -366,10 +381,16 @@ export declare class Translator {
     /** Emit a whole block at once, block-start then delta then block-end, for text that arrives in one
      *  piece rather than streamed in fragments. */
     wholeBlock(blockType: ContentBlockType, text: string): Array<StreamChunk>;
+    /** `read`, for a frame whose fields may not be what this version knows: a Claude Code update that
+     *  gives a field another type costs that frame and one log line, not the turn and the answer
+     *  behind it. A `result` still throws, since a turn that skipped its end would wait for it. */
+    translate(event: ClaudeEvent): Array<StreamChunk>;
     /** Map one Claude Code stream-json event into the StreamChunks the client renders, or [] when the
      *  event carries nothing to show. Handshake and benign events return [], and the many system
      *  subtypes ride the reasoning lane so they read as model activity rather than as chat text. */
-    translate(event: ClaudeEvent): Array<StreamChunk>;
+    private read;
+    /** A throttled turn's failure with the wait that follows it, so the chat does not look given up. */
+    private withThrottleWait;
     /** One summed usage chunk for the step that is ending, or nothing when none can be proven.
      *
      *  Called once per `stream()` call, right before its `finish`. The result frame is only a
@@ -381,6 +402,11 @@ export declare class Translator {
      *  Only content_block frames open or append a block; message_delta feeds the running usage count
      *  the status row reads rather than drawing, and skips a nested agent so its tokens are not added. */
     partial(ev: ClaudeStreamPartial, subagent?: boolean): StreamChunk[];
+    /** Forget the calls whose blocks never closed although their message has: the connection was lost
+     *  while one was being written, and the CLI asks again in a new message instead of running it.
+     *  That message counts its blocks from 0, so the one closing at a kept index drew the cut call
+     *  with half its arguments, and a dsh call kept as outstanding held up every later relay batch. */
+    private dropCutCalls;
     /** Tracks content_block metadata for native-tool blocks whose input we collect via deltas. */
     readonly cbMeta: Map<number, {
         id?: string;
@@ -394,6 +420,13 @@ export declare class Translator {
         id?: string;
         name?: string;
     }): StreamChunk[];
+    /** The CLI's sentence about a failed request: kept back after text (`failureText`), drawn at once
+     *  when it is all the step has, without making it Claude's text. Under a usage limit with a
+     *  reset it is always drawn: the failure is then the plugin's own line, and only the CLI names a
+     *  spend cap or a link. */
+    private failureSentence;
+    /** Draw the sentence kept back, if any: the failure that would have said it is not this step's. */
+    drawFailureText(): Array<StreamChunk>;
     /** A whole assistant message as chunks. A subagent's message folds into one reasoning row, and
      *  the echo of a message that already streamed as deltas is dropped. */
     assistant(content: Array<ClaudeContentBlock>, parentToolUseId: string | null | undefined, id?: string): StreamChunk[];

@@ -76,13 +76,15 @@ const probes: Array<ContractProbe> = [
 // The ring is conversation-scoped, so on a blank session it calibrates with the other conversation
 // probes: none of them finds anything, so they all skip and the ring is not reported missing even
 // though its selector matched zero nodes. The composer is still present on a blank session (that is
-// how the first message is typed), so it is the one always-scoped probe that is actually found and
-// the only thing keeping the tally from being empty. Selectors are looked up from the shipped list,
+// how the first message is typed) with its Send button, so those two always-scoped probes are found and
+// keep the tally from being empty. Selectors are looked up from the shipped list,
 // not retyped.
 {
   const composer = DSH_CONTRACT.find((p) => p.id === "composer-input")!;
   const blank = Object.fromEntries(DSH_CONTRACT.map((p) => [p.selector, 0]));
+  const send = DSH_CONTRACT.find((p) => p.id === "send-button")!;
   blank[composer.selector] = 1;
+  blank[send.selector] = 1;
   const r = checkContract(docOf(blank), DSH_CONTRACT);
   assert.equal(
     r.find((x) => x.id === "ring-button")?.skipped,
@@ -165,6 +167,18 @@ const probes: Array<ContractProbe> = [
   }
 }
 
+// A Claude session that waits for an answer: dsh draws its warning dot in place of the running
+// glyph, and Diagnostics counted that as a hook dsh had moved.
+{
+  const page = docOf({
+    '[role="treeitem"][data-omc-claude]': 1,
+    '[role="treeitem"][data-omc-claude] [data-state="warning"]': 1,
+  });
+
+  const row = checkContract(page).find((r) => r.id === "running-row");
+  assert.equal(row?.skipped, true, "a row waiting for an answer owes no running glyph");
+}
+
 // A session in its first turn: dsh has drawn the prompt, its anchor and the running status line,
 // and none of the prose, ring, cost stat or closing row a finished turn leaves. Measured live on
 // dsh 0.2.3-alpha.3 and alpha.4 (2026-12-08), where those five read as missing before they waited
@@ -175,6 +189,7 @@ const probes: Array<ContractProbe> = [
   const r = checkContract(
     docOf({
       [by("composer-input")]: 1,
+      [by("send-button")]: 1,
       [by("turn-status")]: 1,
       [by("chat-anchor-key")]: 3,
       [by("text-interaction-surface")]: 1,
@@ -188,6 +203,7 @@ const probes: Array<ContractProbe> = [
   const later = checkContract(
     docOf({
       [by("composer-input")]: 1,
+      [by("send-button")]: 1,
       [by("turn-status")]: 1,
       [by("chat-anchor-key")]: 3,
       [by("text-interaction-surface")]: 1,
@@ -291,6 +307,47 @@ const probes: Array<ContractProbe> = [
   const turn = DSH_CONTRACT.find((p) => p.id === "turn-status");
   assert.ok(turn, "the turn-status probe is in the list");
   assert.equal(turn.selector, TURN_STATUS_SELECTOR, "the probe watches what the writer claims");
+}
+
+// Each of these gone while what it hangs on is still drawn is named; on a page that has not drawn
+// that yet it is not. Counts read off a scratch dsh 0.3.0-rc.4 (2026-12-22): a finished turn with a
+// shell block, and the same session mid first turn.
+{
+  const added: Record<string, number> = {
+    "send-button": 1,
+    "code-banner": 1,
+    "chat-row-kind": 7,
+    "chat-row-key": 8,
+    "turn-clock": 1,
+    "conversation-frame": 1,
+  };
+
+  const page: Record<string, number> = {};
+
+  for (const probe of DSH_CONTRACT) {
+    page[probe.selector] = added[probe.id] ?? 1;
+
+    if (probe.needs !== undefined) {
+      page[probe.needs] = 1;
+    }
+  }
+
+  assert.deepEqual(contractMisses(checkContract(docOf(page))), []);
+
+  for (const id of Object.keys(added)) {
+    const probe = DSH_CONTRACT.find((p) => p.id === id);
+    assert.ok(probe?.needs, `${id} waits for what it hangs on`);
+    assert.deepEqual(
+      contractMisses(checkContract(docOf({ ...page, [probe.selector]: 0 }))).map((r) => r.id),
+      [id],
+    );
+    assert.deepEqual(
+      contractMisses(
+        checkContract(docOf({ ...page, [probe.selector]: 0, [probe.needs]: 0 })),
+      ).filter((r) => r.id === id),
+      [],
+    );
+  }
 }
 
 console.log("contract ok");

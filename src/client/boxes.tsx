@@ -1,6 +1,6 @@
 // The boxes panel from the browser's side: the box rows, the login steps, the per-box settings editor,
 // and the JSON helpers the panel reads through.
-import { isNewer } from "../update.js";
+import { isNewer, updateRunEnd } from "../update.js";
 import { t, useLocale, activeLocale } from "./i18n.js";
 import { BOXES_EVENT, canBrowseDirs, OPEN_EVENT, RW_EVENT, SETTINGS_EVENT } from "./picker.js";
 import { SCOPE_LABELS, SETTINGS_SCOPES, isSettingsScope, overrideNote } from "./settings.js";
@@ -31,6 +31,7 @@ import {
   errorText,
   isJsonObject,
   parseJson,
+  shownError,
 } from "./shared.js";
 import type { ClientCtx, Json, JsonObject } from "./shared.js";
 
@@ -1116,7 +1117,11 @@ export function LoginSteps({
           </div>
         </>
       )}
-      {login.error && <div style={{ color: T.err, marginTop: 4 }}>{login.error}</div>}
+      {login.error && (
+        <div role="alert" style={{ color: T.err, marginTop: 4 }}>
+          {login.error}
+        </div>
+      )}
     </div>
   );
 }
@@ -1354,15 +1359,20 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
   const { login, setLogin, startLogin, submitLogin } = useLoginFlow(refresh);
   const dsh = useLoginFlow(refresh, DSH_LOGIN);
 
-  const logoutDsh = (target: string) => {
+  /** Signs Claude Code out on one box. The error line sits above every row, so it names the box. */
+  const signOut = (path: string, body: { url: string } | { host: string }, name: string) => {
+    /** Says which box is still signed in, and why. */
+    const refuse = (why: string) => setError(t("main.boxes.logOutFailed", { name, error: why }));
+
     setBusy(true);
-    fetch(`${ROUTE}/boxes/login/logout`, {
+    fetch(`${ROUTE}/${path}/login/logout`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ url: target }),
+      body: JSON.stringify(body),
     })
-      .then(() => refresh())
-      .catch((cause: unknown) => setError(errorText(cause)))
+      .then((r) => readJson<{ error?: string }>(r))
+      .then((b) => (b.error === undefined ? refresh() : refuse(shownError(b.error))))
+      .catch((cause: unknown) => refuse(errorText(cause)))
       .finally(() => setBusy(false));
   };
 
@@ -1370,7 +1380,7 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
     if (!loaded) {
       setError(t("main.boxes.notRead"));
 
-      return Promise.resolve();
+      return Promise.resolve(false);
     }
 
     setBusy(true);
@@ -1382,13 +1392,21 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
       body: JSON.stringify({ boxes: next }),
     })
       .then((r) => readJson<{ boxes?: Array<BoxData> }>(r))
-      .then((b) => setBoxes(b.boxes ?? []))
-      .catch((cause: unknown) => setError(errorText(cause)))
+      .then((b) => {
+        setBoxes(b.boxes ?? []);
+
+        return true;
+      })
+      .catch((cause: unknown) => {
+        setError(errorText(cause));
+
+        return false;
+      })
       .finally(() => setBusy(false));
   };
 
-  /** PUTs the SSH box list and shows what the server kept. Never rejects: a failure is the card's
-   *  error line. */
+  /** PUTs the SSH box list, shows what the server kept and says whether it was saved. Never rejects:
+   *  a failure is the card's error line. */
   const saveSsh = async (next: Array<SshBoxData>) => {
     setBusy(true);
     setError("");
@@ -1404,14 +1422,23 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
 
       setSsh(b.boxes ?? []);
       window.dispatchEvent(new Event(BOXES_EVENT));
+
+      return true;
     } catch (error_) {
       setError(errorText(error_));
+
+      return false;
     } finally {
       setBusy(false);
     }
   };
 
-  const clear = () => setDraft({ name: "", url: "", token: "", host: "" });
+  /** Empties the add form after a save. A refused one keeps what was typed, to be put right. */
+  const clear = (ok: boolean) => {
+    if (ok) {
+      setDraft({ name: "", url: "", token: "", host: "" });
+    }
+  };
 
   const add = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1431,7 +1458,6 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
         box.via = kind;
       }
 
-      // The draft clears either way; a refused save shows in the error line (saveSsh never rejects).
       void saveSsh([...ssh, box]).then(clear);
     } else {
       if (!draft.url.trim()) {
@@ -1448,18 +1474,6 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
   // Both saves catch their own failure into the error line, so nothing is left to await here.
   const removeDsh = (url: string) => void saveDsh(boxes.filter((b) => b.url !== url));
   const removeSsh = (host: string) => void saveSsh(ssh.filter((b) => b.host !== host));
-
-  const logout = (host: string) => {
-    setBusy(true);
-    fetch(`${ROUTE}/ssh-boxes/login/logout`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ host }),
-    })
-      .then(() => refresh())
-      .catch((cause: unknown) => setError(errorText(cause)))
-      .finally(() => setBusy(false));
-  };
 
   const removeRw = (path: string) => {
     setBusy(true);
@@ -1594,7 +1608,7 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
                   ariaLabel={t("main.boxes.logOutThisAria")}
                   style={btn}
                   disabled={busy}
-                  onAct={() => logout("")}
+                  onAct={() => signOut("ssh-boxes", { host: "" }, t("main.sessions.thisBox"))}
                 />
               )}
               {me.binary && (
@@ -1684,7 +1698,7 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
                     ariaLabel={t("main.boxes.logOutBoxAria", { name: b.name })}
                     style={btn}
                     disabled={busy}
-                    onAct={() => logout(b.host)}
+                    onAct={() => signOut("ssh-boxes", { host: b.host }, b.name)}
                   />
                 )}
                 {up && st.binary && (
@@ -1767,7 +1781,7 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
                     ariaLabel={t("main.boxes.logOutBoxAria", { name: b.name })}
                     style={btn}
                     disabled={busy}
-                    onAct={() => logoutDsh(b.url)}
+                    onAct={() => signOut("boxes", { url: b.url }, b.name)}
                   />
                 )}
                 <button
@@ -2025,7 +2039,11 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
                       {tsLogin?.busy ? t("main.boxes.asking") : t("main.boxes.connect")}
                     </button>
                   )}
-                  {tsLogin?.error && <span style={{ color: T.err }}>{tsLogin.error}</span>}
+                  {tsLogin?.error && (
+                    <span role="alert" style={{ color: T.err }}>
+                      {tsLogin.error}
+                    </span>
+                  )}
                 </>
               )}
             </div>
@@ -2248,7 +2266,7 @@ interface BoxUpdateState {
   installed: string | null;
   latest?: string;
   busy: boolean;
-  log: Array<{ ok: boolean; to: string | null; note?: string }>;
+  log: Array<{ ok: boolean; to: string | null; note?: string; failed?: boolean }>;
 }
 
 /** The Update button on a Boxes row, beside Log out, for a box the server sees behind: the same
@@ -2287,6 +2305,14 @@ function BoxUpdateButton({
     let live = true;
     const startedAt = Date.now();
 
+    /** Ends the wait after 200 s, whether the box still says busy or stopped answering at all. */
+    const giveUpLate = () => {
+      if (live && Date.now() - startedAt > 200_000) {
+        setNote(t("main.update.noAnswer200"));
+        setPhase("failed");
+      }
+    };
+
     const tick = async () => {
       try {
         const s = await readJson<BoxUpdateState>(await fetch(url));
@@ -2296,10 +2322,7 @@ function BoxUpdateButton({
         }
 
         if (s.busy) {
-          if (Date.now() - startedAt > 200_000) {
-            setNote(t("main.update.noAnswer200"));
-            setPhase("failed");
-          }
+          giveUpLate();
 
           return;
         }
@@ -2307,13 +2330,14 @@ function BoxUpdateButton({
         const last = s.log.at(-1);
         setState(s);
         setNote(last?.note ?? "");
-        setPhase(!last ? "failed" : last.ok ? "done" : last.to !== null ? "declined" : "failed");
+        setPhase(updateRunEnd(last));
 
         if (last?.ok) {
           onDone();
         }
       } catch {
-        // a missed poll is retried on the next tick
+        // a missed poll is retried on the next tick, up to the same limit
+        giveUpLate();
       }
     };
 
@@ -2336,10 +2360,12 @@ function BoxUpdateButton({
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ run: true }),
-    }).catch((cause: unknown) => {
-      setNote(errorText(cause));
-      setPhase("failed");
-    });
+    })
+      .then((r) => readJson<BoxUpdateState>(r))
+      .catch((cause: unknown) => {
+        setNote(errorText(cause));
+        setPhase("failed");
+      });
   };
 
   const text =

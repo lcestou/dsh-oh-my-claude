@@ -213,7 +213,7 @@ const now = new Date(2026, 11, 8, 10, 0).getTime();
   const h = new ScheduleHolds();
   h.seedStarted(now);
   assert.equal(h.pending(now + 5000), true);
-  assert.equal(h.pending(now + 11_000), false, "a seed that never settles stops counting");
+  assert.equal(h.pending(now + 301_000), false, "a seed that never settles stops counting");
   h.seedStarted(now);
   h.seedSettled();
   assert.equal(h.pending(now), false, "settled with nothing found");

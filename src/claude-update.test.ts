@@ -1,6 +1,6 @@
 // Offline checks for the Claude Code updater: the pointer read and its cache, the settings reads, the file, the two predicates, and the class with a fake exec.
 import assert from "node:assert/strict";
-import { unlink, writeFile } from "node:fs/promises";
+import { readdir, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   latestClaude,
@@ -204,6 +204,18 @@ assert.equal(lastLine("x".repeat(300), undefined)?.length, 200);
   await assert.rejects(writeUpdates(blocked, "this-box", { log: [e1] }));
   await writeUpdates(dir, "after", { log: [e1] });
   assert.deepEqual(await readUpdates(dir, "after"), { log: [e1] });
+  // Replaced whole, never written in place: a crash half way left a file that reads as empty, and
+  // the auto-update switch and the history with it. A file already broken is kept beside it.
+  const file = join(dir, "claude-updates.json");
+  const before = (await stat(file)).ino;
+  await writeUpdates(dir, "after", { log: [e1], auto: true });
+  assert.notEqual((await stat(file)).ino, before, "a new file is renamed over the old one");
+  await writeFile(file, '{"after":{"log":[');
+  await writeUpdates(dir, "after", { log: [e1] });
+  assert.ok(
+    (await readdir(dir)).some((name) => name.startsWith("claude-updates.json.corrupt-")),
+    "an unreadable file is set aside before it is replaced",
+  );
 }
 
 // G. newer / cardFor: baseline, undefined state, off knob, no latest, null installed, same version, skipped, auto.
@@ -383,7 +395,7 @@ assert.equal(lastLine("x".repeat(300), undefined)?.length, 200);
     }
 
     if (args[0] === "update") {
-      return { out: "", error: "Claude is up to date!\n" };
+      return { out: "Claude is up to date!\n" };
     }
 
     return { out: "" };
@@ -419,6 +431,68 @@ assert.equal(lastLine("x".repeat(300), undefined)?.length, 200);
   assert.equal(u2.state().skipped, "2.1.275");
   assert.equal(updated.length, 1, "declined run does not call onUpdated");
   assert.equal(cardFor(u2.state()), null);
+
+  // Failed run, as Claude Code 2.1.356 ends one with no network: exit 1, a hint as its last line.
+  // The release is as good as before, so it stays on offer.
+  const u4 = new ClaudeUpdater({
+    dir: dir2,
+    host: "far",
+    label: "far",
+    env: {},
+    exec: async (args) =>
+      args[0] === "update"
+        ? {
+            out: "Checking for updates to latest version\n",
+            error:
+              'Error: Failed to install native update\ngetaddrinfo ENOTFOUND downloads.claude.ai\nTry running "claude doctor" for diagnostics',
+          }
+        : { out: "2.1.273 (Claude Code)\n" },
+    fetchFn: declinedFetch,
+    now: () => 5000,
+  });
+
+  await u4.check();
+  const cut = await u4.runUpdate("button");
+  assert.equal(cut.failed, true);
+  assert.equal(
+    cut.note,
+    'Failed to install native update. getaddrinfo ENOTFOUND downloads.claude.ai. Try running "claude doctor" for diagnostics',
+    "the note carries the reason, a sentence per line",
+  );
+  assert.equal(u4.state().skipped, undefined, "a failed run does not skip the release");
+  assert.equal(cardFor(u4.state())?.latest, "2.1.275", "and the card offers it again");
+  assert.equal(
+    (await readUpdates(dir2, "far")).log[0]?.failed,
+    true,
+    "the record keeps the failure",
+  );
+
+  // The update ends well, but no version comes back after it: nobody knows, so it stays on offer.
+  let ran = false;
+
+  const u5 = new ClaudeUpdater({
+    dir: dir2,
+    host: "mute",
+    label: "mute",
+    env: {},
+    exec: async (args) => {
+      if (args[0] === "update") {
+        ran = true;
+
+        return { out: "Successfully updated\n" };
+      }
+
+      return ran ? { out: "", error: "timed out" } : { out: "2.1.273 (Claude Code)\n" };
+    },
+    fetchFn: declinedFetch,
+    now: () => 5000,
+  });
+
+  await u5.check();
+  const mute = await u5.runUpdate("button");
+  assert.equal(mute.to, null);
+  assert.equal(mute.failed, true, "a run nobody can read is one to try again");
+  assert.equal(u5.state().skipped, undefined, "and does not skip the release");
 
   // Throwing exec: busy clears, next call is a fresh promise.
   const boomExec: Exec = async (args, _timeoutMs) => {

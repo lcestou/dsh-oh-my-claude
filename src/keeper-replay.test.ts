@@ -5,6 +5,8 @@
 import { strict as assert } from "node:assert";
 import { spawn } from "node:child_process";
 import { rmSync } from "node:fs";
+import { connect } from "node:net";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { attachKeeper, pidAlive, readKeeperInfo, spawnKeeper } from "./process.js";
 import { tempDir } from "./test-tmp.js";
@@ -99,12 +101,89 @@ b.ack?.(2);
 
 await wait(100);
 
+// A dsh still busy booting connects some time before it says hello. What Claude writes in between
+// waits its turn: sent at once it overtook the older lines of the replay, and was then forgotten.
+const early = connect(join(dir, "keeper.sock"));
+
+const seenEarly: Array<string> = [];
+
+createInterface({ input: early, crlfDelay: Infinity }).on("line", (l) => {
+  const msg = JSON.parse(l);
+  seenEarly.push(msg.t === "out" ? JSON.parse(msg.line).type : msg.t);
+});
+
+early.write(`${JSON.stringify({ t: "in", line: "go\n" })}\n`);
+
+// Nothing to poll for on the side that must stay silent: long enough for the turn's five lines.
+await wait(400);
+
+const beforeHello = [...seenEarly];
+
+early.write(`${JSON.stringify({ t: "hello" })}\n`);
+
+await until(() => seenEarly.length >= 6);
+
+assert.deepEqual(beforeHello, [], "no line goes out ahead of the hello");
+
+assert.deepEqual(
+  seenEarly,
+  ["hello", "system", "assistant-1", "tool", "assistant-2", "result"],
+  "and every one follows it, in order",
+);
+
 const c = await attachKeeper(dir, 2000);
 const seenByC = lines(c.stdout);
 
 await wait(300);
 
 assert.deepEqual(seenByC, [], "a line a turn used is not replayed");
+
+// A prompt Claude has not answered yet is on record for the next dsh, which must not send it again
+// from its own log. Its result clears that, but only once a turn has used it.
+const prompted = () => readKeeperInfo(dir)?.prompted;
+
+assert.equal(prompted(), false, "nothing handed over yet");
+
+assert.equal(readKeeperInfo(dir)?.unheard, true, "nor ever");
+
+c.stdin.write('{"type":"user","text":"wait"}\n');
+
+await until(() => prompted() === true);
+
+assert.equal(prompted(), true, "a prompt is on record before Claude writes anything");
+
+c.stdin.write("go\n");
+
+await until(() => seenByC.length >= 5);
+
+assert.equal(prompted(), true, "a result nobody used clears nothing");
+
+for (let i = 0; i < 5; i++) {
+  c.ack?.(i);
+}
+
+await until(() => prompted() === false);
+
+assert.equal(prompted(), false, "its result, used, does");
+
+assert.equal(readKeeperInfo(dir)?.unheard, false, "but Claude has heard one");
+
+// A result from before the prompt, read after it, ends an older turn.
+c.stdin.write("go\n");
+
+await until(() => seenByC.length >= 10);
+
+c.stdin.write('{"type":"user","text":"wait"}\n');
+
+await until(() => prompted() === true);
+
+for (let i = 5; i < 10; i++) {
+  c.ack?.(i);
+}
+
+await wait(300);
+
+assert.equal(prompted(), true, "an older result does not clear a newer prompt");
 
 console.log("keeper-replay ok");
 

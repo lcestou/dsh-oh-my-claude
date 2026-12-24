@@ -20,6 +20,7 @@ import { asToolCallId } from "../dsh.js";
 import { serverText } from "../locale.js";
 import { errorText } from "../process.js";
 import { isRec, stringOf, isImageRef } from "../decode.js";
+import { pathLine } from "../git-path.js";
 import type {
   ClaudeEvent,
   ClaudeProcessSpec,
@@ -72,7 +73,14 @@ export interface TurnRecord {
 /** dsh splicing messages into a session's inbox mid-turn; the steers this adapter forwards live. */
 export type SpliceEvent = {
   type?: string;
-  data?: { target?: string; inserted?: Array<LooseMessage>; removedCount?: number };
+  seq?: number;
+  data?: {
+    target?: string;
+    inserted?: Array<LooseMessage>;
+    removedCount?: number;
+    /** `canceled` when the rows were thrown away; absent when a turn took them. */
+    outcome?: string;
+  };
 };
 
 /**
@@ -167,15 +175,15 @@ export interface ResultFrame {
   result?: unknown;
   errors?: Array<unknown>;
   api_error_status?: number;
+  api_error?: string;
   subtype?: string;
 }
 
-/** The result's own words, for the error text and the login match. */
+/** The result's own words, for the error text and the login match: its text, else its errors, else
+ *  its subtype. Never empty: dsh refuses a failure without a message and shows that refusal. */
 export const resultMessage = (result: ResultFrame): string => {
   const errors = Array.isArray(result.errors) ? result.errors.join("; ") : "";
-
-  // `errors` is a string, so neither `subtype` nor the fallback is ever reached past it.
-  const said = result.result ?? errors;
+  const said = result.result || errors || result.subtype || serverText("noOutput");
 
   return stringOf(said) ?? JSON.stringify(said);
 };
@@ -189,6 +197,16 @@ export function isLoginFailure(result: ResultFrame): boolean {
     (result.api_error_status === 401 || NOT_LOGGED_IN_RE.test(resultMessage(result)))
   );
 }
+
+/** A turn the API ended by throttling, once the CLI's own retries ran out: overloaded (529), or a 429
+ *  in the CLI's words for one that is no usage limit. The words are asked for because an older CLI
+ *  names no `api_error`, and a full plan window or missing credits are a 429 as well. */
+export const isThrottled = (result: ResultFrame): boolean =>
+  result.is_error === true &&
+  result.api_error === undefined &&
+  (result.api_error_status === 529 ||
+    (result.api_error_status === 429 &&
+      /temporarily limiting requests/i.test(resultMessage(result))));
 
 /** The API's refusal of a model id, as the CLI words it, or its 404 when the wording moves. */
 const isModelRefusal = (result: ResultFrame): boolean =>
@@ -294,7 +312,7 @@ export function noticeSource(
 ):
   | { readonly kind: "user" }
   | { readonly kind: typeof OWN_SOURCE_KIND; readonly form: "notice"; readonly summary: string } {
-  const restart = text === RESTART_TEXT || text === RECONNECT_TEXT || text === LIMIT_TEXT;
+  const restart = text === RESTART_TEXT || text === RECONNECT_TEXT || isLimitNotice(text);
 
   if (restart && goalActive) {
     return { kind: "user" } as const;
@@ -335,6 +353,14 @@ export function forgetSteers(proc: { steers?: Map<string, unknown>; forwarded?: 
 export function interruptOnAbort(kind: string | undefined, spawn: string): boolean {
   return !(kind === "disposed" && spawn === "keeper");
 }
+
+/** Whether a request Claude waits on is left open because dsh is going down: its keeper hands the
+ *  request to the next dsh, which asks again. Only a process that keeps unanswered lines can do
+ *  that; on any other the closing dialog still answers, or Claude would wait for good. */
+export const leftForNextBoot = (
+  signal: AbortSignal | undefined,
+  proc: { child?: { ack?: unknown } },
+): boolean => abortKind(signal) === "disposed" && proc.child?.ack !== undefined;
 
 /** The `kind` in an abort signal's `{ kind }` reason, which is disposed, aborted or cancelled, or
  * undefined for a plain abort, so a caller can tell a dispose from a user cancel. */
@@ -396,8 +422,8 @@ export function toolResultFor(
  * straight from dsh's store, without the 2000 px rule a stdin image gets: that rule exists because
  * a stdin image is not scaled, while the CLI scales and re-encodes an MCP image itself (2.1.325
  * showed a 2560x1440 PNG at 2000x1125, and sent a 4 MB PNG as a 0.5 MB JPEG). An image the store
- * cannot read is skipped and reported through `warn`, so the text still goes back; without a store
- * every result goes back as text alone.
+ * cannot read is skipped and reported through `warn`, so the text still goes back, with a line that
+ * says how many are missing; without a store that is every one.
  */
 export async function loadRelayImages(
   results: Array<RelayResult>,
@@ -425,6 +451,12 @@ export async function loadRelayImages(
       } catch (error: unknown) {
         warn(`relayed image ${ref.attachmentId} not loaded: ${errorText(error)}`);
       }
+    }
+
+    const lost = result.refs.length - images.length;
+
+    if (lost > 0) {
+      result.text += `\n[${lost} image${lost === 1 ? "" : "s"} of this result could not be loaded and ${lost === 1 ? "is" : "are"} not shown.]`;
     }
 
     result.images = images;
@@ -536,6 +568,14 @@ export const RECONNECT_TEXT =
 export const LIMIT_TEXT =
   "[Oh My Claude] your usage limit has reset. Continue the task where the limit stopped you.";
 
+/** Sent some minutes after a throttled or overloaded API ended a turn. */
+export const THROTTLE_TEXT =
+  "[Oh My Claude] the API was limiting requests for a while, not your usage limit, and that ended your last turn. Continue the task where it stopped.";
+
+/** Whether a notice lets a session go on that the API had refused. */
+export const isLimitNotice = (text: string): boolean =>
+  text === LIMIT_TEXT || text === THROTTLE_TEXT;
+
 /** Sent after a hot reload of this plugin cut short the step that was streaming: Claude's process may
  *  have kept going (its output is drained into the same turn) or may be gone. */
 export const RELOAD_TEXT =
@@ -549,6 +589,11 @@ export const RESTART_TEXT =
 export function childrenContinuedText(childIds: ReadonlyArray<string>): string {
   return `[Oh My Claude] dsh also continued ${childIds.length === 1 ? "this subagent" : "these subagents"} of yours where ${childIds.length === 1 ? "it" : "they"} stopped: ${childIds.join(", ")}. Their results come back to you as messages when they finish; do not send them the task again.`;
 }
+
+/** Whether a notice asks a session to go on with work something cut: its lead is told, so that it does
+ *  not start the same work again. */
+export const isContinuation = (text: string): boolean =>
+  text === RESTART_TEXT || text === RECONNECT_TEXT || text === RELOAD_TEXT || isLimitNotice(text);
 
 /** How long a subagent woken through its parent ignores further wakes: long enough for the turn
  *  the message opened to start and mark the process busy. */
@@ -634,7 +679,7 @@ export function wakeOnlyTurn(
 /** Drop messages Claude already received live on stdin (matched by `steerKey`). */
 export function dropSent<T extends LooseMessage>(
   messages: Array<T> | undefined,
-  sent: Set<string> | undefined,
+  sent: ReadonlySet<string> | undefined,
 ): Array<T> {
   if (!sent || sent.size === 0) {
     return messages ?? [];
@@ -871,6 +916,10 @@ export const DIALOG_POLL_MS = 250;
 /** After asking the CLI to interrupt, how long before falling back to killing the process. */
 export const INTERRUPT_GRACE_MS = 5000;
 
+/** How long after a stopped prompt was given up a `result` may still come, when Claude had printed
+ *  nothing. An idle CLI sends none; a turn of its own ended within 100 ms in every probe. */
+export const NO_RESULT_MS = 500;
+
 /**
  * Whether Claude's own tool calls may be appended as raw `tool/call`/`tool/result` rows. Only a
  * format-0 session (dsh before 0.1.5) takes them: from 0.1.5 the session format is versioned and
@@ -1046,7 +1095,7 @@ export const diffContext = (diff: WorkspaceDiff, path: string): string => {
             .map((h) => `@@ -${h.oldStart} +${h.newStart} @@\n${h.lines.join("\n")}`)
             .join("\n");
 
-    const part = `--- ${f.path}\n${body}`;
+    const part = `--- ${pathLine(f.path)}\n${body}`;
 
     if (parts.length > 0 && size + part.length > DIFF_CONTEXT_CAP) {
       break;

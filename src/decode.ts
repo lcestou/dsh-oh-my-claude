@@ -39,3 +39,17 @@ export const isFileRef = (v: unknown): v is { attachmentId: string; name: string
   typeof v.attachmentId === "string" &&
   typeof v.name === "string" &&
   typeof v.bytes === "number";
+
+/** True for a `result` frame of any outcome; anything unparsable or of another type is false. */
+export function isResultLine(line: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(line);
+
+    return isRec(parsed) && parsed.type === "result";
+  } catch {
+    return false;
+  }
+}
+
+/** Whether a stdin line is a message for Claude to answer, by how `userTurnLine` begins one. */
+export const isPromptLine = (line: string): boolean => line.startsWith('{"type":"user"');

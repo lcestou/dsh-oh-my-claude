@@ -145,7 +145,7 @@ export function ClaudeUpdateDetails() {
 
       setUpd(await readJson<UpdateReply>(r));
     } catch (error) {
-      setErr(error instanceof Error ? error.message : String(error));
+      setErr(errorText(error));
     } finally {
       setBusy(false);
     }
@@ -169,7 +169,7 @@ export function ClaudeUpdateDetails() {
           : t("updates.checkFailed"),
       );
     } catch (error) {
-      setErr(error instanceof Error ? error.message : String(error));
+      setErr(errorText(error));
     } finally {
       setBusy(false);
     }
@@ -201,7 +201,7 @@ export function ClaudeUpdateDetails() {
       // The updater reads the channel before each check; ask for one so the card follows.
       setUpd(await readJson<UpdateReply>(await fetch(url("&now=1"))));
     } catch (error) {
-      setErr(error instanceof Error ? error.message : String(error));
+      setErr(errorText(error));
     } finally {
       setBusy(false);
     }

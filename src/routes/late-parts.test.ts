@@ -83,6 +83,7 @@ assert.deepEqual(lateParts(c, null), [], "the tab-wide stream has no parts");
     new URL("http://x/"),
     "/work/app",
     stand.settingsPath,
+    null,
   );
 
   assert.deepEqual(frames[0]?.data, { ...route, cwd: "/work/app" });
@@ -100,6 +101,36 @@ assert.deepEqual(lateParts(c, null), [], "the tab-wide stream has no parts");
     local: ofHere,
     unnamed: ofHere,
   });
+}
+
+// The switches frame reads the box the session runs on, and says when its Claude leaves the
+// person's settings out.
+{
+  const asked: Array<string | null> = [];
+
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the same stand-in with three members more
+  const onBox = {
+    ...stand,
+    targetOf: async (url: URL, cwd: string | null) => {
+      asked.push(url.searchParams.get("provider"));
+
+      return stand.targetOf(url, cwd);
+    },
+    providerOf: (session: string) => (session === "s1" ? "claude-code-box1" : undefined),
+    isolated: async (session: string) => session === "s1",
+  } as unknown as RouteCtx;
+
+  const frameOf = async (session: string) => {
+    const [first] = lateParts(onBox, session);
+
+    return (await first?.())?.[0]?.data;
+  };
+
+  const own = await frameOf("s1");
+  const other = await frameOf("llama");
+  assert.deepEqual(asked, ["claude-code-box1", null]);
+  assert.equal(own !== undefined && "isolated" in own && own.isolated, true);
+  assert.equal(other !== undefined && "isolated" in other, false);
 }
 
 // No provider and a session on another box: `unnamed` is that box's card.

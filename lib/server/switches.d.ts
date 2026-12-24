@@ -27,6 +27,9 @@ export interface FeatureSwitches {
         scope: string;
     };
     checkpointingDisabled: boolean;
+    /** The session's Claude runs without the person's settings, and then the CLI keeps no file
+     *  checkpoints whatever the environment says. Absent means it reads them. */
+    isolated?: boolean;
     /**
      * Who continues a turn a usage limit ended. `plugin` is this plugin's `continueAfterLimit`, the
      * one that acts here. `cli` is Claude Code's `autoContinueAtUsageLimit`, null when no file sets

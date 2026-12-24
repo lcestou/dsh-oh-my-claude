@@ -3,8 +3,20 @@
 import { strict as assert } from "node:assert";
 import { setTimeout as sleep } from "node:timers/promises";
 
-// cost.tsx registers its listener at import, so the window it sees has to exist first.
-const win = new EventTarget();
+/** Listeners the cost module holds on `window`, so a bundle that is replaced can be seen to let go. */
+let held = 0;
+
+const win = new (class extends EventTarget {
+  override addEventListener(...args: Parameters<EventTarget["addEventListener"]>) {
+    held++;
+    super.addEventListener(...args);
+  }
+
+  override removeEventListener(...args: Parameters<EventTarget["removeEventListener"]>) {
+    held--;
+    super.removeEventListener(...args);
+  }
+})();
 
 Object.assign(globalThis, { window: win });
 
@@ -21,8 +33,13 @@ Object.assign(globalThis, {
   },
 });
 
-const { newestOnly, pillName, subscriptionStatus } = await import("./cost.js");
+const { newestOnly, pillName, subscriptionStatus, watchPlanLogin } = await import("./cost.js");
 const { BOXES_EVENT } = await import("./picker.js");
+const { retire, revive } = await import("./shared.js");
+
+assert.equal(held, 0, "importing the module leaves nothing on window");
+
+watchPlanLogin();
 
 assert.equal(await subscriptionStatus(), true);
 
@@ -37,6 +54,12 @@ win.dispatchEvent(new Event(BOXES_EVENT));
 assert.equal(await subscriptionStatus(), false, "a login change is read again");
 
 assert.equal(calls, 2);
+
+retire();
+
+assert.equal(held, 0, "a replaced bundle takes its listener with it");
+
+revive();
 
 // Two overlapping reads: the older one answers last and must not win.
 {

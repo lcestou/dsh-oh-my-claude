@@ -96,3 +96,5 @@ try {
 }
 
 console.log("turn cost ok");
+
+process.exit(0); // the fake never answers `list_models`, whose 10 s timer would hold the run open

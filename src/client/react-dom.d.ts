@@ -7,3 +7,10 @@ declare module "react-dom" {
   export function createPortal(children: ReactNode, container: Element): ReactPortal;
   export function flushSync(fn: () => void): void;
 }
+
+/** Drawn to a string by tests only; the bundle never requires it. */
+declare module "react-dom/server" {
+  import type { ReactNode } from "react";
+
+  export function renderToStaticMarkup(node: ReactNode): string;
+}

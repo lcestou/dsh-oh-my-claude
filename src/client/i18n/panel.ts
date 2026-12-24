@@ -35,6 +35,12 @@ export const en = {
   "panel.memory.lookedIn": "Looked in {dir}",
   "panel.memory.editorLabel": "Memory file",
 
+  // The file editors
+  "panel.draft.kept": "Your unsaved text from before.",
+  "panel.draft.changed":
+    "Your unsaved text from before. The file has changed since; saving replaces it.",
+  "panel.draft.drop": "Use the file's text",
+
   // Plugins and marketplaces
   "panel.plugins.mktSourcePlaceholder": "Marketplace: URL, path or owner/repo",
   "panel.plugins.mktSourceLabel": "Marketplace source",
@@ -159,6 +165,8 @@ export const en = {
   "panel.rewind.summary": "{files} files, +{ins} −{del}",
   "panel.rewind.noCheckpoints":
     "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING is set in dsh's environment, so Claude keeps no file checkpoints: a rewind moves the conversation back and leaves your files as they are.",
+  "panel.rewind.noCheckpointsIsolated":
+    "This session leaves out your Claude Code settings, and Claude then keeps no file checkpoints: a rewind moves the conversation back and leaves your files as they are.",
   "panel.rewind.noPrompts": "No completed prompts yet",
   "panel.rewind.rewindTo": "Rewind to: {text}",
   "panel.rewind.checking": "Checking…",
@@ -206,7 +214,7 @@ export const en = {
   "panel.mcp.loginHelp":
     "Log in opens the sign-in page in a new tab. The sign-in has to finish in a browser on the machine running Claude Code, not necessarily this one; the row updates itself when it lands.",
   "panel.mcp.askNote": "Tools from this server ask, until this session's Claude restarts.",
-  "panel.mcp.startsNext": "starts with the next session",
+  "panel.mcp.startsNext": "loads when Claude next starts",
   "panel.mcp.inertNote":
     "This session already asks before an MCP tool runs, so Always ask changes nothing yet.",
 
@@ -216,7 +224,8 @@ export const en = {
     "This browser has no notification API; the tab title carries the mark instead.",
   "panel.notices.blocked":
     "Blocked in the browser's site settings; the tab title still carries the mark.",
-  "panel.notices.on": "On for sessions this tab is not showing.",
+  "panel.notices.on":
+    "On for sessions you are not looking at, also the open one while this tab is hidden.",
   "panel.notices.off": "Off. The tab title is marked while the page is hidden either way.",
   "panel.notices.turnOff": "Turn off",
   "panel.notices.turnOn": "Turn on",
@@ -246,8 +255,7 @@ export const en = {
   "panel.diag.pluginLabel": "Plugin:",
   "panel.diag.loginLabel": "Login:",
   "panel.diag.loggedInFallback": "logged in",
-  "panel.diag.notLoggedIn":
-    "not logged in · Log in under Settings, Oh My Claude, Boxes, or run `claude auth login`",
+  "panel.diag.notLoggedIn": "not logged in · Log in under Settings, Oh My Claude, Boxes",
   "panel.diag.configDirLabel": "Config dir:",
   "panel.diag.configFiles": "Config files",
   "panel.diag.noConfigFiles": "No config files",
@@ -262,6 +270,8 @@ export const en = {
   "panel.diag.bypassAllowed": "Bypass permissions: allowed.",
   "panel.diag.checkpointsOff":
     "File checkpoints: off, CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING is set in dsh's environment, so a rewind cannot put files back.",
+  "panel.diag.checkpointsIsolated":
+    "File checkpoints: off, since this session leaves out your Claude Code settings, so a rewind cannot put files back.",
   "panel.diag.checkpointsOn": "File checkpoints: on, so Rewind can put files back.",
   "panel.diag.usageLimit":
     "At a usage limit: {pluginPart}. Claude Code's own autoContinueAtUsageLimit is {cliState}, and does not act here: it drives the interactive limit dialog, which a headless run has no way to show.",
@@ -294,6 +304,7 @@ export const en = {
   "panel.tasks.phase.blocked": "Blocked",
   "panel.tasks.phase.complete": "Complete",
   "panel.tasks.phase.cleared": "Cleared",
+  "panel.tasks.roundsOne": "1 round",
   "panel.tasks.rounds": "{n} rounds",
   "panel.tasks.roundsOf": "{n} of {max} rounds",
   "panel.tasks.updated": "updated {ago}",
@@ -439,6 +450,10 @@ export const zh = {
   "panel.memory.lookedIn": "查找位置：{dir}",
   "panel.memory.editorLabel": "记忆文件",
 
+  "panel.draft.kept": "这是你之前未保存的文本。",
+  "panel.draft.changed": "这是你之前未保存的文本。文件此后已更改，保存会将其覆盖。",
+  "panel.draft.drop": "使用文件中的文本",
+
   "panel.plugins.mktSourcePlaceholder": "插件市场：URL、路径或 owner/repo",
   "panel.plugins.mktSourceLabel": "插件市场来源",
   "panel.plugins.mktScopeLabel": "插件市场范围",
@@ -555,6 +570,8 @@ export const zh = {
   "panel.rewind.summary": "{files} 个文件，+{ins} −{del}",
   "panel.rewind.noCheckpoints":
     "dsh 的环境中设置了 CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING，因此 Claude 不保留文件检查点：回溯只会把对话退回，你的文件保持原样。",
+  "panel.rewind.noCheckpointsIsolated":
+    "此会话不读取你的 Claude Code 设置，因此 Claude 不保留文件检查点：回溯只会退回对话，你的文件保持原样。",
   "panel.rewind.noPrompts": "还没有已完成的 提示词",
   "panel.rewind.rewindTo": "回溯到：{text}",
   "panel.rewind.checking": "检查中…",
@@ -600,13 +617,13 @@ export const zh = {
   "panel.mcp.loginHelp":
     "登录会在新标签页打开登录页面。登录必须在运行 Claude Code 的主机上的浏览器中完成，不一定是这一台；完成后此行会自动更新。",
   "panel.mcp.askNote": "来自此服务器的工具会询问，直到此会话的 Claude 重启。",
-  "panel.mcp.startsNext": "下次会话时启动",
+  "panel.mcp.startsNext": "Claude 下次启动时加载",
   "panel.mcp.inertNote": "此会话在 MCP 工具运行前已经会询问，因此“总是询问”暂时不起作用。",
 
   "panel.notices.head": "会话通知",
   "panel.notices.noApi": "此浏览器没有通知 API；改由标签页标题显示提示。",
   "panel.notices.blocked": "已在浏览器的站点设置中被拦截；标签页标题仍会显示提示。",
-  "panel.notices.on": "对此标签页未显示的会话开启。",
+  "panel.notices.on": "已开启：你没在看的会话会发出通知，此标签页隐藏时也包括当前打开的会话。",
   "panel.notices.off": "关闭。无论如何，页面隐藏时标签页标题都会带上标记。",
   "panel.notices.turnOff": "关闭",
   "panel.notices.turnOn": "开启",
@@ -634,8 +651,7 @@ export const zh = {
   "panel.diag.pluginLabel": "插件：",
   "panel.diag.loginLabel": "登录：",
   "panel.diag.loggedInFallback": "已登录",
-  "panel.diag.notLoggedIn":
-    "未登录 · 在 设置 → Oh My Claude → 主机 中登录，或运行 `claude auth login`",
+  "panel.diag.notLoggedIn": "未登录 · 请在 设置 → Oh My Claude → 主机 中登录",
   "panel.diag.configDirLabel": "配置目录：",
   "panel.diag.configFiles": "配置文件",
   "panel.diag.noConfigFiles": "没有配置文件",
@@ -650,6 +666,8 @@ export const zh = {
   "panel.diag.bypassAllowed": "绕过权限：允许。",
   "panel.diag.checkpointsOff":
     "文件检查点：关闭，dsh 的环境中设置了 CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING，因此回溯无法还原文件。",
+  "panel.diag.checkpointsIsolated":
+    "文件检查点：关闭。此会话不读取你的 Claude Code 设置，因此回溯无法还原文件。",
   "panel.diag.checkpointsOn": "文件检查点：开启，因此回溯可以还原文件。",
   "panel.diag.usageLimit":
     "达到用量上限时：{pluginPart}。Claude Code 自带的 autoContinueAtUsageLimit 为 {cliState}，在这里不起作用：它驱动交互式的上限对话框，而无头运行无法显示该对话框。",
@@ -681,6 +699,7 @@ export const zh = {
   "panel.tasks.phase.blocked": "受阻",
   "panel.tasks.phase.complete": "已完成",
   "panel.tasks.phase.cleared": "已清除",
+  "panel.tasks.roundsOne": "1 轮",
   "panel.tasks.rounds": "{n} 轮",
   "panel.tasks.roundsOf": "{n}/{max} 轮",
   "panel.tasks.updated": "更新于 {ago}",

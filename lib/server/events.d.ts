@@ -14,6 +14,9 @@ interface Connection {
     /** One set per late snapshot part still being read: the `kind:session` of every event published
      *  to the connection meanwhile, so that part does not write an older value over a newer one. */
     published?: Set<Set<string>>;
+    /** The newest frame of each `kind:session` published while the socket was full, written once it
+     *  drains. One per kind, so a socket that never drains costs no more than that. */
+    held: Map<string, string>;
 }
 /** Heartbeat period, an SSE `ping` event (not a comment: a comment never reaches an EventSource
  *  listener, and the client's staleness clock has to hear the beat). Under nginx's default 60 s
@@ -27,9 +30,12 @@ export declare const frame: (e: OmcEvent) => string;
  * response; a closed socket's write is a no-op and its `close` event removes it. A socket that has
  * stopped draining (a phone with the screen off) is skipped by every write, because Node would
  * otherwise buffer each frame in process memory without bound: every kind is a current value, so
- * the next event or the client's 30 s fallback carries it once the socket drains. `coalesce` holds
- * a per-session timer so a kind that changes per frame (the live turn) goes out at most once per
- * `ms`, built at send time so the body is current; `flush` sends one now and cancels the pending
+ * the newest of each is kept and written once the socket drains. Until 2026-12-22 it was dropped,
+ * and a tab whose stream was up kept the old value for 30 s, or for good where nothing polls (the
+ * hints, the permission mode): one body past 64 KB fills a healthy socket for a moment, and the
+ * event after it was lost.
+ * `coalesce` holds a per-session timer so a kind that changes per frame (the live turn) goes out at
+ * most once per `ms`, built at send time so the body is current; `flush` sends one now and cancels the pending
  * one. The hub owns no state beyond its timers.
  */
 export declare class EventHub {

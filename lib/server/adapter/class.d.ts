@@ -7,7 +7,9 @@ import type { GenerateOptions, LlmResolvedModelInfo, StreamChunk } from "@deepse
 import type { ContextSource } from "../context-sources.js";
 import type { PickerRow } from "../sessions.js";
 import type { OmcEvent } from "../events.js";
-import { readUsage } from "../usage.js";
+import type { UsageReply } from "../usage.js";
+import { LimitWaits } from "./limit-waits.js";
+import type { LimitOutcome } from "./limit-waits.js";
 import type { McpBridge } from "../mcp.js";
 import { ClaudeProcess } from "../process.js";
 import type { ClaudeEvent } from "../process.js";
@@ -15,8 +17,7 @@ import type { Agent, ImageAttachmentRef, JsonValue, PluginContext, SessionContro
 import type { ToolMode, ToolModeInfo } from "../rows-probe.js";
 import type { SpawnModeInfo, SpawnSetting } from "./spawn-mode.js";
 import type { FsBox } from "../remote-fs.js";
-import { sshRunner } from "../hold.js";
-import type { HoldRecord } from "../hold.js";
+import type { HoldRecord, RunOnBox } from "../hold.js";
 import type { HealHost } from "../session-heal.js";
 import { Translator } from "../translator.js";
 import type { UntrustedFolder } from "./trust.js";
@@ -34,7 +35,14 @@ import type { LoadedImage, LooseMessage, NativeCopies } from "./prompt.js";
 import { CommandRows } from "./lane.js";
 import type { MemoryGate } from "./memory-gate.js";
 import type { IdleTarget, LiveTurn, ResultFrame, TurnRecord, TurnsReply, UltracodeState } from "./turn.js";
+import type { SubagentLink } from "./wake-subagent.js";
 import type { LoadSource } from "./load.js";
+/** A dialog that waits for a person. */
+type OpenInput = {
+    kind: "approval" | "question" | "plan";
+    id: string;
+    since: number;
+};
 /** The LlmAdapter that drives the logged-in Claude Code CLI: it owns the live `claude` processes, bridges dsh's commands and routes into them, and mirrors their transcript back into dsh. */
 export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** The context `apply` mounted this instance with. Read it through `ctx`. */
@@ -57,11 +65,34 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** Sessions whose live keeper or hold belongs to the other dsh on this box, found at adoption;
      *  the boot nudge leaves them to that dsh. */
     foreignSessions: Set<string>;
+    /** Set while the boot pass is still picking up the Claudes that outlived dsh. A turn or a restart
+     *  notice before its end would start a second Claude on a session whose first one still works. */
+    pickingUp?: Promise<void>;
+    /** The transcript reads of `seedSchedules`, one after the other. */
+    private scheduleReads;
     /** dsh's permission preset service, when mounted: the shield's current preset per session. */
     permissionPresets?: PluginContext["permissionPresets"];
+    /** dsh's sandbox policy service, when mounted: the file policy it enforces per session. */
+    sandboxPolicy?: PluginContext["sandboxPolicy"];
+    /** Settles once `sandboxPolicy` is set, on the instance dsh hands it to; undefined elsewhere. */
+    shieldReady?: Promise<void>;
+    /** The abort signal of each session's running dsh turn, also while it waits on a dsh tool and no
+     *  step of it is streaming here: aborted before the turn has ended means it was stopped. */
+    turnSignals: Map<string, AbortSignal>;
+    /** Messages (`steerKey`) by session that a Stop took back before Claude began them. They go out
+     *  with the next prompt, also through a new process: the person may write again an hour later. */
+    takenBack: Map<string, ReadonlySet<string>>;
+    /** Per session cut by a restart, the wait for the notice that continues it. */
+    reattaching: Map<string, Promise<boolean>>;
     processes: Map<string, ClaudeProcess>;
     /** Per session, the timer that continues the task once its usage limit resets. */
-    limitTimers: Map<string, ReturnType<typeof setTimeout>>;
+    /** Sessions a usage limit stopped, waiting for its reset. */
+    readonly limitWaits: LimitWaits;
+    /** The usage last read for those waits, by box: they all fall due together. */
+    limitUsage: Map<string, {
+        at: number;
+        reply: Promise<UsageReply>;
+    }>;
     mcp?: McpBridge;
     /** On the instance that mounts the bridge: settles once `mcp` is set or the mount failed. */
     mcpMounting?: Promise<unknown>;
@@ -87,7 +118,7 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** What a heal needs from dsh, handed over by the session routes; undefined until they load. */
     heal?: HealHost;
     /** Masks secret env values in tool results; undefined when `redactSecrets` is off. */
-    readonly redact: ((s: string) => string) | undefined;
+    readonly redact?: (s: string) => string;
     /** dsh sessions marked temporary with /temporary; on globalThis so a reload keeps them. */
     readonly temporary: Set<string>;
     /** Per-session turn accounting buffer (last 50 turns); keyed by dsh sessionId. Lives on
@@ -117,12 +148,15 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** Holds local spawns while the box is short of memory. Shared by every adapter in this dsh
      *  (each account is one), since they all spawn into the same memory. */
     memoryGate: MemoryGate;
-    /** The model last written to workspace-models.json per cwd, so a turn on the same model writes nothing. */
-    readonly workspaceModelWritten: Map<string, string>;
+    /** The model last written to workspace-models.json per cwd, so a turn on the same model writes
+     *  nothing. Shared by every mount, as the file is: one that knew only its own writes took another
+     *  mount's for its own. The same for the sizes below. */
+    static readonly workspaceModelWritten: Map<string, string>;
     /** The sizes last written to context-sizes.json per cwd, as `key:value` pairs in a fixed order,
      *  so a workspace whose blocks did not change writes nothing. */
-    readonly contextSizesWritten: Map<string, string>;
-    /** Per-session idle watchdog deadline in epoch ms; null means no active arm. */
+    static readonly contextSizesWritten: Map<string, string>;
+    /** Per-session idle watchdog deadline in epoch ms; null once it ended the process, no entry when
+     *  nothing is armed. */
     readonly idleDeadlineMap: Map<string, number | null>;
     /** Per-session kill and warning timers, keyed by session id. */
     readonly idleKillTimers: Map<string, NodeJS.Timeout>;
@@ -137,6 +171,8 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     permissionModes: Map<string, string | null>;
     /** dsh access mode seen on each session's last turn, so the effective mode can be reported. */
     accessModes: Map<string, string | undefined>;
+    /** Provider ids whose boot pass over the waiting messages has begun (`WAITING_SWEPT`). */
+    waitingSwept: Set<string>;
     /** Sessions whose last runtime snapshot said dsh auto-denies every approval ask. */
     approvalsOff: Set<string>;
     /** Callers waiting for the CLI's `control_response` to a request this plugin sent, by request id. */
@@ -581,6 +617,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** dsh session id → what `/ultracode` last asked for, and what the CLI last said about it.
      *  `confirmed` is absent until a read-back lands. Written to `ultracode.json` on every change, so
      *  a session keeps its setting across a dsh restart and a relaunch of its process. */
+    static readonly ultracodeStates: Map<string, UltracodeState>;
+    /** One map for every mount: the default one registers the command, the session's own starts the
+     *  process. */
     readonly ultracode: Map<string, UltracodeState>;
     /** The last write of `ultracode.json`; the next one waits for it. */
     private ultracodeSaved;
@@ -664,6 +703,14 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * find, a scope already disposed, or an unreadable hints store all read as engine mode off.
      */
     sessionConfigOf(sessionId: string | undefined): Promise<ClaudeCodeAdapter["config"]>;
+    /**
+     * What Claude Code adds of its own in this session, so dsh's copy is left out. It loads no
+     * CLAUDE.md under `isolate` and expands no `/skill` line under `verbatimPrompts`. Which skills it
+     * has is asked of this session's own list: the box-wide one is whatever session started last, and
+     * a skill that one had and this session's box or folder has not reached Claude as a bare `/name`.
+     * Before this session's list has come, only a plain local session goes by the box-wide one.
+     */
+    copiesFor(sessionId: string | undefined, cfg: Pick<Config, "isolate" | "verbatimPrompts">, onBox: boolean): NativeCopies;
     /** Whether a stdin line for `sessionId` goes marked as written (`verbatimPrompts`): never for a
      *  slash line naming one of the CLI's commands, which the mark would stop it dispatching. */
     composedFor(sessionId: string | undefined, text: string): boolean;
@@ -703,14 +750,17 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  ponytail: one entry per live session, dropped by `forgetSession` when its process goes. */
     readonly sessionFallbacks: Map<string, FallbackRecord>;
     /** dsh session id → the prompt this session is waiting on, so a background tab can be told. One
-     *  entry per session, set when a prompt opens and cleared when it settles. In memory on purpose:
+     *  entry per session, set when a prompt opens and cleared when the last one settles. In memory on purpose:
      *  a prompt is live state and a restart re-asks.
      *  ponytail: one entry per live session, dropped by `forgetSession` when its process goes. */
-    readonly awaitingInput: Map<string, {
-        kind: "approval" | "question" | "plan";
-        id: string;
-        since: number;
-    }>;
+    readonly awaitingInput: Map<string, OpenInput>;
+    /** Every dialog open per session, oldest first; `awaitingInput` names the newest. Two subagents, or
+     *  two tools of one step, can each have one open. */
+    private readonly openInputs;
+    /** Note a dialog that opened, for the waiting mark and the idle watchdog. */
+    private inputOpened;
+    /** Note that dialog `id` is settled, or with no `id` that none of the session's is open. */
+    private inputSettled;
     /** Whether dsh serves a user-invocable skill named `name` for this agent, user and project roots
      *  both. False when dsh has no skill service or the lookup fails, so the command refuses as before. */
     dshServesSkill(agent: Agent, name: string, signal?: AbortSignal): Promise<boolean>;
@@ -752,6 +802,23 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
         text: string;
     } | undefined;
     /**
+     * Put the commands in dsh's menu at boot, where no init frame has come yet: the plugin's own
+     * three, then the catalog saved on disk. A box where Claude never ran has no catalog and still
+     * needs the three: `/temporary` typed before the first turn went to Claude as a message. The
+     * load answers `[]` on any failure; a failed bridge rejects.
+     *
+     * The catalog goes in from dsh's boot signal, in one tick. dsh lets no page open its event stream
+     * before that signal, so the hundreds of `commands/change` reach nobody, and a tab that was open
+     * across the restart asks for each session's commands once, when it connects again. Not earlier:
+     * every plugin has mounted by then, so a name one of them owns is still seen as taken. A signal
+     * that has already fired (the plugin switched on in a running dsh) means a page may be connected,
+     * and the names go in spaced.
+     */
+    restoreCommands(): Promise<void>;
+    /** Register the plugin's own three commands, each once, and answer dsh's command service;
+     *  undefined when the bridge is off, on a second mount, or before dsh mounts the service. */
+    registerOwnCommands(): PluginContext["commands"];
+    /**
      * Register Claude Code's slash commands (from the CLI's init frame) as dsh `/commands`. The
      * handler hands the line to Claude as the next prompt, where the CLI expands the skill or
      * custom command the way the terminal does; dsh keeps its own command of the same name.
@@ -766,13 +833,32 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * a `commands_changed` bridging at once cannot both claim a name.
      *
      * `fromFrame` is false for a restore (the saved file, or the catalog a hot reload carried): those
-     * names are bridged but not stamped as seen in the saved catalog.
+     * names are bridged but not stamped as seen in the saved catalog. `atOnce` drops the spacing, for
+     * a caller that knows no page is connected.
      */
-    bridgeCommands(names: Array<string>, agent: Agent | undefined, fromFrame?: boolean): Promise<void>;
-    /** The effective mode for a session and the stored override, for the header chip. */
+    bridgeCommands(names: Array<string>, agent: Agent | undefined, fromFrame?: boolean, atOnce?: boolean): Promise<void>;
+    /** What dsh's own services say about a session's access at this moment. Empty when dsh does not
+     *  hold the session or mounts none of them. */
+    private shieldOf;
     /**
-     * The session's dsh access mode right now: the shield's current preset from dsh's own service
-     * when it is mounted (a pick there is live at once), else the last runtime-context snapshot.
+     * The access mode a turn runs under. dsh's services answer first: the same line in the messages
+     * is a copy of theirs, and a turn after a restart may not carry it, since the context of the turn
+     * that was cut is Claude's already and is left out. Before they are mounted a turn waits for
+     * them, for at most `SHIELD_WAIT_MS`. A session nobody can answer for then runs read-only.
+     */
+    private turnAccess;
+    /** `followShield` for every Claude of this mount: one that outlived a hot reload missed what
+     *  moved while no instance was listening. */
+    followShields(): void;
+    /** What dsh's services say this session may do now, undefined while they cannot say: the session
+     *  is not loaded, or the sandbox policy is not mounted yet. A running Claude is only ever moved
+     *  on this answer, never on the access its last turn ran under. */
+    private liveAccess;
+    /** Whether dsh answers this session's approvals itself, with nobody asked. */
+    private asksNobody;
+    /**
+     * The session's dsh access mode right now, from dsh's own services when they are mounted (a pick
+     * there is live at once), else the one its last turn ran under.
      */
     currentAccessMode(sessionId: string): string | null;
     /** The permission mode a session may use now: its stored override on top of the shield's access mode, with the config default as the floor and every mode up to the ceiling allowed. */
@@ -795,6 +881,19 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** The body of `setPermissionMode` without the publish: every return path, refused or applied,
      *  ends in the same event so the capsule reads the mode the process is really in. */
     private applyPermissionMode;
+    /** Ask a running Claude for a mode. Without its yes nobody knows where it is, since a late answer
+     *  may still move it: `askedMode` is emptied then, so the next pick, report or turn asks again
+     *  whatever it wants. One that asked meanwhile has the last word. */
+    private askMode;
+    /**
+     * Move a running Claude to the mode the shield stands for now, for a pick made anywhere in dsh:
+     * a turn in bypassPermissions asks for nothing, so `decide` never sees that the shield moved.
+     * Sent only when the mode dsh wants differs from the one it last asked for, so an event that
+     * changes nothing leaves Claude where it is. A plan mode Claude entered by itself is stricter
+     * than any shield but read-only and is left alone; the CLI's report that it left (`onMode`) comes
+     * back here. Bypass cannot be given to a process not launched in it: the next turn respawns.
+     */
+    followShield(sessionId: string): Promise<void>;
     /**
      * Remember the mode a transcript ran under as the session's override, with no ceiling check and
      * no live switch: the caller is opening a past CLI session in dsh, and `getPermissionMode` clamps
@@ -803,9 +902,10 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      */
     restorePermissionMode(sessionId: string, mode: string): Promise<void>;
     /**
-     * A spec that differs from the live process only by model, effort or both is switched in place,
+     * A spec that differs from the live process only by model, effort or mode is switched in place,
      * so the change keeps the process and its MCP bridge instead of a kill and `--resume`: the model
-     * with `set_model`, the effort with `apply_flag_settings`. Anything else (cwd, mode, session
+     * with `set_model`, the effort with `apply_flag_settings`, the mode with `set_permission_mode`
+     * unless it is bypass, which only a launch gives. Anything else (cwd, session
      * flags) still respawns, and so does a switch the CLI did not make. On success the process
      * carries the new spec and key.
      *
@@ -1027,6 +1127,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** Takes a session's trust card down, without reading anything: the switch went off, or the
      *  session now runs where the check does not apply. */
     private dropTrustCard;
+    /** Whether the session's Claude runs without the person's settings (`isolate`); false for a
+     *  session whose folder is not known, which has no engine config to read. */
+    isolatedSession(sessionId: string): Promise<boolean>;
     /** The session's trust state as the dock asks for it when the session opens, before any turn,
      *  so a Trust there lets the first turn load everything. Runs the same check a spawn would,
      *  from the session's cwd and engine config, without spawning; with the switch off, or under
@@ -1146,6 +1249,10 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  (`list_permission_rules`, `get_hooks_listing`), read-only. Both or neither: the readout is one
      *  section pair and a half-answer would read as an empty half. */
     permissionReadout(sessionId: string): Promise<PermissionReadoutReply>;
+    /** The model the skill report's one-shot names: the live process's, else `titleModel`, else,
+     *  with that left empty, the one the session's log says it runs on here. Undefined leaves the
+     *  CLI's own default: a log that cannot be read, or that names no model of this provider. */
+    skillReportModel(sessionId: string): string | undefined;
     /**
      * The CLI's own context breakdown (`/context` in the TUI) for a session with a live process;
      * answered between turns as well as inside one. 5 s: the CLI replies at once when it reads stdin.
@@ -1171,6 +1278,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * Wire the per-process hooks that outlive any one turn: the suggestion traces and the CLI's
      * session name following into dsh. One place for the spawn, adopt and reattach sites, which
      * carried three copies of the suggestion pair before the title hook made it three triples.
+     * Not every process is hooked again after a hot reload (an SSH hold, a child of dsh), so each
+     * hook asks for the instance mounted at that moment: the one that set it may be gone, and what
+     * it remembers of the session is old.
      */
     hookProcess(proc: ClaudeProcess, sessionId: string): void;
     /**
@@ -1293,7 +1403,8 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     askSideQuestion(sessionId: string, question: string, context?: string, quote?: string): void;
     /** Save (or clear, when the text is blank) an opening prompt for a session or for `default`. */
     setStarter(key: string, text: string | undefined): void;
-    /** Persist a session's aside ring to disk so an answer survives a restart, eviction or hot reload. */
+    /** An answer or a dismissal changed a session's aside ring: save it, so it survives a restart,
+     *  eviction or hot reload, and tell the session's tabs, whose own read is 30 s apart. */
     persistAsides(sessionId: string): void;
     /** Inline tool text unless the Settings switch, or failing that the config, asks for rows. */
     toolsInline(): boolean;
@@ -1363,6 +1474,11 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * keeps its own login, which is what a second instance is for.
      */
     localEnvOverride(firstParty?: boolean, window?: number, routed?: boolean, isolate?: boolean): Record<string, string> | undefined;
+    /** Masks the secrets this plugin itself puts in a Claude's environment, which dsh's own does not
+     *  hold. Looked up on every use: the bridge starts after the constructor, and a login can change
+     *  while a session runs. Every box's token counts, since a workspace on an SSH box runs under the
+     *  default mount with that box's login. */
+    private maskHanded;
     /** What a `claude` started on `host` is handed: the box's panel login, withheld from a turn
      *  proven to go to a router there (as `localEnvOverride` does here), and the spec's window. */
     private farEnv;
@@ -1378,14 +1494,24 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * handle through its stderr and exit, as a local spawn error would.
      */
     holdOn(host: string, cwd: string, sessionId: string, spec: ClaudeProcessSpec, command: string, args: Array<string>): SubprocessHandle;
-    /** Attach to a hold and keep its record's offset current (at most once a second). */
-    attachHold(run: ReturnType<typeof sshRunner>, record: HoldRecord): SubprocessHandle;
+    /** What runs a hold's scripts on `host`: ssh. A field so a test can play the box. */
+    runnerFor: (host: string) => RunOnBox;
+    /** Write a hold's record under `key`. A failure (a full disk here) is logged: unhandled, it would
+     *  end dsh, and all it costs is a line shown or sent again after a restart. */
+    private keepHold;
+    /** Attach to a hold and keep its record current: at once for a message to Claude, which a box out
+     *  of reach leaves nowhere else, and at most once a second for the rest. */
+    attachHold(run: RunOnBox, record: HoldRecord): SubprocessHandle;
     /**
      * At boot, reattach to the holds this instance left on SSH boxes. A hold whose cli has ended
      * delivers its exit line at once and drops itself; one still running is registered like an
      * adopted keeper, with the same wake and bridge reconnect.
      */
     adoptHolds(): Promise<void>;
+    /** Whether a keeper directory with a spec and no record belongs to a keeper still coming up:
+     *  another dsh's, or one a process of this dsh waits for (a hot reload during its start), or the
+     *  server of this same profile (`keeperHolder`). One of a dsh that is gone is not: nobody would send its Claude the prompt. */
+    private isStarting;
     /**
      * At boot, reattach to keepers whose Claude process is still alive (a dsh restart left them
      * running) and register them as this instance's processes. One with output waiting gets a
@@ -1395,18 +1521,30 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * in case the holder was a dsh still shutting down for a restart.
      */
     adoptKeepers(only?: Set<string>): Promise<Set<string>>;
+    /** The pass itself. `picked` runs once only folders of ended Claudes are left: a busy day leaves
+     *  hundreds, and clearing them can take a minute on a loaded computer. */
+    private adoptPass;
     /** Every `everyMs` for `tries` looks, adopt the keepers a boot pass left to another live dsh once
      *  that dsh has exited: a restart whose old server was still shutting down when this one booted.
      *  Stops when this instance's scope is disposed, so a short-lived second dsh (`dsh web --help`)
      *  never comes back for them. Keepers whose holder outlives the minute stay theirs. */
     readoptLeft(left: Set<string>, everyMs?: number, tries?: number): Promise<void>;
+    /** Claude outlived dsh and has written nothing since: what was cut may be a notice that dsh had
+     *  queued and not started. Answers whether one was there and runs now. */
+    private startWaiting;
+    /** Mark a session whose notice was just sent, as its turn will: dsh can go down before that turn
+     *  starts, and then only the mark makes the next dsh look at the session again. */
+    private markWaiting;
+    /** Take a session's mark out of the busy file: no turn of it is running. */
+    private markIdle;
     /** The busy file as this instance's first adoption found it, read once and kept. The boot resume
      *  takes the file at 10 s, while `readoptLeft` keeps adopting for a minute; a fresh read on a
      *  later pass would find it empty and leave a turn that was running at shutdown un-woken. */
     busyAtBoot(): Promise<ReadonlySet<string>>;
     private bootBusy;
     /** After a boot reattach: a session whose turn was running when the last dsh went down (its busy
-     *  mark is still set) is woken with the reconnect notice to show what it did meanwhile. One whose
+     *  mark is still set) is woken with the reconnect notice to show what it did meanwhile, or with
+     *  the restart notice when its Claude never got the prompt. One whose
      *  turn had ended, by a Stop, an abort or on its own, gets no "continue": a wake here opened a
      *  turn nobody asked for (2026-11-16: a subagent its parent had interrupted resumed its cancelled
      *  task). A reply Claude finished on its own in the gap (a background task done, answered) is
@@ -1414,12 +1552,44 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  also fires on the replay, but before dsh's agent is up, and does not retry. Anything else it
      *  queued is read by the next turn. `interrupted` is read before the boot resume clears the file. */
     reattachWake(proc: ClaudeProcess, sessionId: string, interrupted: ReadonlySet<string>): void;
+    /**
+     * dsh threw a session's waiting messages away. When it did so because it is closing the session's
+     * agent, on its way down or to unload it, write down which, for the next load. A row a person
+     * deleted, or a cancel that means the queue too, finds the agent open and stays thrown away. A
+     * steer Claude was handed already is not waiting, and this plugin's own notices are said anew.
+     *
+     * Messages behind a running turn or a compaction would have run by themselves. Behind a Stop
+     * they would not: those are `parked`, and go back without starting anything.
+     */
+    private keepWaiting;
+    /** At boot: put back what waited in each session when dsh went down (`keepWaiting`). */
+    restoreWaiting(everyMs?: number, tries?: number): Promise<void>;
+    /** One session's share of `restoreWaiting`: behind the notice that continues its cut turn, once
+     *  dsh has its agent. After `tries` looks the entry is left where it is: the session may belong
+     *  to another dsh on this state folder, or be archived for now, and its age removes it. A
+     *  subagent's agent comes back only through its parent. */
+    private restoreWaitingIn;
+    /** Keep the list of a session's running dsh jobs (`lost-jobs.ts`) in step with dsh's log. A job
+     *  dsh ends because it closes the session stays on it: nobody is told of that one. */
+    private followJob;
+    /** How long dsh has to outlive a job a signal ended before that job counts as reported. */
+    killedJobMs: number;
+    /** Cross off a job a signal ended, unless its session is closing: then it stays to be told. */
+    private forgetKilled;
+    /** At boot: tell each session which of its dsh jobs went down with the last dsh. */
+    tellLostJobs(everyMs?: number, tries?: number): Promise<void>;
+    /** One session's share of `tellLostJobs`, behind the notice that continues its cut turn. One that
+     *  was stopped gets the message in its queue, where it starts nothing; a stopped subagent dsh has
+     *  not loaded gets it at its next load. Told or not, no job is started again. */
+    private tellLostJobsIn;
     /** Every 2 s for a minute: a reply waiting in an adopted process's queue opens a dsh turn, and the
      *  answer says whether a turn took it (that wake, or a prompt that got there first). A
      *  `system` notice on its own is no reply and wakes nobody; the next turn reads it. The one
      *  notice that wakes is `task_notification`, a background task that finished while dsh was away.
-     *  `ready` narrows what counts as worth a wake (default: any turn output). */
-    drainAdopted(proc: ClaudeProcess, sessionId: string, everyMs?: number, tries?: number, text?: string, ready?: () => boolean): Promise<boolean>;
+     *  `ready` narrows what counts as worth a wake (default: any turn output). `turnsBefore` is the
+     *  count of turns this dsh had read from the process: 0 right after a restart, where the idle wake
+     *  can be done before the first look. */
+    drainAdopted(proc: ClaudeProcess, sessionId: string, everyMs?: number, tries?: number, text?: string, ready?: () => boolean, turnsBefore?: number): Promise<boolean>;
     /** Whether the scope `apply` mounted this instance in is still live; false once a hot reload or
      *  a toggle disposed it, while a step it was streaming may still be running. */
     scopeActive(): boolean;
@@ -1483,6 +1653,10 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * is cleared, since no turn started to clear it.
      */
     admitSpawn(id: string, signal?: AbortSignal): Promise<void>;
+    /** Wait until the boot pass has found the Claudes that outlived dsh. A Stop ends the wait and
+     *  throws as an aborted turn does. Called only while a pass runs: an await with nothing to wait
+     *  for would let a revive slip in between a turn's look at its process and its spawn. */
+    pickedUp(pass: Promise<void>, signal?: AbortSignal): Promise<void>;
     /** Reuse the session's process when its spec still matches; otherwise replace it. */
     acquire(options: SessionOptions, forceFresh?: boolean): Promise<Acquired>;
     /**
@@ -1571,8 +1745,11 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
         agent: Agent;
         how: string;
     } | undefined>;
-    /** Drop processes idle past processIdleMs, then keep the live count under maxProcesses by
-     *  killing the longest-idle ones that are not mid-turn. Called before each spawn. */
+    /** Sessions whose wake has said that it waits for dsh's session controller. */
+    private readonly controllerAwaited;
+    /** Trace a wake that found no agent. Until dsh mounts its session controller (a minute into a busy
+     *  boot) that is only a wait, tried again every two seconds: said once per session. */
+    private noteNoAgent;
     /** Live processes belonging to this mount; the registry is shared across mounts. */
     ownProcessCount(): number;
     /**
@@ -1587,6 +1764,10 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     forgetSession(sessionId: string): void;
     /** The session id inside a registry key this adapter owns. */
     private ownSessionId;
+    /** Whether Claude is in the middle of a turn that dsh has none open for, as after a restart until
+     *  the session is continued: its command may print nothing for minutes. Believed for as long as an
+     *  idle process is kept, so an end nobody saw does not keep it for good. */
+    private inOwnTurn;
     /**
      * Whether a settled process still does work no turn shows: a background task (a
      * `run_in_background` Bash, a background subagent) runs while the CLI writes nothing, and a
@@ -1615,6 +1796,14 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** Reap the idle, then kill the longest-idle settled processes until a spawn fits under
      *  maxProcesses. Before each spawn only: the cap is room for the next process, not a target. */
     evict(): void;
+    /** `messages` without a prompt that was stopped before it drew a reply. dsh lists it again beside
+     *  whatever comes next, and an aside or a terminal's turn must not start that work again. */
+    private withoutStopped;
+    /** `messages` with what a Stop took back placed after the last reply, where the next prompt is
+     *  read from: Claude's own turn may have spoken before the Stop, and dsh logs that as a reply to
+     *  them. A turn dsh opened only to show Claude's output leaves them out, so it does not start the
+     *  stopped work. A message no longer in the session (rewound) stays gone. */
+    private withTakenBack;
     /**
      * How this dsh request continues the session's Claude process, if at all:
      * - `relay`: parked on relayed tool call(s) and dsh brought every result: answer them, keep going.
@@ -1660,8 +1849,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * silence is the person's, and stepping away for an hour killed Claude along with the dialog. Shortly before the kill (60 s, or half the
      * timeout when it is under 120 s) a warning event is queued on the process so the turn loop draws
      * a countdown row; `warn: false` skips that for the aux stream, whose loop has no reasoning lane.
+     * A wait longer than a timer holds is cut to the longest one that fits.
      */
-    armIdle(key: string, proc: IdleTarget, warn?: boolean, timeoutMs?: number): void;
+    armIdle(key: string, proc: IdleTarget, warn?: boolean, waitMs?: number): void;
     /** Stop the watchdog for a stream: the turn ended, or a tool is running and silence is expected. */
     clearIdle(key: string): void;
     /** Push a stream's deadline out by one full timeout; false when nothing is armed under `key`. */
@@ -1671,8 +1861,24 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * ran on is the one whose probe was wrong, so the denial is recorded against that box. */
     dropRejectedFlag(proc: ClaudeProcess, options: SessionOptions): boolean;
     /** Ask the CLI to stop what it is running; it answers with a result and stays alive. False when
-     *  the request could not be written. */
+     *  the request could not be written. With `over`, the CLI has already sent its turn's result: an
+     *  idle CLI answers an interrupt with no result at all (probed on 2.1.355), so none is owed, and
+     *  waiting for one swallowed the next background reply's wake. */
     private interruptCli;
+    /** On a Stop: ask the CLI for this turn's prompt back when Claude has not begun it. An interrupt
+     *  stops only what runs, so a prompt just written, or behind a turn of Claude's own, outlived it
+     *  and was answered after the Stop (probed on 2.1.250 and 2.1.357). Given up by the CLI, its
+     *  messages go out with the next prompt. Nothing happens on a CLI that keeps the prompt: the
+     *  interrupt then ends it like any other. */
+    private takeBackPrompt;
+    /** The finish a step sends: a failure after text is held for the turn's end (`failed-step.ts`). A
+     *  refusal reported as a failure is not: that text is never to be shown to a model. */
+    private finishOf;
+    /** Pass a Stop on to Claude while dsh runs a tool for a turn Claude began on its own: no step reads
+     *  then, so `onAbort` is not there to hear it. In a prompt's own turn nothing is sent: Claude waits
+     *  for the tool's answer, and the next message brings it. A CLI that does not report where the
+     *  prompt stands counts as in the prompt's turn. */
+    private stopDuringTool;
     /** Why a turn that neither finished nor parked ended. */
     endReason(proc: ClaudeProcess, options: SessionOptions, idle: boolean): FinishReason;
     /** The persistent turn loop: drive one session's turn end to end. Stream the chunks, relay
@@ -1684,16 +1890,31 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  session events, across a restart too. Source-agnostic: works for dsh's own todo tool.
      *  Scans from the tail and stops at the newest list, so a long session pays a few events, not all. */
     restoreTodos(sessionId: string): void;
-    /** A usage limit ended the session's turn: once it resets (plus a grace), drop the continue
-     *  notice through the same path a restart uses. Persisted so a restart re-arms it. */
-    armLimitWait(sessionId: string, resetAt: number, atLeastMs?: number): void;
+    /** The subagents that go on by themselves, when a prompt came before this lead's own notice after a
+     *  usage limit, or after the API throttled them and not their lead. The first thing a lead hears
+     *  then is that they failed, and it would hand out their work again. */
+    private childrenGoingOn;
+    /** The lead's prompt is on its way with `childIds` named, so no later notice names them again. Not
+     *  sooner: a prompt that found no Claude goes out a second time and has to name them too. */
+    private childrenNamed;
+    /** The waits of the instance mounted now. A step can outlive a reload, and a wait armed on the
+     *  replaced instance would never end. */
+    private currentLimitWaits;
+    /** What the waits for a usage reset ask of this adapter (`LimitWaits`). */
+    private limitHost;
+    /** The plan usage of the box a session runs on, read at most once a minute for all of them. */
+    usageForLimit(sessionId: string): Promise<UsageReply>;
+    /** Have Claude renew the login of the box this session runs on. */
+    private renewLogin;
+    /** The model the session's next request runs on; undefined when dsh has not loaded it. */
+    private limitModel;
     /** The wait fired. Two things may have changed meanwhile: the session may have been rerouted
      *  to another provider (then the notice would reach a model the limit never touched), and the
      *  account may still be capped (another window, another login, a moved reset). Check both
      *  before the notice goes out; a probe that cannot answer lets the wake try. Extra usage turned
      *  on meanwhile needs no detection: a prompt cancels the wait, and once Claude runs, its own
      *  rate_limit_event says whether credits cover the overflow. */
-    continueAfterLimit(sessionId: string, probe?: typeof readUsage): Promise<void>;
+    continueAfterLimit(sessionId: string, probe?: () => Promise<UsageReply>, holds?: () => boolean): Promise<LimitOutcome>;
     /** The provider a session runs on, resolved the way dsh's session controller does: the newest
      *  pick in its log, else the provider its last request ran on, else the box's default model.
      *  Undefined when the session cannot be read; the default is not guessed then, because
@@ -1706,8 +1927,6 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  read of its log both `sessionProvider` and `modelSwitchPending` make. Undefined without the
      *  session; throws when it cannot be read. */
     private sessionRoutes;
-    /** Cancel and forget a session's limit-wait timer, if any, so a usage reset does not fire it twice. */
-    clearLimitWait(sessionId: string): void;
     /** Claude Code's summary for the compaction whose boundary reported `preTokens`, read from the
      *  transcript the CLI writes it into (`src/compact-summary.ts`). Read twice, 700 ms apart: the
      *  boundary frame can reach stdout before the row is flushed. Undefined with no transcript, no
@@ -1756,20 +1975,14 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** The parent of a subagent's session, and whether a restart notice already waits in its inbox;
      *  undefined for any other session (a fork carries a parent too, but dsh resumes it like any
      *  root). Read from the live session when dsh holds it, else from the log without loading it. */
-    subagentLink(sessionId: string): Promise<{
-        parentId: string;
-        noticePending: boolean;
-    } | undefined>;
+    subagentLink(sessionId: string): Promise<SubagentLink | undefined>;
     /** Wake a subagent's session through its parent. dsh resumes a subagent only through subagent
      *  routing (`resolveAgent` refuses one: "owned by subagent routing"), so the notice goes as a
      *  message from the exact live parent, which cold-resumes the child from its log on the child's
      *  own model and preset. The child reports back to that parent when it finishes, as it would
      *  have without the restart. `extra`, when given, rides as a second text block in the same
      *  message (the finished-task line beside a wake notice). */
-    wakeThroughParent(sessionId: string, child: {
-        parentId: string;
-        noticePending: boolean;
-    }, text: string, extra?: string): Promise<boolean>;
+    wakeThroughParent(sessionId: string, child: SubagentLink, text: string, extra?: string): Promise<boolean>;
     /** Send `texts` to a subagent's session as a message from its parent, one text block each,
      *  loading the parent first when dsh had dropped it. False, with the reason noted, when it could
      *  not be sent. */
@@ -1804,3 +2017,4 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  rather than asked, since nobody is watching a side call. */
     oneShot(options: GenerateOptions<string>): AsyncGenerator<StreamChunk>;
 }
+export {};

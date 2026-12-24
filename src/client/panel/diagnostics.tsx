@@ -22,6 +22,7 @@ import {
   resumeCommand,
   saveBlob,
   errorText,
+  shownError,
 } from "../shared.js";
 import type { ClientCtx } from "../shared.js";
 import { checkContract, contractMisses, contractSummary } from "../contract.js";
@@ -399,6 +400,8 @@ export function DiagnosticsBody({
   // A session nobody has prompted yet has no process to ask about its servers.
   const mcp = running && !hasRunTurn(ctx, sessionId) ? NOT_RUNNING : mcpReply;
   const [reconnecting, setReconnecting] = useState<string | null>(null);
+  // The server whose Reconnect was refused, and why; no name while none was.
+  const [refused, setRefused] = useState({ name: "", why: "" });
   const [audit, setAudit] = useState<Array<DeniedTurn> | null>(null);
   const [auditError, setAuditError] = useState("");
   const [permissions, setPermissions] = useState<PermissionsReply | null>(null);
@@ -407,7 +410,7 @@ export function DiagnosticsBody({
   const [doctorOutput, setDoctorOutput] = useState<string | null>(null);
   const [doctorError, setDoctorError] = useState("");
   const [doctorBusy, setDoctorBusy] = useState(false);
-  const switches = useFeatureSwitches(cwd);
+  const switches = useFeatureSwitches(ctx, sessionId, cwd);
 
   /** Reads the session's MCP servers from its process. Never rejects: a failure is the reply. */
   const loadMcp = useCallback(
@@ -499,16 +502,30 @@ export function DiagnosticsBody({
     };
   }, [running, sessionId]);
 
+  /** Asks Claude to connect one server again. Never rejects: a refusal is the row's note. */
   const reconnect = async (serverName: string) => {
     setReconnecting(serverName);
+    setRefused({ name: "", why: "" });
 
     try {
-      await fetch(`${ROUTE}/mcp-servers/reconnect`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ session: sessionId, name: serverName }),
-      });
+      const r = await readJson<{ ok: boolean; error?: string }>(
+        await fetch(`${ROUTE}/mcp-servers/reconnect`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ session: sessionId, name: serverName }),
+        }),
+      );
+
+      if (!r.ok) {
+        setRefused({
+          name: serverName,
+          why: shownError(r.error ?? t("panel.plugins.actionFailed")),
+        });
+      }
+
       await loadMcp();
+    } catch (error) {
+      setRefused({ name: serverName, why: errorText(error) });
     } finally {
       setReconnecting(null);
     }
@@ -554,7 +571,7 @@ export function DiagnosticsBody({
         setDoctorOutput(r.out ?? "");
       }
     } catch (error) {
-      setDoctorError(error instanceof Error ? error.message : String(error));
+      setDoctorError(errorText(error));
     } finally {
       setDoctorBusy(false);
     }
@@ -580,7 +597,7 @@ export function DiagnosticsBody({
         `claude-${data.session.claudeId.slice(0, 8)}.md`,
       );
     } catch (error) {
-      setRowNote(error instanceof Error ? error.message : String(error));
+      setRowNote(errorText(error));
     }
   };
 
@@ -683,7 +700,11 @@ export function DiagnosticsBody({
                 >
                   {rowNote === "Copied" ? t("copied") : t("panel.diag.copyResume")}
                 </button>
-                {rowNote !== "" && rowNote !== "Copied" && <span style={errText}>{rowNote}</span>}
+                {rowNote !== "" && rowNote !== "Copied" && (
+                  <span role="alert" style={errText}>
+                    {rowNote}
+                  </span>
+                )}
               </div>
             </>
           )}
@@ -789,10 +810,16 @@ export function DiagnosticsBody({
                   ? t("panel.diag.bypassDisabled", { scope: switches.bypassDisabled.scope })
                   : t("panel.diag.bypassAllowed")}
               </div>
-              <div style={{ color: switches.checkpointingDisabled ? T.err : undefined }}>
-                {switches.checkpointingDisabled
-                  ? t("panel.diag.checkpointsOff")
-                  : t("panel.diag.checkpointsOn")}
+              <div
+                style={{
+                  color: switches.checkpointingDisabled || switches.isolated ? T.err : undefined,
+                }}
+              >
+                {switches.isolated
+                  ? t("panel.diag.checkpointsIsolated")
+                  : switches.checkpointingDisabled
+                    ? t("panel.diag.checkpointsOff")
+                    : t("panel.diag.checkpointsOn")}
               </div>
               <div>
                 {t("panel.diag.usageLimit", {
@@ -819,7 +846,7 @@ export function DiagnosticsBody({
           ) : mcp === null ? (
             <span style={stateText}>{t("loading")}</span>
           ) : !mcp.ok ? (
-            <span style={errText}>{mcp.error}</span>
+            <span style={errText}>{shownError(mcp.error)}</span>
           ) : mcp.servers.every((s) => s.status === "connected") ? (
             <span style={{ ...meta, padding: "2px 0", fontSize: 12 }}>
               {mcp.servers.length === 0 ? t("panel.mcp.none") : t("panel.diag.allConnected")}
@@ -843,6 +870,11 @@ export function DiagnosticsBody({
                     <span style={{ ...meta, marginLeft: 6 }}>{mcpStatusLabel(s.status)}</span>
                     {s.error && (
                       <div style={{ color: T.err, fontSize: 11, marginTop: 2 }}>{s.error}</div>
+                    )}
+                    {refused.name === s.name && refused.why !== s.error && (
+                      <div role="alert" style={{ color: T.err, fontSize: 11, marginTop: 2 }}>
+                        {refused.why}
+                      </div>
                     )}
                   </span>
                   <button
@@ -964,7 +996,9 @@ export function DiagnosticsBody({
               {doctorBusy ? t("panel.diag.running") : t("panel.diag.runDoctor")}
             </button>
             {doctorError && (
-              <div style={{ color: T.err, fontSize: 12, marginTop: 4 }}>{doctorError}</div>
+              <div role="alert" style={{ color: T.err, fontSize: 12, marginTop: 4 }}>
+                {doctorError}
+              </div>
             )}
             {doctorOutput && (
               <pre

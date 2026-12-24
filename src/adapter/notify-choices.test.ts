@@ -255,6 +255,44 @@ const req = (id: string, event: NotifyRequest["event"]): NotifyRequest => ({
   assert.equal(explicit.webhook, "ok", "https://host:443 is the saved host");
 }
 
+// `https://user:password@host/topic` is how a password-protected ntfy is often written. fetch refuses
+// such an address and quotes it, password included, so the pair travels as a header instead.
+{
+  const dir = await mkdtemp(join(tmpdir(), "omc-notify-basic-"));
+  const seen: Array<string> = [];
+
+  /** A stand-in fetch: the first address answers with a move on its own host, the second takes it. */
+  const fake: typeof fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : new Request(input).url;
+    seen.push(`${url} ${new Headers(init?.headers).get("authorization")}`);
+
+    return seen.length === 1
+      ? new Response(null, { status: 307, headers: { location: "/moved" } })
+      : new Response(null, { status: 200 });
+  };
+
+  const note: Note = { event: "finished", session: "s", title: "T", message: "M" };
+  await writeNotifyConfig(dir, { webhookUrl: "https://me:p%40ss@hook.example/t", openUrl: null });
+  const sent = await deliver(dir, note, () => {}, fake);
+  const basic = `Basic ${Buffer.from("me:p@ss").toString("base64")}`;
+  assert.equal(sent.webhook, "ok");
+  assert.deepEqual(seen, [
+    `https://hook.example/t ${basic}`,
+    `https://hook.example/moved ${basic}`,
+  ]);
+
+  // A bare `%` is a password people really have; it is no escape, so it goes out as written.
+  await writeNotifyConfig(dir, {
+    webhookUrl: "https://m%C3%A9:100%pw@hook.example/t",
+    openUrl: null,
+  });
+  assert.equal((await deliver(dir, note, () => {}, fake)).webhook, "ok");
+  assert.equal(
+    seen.at(-1),
+    `https://hook.example/t Basic ${Buffer.from("mé:100%pw").toString("base64")}`,
+  );
+}
+
 // What leaves the box has tokens masked, whatever `redactSecrets` says: the title and the detail
 // both reach the webhook's `title`, `message` and `detail` and the push body.
 {
@@ -292,6 +330,16 @@ const req = (id: string, event: NotifyRequest["event"]): NotifyRequest => ({
   // A token-shaped folder name is masked like the title.
   const gh = `ghp_${"a".repeat(36)}`;
   assert.ok(!noteFor("finished", "s", "T", undefined, undefined, `/w/${gh}`).title.includes(gh));
+
+  // Only the start of a long reply is masked, since 200 characters of it are shown. A secret that
+  // straddles that point goes whole, also when a masked key before it moves it into the 200.
+  const key = `-----BEGIN PRIVATE KEY-----${"A".repeat(3950)}-----END PRIVATE KEY-----`;
+  const jwt = `eyJ${"a".repeat(60)}.eyJ${"b".repeat(60)}.${"c".repeat(60)}`;
+  assert.equal(
+    noteFor("question", "s", "T", undefined, `${key} then ${jwt} end`).detail,
+    "<private key> then",
+  );
+  assert.equal(noteFor("question", "s", "T", undefined, "。".repeat(9000)).detail?.length, 200);
 
   // Cuts fall between code points, never inside a surrogate pair.
   const emoji = "😀".repeat(300);

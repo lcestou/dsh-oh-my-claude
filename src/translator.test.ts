@@ -12,7 +12,7 @@ import {
 import type { LiveTask, HookRun } from "./translator.js";
 import type { PluginLoadError } from "./plugins.js";
 import type { FallbackRecord } from "./translator.js";
-import type { ClaudeContentBlock, ClaudeStreamPartial } from "./process.js";
+import type { ClaudeContentBlock, ClaudeEvent, ClaudeStreamPartial } from "./process.js";
 import type { ContentBlock, StreamChunk } from "@deepseek-ai/dsh-llm";
 
 /** The block the last chunk closes, or undefined when the last chunk closes none. */
@@ -915,3 +915,101 @@ console.log("translator plugin-warnings ok");
   assert.equal(other.length, 0);
   console.log("translator test gate line ok");
 }
+
+// A Claude Code update that gives a field another type costs that frame and one log line, not the
+// turn; the frame that ends a turn is never skipped.
+{
+  const logged: Array<string> = [];
+  const t = new Translator({ log: (_level, msg) => logged.push(msg) });
+
+  const moved: ClaudeEvent = JSON.parse(
+    '{"type":"system","subtype":"informational","content":[{"type":"text","text":"new shape"}]}',
+  );
+
+  assert.deepEqual(t.translate(moved), []);
+  assert.deepEqual(t.translate(moved), []);
+  assert.equal(logged.length, 1, "logged once");
+  assert.match(logged[0] ?? "", /could not read .*"system informational"/);
+  assert.equal(
+    blockText(
+      lastBlock(
+        t.translate({
+          type: "assistant",
+          message: { content: [{ type: "text", text: "the answer" }] },
+        }),
+      ),
+    ),
+    "the answer",
+    "what follows is still shown",
+  );
+  console.log("translator odd frame ok");
+}
+
+// A connection lost while a tool call was being written: the CLI (2.1.355) closes the message with
+// message_stop alone, never the block, and starts a new message whose blocks count from 0 again. A
+// text block at the cut call's index used to draw that call, half its arguments and no result.
+{
+  const drawn: Array<string> = [];
+
+  const cut = new Translator({
+    onToolCall: (id) => drawn.push(id),
+    onToolResult: () => {},
+  });
+
+  const se = (event: ClaudeStreamPartial) => cut.translate({ type: "stream_event", event });
+
+  const half = (index: number, id: string, name: string) => {
+    se({ type: "content_block_start", index, content_block: { type: "tool_use", id, name } });
+    se({
+      type: "content_block_delta",
+      index,
+      delta: { type: "input_json_delta", partial_json: '{"comm' },
+    });
+  };
+
+  se({ type: "message_start", message: { id: "m1" } });
+  half(0, "cut-bash", "Bash");
+  half(1, "cut-dsh", "mcp__dsh__subagent");
+  se({ type: "message_stop" });
+  se({ type: "message_start", message: { id: "m2" } });
+
+  for (const index of [0, 1]) {
+    se({ type: "content_block_start", index, content_block: { type: "text" } });
+    se({ type: "content_block_delta", index, delta: { type: "text_delta", text: "again" } });
+    se({ type: "content_block_stop", index });
+  }
+
+  assert.deepEqual(drawn, [], "a call cut before its end is never drawn");
+  assert.deepEqual(cut.relayableIds(), [], "and no relay batch waits for one");
+  console.log("translator cut tool call ok");
+}
+
+// An Edit's diff rides its result: dsh drops the one it draws while the call runs. An edit that only
+// deletes, or one that fills an empty file, has an empty side and still is one.
+for (const [old_string, new_string] of [
+  ["gone\n", ""],
+  ["", "first\n"],
+]) {
+  const metas: Array<unknown> = [];
+
+  const t = new Translator({
+    onToolCall: () => 1,
+    onToolResult: (_id, _text, _isError, meta) => void metas.push(meta),
+  });
+
+  const input = { file_path: "/x/y.ts", old_string, new_string };
+
+  t.translate({
+    type: "assistant",
+    message: { id: "m1", content: [{ type: "tool_use", id: "e1", name: "Edit", input }] },
+  });
+  t.translate({
+    type: "user",
+    message: { content: [{ type: "tool_result", tool_use_id: "e1", content: "ok" }] },
+  });
+  assert.deepEqual(metas, [
+    { diffs: [{ path: "/x/y.ts", oldText: old_string, newText: new_string }] },
+  ]);
+}
+
+console.log("translator empty-sided edit ok");

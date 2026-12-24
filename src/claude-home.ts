@@ -10,8 +10,8 @@
 //
 // A symlink that has become a real file is the one thing that can fork: the CLI replaced the file
 // rather than writing through the link (a temp file plus a rename does exactly that). The next
-// build copies such a file back over the real one, keeping a `.bak`, and restores the link, so
-// the real `~/.claude` stays the box's single source of truth for the login and the settings.
+// build copies such a file back over the real one, or drops it when the real one was written
+// later, keeping the loser as a `.bak`, and restores the link, so the real `~/.claude` stays the box's single source of truth for the login and the settings.
 import {
   copyFileSync,
   existsSync,
@@ -20,6 +20,7 @@ import {
   readdirSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -94,7 +95,8 @@ export function buildMirror(
 
   for (const name of repair) {
     // The CLI replaced the link with a file of its own, so that file, not the real one, holds
-    // what it last wrote. Put it back where the rest of the box reads it, then relink.
+    // what it last wrote. Put it back where the rest of the box reads it, then relink. Unless the
+    // real one was written later (settings edited, a login in a terminal): then that one stays.
     const from = join(mirror, name);
     const to = join(realHome, name);
 
@@ -104,10 +106,22 @@ export function buildMirror(
         continue;
       }
 
-      copyFileSync(to, `${to}.bak`);
-      renameSync(from, to);
+      const stale = statSync(to).mtimeMs > lstatSync(from).mtimeMs;
+
+      if (stale) {
+        renameSync(from, `${to}.bak`);
+      } else {
+        copyFileSync(to, `${to}.bak`);
+        renameSync(from, to);
+      }
+
       symlinkSync(to, from);
-      log("info", `claude home mirror: ${name} had forked; copied back over ${to} (.bak kept)`);
+      log(
+        "info",
+        stale
+          ? `claude home mirror: ${name} had forked; ${to} is newer and stays (the fork is its .bak)`
+          : `claude home mirror: ${name} had forked; copied back over ${to} (.bak kept)`,
+      );
     } catch (error) {
       log("warn", `claude home mirror: could not repair ${name}: ${String(error)}`);
     }

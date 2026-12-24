@@ -66,7 +66,7 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
       const folded = foldTranscript(body.text);
 
       if (folded.turns.length === 0) {
-        return json(res, 400, { error: "not a Claude Code transcript" });
+        return json(res, 400, { error: serverText("notTranscript") });
       }
 
       // An id that is already here would overwrite a live session's record, so a clash
@@ -123,7 +123,7 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
 
         return read === null
           ? json(res, 404, { error: "not found" })
-          : json(res, 200, { text: read.text });
+          : json(res, 200, { text: read.text, mtime: read.mtimeMs });
       }
 
       if (req.method === "PUT") {
@@ -131,10 +131,10 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
           return json(res, 400, { error: "text required" });
         }
 
-        await writeAt(box, path, body.text);
+        const written = await writeWithBackup(box, path, body.text, mtimeOf(body));
         log("info", `memory ${name} saved (${body.text.length} chars)`);
 
-        return json(res, 200, { ok: true });
+        return json(res, 200, { ok: true, ...written });
       }
 
       if (req.method === "DELETE") {
@@ -183,7 +183,7 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
 
       if (name === undefined || !validSkillName(name)) {
         return json(res, 400, {
-          error: "A skill name is lowercase letters, digits and hyphens, e.g. my-skill.",
+          error: serverText("skillName"),
         });
       }
 
@@ -191,20 +191,32 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
       // Outside a remote workspace a box session can run in the box's home, where a project skill
       // would land among the user's own. Settings refuse a project write there for the same reason.
 
-      if (boxOf(url).sshHost && scope === "project" && workspaceAt(cwd) === undefined) {
+      const workspace = workspaceAt(cwd);
+
+      if (boxOf(url).sshHost && scope === "project" && workspace === undefined) {
         return json(res, 400, { error: serverText("projectSkillNotOnBox") });
       }
 
       const { box, cwd: at } = await targetOf(url, cwd);
+
+      if (scope === "project" && workspace !== undefined && at !== workspace.remoteCwd) {
+        return json(res, 400, {
+          error: serverText("workspaceFolderMissing", {
+            folder: workspace.remoteCwd,
+            host: workspace.host,
+          }),
+        });
+      }
+
       const target = skillTargetPath(scope, name, await claudeHomeOf(box), at ?? undefined);
 
       if (target === null) {
-        return json(res, 400, { error: "project skills need a workspace open" });
+        return json(res, 400, { error: serverText("skillNeedsWorkspace") });
       }
 
       if ((await readTextAt(box, target)) !== null) {
         return json(res, 409, {
-          error: `A skill called ${name} already exists in ${scope} skills.`,
+          error: serverText(scope === "user" ? "skillExistsUser" : "skillExistsProject", { name }),
         });
       }
 
@@ -222,7 +234,7 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
     // /instructions/file is: a path the listing does not name is refused, and a plugin
     // skill cannot be written.
     if (url.pathname === `${ROUTE_PREFIX}/skills/file`) {
-      const body = req.method === "GET" ? {} : await readBody(req);
+      const body = req.method === "GET" ? {} : await readBody(req, 1024 * 1024);
       const cwd = await knownCwd(url.searchParams.get("cwd") ?? body.cwd, sessionPersistence);
 
       if (cwd === null) {
@@ -237,7 +249,7 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
       const entry = skills.find((s) => s.path === path);
 
       if (entry === undefined) {
-        return json(res, 400, { error: "not a listed skill" });
+        return json(res, 400, { error: serverText("skillNotListed") });
       }
 
       if (req.method === "GET") {
@@ -251,12 +263,12 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
       if (req.method === "PUT") {
         if (!isWritableSkillScope(entry.scope)) {
           return json(res, 403, {
-            error: "Plugin skills are read-only; edit them where the plugin ships them.",
+            error: serverText("pluginSkillEdit"),
           });
         }
 
         if (!entry.path.endsWith("SKILL.md")) {
-          return json(res, 400, { error: "not a SKILL.md" });
+          return json(res, 400, { error: serverText("skillNotSkillMd") });
         }
 
         if (typeof body.text !== "string") {
@@ -293,12 +305,12 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
       const entry = skills.find((s) => s.path === body.path);
 
       if (entry === undefined) {
-        return json(res, 400, { error: "not a listed skill" });
+        return json(res, 400, { error: serverText("skillNotListed") });
       }
 
       if (!isWritableSkillScope(entry.scope)) {
         return json(res, 403, {
-          error: "Plugin skills are read-only; remove them where the plugin ships them.",
+          error: serverText("pluginSkillRemove"),
         });
       }
 
@@ -341,7 +353,7 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
       url.pathname === `${ROUTE_PREFIX}/instructions` ||
       url.pathname === `${ROUTE_PREFIX}/instructions/file`
     ) {
-      const body = req.method === "GET" ? {} : await readBody(req);
+      const body = req.method === "GET" ? {} : await readBody(req, 1024 * 1024);
       const cwd = await knownCwd(url.searchParams.get("cwd") ?? body.cwd, sessionPersistence);
 
       if (cwd === null) {
@@ -361,7 +373,7 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
       const file = files.find((f) => f.path === path);
 
       if (file === undefined) {
-        return json(res, 400, { error: "not a loaded instructions file" });
+        return json(res, 400, { error: serverText("instructionsNotLoaded") });
       }
 
       if (req.method === "GET") {
@@ -376,12 +388,12 @@ export function filesRoutes(c: RouteCtx): RouteHandler {
 
       if (req.method === "PUT") {
         if (file.kind === "Managed") {
-          return json(res, 403, { error: "the managed file is read-only" });
+          return json(res, 403, { error: serverText("instructionsManaged") });
         }
 
         if (!isWritableInstructions(file.path)) {
           return json(res, 403, {
-            error: "only markdown instructions files are editable",
+            error: serverText("instructionsMarkdown"),
           });
         }
 

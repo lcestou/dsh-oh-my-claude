@@ -252,7 +252,7 @@ export const loadContext = (sessionId: string): Promise<ContextReply> => {
         await fetch(`${ROUTE}/context?session=${encodeURIComponent(sessionId)}`),
       );
     } catch (error) {
-      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      return { ok: false, error: errorText(error) };
     }
   })();
 

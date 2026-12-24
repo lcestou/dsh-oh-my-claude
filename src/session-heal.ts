@@ -15,7 +15,13 @@ import {
   writeLog,
 } from "./session-repair.js";
 import type { Catalog } from "./session-repair.js";
-import { loadSessionRepairs, recordRepair, saveSessionRepairs, trace } from "./state.js";
+import {
+  loadSessionRepairs,
+  recordRepair,
+  recordRepairs,
+  saveSessionRepairs,
+  trace,
+} from "./state.js";
 import type { SessionRepairRecord, SessionRepairsFile } from "./state.js";
 
 /** A session log header as `list()` hands it: the id and cwd `locate` needs. */
@@ -192,6 +198,11 @@ export async function healLog(
   });
 }
 
+/** How many `fine` verdicts a sweep holds before it saves them. A save reads and writes the whole
+ *  record, so one per log cost 19 s of CPU for a first sweep of 4,800 sessions (2026-12-22). A stop
+ *  mid-sweep loses at most this many, and the next sweep asks dsh about those logs again. */
+const FINE_BATCH = 250;
+
 /** Walk every stored current-version log once, skipping the ones whose stat matches their
  *  record, probing the rest through dsh and healing the known refusals. Runs to completion on
  *  its own; a throw on one log is recorded as `unknown` for that log and the walk goes on. Yields
@@ -220,6 +231,7 @@ export async function sweepRefusedLogs(
 
   const file = await loadSessionRepairs(host.stateDir);
   const seen = new Set<string>();
+  let held: Record<string, SessionRepairRecord> = {};
 
   let fine = 0,
     healed = 0,
@@ -256,12 +268,12 @@ export async function sweepRefusedLogs(
 
       if (verdict === undefined) {
         fine++;
-        await recordRepair(host.stateDir, header.id, {
-          path,
-          ...pair,
-          verdict: "fine",
-          at: Date.now(),
-        });
+        held[header.id] = { path, ...pair, verdict: "fine", at: Date.now() };
+
+        if (fine % FINE_BATCH === 0) {
+          await recordRepairs(host.stateDir, held);
+          held = {};
+        }
       } else if (knownRefusal(verdict)) {
         const record = await healLog(host, header.id, path, verdict);
 
@@ -297,6 +309,7 @@ export async function sweepRefusedLogs(
     await yieldNow();
   }
 
+  await recordRepairs(host.stateDir, held);
   const next = await loadSessionRepairs(host.stateDir);
 
   for (const [id, rec] of Object.entries(next.logs)) {

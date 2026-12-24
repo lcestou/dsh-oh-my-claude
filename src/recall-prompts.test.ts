@@ -2,6 +2,7 @@
 // transcript prompt loses the plugin's image note. Shapes copied from a real dsh 0.2.3 log and a
 // Claude Code 2.1.332 transcript (2026-11-30).
 import assert from "node:assert/strict";
+import { attachmentNotes } from "./adapter/prompt.js";
 import {
   promptsOfEvents,
   sessionPrompts,
@@ -206,6 +207,28 @@ assert.equal(
 );
 
 // Brackets a person typed stay.
+// A file name may hold a quote; the note the prompt builder writes for it still comes off whole.
+{
+  const attachmentId = `sha256:${"a".repeat(64)}`;
+
+  const note = attachmentNotes(
+    [
+      {
+        role: "user",
+        content: [
+          {
+            type: "image",
+            attachment: { attachmentId, mediaType: "image/png", name: 'a "b" c.png' },
+          },
+        ],
+      },
+    ],
+    [{ mediaType: "image/png", data: "aa", attachmentId, path: "/x/a.png" }],
+  );
+
+  assert.equal(withoutImageNotes(`look\n\n${note}`), "look");
+}
+
 assert.equal(withoutImageNotes("see [Image 1] and [image] here"), "see [Image 1] and [image] here");
 
 console.log("recall-prompts: ok");

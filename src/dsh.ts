@@ -71,6 +71,17 @@ export const PERMISSION_MODE_OVERRIDES = Symbol.for("dsh-oh-my-claude.permission
  * session's turn ran on records it, and whichever mount answers the shield's route reads it. */
 export const ACCESS_MODES = Symbol.for("dsh-oh-my-claude.access-modes");
 
+/** The mounts whose boot pass over the waiting messages has begun, kept across hot reloads: from then
+ *  on a session's messages go back as soon as dsh loads it. */
+export const WAITING_SWEPT = Symbol.for("dsh-oh-my-claude.waiting-swept");
+
+/** Sessions being told about their lost jobs right now, shared by both copies across a hot reload. */
+export const TELLING_JOBS = Symbol.for("dsh-oh-my-claude.telling-jobs");
+
+/** Messages by session that a Stop took back before Claude began them, on globalThis: they wait for
+ *  the person's next message, and the plugin can be reloaded before that comes. */
+export const TAKEN_BACK = Symbol.for("dsh-oh-my-claude.taken-back");
+
 /** The agents whose agent-scoped `/compact` is mounted, on globalThis: the registration lives under the agent, so it outlasts the adapter instance that made it and a reloaded instance must find it there instead of mounting a second. */
 export const COMPACT_OWNED = Symbol.for("dsh-oh-my-claude.compact-owned");
 
@@ -104,7 +115,7 @@ export interface SessionHeader {
   readonly cwd?: string;
   readonly parentSession?: SessionId;
   readonly isSeeded: boolean;
-  readonly origin?: "subagent" | "side";
+  readonly origin?: "subagent" | "side" | "rewind";
   readonly delegationDepth?: number;
   readonly agentPreset?: string;
 }
@@ -233,7 +244,13 @@ export interface Agent {
     readonly nextTurn?: ReadonlyArray<Message>;
     replace(messageId: string, message: Message): boolean;
     remove(messageId: string): boolean;
+    /** Put a message at the end of a list without waking the agent. */
+    append?(target: "next-turn" | "next-step", message: Message): void;
   };
+  /** Aborted once dsh closes this agent, before it empties the queue. dsh's types call it private,
+   *  and nothing public says it: the log line of that emptying reads the same as a person's delete.
+   *  Without it nothing is written down and the queue is lost, as it is on dsh alone. */
+  readonly lifetimeSignal?: AbortSignal;
 }
 
 /** Mirrors: @deepseek-ai/dsh-agent/lib/types/index.d.ts */
@@ -540,6 +557,10 @@ export interface OptionalServices {
   /** Mirrors: @deepseek-ai/dsh-app-boot `ProfileContext`, narrowed to its directory. dsh provides it
    *  on the host before any plugin loads (profile-boot, 0.2.2-rc.1), so it is there at `apply`. */
   profileContext: { readonly dir: string };
+  /** Mirrors: the launcher's readiness signal (`dsh/profile-boot`), which commits once every plugin
+   *  has mounted. dsh-api-gateway admits no page's WebSocket before it. A listener added after the
+   *  commit runs inside the call. Absent under a launcher that provides none. */
+  appReady: { onReady(listener: () => void): () => void };
   /** Mirrors: @deepseek-ai/dsh-session-query `SessionQueryEngine.observeSession`, narrowed to the
    *  header and events a wake reads. Works for a session dsh has not loaded, without loading it. */
   sessionQuery: SessionQueryReader;
@@ -580,6 +601,13 @@ export interface PluginContext {
     /** The `[File …]` text dsh sends for one attached file in this environment, the same string
      *  its request assembly writes. Optional: a dsh without it leaves file steers to the boundary. */
     fileRequestText?: (ref: { attachmentId: string; name: string; bytes: number }) => string;
+    /** The retry policy dsh applies to a provider's failures; throws for one not registered. Optional:
+     *  the suites' fakes carry none. */
+    providerRetryPolicy?: (provider: string) => {
+      readonly mode: "normal" | "always";
+      readonly retryableCodes?: ReadonlyArray<string>;
+      readonly maxDelayMs: number;
+    };
     /** Every provider dsh has registered. dsh's own model switch refuses one not listed here. */
     listProviders(): ReadonlyArray<{ id: string; name?: string }>;
     /** The models dsh's picker offers for one provider; rejects when the provider cannot list. */
@@ -651,6 +679,9 @@ export interface PluginContext {
   /** Mirrors: @deepseek-ai/dsh-permission-presets `PermissionPresetService.current`, the shield's
    *  preset name for a session. Optional: a host without the service still mounts the plugin. */
   permissionPresets?: { current(session: Session): string };
+  /** Mirrors: @deepseek-ai/dsh-sandbox-policy `SandboxPolicyService.resolve`, narrowed to the mode:
+   *  the file policy dsh enforces for a session, and what its context message to the model names. */
+  sandboxPolicy?: { resolve(request: { session: Session }): { readonly mode: string } };
   /** Mirrors: @deepseek-ai/dsh-goal `GoalService.get`, narrowed to the phase read. Optional: some
    *  profiles mount no goal service. */
   goals?: { get(agent: Agent): { readonly phase: string } | undefined };

@@ -2,6 +2,7 @@
 // `claude mcp add-json` takes, or into the reason it is refused. Pure, tested in
 // mcp-add-remove.test.ts.
 import type { JsonValue } from "./dsh.js";
+import { serverText } from "./locale.js";
 
 /**
  * Where the server lands. `user` is global; `local` is private to one project and `project` is
@@ -21,11 +22,18 @@ export function isMcpScope(value: JsonValue | undefined): value is McpScope {
 }
 
 /**
- * The CLI's own name rule: `mcp remove` and `mcp add-json` take the name as one argv word, so a
- * name starting with a dash would be read as a flag and anything with a space would be two words.
+ * A name for a new server, by the rule `claude mcp add-json` applies (2.1.355): letters, numbers,
+ * hyphens and underscores. One that starts with a dash would be read as a flag.
  */
 export const isMcpName = (name: JsonValue | undefined): name is string =>
-  typeof name === "string" && /^[@\w][\w@/-]*$/.test(name);
+  typeof name === "string" && /^\w[\w-]*$/.test(name);
+
+/**
+ * A name `claude mcp remove` can be handed. Wider than `isMcpName`: a server written by hand into
+ * `.mcp.json` may be called `my.server`, and the CLI removes it by that name.
+ */
+export const isRemovableName = (name: JsonValue | undefined): name is string =>
+  typeof name === "string" && name !== "" && !name.startsWith("-");
 
 /** One server as the CLI stores it. `env` and `headers` are left out when they are empty. */
 export type McpServerJson =
@@ -49,7 +57,7 @@ const lines = (text: JsonValue | undefined): Array<string> =>
 const pairs = (
   text: JsonValue | undefined,
   split: string,
-  label: string,
+  malformed: "mcpEnvLine" | "mcpHeaderLine",
   key: RegExp,
 ): Record<string, string> | string => {
   const out: Record<string, string> = {};
@@ -59,7 +67,7 @@ const pairs = (
     const name = at === -1 ? "" : line.slice(0, at).trim();
 
     if (!key.test(name)) {
-      return `each ${label} line reads ${label === "env" ? "KEY=value" : "Name: value"}`;
+      return serverText(malformed);
     }
 
     out[name] = line.slice(at + split.length).trim();
@@ -90,9 +98,7 @@ export function buildAddServer(
   const { name, scope, transport } = form;
 
   if (!isMcpName(name)) {
-    return {
-      error: "a name is letters, digits, dash, underscore, slash or @, and starts with one",
-    };
+    return { error: serverText("mcpName") };
   }
 
   if (!isMcpScope(scope)) {
@@ -103,10 +109,10 @@ export function buildAddServer(
     const command = typeof form.command === "string" ? form.command.trim() : "";
 
     if (!command) {
-      return { error: "a stdio server needs a command" };
+      return { error: serverText("mcpCommand") };
     }
 
-    const env = pairs(form.env, "=", "env", /^[A-Za-z_]\w*$/);
+    const env = pairs(form.env, "=", "mcpEnvLine", /^[A-Za-z_]\w*$/);
 
     if (typeof env === "string") {
       return { error: env };
@@ -131,14 +137,14 @@ export function buildAddServer(
   try {
     parsed = new URL(url);
   } catch {
-    return { error: "a url starts with http:// or https://" };
+    return { error: serverText("mcpUrl") };
   }
 
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    return { error: "a url starts with http:// or https://" };
+    return { error: serverText("mcpUrl") };
   }
 
-  const headers = pairs(form.headers, ":", "header", /^[\w-]+$/);
+  const headers = pairs(form.headers, ":", "mcpHeaderLine", /^[\w-]+$/);
 
   if (typeof headers === "string") {
     return { error: headers };

@@ -3,6 +3,8 @@ import type { SubprocessHandle } from "./process.js";
 /** The part of a mount this module needs: an empty `sshHost` means this PC. */
 export interface FsBox {
     sshHost?: string;
+    /** This account's Claude config folder on this PC; absent, the default one. */
+    configDir?: string;
 }
 /** A file as the panel reads it: its text, and when it last changed. */
 export interface FileRead {
@@ -59,11 +61,25 @@ export declare function splitDirs(out: string): DirLevel;
 /** Join a child onto a POSIX level without doubling the root's slash. */
 export declare const childPath: (dir: string, name: string) => string;
 /**
+ * The file a save of `path` replaces: `path` itself, or what it links to, so that a `CLAUDE.md` kept
+ * in a dotfiles folder stays a link. Followed only where the link is the person's own (directly in the
+ * home folder, or in their Claude config folder) or stays below its own folder (`CLAUDE.md` beside
+ * `AGENTS.md`). A link a downloaded project or skill brought along could point a save at the
+ * person's own settings; such a link is replaced. So is one into a folder nobody can write in, such
+ * as a Nix store.
+ */
+export declare function linkTarget(path: string, home?: string, claudeHome?: string): Promise<string>;
+/**
  * Back the file up the way a local write does, then replace it through a temp file so a dropped
  * connection cannot leave a half-written settings file the CLI would refuse to start on.
  * `base64 -d` is in coreutils and busybox alike. It answers the mtime it left behind, which the
  * editor checks its next write against: reading it back in a second round trip would both cost a
  * connection and report on a file that may have moved on since.
+ *
+ * `cp -p` gives the backup and the temp file the mode of the file they stand in for: settings can
+ * hold API keys, and a new file would be open to whoever the box's umask lets in.
+ * The two copies are separate steps, so a backup that cannot be written does not cost the file its
+ * mode, and when the second copy fails the new file is made for its owner only.
  */
 export declare const writeScript: (path: string) => string;
 /** Delete, and stay silent about a file that was already gone. */
@@ -96,6 +112,13 @@ declare const ssh: (host: string, script: string, timeout?: number, input?: stri
 export declare function splitRead(out: string): FileRead;
 /** The file with its mtime, or null when it does not exist. Throws when the box cannot be reached. */
 export declare function readAt(box: FsBox, path: string): Promise<FileRead | null>;
+/**
+ * Hands `onLine` every line of the file in order, a last one without a newline included, and
+ * answers false when there is no file. A local file is never held whole, and the event loop runs
+ * between its pieces, so the size of the file is not the length of a freeze. One on a box arrives
+ * whole over ssh and is small (`ssh`'s buffer cap). Throws when the box cannot be reached.
+ */
+export declare function eachLineAt(box: FsBox, path: string, onLine: (line: string) => void): Promise<boolean>;
 /** The file's size, or null when it does not exist. Throws when the box cannot be reached. */
 export declare function sizeAt(box: FsBox, path: string): Promise<number | null>;
 /** A file's size when it is a plain file whose real location is under `root`; `"symlink"` for a
@@ -112,6 +135,14 @@ export declare function readFromAt(box: FsBox, path: string, offset: number): Pr
 export declare function readTextAt(box: FsBox, path: string): Promise<string | null>;
 /** The names in a directory; an absent directory lists empty, the way a local read does. */
 export declare function listNamesAt(box: FsBox, dir: string): Promise<Array<string>>;
+/** Every `.md` file under a directory, at any depth, one path per line; nothing when it is absent.
+ *  `-L` follows a linked file or folder and ends at a link that leads back into itself. */
+export declare const markdownScript: (dir: string) => string;
+/** The paths of every `.md` file under a directory, at any depth, linked folders included. An absent
+ *  directory lists empty. */
+export declare function listMarkdownAt(box: FsBox, dir: string, 
+/** The real folders above this one. */
+above?: ReadonlyArray<string>): Promise<Array<string>>;
 /**
  * One directory level on the box, or null when the level is gone or unreadable. The picker opens on
  * the box's home, so an empty `dir` asks for that rather than this PC's.
@@ -146,6 +177,10 @@ export declare function removeAt(box: FsBox, path: string): Promise<void>;
  *  passes a path it resolved from a trusted listing, never a raw client value, so the `rm -rf` target
  *  is always a skills directory this plugin computed. */
 export declare function removeDirAt(box: FsBox, dir: string): Promise<void>;
+/** Shell: closes the plugin's folder in the far `$HOME` to other accounts. What Claude printed and the
+ *  files a person attached are in there, and `mkdir` follows a umask that often lets everyone read.
+ *  Never fails: a box that refuses it still works as before. */
+export declare const CLOSE_FAR_STATE = "chmod 700 \"$HOME\"/.local/state/dsh-oh-my-claude 2>/dev/null || true";
 /**
  * Write stdin to `<attachments>/<name>` on the box and print the absolute path it has there. The
  * bytes go through a temp file that takes the real name only once it holds `bytes` bytes: a read

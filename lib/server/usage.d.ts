@@ -53,6 +53,10 @@ export type UsageReply = {
 } | {
     ok: false;
     error: string;
+    /** The login is missing or expired: older figures must not stand in for this one. */
+    loggedOut?: true;
+    /** The login is there and its token has run out; the next Claude that works renews it. */
+    ranOut?: true;
     windows?: undefined;
     host?: string;
     email?: string | null;
@@ -137,9 +141,18 @@ export declare function parseUsageBreakdown(text: string): Array<UsageBreakdownW
  *  reason. Local via execFile with the box's config dir; an ssh box over ssh with its own login.
  *  COLUMNS/TERM force a wide, dumb terminal so no "Top …" row wraps and loses its tail. */
 export declare function readUsageBreakdown(command: string, realHome?: string, sshHost?: string): Promise<UsageBreakdownReply>;
-/** The reset instant of a window still at its cap, or undefined when nothing blocks a request.
- *  A reply that could not be read answers undefined too: the wake then finds out by trying. */
-export declare function stillLimitedUntil(reply: UsageReply, now?: number): number | undefined;
+/** A window with this reset counts as full from `percent` on: a refusal named it. */
+export interface NearFull {
+    resetAt: number;
+    percent: number;
+}
+/** What the usage figures say about a waiting session on `model`: the reset of the window that holds
+ *  it, `open` when none does, `unknown` when they cannot tell. */
+export declare function limitStanding(reply: UsageReply, model: string | undefined, near?: NearFull): number | "open" | "unknown";
+/** The reset instant of a window still at its cap, or undefined when nothing blocks a request of a
+ *  session on `model`: a full week of another model does not hold it up. A reply that could not be read answers undefined too: the wake then finds out by trying.
+ *  `near` is for a caller that watches a limit before its reset. */
+export declare function stillLimitedUntil(reply: UsageReply, now?: number, model?: string, near?: NearFull): number | undefined;
 /** The persisted usage-breakdown cache, or undefined when the file is not the shape the reader
  *  needs: an older build's, a torn write, a hand edit. Undefined means "no cache", and the next
  *  open spawns and rewrites it, which is exactly the degradation a stale file should get. */

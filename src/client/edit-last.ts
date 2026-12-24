@@ -7,7 +7,7 @@
 import { useEffect, useRef } from "react";
 import { useHintFlag } from "./hints.js";
 import { REWOUND_EVENT } from "./recall.js";
-import { inOwnComposer, isClaudeSession } from "./shared.js";
+import { composing, inOwnComposer, isClaudeSession } from "./shared.js";
 import type { ClientCtx } from "./shared.js";
 
 /** Fired on `window` to open the plugin's panel on a tab, from code that has no panel of its own.
@@ -117,7 +117,7 @@ export function useEditLastPrompt({
         e.ctrlKey ||
         e.metaKey ||
         e.shiftKey ||
-        e.isComposing ||
+        composing(e) ||
         e.repeat ||
         !inBox ||
         runningRef.current ||
