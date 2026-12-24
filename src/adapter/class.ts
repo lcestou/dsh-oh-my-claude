@@ -37,6 +37,7 @@ import type {
   MessageSource,
 } from "@deepseek-ai/dsh-llm";
 import { repairStoredTurns } from "../turn-repair.js";
+import { outsideTurn } from "../outside-turn.js";
 import { firstPartyKnown, firstPartyMode, wantsFirstParty } from "../first-party.js";
 import { readCompactSummary } from "../compact-summary.js";
 import { CONTEXT_SIZE_KEYS, contextDrops } from "../context-sources.js";
@@ -8621,14 +8622,19 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         }
 
         this.rememberChild(options.sessionId);
-        proc = new ClaudeProcess({
-          args: prep.args,
-          cwd: prep.cwd,
-          spec: prep.spec,
-          command: this.config.command,
-          spawner: this.spawnerFor(options.sessionId, prep.spec),
-          onExit: (p) => this.processExited(options.sessionId, key2, p),
-        });
+        const spawner = this.spawnerFor(options.sessionId, prep.spec);
+        // Outside the turn: the Claude outlives it, and its handles would keep the session in memory.
+        proc = outsideTurn(
+          () =>
+            new ClaudeProcess({
+              args: prep.args,
+              cwd: prep.cwd,
+              spec: prep.spec,
+              command: this.config.command,
+              spawner,
+              onExit: (p) => this.processExited(options.sessionId, key2, p),
+            }),
+        );
         proc.key = key;
         proc.resuming = prep.session?.resuming ?? false;
         proc.onIdleResult = () => this.wake(options.sessionId, proc);
@@ -8987,7 +8993,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     if (!box.sshHost) {
       try {
-        fw = watch(path, { persistent: false }, () => {
+        const changed = () => {
           const w = this.watchers.get(sessionId);
 
           if (!w) {
@@ -9000,7 +9006,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
           w.timer = setTimeout(() => void this.scanTranscript(sessionId), TRANSCRIPT_SETTLE_MS);
           w.timer.unref?.();
-        });
+        };
+
+        fw = outsideTurn(() => watch(path, { persistent: false }, changed));
         fw.on("error", (error) => this.log("warn", `transcript watch: ${errorText(error)}`));
       } catch (error) {
         // inotify is a finite resource: a box that has spent its watch budget answers ENOSPC here,
