@@ -1692,7 +1692,13 @@ export class Translator {
         // and keeps the spinner verb. Worded like the CLI's own retry banner: the error, the wait,
         // the reset time when a usage limit is the cause, and the attempt count.
         if (event.subtype === "api_retry" || event.subtype === "api_error") {
-          const err = event.error ?? {};
+          const word = typeof event.error === "string" ? event.error : "";
+
+          const err =
+            typeof event.error === "string"
+              ? { status: event.error_status ?? undefined }
+              : (event.error ?? {});
+
           const wait = Math.round((event.retry_delay_ms ?? 0) / 1000);
           const resetsAt = err.rate_limits?.resets_at;
 
@@ -1709,7 +1715,18 @@ export class Translator {
               : "";
 
           const head =
-            err.formatted ?? err.message ?? `${serverText("apiError")} ${err.status ?? ""}`.trim();
+            err.formatted ??
+            err.message ??
+            (word
+              ? serverText("apiError")
+              : `${serverText("apiError")} ${err.status ?? ""}`.trim());
+
+          // Last, as a phone cuts the end of the line: the wait and the count say more there.
+          const cause = word
+            ? [err.status, word === "unknown" ? "" : word.replaceAll("_", " ")].filter(Boolean)
+            : [];
+
+          const why = cause.length > 0 ? ` · ${cause.join(" ")}` : "";
 
           const retrying = event.subtype === "api_retry" || event.retry_delay_ms !== undefined;
 
@@ -1721,7 +1738,7 @@ export class Translator {
           const code = err.status ?? 0;
           const status = code >= 500 ? (this.statusNote?.(code) ?? "") : "";
 
-          return this.wholeBlock("reasoning", `⚠ ${head}${down}${tail}${status}`);
+          return this.wholeBlock("reasoning", `⚠ ${head}${down}${tail}${why}${status}`);
         }
 
         // Claude Code compacted its own context (auto or /compact). One line so the user knows

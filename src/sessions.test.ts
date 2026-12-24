@@ -8,8 +8,10 @@ import {
   chmod,
   mkdir,
   readFile,
+  realpath,
   rm,
   stat,
+  symlink,
   utimes,
   writeFile,
 } from "node:fs/promises";
@@ -1774,7 +1776,6 @@ const responder = async (handler: () => RouteHandler | undefined) => {
     let written: { header: SessionHeader; events: Array<SessionEvent> } | undefined;
 
     const ws = fakeWorkspace("w1", {
-      path: cwd,
       title: "work",
       attachSession: async (sid) =>
         void attached.push({ id: sid, events: written?.events.length ?? 0 }),
@@ -2158,6 +2159,54 @@ const responder = async (handler: () => RouteHandler | undefined) => {
     "the redirect map gets the seed, then the reconciled list, and nothing per read",
   );
   console.log("remote-workspace sync ok");
+}
+
+// A new remote workspace records its placeholder folder itself, links resolved, since that is the cwd
+// its sessions carry. dsh's row is asked for its id only: from dsh 0.4 it holds no path.
+{
+  const tmp = tempDir("dsh-rws-create-test-");
+  await mkdir(join(tmp, "real"));
+  await symlink(join(tmp, "real"), join(tmp, "state"));
+  const remoteWorkspacesPath = join(tmp, "state", "remote-workspaces.json");
+  const created: Array<string> = [];
+
+  const routes = fakeRouteHost({
+    workspaceRegistry: {
+      get: (id) => fakeWorkspace(id),
+      create: async (path) => {
+        created.push(path);
+
+        return fakeWorkspace("w9");
+      },
+    },
+  });
+
+  registerSessionRoutes(routes.ctx, {
+    log: () => {},
+    remoteWorkspacesPath,
+    projectDir: (cwd: string) => [join(tmp, "claude", "projects", projectDirName(cwd))],
+    projectsDir: [join(tmp, "claude", "projects")],
+    startedIds: async () => [],
+    claudeIdOf: (id: string) => id,
+    configDir: join(tmp, "claude"),
+    boxesPath: join(tmp, "boxes.json"),
+    importedDir: join(tmp, "imported"),
+    instanceFor: () => undefined,
+  });
+  const respond = await responder(routes.handler);
+
+  const r = await respond(
+    "POST",
+    "/dsh-oh-my-claude/remote-workspaces",
+    JSON.stringify({ name: "App", host: "devbox", remoteCwd: "/srv/app" }),
+  );
+
+  assert.equal(r.status, 200);
+  assert.equal(created.length, 1);
+  assert.ok(created[0]?.startsWith(join(await realpath(tmp), "real", "remote-workspaces")));
+  const [row] = await readRemoteWorkspaces(remoteWorkspacesPath);
+  assert.equal(row?.path, created[0], "the row names the folder the sessions run in");
+  assert.equal(row?.workspaceId, "w9");
 }
 
 // Removing a box removes the remote workspaces pinned to it, through the same deletion the card's

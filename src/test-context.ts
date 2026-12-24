@@ -142,7 +142,6 @@ export function fakePluginContext(overrides: PluginContextOverrides = {}): Plugi
         withoutInitiator: notFaked("agents.withoutInitiator"),
         create: notFaked("agents.create"),
         resume: notFaked("agents.resume"),
-        register: notFaked("agents.register"),
         enter: notFaked("agents.enter"),
         get: notFaked("agents.get"),
         // Every adapter reads it as it loads: a dsh with no live agent.
@@ -384,7 +383,7 @@ export function rowsOf<F extends Record<string, FieldKind>>(
  *  minter in a suite, so any non-empty string qualifies. */
 const isWorkspaceId = (id: string): id is WorkspaceId => id.length > 0;
 
-/** A whole dsh workspace row with id `id`, empty path, title and session list, and an
+/** A whole dsh workspace row with id `id`, empty title and session list, and an
  *  `attachSession` that throws until faked; `overrides` replace any of them. Throws on an empty id. */
 export function fakeWorkspace(
   id: string,
@@ -395,7 +394,6 @@ export function fakeWorkspace(
   return overlay<Workspace, Partial<Omit<Workspace, "id">>>(
     {
       id,
-      path: "",
       title: "",
       sessionIds: [],
       attachSession: notFaked("workspace.attachSession"),

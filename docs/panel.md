@@ -128,12 +128,12 @@ The Tune tab holds the `settings.json` keys that change how Claude answers, on t
 - Output style (Default, Concise, Explanatory or Learning).
 - Thinking (`alwaysThinkingEnabled`, with `showThinkingSummaries` beside it and disabled while thinking is off) and the auto-compact window in tokens. The auto-compact field commits on blur or Enter, never per keystroke, because every write moves the file's mtime.
 - Prompt cache TTL, `promptCacheTtl` for the main conversation and `subagentPromptCacheTtl` for subagents and background work, each offering Default, 5 minutes or 1 hour, with the trade-off under them. An hour keeps the cache warm across longer breaks, and its writes cost more. `CLAUDE_CODE_PROMPT_CACHE_TTL` in the environment beats whatever the tab writes.
-- Advisor (`advisorModel`): Off (key absent, the CLI's default) or a model id from the plugin's catalog. Fable models bill to usage credits and must be enabled from the terminal (`/model fable`) before the tab offers them. The CLI does not use an advisor weaker than the main model for the main conversation, though subagents may still use it.
+- Advisor (`advisorModel`): Off (key absent, the CLI's default) or a model id from the plugin's catalog. Fable models bill to usage credits and must be enabled from the terminal (`/model fable`) before the tab lets you pick them. The CLI does not use an advisor weaker than the main model for the main conversation, though subagents may still use it.
 - Thinking budget (Session default, Off, 4k, 10k or 32k tokens) changes the running Claude at once, for this session only. It needs a running Claude, is not saved in `settings.json`, and goes back to the default when Claude starts again.
 - Fallback model (`fallbackModel`): Off or a model from the catalog, the one the CLI switches to when the main model is overloaded.
 - Question deadline (`askUserQuestionTimeout`: Default, which never expires, 1, 5 or 10 minutes, or Never) for a question Claude asks, and Approval deadline (`dialogExpiry`: Default of 5 minutes, or the same choices) for a parked permission prompt.
 - Bash output and Task output (`bashOutputMaxChars`, `taskOutputMaxChars`, 4,000 to 128,000 characters, committed on blur or Enter like the auto-compact field) size what Claude receives back from a shell command and from a subagent.
-- Attribution: a No AI trailers toggle writes both `attribution.commit` and `attribution.pr` empty. With it off, each has a text row for a trailer of your own, and the default leaves the CLI's.
+- Attribution: a No AI trailers toggle writes both `attribution.commit` and `attribution.pr` empty and turns `attribution.sessionUrl` off. With it off, each has a text row for a trailer of your own, and the default leaves the CLI's.
 
 - Updates no longer live here. The release channel, Update on its own and the run history moved to Settings, under the [Claude Code updates](how-it-works.md#surviving-claude-code-updates) switch.
 

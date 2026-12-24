@@ -196,7 +196,8 @@ export declare function toolResultFor(messages: Array<LooseMessage> | undefined,
  * says how many are missing; without a store that is every one.
  */
 export declare function loadRelayImages(results: Array<RelayResult>, store: PluginContext["attachments"] | undefined, signal: AbortSignal | undefined, warn: (msg: string) => void): Promise<void>;
-/** Messages dsh delivered after the last assistant step. */
+/** Messages dsh delivered after the last assistant step, or after the checkpoint of a compaction
+ *  that left no reply behind it. */
 export declare function afterLastAssistant(messages: Array<LooseMessage> | undefined): Array<LooseMessage>;
 /** The Agent inside what dsh's session controller answered for a cold resume: `{ agent }`, or
  *  `{ error }` when the session cannot be resumed. Read as the Agent, the wrapper has no

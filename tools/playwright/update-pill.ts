@@ -75,7 +75,14 @@ for (const [label, width] of [
   await p.waitForTimeout(2000);
   const settingsGone = (await p.locator("[data-omc-settings]").count()) === 0;
   // dsh's bundle page names the package under its title; the plugin list does not.
-  const onPage = (await p.getByText(/^dsh-oh-my-claude$/).count()) > 0;
+  const named = p.getByText(/^dsh-oh-my-claude$/);
+
+  // The first open of the Plugins panel takes a few seconds to list anything.
+  for (let tries = 0; tries < 50 && (await named.count()) === 0; tries++) {
+    await p.waitForTimeout(500);
+  }
+
+  const onPage = (await named.count()) > 0;
 
   const ok =
     shown === "1.0.1 available" &&

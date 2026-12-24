@@ -154,6 +154,8 @@ export interface PermissionModeState {
   /** The next turn respawns the process in `mode`: a Bypass pick it could not take live. Absent
    *  from a server older than this client. */
   respawns?: boolean;
+  /** The mode is in force and not saved yet, in words to show. No failure of the pick. */
+  unsaved?: string;
   live?: boolean;
   error?: string;
 }

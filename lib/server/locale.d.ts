@@ -28,6 +28,8 @@ declare const EN: {
     readonly cliBroken: "Claude Code cannot start";
     readonly cliBrokenError: "Claude Code is installed on {host} but cannot start: {detail}. An npm install needs `node` on the PATH dsh runs with. Settings → Oh My Claude → Boxes has the native installer command to copy, which does not; run it once, then press Refresh there.";
     readonly notInstalledError: "Claude Code is not installed on {host}, or not where dsh can find it. Open Settings → Oh My Claude → Boxes, copy the install command shown there, run it once, then press Refresh there.";
+    readonly diskFull: "The disk of {host} is full and nothing can be saved. Free some space there, then try again. ({detail})";
+    readonly modeNotSaved: "This mode is in force, but not saved yet; dsh keeps trying. {why}";
     readonly loginNotStarted: "login did not start";
     readonly loginNotCompleted: "login did not complete";
     readonly loginNotRunning: "no login in progress; start again";
@@ -305,6 +307,9 @@ export declare function bindServerLocale(settings: LocaleSettingsReader | undefi
 export declare function serverIsChinese(read?: LocaleSettingsReader | undefined, client?: string | undefined): boolean;
 /** The server string for `key` in the language `serverIsChinese` picks, `{name}` placeholders filled. */
 export declare function serverText(key: ServerKey, params?: Record<string, string>): string;
+/** A failed request's error as a person reads it: a full disk with what to do and the raw code in
+ *  brackets, anything else as it came. For the reply only; a log keeps the raw text. */
+export declare const failureShown: (detail: string, host: string) => string;
 /** Why a `local` or `project` write was refused with no session directory to put it in. */
 export declare const scopeNeedsDirText: (scope: "user" | "local" | "project") => string;
 export {};

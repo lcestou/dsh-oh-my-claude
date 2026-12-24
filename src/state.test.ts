@@ -853,3 +853,27 @@ console.log("state.test: ok");
 
   console.log("turn totals ok");
 }
+
+{
+  // Cut in the middle, or with a hand edit's typo, the file still holds back the sessions it names.
+  const dir = tempDir("omc-modes-");
+  const file = PERMISSION_MODES_FILE(dir);
+
+  for (const text of ['{"a":"plan","b":"default","c":"acce', '{"a":"plan","b":"default",}']) {
+    await writeFile(file, text);
+    assert.deepEqual(
+      [...(await loadPermissionModes(dir))],
+      [
+        ["a", "plan"],
+        ["b", "default"],
+      ],
+    );
+  }
+
+  await savePermissionMode(dir, "d", "plan");
+  assert.equal((await loadPermissionModes(dir)).get("a"), "plan", "kept by the next save too");
+  await writeFile(file, "");
+  assert.equal((await loadPermissionModes(dir)).size, 0);
+  await rm(dir, { recursive: true, force: true });
+  console.log("damaged permission modes ok");
+}

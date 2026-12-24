@@ -56,7 +56,7 @@ export const en = {
   "tune.needsCredits": "(needs usage credits)",
   "tune.modelListError": "Could not read the model list: {error}",
   "tune.creditsUnreadable":
-    "The usage credit state could not be read ({error}), so a Fable advisor stays off the list: with credits disabled the CLI refuses to start at all.",
+    "The usage credit state could not be read ({error}), so a Fable advisor cannot be picked: with credits disabled the CLI refuses to start at all.",
   "tune.fableCreditsBefore":
     "A Fable advisor bills to usage credits, which have to be enabled first. Open a terminal and run",
   "tune.fableCreditsAfter": "to review and enable them.",
@@ -82,7 +82,7 @@ export const en = {
   "tune.taskOutput": "Task output",
   "tune.taskOutputAria": "Characters of subagent output Claude receives",
   "tune.outputHelp":
-    "These two size what Claude receives, between {min} and {max} characters. The plugin's own tool text limit sizes only what this panel draws.",
+    "These two size what Claude receives, between {min} and {max} characters. The plugin's own tool text limit cuts only what the chat shows.",
   "tune.attribution": "Attribution",
   "tune.noAiTrailers": "No AI trailers",
   "tune.customText": "Custom text",
@@ -159,7 +159,7 @@ export const zh = {
   "tune.needsCredits": "（需要用量额度）",
   "tune.modelListError": "无法读取模型列表：{error}",
   "tune.creditsUnreadable":
-    "无法读取用量额度状态（{error}），因此 Fable 顾问不在列表中：额度停用时 CLI 会完全拒绝启动。",
+    "无法读取用量额度状态（{error}），因此无法选择 Fable 顾问：额度停用时 CLI 会完全拒绝启动。",
   "tune.fableCreditsBefore": "Fable 顾问会消耗用量额度，需要先启用。打开终端运行",
   "tune.fableCreditsAfter": "以查看并启用。",
   "tune.advisorHelp": "比主模型弱的顾问不会用于主对话，但子智能体仍可能使用它。",
@@ -183,7 +183,7 @@ export const zh = {
   "tune.taskOutput": "任务输出",
   "tune.taskOutputAria": "Claude 接收的子智能体输出字符数",
   "tune.outputHelp":
-    "这两项设定 Claude 接收的量，在 {min} 到 {max} 字符之间。插件自身的工具文本上限只影响此面板的显示。",
+    "这两项设定 Claude 接收的量，在 {min} 到 {max} 字符之间。插件自身的工具文本上限只影响对话中的显示。",
   "tune.attribution": "署名",
   "tune.noAiTrailers": "无 AI 尾注",
   "tune.customText": "自定义文本",

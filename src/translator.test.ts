@@ -278,6 +278,32 @@ assert.equal(
 
   assert.equal(blockText(lastBlock(rateLimited)), "⚠ rate limit · Retrying in 2s · attempt 1/3");
   assert.deepEqual(seen, [529]);
+
+  // As CLI 2.1.357 writes it: a word, and the status beside it.
+  const flat = (error: string, status: number | null) =>
+    blockText(
+      lastBlock(
+        t.translate({
+          type: "system",
+          subtype: "api_retry",
+          attempt: 1,
+          max_retries: 10,
+          retry_delay_ms: 538,
+          error_status: status,
+          error,
+        }),
+      ),
+    );
+
+  assert.equal(
+    flat("overloaded", 529),
+    "⚠ API error · Retrying in 1s · attempt 1/10 · 529 overloaded · Anthropic reports Degraded performance",
+  );
+  assert.equal(
+    flat("authentication_failed", 401),
+    "⚠ API error · Retrying in 1s · attempt 1/10 · 401 authentication failed",
+  );
+  assert.equal(flat("unknown", null), "⚠ API error · Retrying in 1s · attempt 1/10");
 }
 
 console.log("translator format ok");

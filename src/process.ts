@@ -427,15 +427,20 @@ export type ClaudeEvent =
       attempt?: number;
       max_retries?: number;
       retry_delay_ms?: number;
-      error?: {
-        message?: string;
-        status?: number;
-        formatted?: string;
-        rate_limits?: { resets_at?: number; rate_limit_type?: string } | null;
-        /** subtype "api_error": set when the failure was the connection itself, not a response. */
-        connection?: string;
-        is_network_down?: boolean;
-      };
+      /** CLI 2.1.357 writes `error` of "api_retry" as a word, such as "overloaded", and the HTTP
+       *  status stands here; null when no answer came at all. */
+      error_status?: number | null;
+      error?:
+        | string
+        | {
+            message?: string;
+            status?: number;
+            formatted?: string;
+            rate_limits?: { resets_at?: number; rate_limit_type?: string } | null;
+            /** subtype "api_error": set when the failure was the connection itself, not a response. */
+            connection?: string;
+            is_network_down?: boolean;
+          };
     }
   | {
       /** Top-level frame, not a `system` subtype: the CLI emits one per running tool call every 30
@@ -3009,6 +3014,8 @@ export class ClaudeProcess {
   stray: string;
   sent: Set<string>;
   relays: Map<string, RelayEvent>;
+  /** The relayed calls that were open when the child ended: it never read what dsh answered. */
+  unheardCalls: ReadonlySet<string> = new Set();
   exitCode: number | undefined;
   queue: LineQueue;
   /** The stdout index of each line in `queue`, in order, for `used` once nextEvent takes it. */
@@ -3319,6 +3326,7 @@ export class ClaudeProcess {
       r.reject(new Error(`claude exited ${this.exitCode} while dsh ran its tool call`));
     }
 
+    this.unheardCalls = new Set(this.relays.keys());
     this.relays.clear();
 
     try {
