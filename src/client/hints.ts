@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { ROUTE, readJson } from "./shared.js";
 import { subscribe } from "./events.js";
 import { themeOf } from "./theme.js";
+import { showNotSaved } from "./not-saved.js";
 
 /** One flag from the box-wide `hints.json` store, live across components: a set here reaches every
  *  mounted reader through one window event, so the settings switch hides the dock without a remount. */
@@ -13,24 +14,49 @@ export const HINTS_EVENT = "omc-hints";
  *  every cost pill two, so the fetch is memoised until a write dispatches the event. */
 let hintsOnce: Promise<Record<string, boolean | number>> | undefined;
 
+/** The store as last read. A read that fails answers this: an empty store would show every switch on
+ *  the page at its default. */
+let lastHints: Record<string, boolean | number> = {};
+
 // A hint written from another tab or browser lands here as an event carrying the whole store;
 // hand it to every reader through the same event a local write dispatches, with no refetch.
 // Module-level: a hot reload loads a new module whose subscriber map starts empty, so nothing stacks.
 subscribe("hints", (_session, data) => {
+  lastHints = data;
   hintsOnce = Promise.resolve(data);
   window.dispatchEvent(new Event(HINTS_EVENT));
 });
 
 /** Fetch and parse the box-wide hints store once, memoising the promise and retrying on failure
- *  rather than caching the empty result. */
+ *  rather than caching it: until then the store as last read. Never rejects. */
 export const loadHints = (): Promise<Record<string, boolean | number>> =>
   (hintsOnce ??= fetch(`${ROUTE}/hints`)
     .then((r) => readJson<Record<string, boolean | number>>(r))
+    .then((hints) => (lastHints = hints))
     .catch(() => {
       hintsOnce = undefined; // a failed read is retried by the next reader, not cached
 
-      return {};
+      return lastHints;
     }));
+
+/** Post `next` to the store, say so when it was not saved, and have every reader read again: after a
+ *  failure they go back to what the store holds. Never rejects. */
+async function save(next: Record<string, boolean | number | null>): Promise<void> {
+  try {
+    await readJson(
+      await fetch(`${ROUTE}/hints`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(next),
+      }),
+    );
+  } catch (error) {
+    showNotSaved(error);
+  }
+
+  hintsOnce = undefined; // every reader re-reads once, through one shared fetch
+  window.dispatchEvent(new Event(HINTS_EVENT));
+}
 
 /** One box-wide hint and its setter. Undefined until the first load. The setter posts to the box,
  *  null clears the hint, and every other reader in this tab re-reads once it lands. */
@@ -41,7 +67,6 @@ export function useHintValue(
   useEffect(() => {
     let live = true;
 
-    // loadHints never rejects: a failed read answers `{}`.
     const load = () => {
       void loadHints().then((h) => live && setValue(h[key]));
     };
@@ -57,14 +82,7 @@ export function useHintValue(
 
   const set = (next: boolean | number | null) => {
     setValue(next === null ? undefined : next);
-    void fetch(`${ROUTE}/hints`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ [key]: next }),
-    }).finally(() => {
-      hintsOnce = undefined; // every reader re-reads once, through one shared fetch
-      window.dispatchEvent(new Event(HINTS_EVENT));
-    });
+    void save({ [key]: next });
   };
 
   return [value, set];
@@ -79,14 +97,7 @@ export function useHintValue(
  * together.
  */
 export function writeHints(next: Record<string, boolean | number | null>): void {
-  void fetch(`${ROUTE}/hints`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(next),
-  }).finally(() => {
-    hintsOnce = undefined;
-    window.dispatchEvent(new Event(HINTS_EVENT));
-  });
+  void save(next);
 }
 
 /** One boolean flag from the hints store; `false` clears the key. */
