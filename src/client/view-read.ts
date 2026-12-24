@@ -4,7 +4,7 @@
 // whose value is pushed but whose stream can be down passes the stream kind (`streamed`).
 import { useEffect, useRef, useState } from "react";
 
-import { newestWins, seed } from "./events.js";
+import { newestWins, seed, seedOnReturn } from "./events.js";
 import type { EventData } from "./events.js";
 
 /**
@@ -14,7 +14,8 @@ import type { EventData } from "./events.js";
  * the value from before the write; and the key it reads for. Returns `wrote`, which the row calls
  * as it applies its own write. `read` is taken from the latest committed render, so it may close
  * over props without being listed. With `streamed`, `key` is a session id and the stream's snapshot
- * carries that kind for it: the mount read goes through `seed`, waiting while the stream opens.
+ * carries that kind for it: the mount read goes through `seed`, waiting while the stream opens, and
+ * coming back reads only what the stream could not have brought.
  */
 export function useViewRead(
   key: string,
@@ -40,12 +41,19 @@ export function useViewRead(
 
     /** Reads again when the tab is shown, not when it is hidden. */
     const onVisible = () => {
-      if (document.visibilityState === "visible") {
+      if (document.visibilityState !== "visible") {
+        return;
+      }
+
+      if (streamed) {
+        cancelSeed?.();
+        cancelSeed = seedOnReturn(streamed, key, run);
+      } else {
         run();
       }
     };
 
-    const cancelFirst = streamed ? seed(streamed, key, run) : undefined;
+    let cancelSeed = streamed ? seed(streamed, key, run) : undefined;
 
     if (!streamed) {
       run();
@@ -55,7 +63,7 @@ export function useViewRead(
 
     return () => {
       live = false;
-      cancelFirst?.();
+      cancelSeed?.();
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [key, order, streamed]);
