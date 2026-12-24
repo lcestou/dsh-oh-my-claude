@@ -96,7 +96,7 @@ import type { FallbackRecord, HookRun, LiveTask } from "./translator.js";
 import { errorText } from "./process.js";
 import type { SteerAttachment } from "./process.js";
 import { currentLogVersion, loadSessionCatalog } from "./rows-probe.js";
-import { scopeNeedsDirText, serverText } from "./locale.js";
+import { failureShown, scopeNeedsDirText, serverText } from "./locale.js";
 import { knownRefusal } from "./session-repair.js";
 import { healLog, probeLoad, rawLogPath, sweepRefusedLogs } from "./session-heal.js";
 import { pruneDeletedSessions } from "./state-prune.js";
@@ -4701,7 +4701,7 @@ export function registerSessionRoutes(
           } catch (error) {
             log("warn", `session route failed: ${errorText(error)}`);
 
-            return json(res, 500, { error: errorText(error) });
+            return json(res, 500, { error: failureShown(errorText(error), hostname()) });
           }
         },
       });

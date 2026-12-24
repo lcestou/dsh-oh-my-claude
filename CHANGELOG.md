@@ -49,6 +49,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - Changing the model and then the thinking level for new sessions in quick succession keeps both. A slow connection could bring the old model back.
 - When Claude Code was removed while dsh runs, the failed turn says that it is not installed and how to install it, not only `spawn claude ENOENT`.
 - The card that asks to accept a changed program starts fresh for the next program. It showed the last one's failure and output.
+- A setting that cannot be saved because the disk is full says that, and what to do, in the language of dsh. It read `ENOSPC: no space left on device, write`.
 - In Accounts, an error from a failed read goes away with the next good one, and the keyboard stays in place when the Add account form opens or closes.
 - `UltraThink` in mixed case is coloured like the other spellings, and the purple of `ultracode` follows a change between light and dark.
 - A second Claude account and an SSH box follow Settings like the first one does: prompt suggestions, the tool rows, terminal sync, `/ultracode`, the router's window sizes and what of dsh's context is sent. They used to read a file of their own that Settings never wrote.
