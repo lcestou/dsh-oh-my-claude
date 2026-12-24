@@ -56,7 +56,7 @@ export const en = {
   "tune.needsCredits": "(needs usage credits)",
   "tune.modelListError": "Could not read the model list: {error}",
   "tune.creditsUnreadable":
-    "The usage credit state could not be read ({error}), so a Fable advisor stays off the list: with credits disabled the CLI refuses to start at all.",
+    "The usage credit state could not be read ({error}), so a Fable advisor cannot be picked: with credits disabled the CLI refuses to start at all.",
   "tune.fableCreditsBefore":
     "A Fable advisor bills to usage credits, which have to be enabled first. Open a terminal and run",
   "tune.fableCreditsAfter": "to review and enable them.",
@@ -159,7 +159,7 @@ export const zh = {
   "tune.needsCredits": "（需要用量额度）",
   "tune.modelListError": "无法读取模型列表：{error}",
   "tune.creditsUnreadable":
-    "无法读取用量额度状态（{error}），因此 Fable 顾问不在列表中：额度停用时 CLI 会完全拒绝启动。",
+    "无法读取用量额度状态（{error}），因此无法选择 Fable 顾问：额度停用时 CLI 会完全拒绝启动。",
   "tune.fableCreditsBefore": "Fable 顾问会消耗用量额度，需要先启用。打开终端运行",
   "tune.fableCreditsAfter": "以查看并启用。",
   "tune.advisorHelp": "比主模型弱的顾问不会用于主对话，但子智能体仍可能使用它。",
