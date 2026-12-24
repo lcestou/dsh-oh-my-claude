@@ -4,9 +4,9 @@
 // can be opened later.
 import { join } from "./host-path.js";
 import z from "@deepseek-ai/schemastery";
-import { listNamesAt, readAt, sizeAt } from "./remote-fs.js";
+import { listNamesAt, sizeAt } from "./remote-fs.js";
 import type { FsBox } from "./remote-fs.js";
-import { foldTranscript, subagentsDir, toMarkdown } from "./transcript.js";
+import { foldTranscriptAt, subagentsDir, toMarkdown } from "./transcript.js";
 import type { FoldedTranscript } from "./transcript.js";
 
 /** One finished subagent: the file's id, and what the parent's Task call said it was for. */
@@ -100,13 +100,13 @@ export async function listSubagentRuns(
       return [];
     }
 
-    const file = await readAt(box, path);
+    const folded = await foldTranscriptAt(box, path);
 
-    if (file === null) {
+    if (folded === undefined) {
       continue;
     }
 
-    return subagentRunsOf(foldTranscript(file.text), names);
+    return subagentRunsOf(folded, names);
   }
 
   return [];
@@ -124,13 +124,13 @@ export async function readSubagentRun(
   }
 
   for (const id of ids) {
-    const file = await readAt(
+    const folded = await foldTranscriptAt(
       box,
       join(subagentsDir(join(dir, `${id}.jsonl`)), `agent-${agentId}.jsonl`),
     );
 
-    if (file !== null) {
-      return toMarkdown(foldTranscript(file.text));
+    if (folded !== undefined) {
+      return toMarkdown(folded);
     }
   }
 

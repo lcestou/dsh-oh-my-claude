@@ -29,7 +29,7 @@ export const en = {
   "secondOpinion.fail.error": "{model} failed: {detail}",
   "secondOpinion.fail.empty": "{model} sent back no review.",
   "secondOpinion.settingDesc":
-    "After a Claude turn that changes files in a git repository, another model you pick from dsh's providers reviews that turn's changes and lists what it finds above the composer. Nothing goes to Claude unless you send it. Each review uses that provider's tokens, and a local model can take several minutes. New files go to that provider whole, except ones that look like secrets.",
+    "After a Claude turn that changes files in a git repository, another model you pick from dsh's providers reviews that turn's changes and lists what it finds above the composer. Nothing goes to Claude unless you send it. Each review uses that provider's tokens, and a local model can take several minutes. Changed files and your prompt go to that provider, except what looks like a secret.",
   "secondOpinion.modelAria": "Model for the second opinion",
   "secondOpinion.off": "Off",
   "secondOpinion.unavailable": "{model} (not available)",
@@ -67,7 +67,7 @@ export const zh = {
   "secondOpinion.fail.error": "{model} 出错：{detail}",
   "secondOpinion.fail.empty": "{model} 没有返回审查结果。",
   "secondOpinion.settingDesc":
-    "Claude 的某一轮改动了 git 仓库中的文件后，由你从 dsh 的提供商中选的另一个模型审查这一轮的改动，并把发现列在输入框上方。只有你发送时才会交给 Claude。每次审查都会消耗该提供商的 token，本地模型可能要几分钟。新文件会整份发给该提供商，看起来是密钥或凭据的文件除外。",
+    "Claude 的某一轮改动了 git 仓库中的文件后，由你从 dsh 的提供商中选的另一个模型审查这一轮的改动，并把发现列在输入框上方。只有你发送时才会交给 Claude。每次审查都会消耗该提供商的 token，本地模型可能要几分钟。改动的文件和你的提示词会发给该提供商，看起来含有密钥或凭据的内容除外。",
   "secondOpinion.modelAria": "第二意见使用的模型",
   "secondOpinion.off": "关闭",
   "secondOpinion.unavailable": "{model}（不可用）",

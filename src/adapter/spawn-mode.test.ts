@@ -6,7 +6,16 @@ import { PassThrough } from "node:stream";
 import type { SubprocessHandle, SubprocessSpawnSpec } from "../dsh.js";
 import { CHILD_ENV, claudeDirs, credentialEnv, seamSpawner } from "../process.js";
 import type { ClaudeProcessSpec } from "../process.js";
-import { configuredSpawn, flipOnly, keeperOwner, ownsKeeper, spawnModeFor } from "./spawn-mode.js";
+import {
+  ORPHAN_FLOOR_MS,
+  TIMER_MAX_MS,
+  configuredSpawn,
+  flipOnly,
+  keeperOwner,
+  orphanMsFor,
+  ownsKeeper,
+  spawnModeFor,
+} from "./spawn-mode.js";
 import { specKey } from "./turn.js";
 
 assert.equal(spawnModeFor(undefined, false, "linux"), "keeper", "switch on: keeper");
@@ -135,5 +144,13 @@ if (process.platform !== "win32") {
   const piped = seamSpawner({ spawn: () => idle })("claude", [], "/w");
   assert.equal(piped.stdin, idle.stdin, "a piped child's streams are handed on as they are");
 }
+
+// How long a keeper waits alone: processIdleMs, never under the floor an ordinary restart needs,
+// and never past what a timer holds, where it would fire at once and end Claude.
+assert.equal(orphanMsFor(30 * 60_000), 30 * 60_000);
+
+assert.equal(orphanMsFor(10_000), ORPHAN_FLOOR_MS);
+
+assert.equal(orphanMsFor(30 * 86_400_000), TIMER_MAX_MS);
 
 console.log("spawn-mode ok");

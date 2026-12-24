@@ -154,6 +154,9 @@ await until(() => attaches() >= 1);
 const net = await import("node:net");
 const sock = new net.Socket();
 
+// The keeper may close first, with its hello still unread here: a reset, and not what is tested.
+sock.on("error", () => {});
+
 await new Promise<void>((resolve) => {
   sock.connect(join(logDir, "keeper.sock"), () => resolve());
 });
@@ -337,7 +340,7 @@ const hm = await spawnKeeper(
 const errMissing = lines(hm.stderr);
 const exitMissing = await hm.done;
 
-await wait(50);
+await until(() => errMissing.length > 0);
 
 assert.equal(exitMissing.exitCode, -1, "a spawn failure reads as exit -1");
 

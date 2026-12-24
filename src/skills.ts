@@ -3,6 +3,7 @@
 // from the install paths the CLI records in `plugins/installed_plugins.json`. A skill is a directory
 // holding a `SKILL.md` whose frontmatter names and describes it; the listing reads that head only.
 // Box-aware through the same helpers the instructions list uses, so an ssh box lists its own.
+import { stringOf } from "./decode.js";
 import { parsedWith } from "./schema-fits.js";
 import { join } from "./host-path.js";
 import z from "@deepseek-ai/schemastery";
@@ -24,6 +25,17 @@ export interface SkillEntry {
 export interface SkillHead {
   name?: string;
   description?: string;
+}
+
+/** What a quoted header value says. Double quotes are read as JSON, which `skillTemplate` writes; a
+ *  value JSON cannot read, and one in single quotes, only loses its quotes. */
+function unquoted(value: string): string {
+  try {
+    return stringOf(JSON.parse(value)) ?? value.slice(1, -1);
+  } catch {
+    // Not JSON: a header somebody wrote by hand.
+    return value.slice(1, -1);
+  }
 }
 
 /**
@@ -64,7 +76,7 @@ export function parseSkillHead(text: string): SkillHead {
       (value.startsWith('"') && value.endsWith('"')) ||
       (value.startsWith("'") && value.endsWith("'"))
     ) {
-      value = value.slice(1, -1);
+      value = unquoted(value);
     }
 
     head[key] = value;
@@ -207,7 +219,8 @@ export const isWritableSkillScope = (scope: string): scope is "user" | "project"
 export function skillTemplate(name: string, description: string): string {
   const desc = description.trim() || "One line: what this skill does and when to use it.";
 
-  return `---\nname: ${name}\ndescription: ${desc}\n---\n\n# ${name}\n\nWrite the skill here. The first paragraph tells Claude when to reach for it, so say what the skill does and when it applies.\n\n## Steps\n\n1. \n`;
+  // Quoted: in plain YAML text a ` #` cuts the rest off and a `: ` makes the header unreadable.
+  return `---\nname: ${name}\ndescription: ${JSON.stringify(desc)}\n---\n\n# ${name}\n\nWrite the skill here. The first paragraph tells Claude when to reach for it, so say what the skill does and when it applies.\n\n## Steps\n\n1. \n`;
 }
 
 /** Where a new skill's SKILL.md goes, or null for a scope with no writable directory (a project

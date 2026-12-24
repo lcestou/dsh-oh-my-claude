@@ -6,10 +6,10 @@
 // under `claude-updates.json` in the plugin's state dir keeps the two choices and the history.
 
 import { isRec } from "./decode.js";
-import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isNewer, parse } from "./update.js";
-import { serialQueue } from "./state.js";
+import { serialQueue, writeJson } from "./state.js";
 
 /** The CLI's three release channels; `latest` is its default for an absent key. */
 export type Channel = "latest" | "stable" | "rc";
@@ -24,8 +24,11 @@ export interface ClaudeUpdateEntry {
   by: "button" | "auto";
   /** True when `to` is a release after `from`. */
   ok: boolean;
-  /** The CLI's last output line, kept for a failure and for a run it declined. */
+  /** The CLI's last output line, or for a failed run its error text. */
   note?: string;
+  /** The command itself failed (no network, killed at the time limit, an unreachable box), which
+   *  says nothing about the release: it stays on offer. Absent for a run the CLI declined. */
+  failed?: true;
 }
 
 /** The record of one box, and the two choices around it. */
@@ -266,6 +269,10 @@ const isValidEntry = (e: unknown): e is ClaudeUpdateEntry => {
     return false;
   }
 
+  if (e.failed !== undefined && e.failed !== true) {
+    return false;
+  }
+
   return true;
 };
 
@@ -352,8 +359,7 @@ export function writeUpdates(dir: string, key: string, data: ClaudeUpdates): Pro
     }
 
     file[key] = rec;
-    await mkdir(dir, { recursive: true });
-    await writeFile(join(dir, "claude-updates.json"), JSON.stringify(file, null, 2) + "\n");
+    await writeJson(join(dir, "claude-updates.json"), file, { pretty: true });
   });
 }
 
@@ -521,8 +527,8 @@ export class ClaudeUpdater {
   }
 
   /** Run `claude update` and log the result. Success means the installed version moved, whatever
-   *  the CLI printed, and a failed run marks the latest release skipped so it is not offered
-   *  again. */
+   *  the CLI printed. A run that ended well and moved nothing marks the latest release skipped, so
+   *  it is not offered again; one that failed leaves it on offer. */
   private async runOnce(by: "button" | "auto"): Promise<ClaudeUpdateEntry> {
     await this.loadPromise;
 
@@ -532,10 +538,26 @@ export class ClaudeUpdater {
       const to = await installedClaude(this.opts.exec);
       // Success is the version moving, not the CLI's wording: a later CLI may say it differently.
       const ok = to !== null && from !== null && isNewer(from, to);
-      const note = lastLine(r.out, r.error);
+      // Without a version afterwards nobody knows what the run did, so it can be tried again.
+      const failed = !ok && (r.error !== undefined || to === null);
+
+      // The CLI ends a failure with a hint to run `claude doctor`; the reason is in the lines before.
+      const note =
+        failed && r.error !== undefined
+          ? r.error
+              .trim()
+              .replace(/^Error:\s*/i, "")
+              .replaceAll(/\s*\n\s*/g, ". ")
+              .slice(0, 200)
+          : lastLine(r.out, r.error);
+
       const entry: ClaudeUpdateEntry = { at: this.tick(), from, to, by, ok };
 
-      if (note !== undefined) {
+      if (failed) {
+        entry.failed = true;
+      }
+
+      if (note) {
         entry.note = note;
       }
 
@@ -543,7 +565,7 @@ export class ClaudeUpdater {
 
       // The CLI declined, was capped, or is on a slower channel than the pointer: do not offer
       // this release again; the entry's note says why in the CLI's words.
-      if (!ok && next.latest !== undefined && (to === null || isNewer(to, next.latest))) {
+      if (!ok && !failed && next.latest !== undefined && to !== null && isNewer(to, next.latest)) {
         next.skipped = next.latest;
       }
 

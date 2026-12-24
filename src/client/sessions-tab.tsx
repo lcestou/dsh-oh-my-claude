@@ -246,7 +246,7 @@ export function Sessions({ ctx, boxes, close }: SessionsProps) {
     fetch(`${ROUTE}/boxes/ssh-sessions`)
       .then((r) => readJson<{ boxes?: Array<SshSessionData> } | null>(r))
       .then((body) => setSsh(body?.boxes ?? []))
-      .catch(() => setSsh([]));
+      .catch((cause: unknown) => setError(errorText(cause)));
 
     if (hasBoxes) {
       fetch(`${ROUTE}/boxes/sessions`)
@@ -382,7 +382,7 @@ export function Sessions({ ctx, boxes, close }: SessionsProps) {
           await openHere(ctx, r.s, r.s.cwd ?? "");
           close?.();
         } catch (error_) {
-          setError(error_ instanceof Error ? error_.message : String(error_));
+          setError(errorText(error_));
         } finally {
           setBusyId("");
         }
@@ -417,7 +417,7 @@ export function Sessions({ ctx, boxes, close }: SessionsProps) {
         openSession(ctx, r.s.id);
         close?.();
       } catch (error_) {
-        setError(error_ instanceof Error ? error_.message : String(error_));
+        setError(errorText(error_));
       } finally {
         setBusyId("");
       }
@@ -458,7 +458,7 @@ export function Sessions({ ctx, boxes, close }: SessionsProps) {
 
       close?.();
     } catch (error_) {
-      setError(error_ instanceof Error ? error_.message : String(error_));
+      setError(errorText(error_));
     } finally {
       setBusyId("");
     }
@@ -490,7 +490,7 @@ export function Sessions({ ctx, boxes, close }: SessionsProps) {
 
       setPicked(new Set());
     } catch (error_) {
-      setError(error_ instanceof Error ? error_.message : String(error_));
+      setError(errorText(error_));
     } finally {
       setMoving("");
     }
@@ -528,7 +528,7 @@ export function Sessions({ ctx, boxes, close }: SessionsProps) {
         setTimeout(() => setMoving(""), 1600);
       }
     } catch (error_) {
-      setError(error_ instanceof Error ? error_.message : String(error_));
+      setError(errorText(error_));
     }
   };
 
@@ -557,7 +557,7 @@ export function Sessions({ ctx, boxes, close }: SessionsProps) {
 
       load();
     } catch (error_) {
-      setError(error_ instanceof Error ? error_.message : String(error_));
+      setError(errorText(error_));
     } finally {
       setMoving("");
     }
@@ -617,7 +617,7 @@ export function Sessions({ ctx, boxes, close }: SessionsProps) {
     } catch (error_) {
       setDeepNote(
         t("main.sessions.searchFailed", {
-          error: error_ instanceof Error ? error_.message : t("main.sessions.unknownError"),
+          error: errorText(error_),
         }),
       );
       setDeep(null);
@@ -645,7 +645,9 @@ export function Sessions({ ctx, boxes, close }: SessionsProps) {
           {remoteLoading ? t("main.sessions.checkingBoxes") : ""}
         </div>
         <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-          {moving && <span style={meta}>{moving}</span>}
+          <span aria-live="polite" style={meta}>
+            {moving}
+          </span>
           {picked.size > 0 && (
             <button
               id="dsh-oh-my-claude-download"
@@ -793,7 +795,11 @@ export function Sessions({ ctx, boxes, close }: SessionsProps) {
         </p>
       )}
       {error && (
-        <p id="dsh-oh-my-claude-error" style={{ color: T.err, fontSize: 13, margin: "8px 0 0" }}>
+        <p
+          id="dsh-oh-my-claude-error"
+          role="alert"
+          style={{ color: T.err, fontSize: 13, margin: "8px 0 0" }}
+        >
           {error}
         </p>
       )}
@@ -935,6 +941,8 @@ export function Sessions({ ctx, boxes, close }: SessionsProps) {
                 type="button"
                 style={opened ? btn : btnPrimary}
                 disabled={busy}
+                // Every row has the same two buttons, so the name says which session.
+                aria-label={`${label}, ${sessionLabel(r.s)}`}
                 // open reports its own failure on the row, so nothing awaits it.
                 onClick={() => void open(r)}
               >
@@ -956,7 +964,7 @@ export function Sessions({ ctx, boxes, close }: SessionsProps) {
                   anchor={
                     <button
                       type="button"
-                      aria-label={t("main.sessions.moreActions")}
+                      aria-label={`${t("main.sessions.moreActions")}, ${sessionLabel(r.s)}`}
                       aria-haspopup="menu"
                       aria-expanded={menuFor === rowKey(r)}
                       data-omc-row-menu=""

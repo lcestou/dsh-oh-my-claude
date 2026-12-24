@@ -5,6 +5,7 @@
 import { strict as assert } from "node:assert";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
+import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import { asSessionId } from "../dsh.js";
 import type { Agent, OptionalServices, SessionEvent } from "../dsh.js";
 import {
@@ -13,16 +14,19 @@ import {
   fakePluginContext,
   fakeSessionController,
 } from "../test-context.js";
-import { markBusy } from "../state.js";
+import { markBusy, takeInterrupted } from "../state.js";
 import { ClaudeCodeAdapter } from "./class.js";
 import { Config } from "./config.js";
 import {
   childrenContinuedText,
   finishedTasksText,
+  LIMIT_TEXT,
+  noticeSource,
   RESTART_TEXT,
   WAKE_TEXT,
   wakeOnlyTurn,
 } from "./turn.js";
+import { startQueuedNotice } from "./wake-subagent.js";
 
 interface Sent {
   sender: string;
@@ -34,6 +38,7 @@ interface Sent {
 function world(
   options: {
     parentLive?: boolean;
+    childRunning?: boolean;
     childEvents?: Array<SessionEvent>;
     subagents?: boolean;
     headers?: Record<string, { parentSession?: string; origin?: string }>;
@@ -42,6 +47,7 @@ function world(
   const sent: Array<Sent> = [];
   const followups: Array<{ id: string; content: Array<string | undefined> }> = [];
   const resolved: Array<string> = [];
+  const child = fakeAgent({ id: asSessionId("c1"), status: "running" });
 
   const headers: Record<string, { parentSession?: string; origin?: string }> = {
     p1: {},
@@ -60,6 +66,10 @@ function world(
     });
 
   const live = new Map<string, Agent>();
+
+  if (options.childRunning) {
+    live.set("c1", child);
+  }
 
   if (options.parentLive) {
     live.set("p1", agent("p1"));
@@ -152,6 +162,61 @@ function world(
   assert.equal(ClaudeCodeAdapter.continuedChildren.has("p1"), false, "named once, then forgotten");
 }
 
+// dsh went down after a notice was queued and before its turn began. The next dsh brings the queue
+// back and starts nothing for it: the notice is taken out and sent again, unless a turn is running.
+for (const status of ["idle", "running"]) {
+  const queued = createUserMessage({
+    content: [{ type: "text", text: LIMIT_TEXT }],
+    source: noticeSource(LIMIT_TEXT, false),
+  });
+
+  const queue = [queued];
+  const again: Array<string> = [];
+
+  const agent = fakeAgent({
+    id: asSessionId("s"),
+    status,
+    followup: (m) => void again.push(JSON.stringify(m.content)),
+    inbox: {
+      nextStep: [],
+      nextTurn: queue,
+      replace: () => false,
+      remove: (id) => queue.some((m) => m.id === id) && queue.splice(0, 1).length === 1,
+    },
+  });
+
+  assert.equal(startQueuedNotice(agent), status === "idle");
+  assert.deepEqual(again, status === "idle" ? [JSON.stringify(queued.content)] : []);
+  assert.equal(queue.length, status === "idle" ? 0 : 1);
+
+  // The same when Claude outlived that dsh: the session is marked, but Claude has nothing to show.
+  if (status === "idle") {
+    const { adapter } = world();
+    queue.push(queued);
+    adapter.drainAdopted = async () => false;
+    adapter.agentFor = async () => ({ agent, how: "live" });
+    adapter.scopeActive = () => true;
+    adapter.reattachWake(fakeClaudeProcess({ alive: true, busy: false }), "s", new Set(["s"]));
+    assert.equal(await adapter.reattaching.get("s"), true);
+    assert.equal(again.length, 2);
+  }
+}
+
+// After a usage limit a lead that was written to first already heard of the subagents in line: the
+// one it was told about is not named to it a second time, at the next limit or restart.
+for (const told of [false, true]) {
+  const w = world({ parentLive: true });
+  w.adapter.limitWaits.arm("c1", Date.now() + 3_600_000);
+
+  if (told) {
+    w.adapter.limitWaits.name("c1");
+  }
+
+  assert.equal(await w.adapter.wake("c1", undefined, LIMIT_TEXT), true);
+  assert.equal(ClaudeCodeAdapter.continuedChildren.has("p1"), !told);
+  w.adapter.limitWaits.clear("c1");
+}
+
 {
   const w = world({ parentLive: true });
   assert.equal(await w.adapter.wake("c1", undefined, WAKE_TEXT), true);
@@ -196,14 +261,15 @@ function world(
   assert.equal(w.sent.length, 1, "one message through the parent");
 }
 
-{
+// A message from the parent waits in the child's next step, one dsh gave back in its next turn.
+for (const target of ["next-turn", "next-step"] as const) {
   // A restart notice already waits in the child's inbox (an earlier boot sent it): not stacked.
   const pending: SessionEvent = {
     type: "agent/inbox/spliced",
     seq: 0,
     time: 0,
     data: {
-      target: "next-turn",
+      target,
       inserted: [
         {
           source: { kind: "agent-message", form: "relay", senderSessionId: "p1" },
@@ -216,9 +282,14 @@ function world(
     },
   };
 
+  const busy = world({ childEvents: [pending], childRunning: true });
+  assert.equal(await busy.adapter.wake("c1", undefined, RESTART_TEXT), true);
+  assert.equal(busy.sent.length, 0, "a child at work takes it by itself");
+
+  // Not at work, nothing would start it: a message does, and the child reads both in one turn.
   const w = world({ childEvents: [pending] });
   assert.equal(await w.adapter.wake("c1", undefined, RESTART_TEXT), true);
-  assert.equal(w.sent.length, 0, "nothing sent on top of the pending notice");
+  assert.equal(w.sent.length, 1);
 }
 
 {
@@ -248,6 +319,8 @@ function world(
   const w = world();
   const busyPath = join(w.adapter.stateDir, "busy.json");
   rmSync(join(w.adapter.stateDir, "boot.json"), { force: true });
+  // The notices above marked their sessions too.
+  assert.ok((await takeInterrupted(busyPath)).includes("f1"), "marked until its turn");
   await markBusy("p1", true, busyPath);
   await markBusy("c1", true, busyPath);
   await w.adapter.resumeInterrupted(busyPath);

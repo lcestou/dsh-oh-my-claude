@@ -6,6 +6,7 @@ import type { CSSProperties } from "react";
 import { useEffect, useState } from "react";
 import { boxColourKey, boxColourSheet, boxColours, THIS_BOX_PROVIDER } from "./box-colours.js";
 import { HINTS_EVENT, loadHints, useHintValue } from "./hints.js";
+import { ColourInput } from "./colour-input.js";
 import { t, useLocale } from "./i18n.js";
 import { BOXES_EVENT } from "./picker.js";
 import { ROUTE, T, btn, readJson } from "./shared.js";
@@ -163,7 +164,7 @@ const ensureSwatchStyle = (): void => {
 
 /**
  * One box's colour picker. `colour` is the box's colour now (picked or automatic); a pick writes
- * the hint on `change`, not `input`, so a drag through the system picker posts once. With `reset`,
+ * the hint once, however long the drag through the system picker. With `reset`,
  * a Reset button shows while a colour is picked and clears it back to the automatic shade.
  */
 export function BoxColourSwatch({
@@ -183,13 +184,12 @@ export function BoxColourSwatch({
 
   return (
     <>
-      <input
-        type="color"
+      <ColourInput
         data-omc-box-colour={provider}
-        aria-label={t("boxColours.pick", { name })}
+        label={t("boxColours.pick", { name })}
         title={t("boxColours.pick", { name })}
         value={colour ?? "#888888"}
-        onChange={(e) => setPicked(Number.parseInt(e.target.value.slice(1), 16))}
+        onPick={setPicked}
         style={SWATCH}
       />
       {reset && picked !== undefined && (

@@ -2,7 +2,7 @@
 // pull in with `@`. Read-only: the routes in sessions.ts use this list as their allowlist. The
 // walk and the import rules were read off the 2.1.263 binary; tested in instructions.test.ts.
 import { dirname, join, resolve } from "./host-path.js";
-import { homeAt, listNamesAt, readAt } from "./remote-fs.js";
+import { homeAt, listMarkdownAt, readAt } from "./remote-fs.js";
 import type { FileRead, FsBox } from "./remote-fs.js";
 
 /** Where a file sits in the hierarchy, named as the CLI names its own layers. */
@@ -78,15 +78,10 @@ export function importsIn(text: string): Array<string> {
 const resolveImport = (path: string, from: string, home: string): string =>
   path.startsWith("~/") ? join(home, path.slice(2)) : resolve(dirname(from), path);
 
-/** The `.md` files directly in a rules directory, sorted; a directory that is not there reads empty. */
-const rulesIn = async (box: FsBox, dir: string): Promise<Array<string>> => {
-  const names = await listNamesAt(box, dir).catch(() => []);
-
-  return names
-    .filter((n) => n.endsWith(".md"))
-    .toSorted()
-    .map((n) => join(dir, n));
-};
+/** The `.md` files in a rules directory and its subfolders, sorted, as the CLI loads them; a
+ *  directory that is not there reads empty. */
+const rulesIn = async (box: FsBox, dir: string): Promise<Array<string>> =>
+  (await listMarkdownAt(box, dir).catch((): Array<string> => [])).toSorted();
 
 /** The ancestors of `cwd`, root first: the order the CLI loads them in, nearest file last. */
 const ancestors = (cwd: string): Array<string> => {

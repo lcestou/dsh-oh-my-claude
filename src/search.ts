@@ -191,7 +191,7 @@ export type SearchRecord = NonNullable<ReturnType<typeof recordText>>;
 /** Every searchable record of a transcript's whole text, in order. A transcript's searchable text
  *  is about 1% of its bytes (5.8 M characters in 780 MB on the owner's box, 2026-12-03), so these
  *  are what a search keeps between queries. */
-export function searchRecords(text: string): Array<SearchRecord> {
+function searchRecords(text: string): Array<SearchRecord> {
   const out: Array<SearchRecord> = [];
 
   for (const line of text.split("\n")) {

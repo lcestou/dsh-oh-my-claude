@@ -65,7 +65,7 @@ export function settingsRoutes(c: RouteCtx): RouteHandler {
         }
 
         if (scope === "managed") {
-          return json(res, 400, { error: "managed settings are read-only" });
+          return json(res, 400, { error: serverText("managedSettingsReadOnly") });
         }
 
         const cwd = await knownCwd(body.cwd, sessionPersistence);
@@ -79,7 +79,7 @@ export function settingsRoutes(c: RouteCtx): RouteHandler {
 
         if (target.box.sshHost && scope !== "user" && workspace === undefined) {
           return json(res, 400, {
-            error: "project and local settings do not reach an SSH box yet",
+            error: serverText("settingsNotOnBox"),
           });
         }
 
@@ -97,7 +97,7 @@ export function settingsRoutes(c: RouteCtx): RouteHandler {
 
         if (path === undefined) {
           return json(res, 400, {
-            error: "project and local settings need a directory a dsh session is open in",
+            error: serverText("settingsNeedDir"),
           });
         }
 
@@ -287,7 +287,7 @@ export function settingsRoutes(c: RouteCtx): RouteHandler {
 
       if (!isMarketplaceSource(body.source)) {
         return json(res, 400, {
-          error: "a source is a URL, a path or a GitHub owner/repo",
+          error: serverText("marketplaceSource"),
         });
       }
 
@@ -369,7 +369,11 @@ export function settingsRoutes(c: RouteCtx): RouteHandler {
 
       const cwd = await knownCwd(url.searchParams.get("cwd"), sessionPersistence);
 
-      return json(res, 200, await featureSwitchesReply(c, url, cwd, settingsPath));
+      return json(
+        res,
+        200,
+        await featureSwitchesReply(c, url, cwd, settingsPath, url.searchParams.get("session")),
+      );
     }
 
     // What Claude Code loads for itself, for the one row on the context card that this

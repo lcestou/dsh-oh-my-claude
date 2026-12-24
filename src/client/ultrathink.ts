@@ -271,9 +271,17 @@ export function watchUltrathink(ctx: ClientCtx) {
   const names = Array.from({ length: colours }, (_, i) => `omc-rainbow-${i}`);
   const shimmerNames = Array.from({ length: colours }, (_, i) => `omc-rainbow-s${i}`);
 
-  if (!pageIsDark()) {
-    document.documentElement.style.setProperty("--omc-ultracode", ULTRACODE_LIGHT);
-  }
+  let purple = "";
+
+  /** The purple of the page's theme now; the theme can change while the page is open. */
+  const paintPurple = () => {
+    const now = pageIsDark() ? ULTRACODE_DARK : ULTRACODE_LIGHT;
+
+    if (now !== purple) {
+      purple = now;
+      document.documentElement.style.setProperty("--omc-ultracode", now);
+    }
+  };
 
   // A message sent mid-turn waits under `data-pending-steering` until the CLI takes it, and only
   // then becomes an input-message anchor; it is a person's words either way, so both are hosts.
@@ -341,7 +349,9 @@ export function watchUltrathink(ctx: ClientCtx) {
     while ((node = walker.nextNode())) {
       const text = node.textContent ?? "";
 
-      if (text.includes("ltrathink") || text.includes("LTRATHINK")) {
+      const plain = text.toLowerCase();
+
+      if (plain.includes("ultrathink")) {
         for (const m of text.matchAll(ULTRATHINK)) {
           for (let i = 0; i < m[0].length; i++) {
             out.push({
@@ -354,7 +364,7 @@ export function watchUltrathink(ctx: ClientCtx) {
         }
       }
 
-      if (isComposer && (text.includes("ltracode") || text.includes("LTRACODE"))) {
+      if (isComposer && plain.includes("ultracode")) {
         for (const m of keywordMatches(text, "ultracode")) {
           for (let i = m.start; i < m.end; i++) {
             out.push({ node, offset: i, colour: ULTRACODE_INDEX, index: base + i });
@@ -450,6 +460,7 @@ export function watchUltrathink(ctx: ClientCtx) {
       return;
     }
 
+    paintPurple();
     const buckets: Array<Array<RainbowChar>> = names.map(() => []);
     composer = [];
 
@@ -574,6 +585,14 @@ export function watchUltrathink(ctx: ClientCtx) {
   /** A tab shown again reads every host. */
   const onVisible = () => request(true);
 
+  // dsh writes the theme on the root's style: the words on screen change with it, without a pass.
+  const theme = new MutationObserver(() => {
+    if (purple !== "") {
+      paintPurple();
+    }
+  });
+
+  theme.observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
   document.addEventListener("input", onInput, true);
   document.addEventListener("visibilitychange", onVisible);
   request(true);
@@ -581,6 +600,7 @@ export function watchUltrathink(ctx: ClientCtx) {
   // ultrathink sweep makes no more queries.
   whenContextGone(() => {
     obs.disconnect();
+    theme.disconnect();
     document.removeEventListener("input", onInput, true);
     document.removeEventListener("visibilitychange", onVisible);
     stopSweep();

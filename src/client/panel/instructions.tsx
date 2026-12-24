@@ -19,7 +19,8 @@ import {
 import type { ClientCtx } from "../shared.js";
 import { t, useLocale } from "../i18n.js";
 import type { PluginRoster, PluginLoadError } from "../../plugins.js";
-import { shortPath } from "./shared.js";
+import { DraftNote, useEditorDraft } from "./editor-draft.js";
+import { refusal, shortPath } from "./shared.js";
 import { PluginManagerBlock } from "./skills.js";
 
 /** One instruction file from the CLAUDE.md hierarchy: `GET /instructions` lists them. */
@@ -44,8 +45,6 @@ export function InstructionsBody({ sessionId, ctx }: { sessionId: string; ctx: C
   // be a claim nobody checked.
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const [file, setFile] = useState<InstructionFile | null>(null);
-  const [text, setText] = useState("");
-  const [saved, setSaved] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [roster, setRoster] = useState<PluginRoster | null>(null);
@@ -64,6 +63,11 @@ export function InstructionsBody({ sessionId, ctx }: { sessionId: string; ctx: C
   ]
     .filter((p) => p !== "")
     .join("&");
+
+  /** The name one file's unsaved text is kept under. */
+  const draftKey = (path: string) => `${onBox}|${path}`;
+
+  const { text, setText, saved, ...draft } = useEditorDraft(file && draftKey(file.path));
 
   // A fetch in flight when the tab closes must not set state on the unmounted component (React
   // warns, and the stale result would flash if the tab reopened). Both loaders check this first.
@@ -136,10 +140,9 @@ export function InstructionsBody({ sessionId, ctx }: { sessionId: string; ctx: C
       // The read's own mtime, not the list's: the list can be minutes old by the time a row opens,
       // and the save sends this back for the server to check the file has not moved since.
       setFile({ ...f, mtime: body.mtime ?? f.mtime });
-      setText(body.text);
-      setSaved(body.text);
+      draft.open(draftKey(f.path), body.text);
     } catch (error_) {
-      setError(error_ instanceof Error ? error_.message : String(error_));
+      setError(errorText(error_));
     }
   };
 
@@ -152,17 +155,22 @@ export function InstructionsBody({ sessionId, ctx }: { sessionId: string; ctx: C
     setError("");
 
     try {
-      await readJson(
+      const written = await readJson<{ mtime?: number }>(
         await fetch(`${ROUTE}/instructions/file${onBox === "" ? "" : `?${onBox}`}`, {
           method: "PUT",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ cwd, path: file.path, text, mtime: file.mtime }),
         }),
       );
-      setSaved(text);
+
+      // The file's new time, or the next save from this editor reads as somebody else's change.
+      setFile((now) =>
+        now?.path === file.path ? { ...now, mtime: written.mtime ?? now.mtime } : now,
+      );
+      draft.wrote(text);
       refresh();
     } catch (error_) {
-      setError(error_ instanceof Error ? error_.message : String(error_));
+      setError(errorText(error_));
     } finally {
       setBusy(false);
     }
@@ -247,6 +255,7 @@ export function InstructionsBody({ sessionId, ctx }: { sessionId: string; ctx: C
               </button>
             )}
           </div>
+          <DraftNote note={draft.note} onDrop={draft.drop} />
           <textarea
             data-omc-instructions-editor=""
             aria-label={t("panel.instructions.editorLabel")}
@@ -275,7 +284,11 @@ export function InstructionsBody({ sessionId, ctx }: { sessionId: string; ctx: C
           onChanged={refreshRoster}
         />
       )}
-      {error && <span style={errText}>{error}</span>}
+      {error && (
+        <span {...refusal} style={errText}>
+          {error}
+        </span>
+      )}
     </div>
   );
 }

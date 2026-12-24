@@ -27,6 +27,10 @@ export declare const rowsSupported: () => Promise<RowsSupport>;
 /** Forget what was probed on `host` ("" for this box): after `claude update` there, the flag set
  *  and the denials belong to a binary that is gone, and the next spawn probes the new one. */
 export declare function forgetCliProbe(host: string): void;
+/** The flags of `GUARDED_FLAGS` that `--help` stopped listing: a Claude Code update dropped or hid
+ *  them, so sessions run without what they did. Empty when the probe gave no answer.
+ *  `--thinking-display` has never been listed. */
+export declare const missingFlags: (flags: Set<string> | null) => Array<string>;
 /** The flag in `error: unknown option '--x'`, however the CLI wrapped the line. */
 export declare function unknownFlagIn(text: string): string | undefined;
 /** Record a flag the target's CLI refused. False when it was already known bad, which is what stops

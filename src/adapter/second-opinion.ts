@@ -12,11 +12,18 @@ import { STATE_DIR, writeJson } from "../state.js";
 import { textOf } from "./prompt.js";
 import type { LooseMessage } from "./prompt.js";
 import type { PluginContext } from "../dsh.js";
+import { pathLine } from "../git-path.js";
 import type { WorkspaceDiff } from "../process.js";
 import type { WorkspaceDiffReply } from "./types.js";
 import type { OpinionFinding } from "../prompts.js";
-import { secretName, WITHHELD_NOTE } from "./opinion-secrets.js";
-import { privateKeyText } from "../secret-text.js";
+import {
+  PROMPT,
+  secretManifest,
+  secretName,
+  secretText,
+  valuesIn,
+  WITHHELD_NOTE,
+} from "./opinion-secrets.js";
 import type { Withheld } from "./opinion-secrets.js";
 
 /** The model that reviews, and whether it runs on its own after every turn that changed files.
@@ -164,6 +171,7 @@ export function reviewInput(
   paths: ReadonlyArray<string>,
   texts: ReadonlyMap<string, string>,
   withheld: ReadonlyMap<string, Withheld> = new Map(),
+  values: ReadonlyArray<string> = [],
 ) {
   const wanted = new Set(paths);
   const parts: Array<string> = [];
@@ -175,23 +183,28 @@ export function reviewInput(
     }
 
     let part: string;
+    const kept = withheld.get(f.path);
 
-    if (f.untracked) {
+    // Each folder and name by itself: `src/password.ts => token2.ts` sets nothing.
+    const name = f.path.split(/[/\\{}]| => /).some((word) => secretText(word))
+      ? "(a file whose name looks like a secret)"
+      : pathLine(f.path);
+
+    if (kept !== undefined) {
+      part = `--- ${name} (${f.untracked ? "new file, " : ""}${WITHHELD_NOTE[kept]})`;
+    } else if (f.untracked) {
       const body = texts.get(f.path);
-      const kept = withheld.get(f.path);
       part =
-        kept !== undefined
-          ? `--- ${f.path} (new file, ${WITHHELD_NOTE[kept]})`
-          : body === undefined
-            ? `--- ${f.path} (new file, not read)`
-            : `--- ${f.path} (new file)\n${body
-                .split("\n")
-                .map((l) => `+${l}`)
-                .join("\n")}`;
+        body === undefined
+          ? `--- ${name} (new file, not read)`
+          : `--- ${name} (new file)\n${body
+              .split("\n")
+              .map((l) => `+${l}`)
+              .join("\n")}`;
     } else if (f.binary) {
-      part = `--- ${f.path}\nbinary file`;
+      part = `--- ${name}\nbinary file`;
     } else {
-      part = `--- ${f.path}\n${f.hunks
+      part = `--- ${name}\n${f.hunks
         .map((h) => `@@ -${h.oldStart} +${h.newStart} @@\n${h.lines.join("\n")}`)
         .join("\n")}`;
     }
@@ -210,13 +223,45 @@ export function reviewInput(
     parts.push(`(diff cut: ${reviewed} of ${paths.length} files shown)`);
   }
 
-  const req = request.trim().slice(0, REQUEST_CAP) || "(no request text)";
+  // Judged whole, before the cut could halve a secret into something that no longer looks like one.
+  const req =
+    secretText(request, PROMPT) || values.some((v) => request.includes(v))
+      ? "(not sent: it seems to hold a secret)"
+      : request.trim().slice(0, REQUEST_CAP) || "(no request text)";
 
   return { text: `Request:\n${req}\n\nDiff:\n${parts.join("\n\n")}`, reviewed };
 }
 
 /** One finding line as the prompt asks for it; a leading `*` and any case are accepted. */
-const FINDING_LINE = /^\s*[-*]\s*\[(bug|risk)\]\s+(\S+)\s+(.+?)\s*$/i;
+const FINDING_LINE = /^\s*[-*]\s*\[(bug|risk)\]\s+(\S.*?)\s*$/i;
+
+/** A finding's `path[:line] text` taken apart, or undefined when it names none of `paths`. Matched
+ *  against the known paths, because a file name can hold spaces; the longest one that fits wins. */
+function placeOf(said: string, paths: ReadonlyArray<string>) {
+  const dot = said.startsWith("./") ? "./" : "";
+  const rest = said.slice(dot.length);
+
+  let path: string | undefined;
+
+  for (const p of paths.map(pathLine)) {
+    const named = rest.startsWith(p) && /^(:[\d-]+)?\s+\S/.test(rest.slice(p.length));
+
+    if (named && p.length > (path?.length ?? 0)) {
+      path = p;
+    }
+  }
+
+  if (path === undefined) {
+    return undefined;
+  }
+
+  const [line = ""] = /^(:[\d-]+)?/.exec(rest.slice(path.length)) ?? [];
+
+  return {
+    where: `${dot}${path}${line}`,
+    text: rest.slice(path.length + line.length).trim(),
+  };
+}
 
 /** The reviewer's reply as findings. "No findings." is an empty list. A finding whose path (its
  *  `where` without the `:line`) is not one of `paths` is dropped: the reviewer saw only those files,
@@ -228,14 +273,10 @@ export function parseFindings(reply: string, paths: ReadonlyArray<string>): Arra
 
   for (const line of reply.split("\n")) {
     const m = FINDING_LINE.exec(line);
-    const where = m?.[2] ?? "";
+    const place = m && placeOf(m[2] ?? "", paths);
 
-    if (m && paths.includes(where.replace(/^\.\//, "").replace(/:[\d-]+$/, ""))) {
-      out.push({
-        kind: m[1]?.toLowerCase() === "bug" ? "bug" : "risk",
-        where,
-        text: m[3] ?? "",
-      });
+    if (place) {
+      out.push({ kind: m[1]?.toLowerCase() === "bug" ? "bug" : "risk", ...place });
     }
 
     if (out.length === MAX_FINDINGS) {
@@ -326,24 +367,99 @@ interface Row {
 interface NewFiles {
   texts: Map<string, string>;
   withheld: Map<string, Withheld>;
+  /** What the held-back files set, looked for in the prompt too. */
+  values: Array<string>;
 }
 
-/** Reads the text of up to `NEW_FILES_READ` new files in the diff, each cut to `NEW_FILE_CAP`. A
- *  secret-looking name is never read (checked on every new file, binary or past the limit too, so
- *  the card can say why); a link, a path out of the checkout or a private key block is withheld
- *  after the read. A read that fails or finds nothing leaves the file out, named unread. */
-async function readNewFiles(diff: WorkspaceDiff, read: TurnDeps["read"]): Promise<NewFiles> {
-  const texts = new Map<string, string>();
-  const withheld = new Map<string, Withheld>();
-  const fresh = diff.files.filter((f) => f.untracked);
+/** The text of a tracked file's diff as it was and as it is now, without the marks in front. Apart,
+ *  since a removed line can stand between a name and its new value. */
+const sidesOf = (f: WorkspaceDiff["files"][number]): Array<string> =>
+  ["+", "-"].map((other) =>
+    f.hunks
+      .map((h) =>
+        h.lines.flatMap((l) => (l.startsWith(other) ? [] : [l.replace(/^[ +-]/, "")])).join("\n"),
+      )
+      .join("\n\n"),
+  );
 
-  for (const f of fresh) {
-    if (secretName(f.path)) {
+/** The files of a diff that stay here for what the diff itself shows: a secret-looking name (on every
+ *  file, binary or past a limit too, so the card can say why), or a secret on any line of a tracked
+ *  file's hunks, removed and unchanged lines included. `manifests` are files already known to be a
+ *  Kubernetes Secret, which a hunk far below the `kind:` line does not show. */
+export function withheldIn(
+  diff: WorkspaceDiff,
+  manifests: ReadonlySet<string> = new Set(),
+): Map<string, Withheld> {
+  const withheld = new Map<string, Withheld>();
+
+  for (const f of diff.files) {
+    if (
+      manifests.has(f.path) ||
+      secretName(f.path) ||
+      sidesOf(f).some((text) => secretText(text, f.path))
+    ) {
       withheld.set(f.path, "secret");
     }
   }
 
-  const readable = fresh.filter((f) => !f.binary && !withheld.has(f.path));
+  const values = heldValues(diff, withheld);
+
+  for (const f of diff.files) {
+    if (sidesOf(f).some((text) => values.some((v) => text.includes(v)))) {
+      withheld.set(f.path, "secret");
+    }
+  }
+
+  return withheld;
+}
+
+/** How many values of held-back files are looked for elsewhere: each costs a search of every file. */
+const HELD_VALUES = 300;
+
+/** What the held-back files of a diff set, as far as it shows it. */
+function heldValues(diff: WorkspaceDiff, withheld: ReadonlyMap<string, Withheld>): Array<string> {
+  const values = diff.files.flatMap((f) =>
+    withheld.has(f.path) ? sidesOf(f).flatMap((text) => valuesIn(text, secretName(f.path))) : [],
+  );
+
+  return [...new Set(values)].slice(0, HELD_VALUES);
+}
+
+/** The changed YAML and JSON files that are a Kubernetes Secret as a whole. One that cannot be read is judged by
+ *  its hunks alone. */
+async function secretManifests(
+  diff: WorkspaceDiff,
+  read: TurnDeps["read"],
+): Promise<ReadonlySet<string>> {
+  const found = new Set<string>();
+
+  await Promise.all(
+    diff.files
+      .filter(
+        (f) =>
+          !f.untracked && !f.binary && /\.(?:ya?ml|json)$/i.test(f.path) && !secretName(f.path),
+      )
+      .map(async ({ path }) => {
+        const got = await read(path).catch(() => null);
+
+        if (got !== null && "text" in got && secretManifest(got.text)) {
+          found.add(path);
+        }
+      }),
+  );
+
+  return found;
+}
+
+/** Reads the text of up to `NEW_FILES_READ` new files in the diff, each cut to `NEW_FILE_CAP`. One
+ *  with a secret-looking name is never read; a link, a path out of the checkout or a text that seems
+ *  to hold a secret is withheld after the read. A read that fails or finds nothing leaves the file
+ *  out, named unread. */
+async function readNewFiles(diff: WorkspaceDiff, read: TurnDeps["read"]): Promise<NewFiles> {
+  const texts = new Map<string, string>();
+  const withheld = withheldIn(diff, await secretManifests(diff, read));
+  const values = heldValues(diff, withheld);
+  const readable = diff.files.filter((f) => f.untracked && !f.binary && !withheld.has(f.path));
   await Promise.all(
     readable.slice(0, NEW_FILES_READ).map(async (f) => {
       const got = await read(f.path).catch(() => null);
@@ -354,7 +470,7 @@ async function readNewFiles(diff: WorkspaceDiff, read: TurnDeps["read"]): Promis
 
       if ("withheld" in got) {
         withheld.set(f.path, got.withheld);
-      } else if (privateKeyText(got.text)) {
+      } else if (secretText(got.text, f.path) || values.some((v) => got.text.includes(v))) {
         withheld.set(f.path, "secret");
       } else {
         texts.set(f.path, got.text.slice(0, NEW_FILE_CAP));
@@ -362,7 +478,7 @@ async function readNewFiles(diff: WorkspaceDiff, read: TurnDeps["read"]): Promis
     }),
   );
 
-  return { texts, withheld };
+  return { texts, withheld, values };
 }
 
 /** The withheld files among `files`, in their order; undefined when none, so the card stays as it
@@ -553,7 +669,7 @@ class SecondOpinions {
       const startedAt = Date.now();
       row.card = { ...kept, state: "running", at, files, model, startedAt };
       this.publish(sessionId);
-      const input = reviewInput(row.request, end.diff, files, end.texts, end.withheld);
+      const input = reviewInput(row.request, end.diff, files, end.texts, end.withheld, end.values);
 
       const call = await prepare(
         { provider: setting.provider, model, maxTokens: REVIEW_MAX_TOKENS },

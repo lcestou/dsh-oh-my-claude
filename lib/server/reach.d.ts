@@ -75,7 +75,7 @@ export interface TailnetJoin {
     authKey: string;
 }
 /**
- * The two strings reach `tailscale up` through shq, so this is about shape, not shell safety: a
+ * The server reaches `tailscale up` through shq and the key through stdin, so this is about shape, not shell safety: a
  * login server is an http(s) URL, and a key is what Tailscale (`tskey-auth-…`) or Headscale (hex,
  * sometimes base64-ish) hands out.
  */
@@ -90,3 +90,8 @@ export declare function validateTailnetJoin(raw: {
     loginServer?: unknown;
     authKey?: unknown;
 }): ValidatedTailnetJoin;
+/** The shell script that joins a tailnet with the key on its stdin, since a key among the arguments
+ *  shows in the process list of every account there. The shell reads it once and hands it to both
+ *  tries: passwordless sudo first, then the operator path. Wrapped in `sh -c` for a box whose login
+ *  shell is not a POSIX one. */
+export declare function joinWithKeyScript(loginServer: string): string;

@@ -240,6 +240,21 @@ export function updateOffer(
   return command ? { latest: newest.version, update: command } : { latest: newest.version };
 }
 
+/**
+ * How a finished `claude update` ended, for the card and the Boxes button. Only "declined" has
+ * nothing to retry: the CLI answered and stayed on its version. No run on record, a command that
+ * failed, and a box that did not answer after it are all "failed".
+ */
+export const updateRunEnd = (
+  run: { ok: boolean; to: string | null; failed?: boolean } | undefined,
+): "done" | "declined" | "failed" => {
+  if (run?.ok) {
+    return "done";
+  }
+
+  return run && !run.failed && run.to !== null ? "declined" : "failed";
+};
+
 /** The newest published version of `name`; see `latestRelease`. */
 export async function latestVersion(
   name: string,
