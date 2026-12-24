@@ -8622,14 +8622,19 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         }
 
         this.rememberChild(options.sessionId);
-        proc = new ClaudeProcess({
-          args: prep.args,
-          cwd: prep.cwd,
-          spec: prep.spec,
-          command: this.config.command,
-          spawner: this.spawnerFor(options.sessionId, prep.spec),
-          onExit: (p) => this.processExited(options.sessionId, key2, p),
-        });
+        const spawner = this.spawnerFor(options.sessionId, prep.spec);
+        // Outside the turn: the Claude outlives it, and its handles would keep the session in memory.
+        proc = outsideTurn(
+          () =>
+            new ClaudeProcess({
+              args: prep.args,
+              cwd: prep.cwd,
+              spec: prep.spec,
+              command: this.config.command,
+              spawner,
+              onExit: (p) => this.processExited(options.sessionId, key2, p),
+            }),
+        );
         proc.key = key;
         proc.resuming = prep.session?.resuming ?? false;
         proc.onIdleResult = () => this.wake(options.sessionId, proc);
