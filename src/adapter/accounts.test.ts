@@ -3,10 +3,15 @@
 import { strict as assert } from "node:assert";
 import { ADAPTER_CURRENT } from "../dsh.js";
 import type { McpBridge } from "../mcp.js";
-import { fakeClaudeProcess, fakePluginContext, notFaked } from "../test-context.js";
+import {
+  fakeClaudeProcess,
+  fakePluginContext,
+  fakeSessionController,
+  notFaked,
+} from "../test-context.js";
 import { localMountsOf, reconcileAccounts, serialAccounts } from "./accounts.js";
 import type { AccountMount } from "./accounts.js";
-import { heldByOther, tagPluginMount } from "./ssh-boxes.js";
+import { heldByOther, registerMount, tagPluginMount } from "./ssh-boxes.js";
 import { ClaudeCodeAdapter } from "./class.js";
 import { Config } from "./config.js";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -330,4 +335,29 @@ assert.equal(disposed.length, 2);
   assert.deepEqual(applied.at(-1), added, "the add lands last, whatever the boot read saw");
 }
 
+// Accounts and boxes both mount here. Without dsh's session controller such a mount cannot open a
+// session nobody touched since a restart, so what its Claude answered meanwhile stays unseen.
+{
+  const sessionController = fakeSessionController();
+
+  const host = fakePluginContext({
+    on() {},
+    llm: {
+      registerConfigurableProviders: ctx.llm.registerConfigurableProviders,
+      registerAdapter: ctx.llm.registerAdapter,
+    },
+    inject: (names, cb) => {
+      if (names.includes("sessionController")) {
+        cb(fakePluginContext({ sessionController }));
+      }
+    },
+  });
+
+  const mount = new ClaudeCodeAdapter(host, Config({ providerId: "claude-code-far" }));
+  registerMount(host, mount, () => {});
+  assert.equal(mount.sessionController, sessionController, "the mount can resume a session");
+}
+
 console.log("account mounts ok");
+
+process.exit(0); // the fake never answers `list_models`, whose 10 s timer would hold the run open

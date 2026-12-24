@@ -7,7 +7,7 @@
 const PRIVATE_KEY = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/;
 
 /** Token shapes replaced by `<token>`: Anthropic and other `sk-` keys, GitHub, npm, AWS access key
- *  ids, Slack. An Anthropic key is matched by its own shape (`sk-ant-api03-`, `oat01`, `admin01`)
+ *  ids, Slack, GitLab, Google, Stripe, Hugging Face and Tailscale. An Anthropic key is matched by its own shape (`sk-ant-api03-`, `oat01`, `admin01`)
  *  anywhere, so `xsk-ant-api03-…` is masked; any other `sk-ant-…` and the other prefixes may not
  *  follow a letter or digit (`risk-ant-review2024` passes), but `_` or `=` before one is fine. Each needs enough characters after the prefix that a word
  *  like `sk-learn` passes. Another `sk-` key holds a digit and an upper-case letter, as a random key
@@ -21,8 +21,19 @@ const TOKENS: ReadonlyArray<RegExp> = [
   /(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{20,}/g,
   /(?<![A-Za-z0-9])npm_[A-Za-z0-9]{30,}/g,
   /(?<![A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
-  /(?<![A-Za-z0-9])xox[abposr]-[A-Za-z0-9-]{10,}/g,
+  /(?<![A-Za-z0-9])(?:xox[abposr]|xapp)-[A-Za-z0-9-]{10,}/g,
+  /(?<![A-Za-z0-9])glpat-[A-Za-z0-9_-]{20,}/g,
+  /(?<![A-Za-z0-9])AIza[A-Za-z0-9_-]{35}/g,
+  /(?<![A-Za-z0-9])[sr]k_(?:live|test)_[A-Za-z0-9]{16,}/g,
+  /(?<![A-Za-z0-9])hf_[A-Za-z0-9]{30,}/g,
+  /(?<![A-Za-z0-9])tskey-[a-z]+-[A-Za-z0-9-]{10,}/g,
 ];
+
+/** A signed web token (JWT), its first part of any length: one that carries certificates runs to
+ *  thousands of characters. The match starts only where a run of token characters starts and the
+ *  lookahead is never tried again, so a long run stays linear. `$1` is what stands before the token
+ *  in the same run, such as `SSO_`. */
+const JWT = /(?<![\w-])(?=([\w-]*?)(?<![A-Za-z0-9])eyJ[\w-]{8})\1[\w-]+\.eyJ[\w-]{8,}\.[\w-]{8,}/g;
 
 /** Whether `text` holds a private key block, whatever the file is called. */
 export const privateKeyText = (text: string): boolean => PRIVATE_KEY.test(text);
@@ -41,8 +52,10 @@ const PRIVATE_KEY_BLOCK = new RegExp(
   "g",
 );
 
-/** `text` with token shapes as `<token>`, a Bearer value as `Bearer <token>`, and each private key
- *  block as `<private key>`. */
+/** `text` with token shapes as `<token>`, a Bearer value as `Bearer <token>`, the password in a
+ *  `scheme://user:password@host` address as `<token>`, and each private key block as
+ *  `<private key>`. A lower-case `bearer` counts only before a value with a digit, since the word
+ *  is also ordinary English. */
 export function maskSecretText(text: string): string {
   let out = text.replaceAll(PRIVATE_KEY_BLOCK, "<private key>");
 
@@ -50,5 +63,11 @@ export function maskSecretText(text: string): string {
     out = out.replaceAll(re, "<token>");
   }
 
-  return out.replaceAll(/Bearer\s+[A-Za-z0-9._-]{16,}/g, "Bearer <token>");
+  return out
+    .replaceAll(JWT, "$1<token>")
+    .replaceAll(
+      /(?:Bearer|bearer(?=\s+[^\s\d]{0,200}\d))\s+[A-Za-z0-9._~+/-]{16,}=*/g,
+      "Bearer <token>",
+    )
+    .replaceAll(/(:\/\/[^\s/:@]{0,200}:)[^\s/@]{1,200}(?=@)/g, "$1<token>");
 }

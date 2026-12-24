@@ -19,7 +19,8 @@ import {
 } from "../shared.js";
 import type { ClientCtx } from "../shared.js";
 import { t, useLocale } from "../i18n.js";
-import { shortPath } from "./shared.js";
+import { DraftNote, forgetDraft, useEditorDraft } from "./editor-draft.js";
+import { refusal, shortPath } from "./shared.js";
 
 /** One of Claude's auto-memory files for the current workspace, as `GET /memory` lists it. */
 interface MemoryFile {
@@ -42,9 +43,11 @@ export function MemoryBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
   const cwd = ctx.sessions.list.getSnapshot()?.byId[sessionId]?.cwd;
   const [files, setFiles] = useState<Array<MemoryFile>>([]);
   const [dir, setDir] = useState("");
+  // The query the list answers: until this one is answered, "none" would be a claim nobody checked.
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const [file, setFile] = useState<string | null>(null);
-  const [text, setText] = useState("");
-  const [saved, setSaved] = useState("");
+  /** The open file's time as read, which a save sends back. */
+  const [mtime, setMtime] = useState<number | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // The list's own failure, apart from `error`: the list is re-read every half minute, and a
@@ -62,6 +65,11 @@ export function MemoryBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
     .filter((p) => p !== "")
     .join("&");
 
+  /** The name one file's unsaved text is kept under. */
+  const draftKey = (name: string) => `${q}|${name}`;
+
+  const { text, setText, saved, ...draft } = useEditorDraft(file && draftKey(file));
+
   const refresh = useCallback(
     (signal?: AbortSignal) => {
       if (!cwd) {
@@ -72,6 +80,7 @@ export function MemoryBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
       const show = (b: { dir?: string; files?: Array<MemoryFile> }) => {
         setFiles(b.files ?? []);
         setDir(b.dir ?? "");
+        setLoadedFor(q);
         setListError("");
       };
 
@@ -106,15 +115,15 @@ export function MemoryBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
     setError("");
 
     try {
-      const body = await readJson<{ text: string }>(
+      const body = await readJson<{ text: string; mtime?: number }>(
         await fetch(`${ROUTE}/memory?${q}&name=${encodeURIComponent(n)}`),
       );
 
       setFile(n);
-      setText(body.text);
-      setSaved(body.text);
+      setMtime(body.mtime);
+      draft.open(draftKey(n), body.text);
     } catch (error_) {
-      setError(error_ instanceof Error ? error_.message : String(error_));
+      setError(errorText(error_));
     }
   };
 
@@ -127,17 +136,20 @@ export function MemoryBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
     setError("");
 
     try {
-      await readJson(
+      // The time goes back so that a file Claude wrote to meanwhile is refused, not replaced.
+      const written = await readJson<{ mtime?: number }>(
         await fetch(`${ROUTE}/memory?${q}`, {
           method: "PUT",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ cwd, name: file, text }),
+          body: JSON.stringify({ cwd, name: file, text, mtime }),
         }),
       );
-      setSaved(text);
+
+      setMtime(written.mtime);
+      draft.wrote(text);
       refresh();
     } catch (error_) {
-      setError(error_ instanceof Error ? error_.message : String(error_));
+      setError(errorText(error_));
     } finally {
       setBusy(false);
     }
@@ -155,10 +167,11 @@ export function MemoryBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
       await readJson(
         await fetch(`${ROUTE}/memory?${q}&name=${encodeURIComponent(file)}`, { method: "DELETE" }),
       );
+      forgetDraft(draftKey(file));
       setFile(null);
       refresh();
     } catch (error_) {
-      setError(error_ instanceof Error ? error_.message : String(error_));
+      setError(errorText(error_));
     } finally {
       setBusy(false);
     }
@@ -173,6 +186,10 @@ export function MemoryBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
       <div style={bodyFlow} data-omc-memory-empty="">
         {listError ? (
           <span style={errText}>{listError}</span>
+        ) : loadedFor !== q ? (
+          <span aria-live="polite" style={stateText}>
+            {t("loading")}
+          </span>
         ) : (
           <>
             <span style={stateText}>{t("panel.memory.empty")}</span>
@@ -258,6 +275,7 @@ export function MemoryBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
               {t("save")}
             </button>
           </div>
+          <DraftNote note={draft.note} onDrop={draft.drop} />
           <textarea
             data-omc-memory-editor=""
             aria-label={t("panel.memory.editorLabel")}
@@ -275,7 +293,13 @@ export function MemoryBody({ sessionId, ctx }: { sessionId: string; ctx: ClientC
           />
         </>
       )}
-      {(error || listError) && <span style={errText}>{error || listError}</span>}
+      {error ? (
+        <span {...refusal} style={errText}>
+          {error}
+        </span>
+      ) : (
+        listError && <span style={errText}>{listError}</span>
+      )}
     </div>
   );
 }

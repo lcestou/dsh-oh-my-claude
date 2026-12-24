@@ -3,7 +3,17 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { readFile, writeFile, mkdir } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+  mkdir,
+} from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, posix, win32 } from "node:path";
 import { PassThrough, Writable } from "node:stream";
@@ -16,6 +26,7 @@ import {
   childPath,
   copyScript,
   dirsScript,
+  eachLineAt,
   listDirsAt,
   listNamesAt,
   listScript,
@@ -32,6 +43,7 @@ import {
   splitDirs,
   splitRead,
   writeAt,
+  linkTarget,
   writeScript,
   copyToAt,
 } from "./remote-fs.js";
@@ -107,17 +119,126 @@ import { tempDir } from "./test-tmp.js";
   // a settings file the CLI would refuse to start on.
   const write = writeScript("/w/.claude/settings.json");
   assert.ok(write.startsWith("mkdir -p '/w/.claude'"), "the parent is created first");
-  assert.ok(write.includes("cp -- '/w/.claude/settings.json' '/w/.claude/settings.json.bak'"));
+  assert.ok(write.includes("cp -pf -- '/w/.claude/settings.json' '/w/.claude/settings.json.bak'"));
   // The temp name carries the remote shell's pid: two writes to one path at once would otherwise
   // share it, and the second `mv` would find the file the first one already moved.
-  assert.ok(write.includes("t='/w/.claude/settings.json.tmp'.$$"));
+  assert.ok(write.includes('t="$r.tmp.$$"'));
   // The content arrives on stdin, never in the command line, so its size has no argv limit.
   assert.ok(write.includes('base64 -d > "$t"'));
   assert.ok(!write.includes("printf %s"), "no content is inlined in the script");
-  assert.ok(write.includes("mv -- \"$t\" '/w/.claude/settings.json'"));
+  assert.ok(write.includes('mv -- "$t" "$r"'));
   // The write answers its own mtime: reading it back would cost a second connection and report on a
   // file that may have moved on since.
   assert.ok(write.endsWith("echo 0; }"), "the write ends by printing the mtime it left");
+}
+
+// A private file stays private through a save: settings.json can hold API keys in its `env`, and a
+// new file under a common umask would be open to every account on the box. The backup too, also when
+// an older save left it open. A read-only file can still be saved.
+{
+  const dir = tempDir("omc-write-mode-");
+  const file = join(dir, "settings.json");
+  await writeFile(file, "old\n", { mode: 0o600 });
+  await writeFile(`${file}.bak`, "older\n");
+  await chmod(`${file}.bak`, 0o644);
+
+  const save = () =>
+    spawnSync("sh", ["-c", `umask 022; ${writeScript(file)}`], {
+      input: Buffer.from("new\n").toString("base64"),
+      encoding: "utf8",
+    });
+
+  assert.equal(save().status, 0);
+  assert.equal(await readFile(file, "utf8"), "new\n");
+  assert.equal((await stat(file)).mode & 0o777, 0o600, "the file keeps its mode");
+  assert.equal((await stat(`${file}.bak`)).mode & 0o777, 0o600, "and so does its backup");
+
+  await chmod(file, 0o400);
+  assert.equal(save().status, 0, "a read-only file is replaced as before");
+
+  // A backup nobody can overwrite, or a file that cannot be copied, must not open the new one.
+  await chmod(file, 0o600);
+  await chmod(`${file}.bak`, 0o400);
+  assert.equal(save().status, 0);
+  assert.equal((await stat(file)).mode & 0o777, 0o600, "a read-only backup changes nothing");
+
+  await rm(`${file}.bak`);
+  await mkdir(`${file}.bak`, { mode: 0o500 });
+  assert.equal(save().status, 0);
+  assert.equal((await stat(file)).mode & 0o777, 0o600, "nor does one that cannot be written");
+
+  await chmod(file, 0o200);
+  assert.equal(save().status, 0);
+  assert.equal((await stat(file)).mode & 0o077, 0, "a failed copy still ends private");
+}
+
+// A save through a symbolic link writes the file it names, so a CLAUDE.md kept in a dotfiles folder
+// stays linked. A project's link to somewhere else is replaced: it could name the person's settings.
+{
+  const home = await realpath(tempDir("omc-write-link-"));
+  const [claude, project] = [join(home, ".claude"), join(home, "work/proj")];
+  await mkdir(claude);
+  await mkdir(join(home, "dotfiles"));
+  await mkdir(project, { recursive: true });
+  await mkdir(join(claude, "skills/dl"), { recursive: true });
+
+  const cases: Array<[link: string, target: string, follows: boolean]> = [
+    [join(home, "CLAUDE.md"), join(home, "dotfiles/a.md"), true],
+    [join(claude, "settings.json"), join(home, "dotfiles/b.json"), true],
+    [join(project, "CLAUDE.md"), join(project, "AGENTS.md"), true],
+    [join(project, "settings.local.json"), join(claude, "own.json"), false],
+    // A skill can be a download, and its link is then not the person's own.
+    [join(claude, "skills/dl/SKILL.md"), join(home, "dotfiles/c.md"), false],
+    [join(claude, "skills/dl/README.md"), join(claude, "skills/dl/docs.md"), true],
+  ];
+
+  for (const [link, target, follows] of cases) {
+    await writeFile(target, "old\n");
+    await symlink(target, link);
+    assert.equal(await linkTarget(link, home, claude), follows ? target : link);
+
+    const { status } = spawnSync("sh", ["-c", writeScript(link)], {
+      input: Buffer.from("new\n").toString("base64"),
+      env: { ...process.env, HOME: home },
+    });
+
+    assert.equal(status, 0);
+    assert.equal(await readFile(link, "utf8"), "new\n");
+    assert.equal(await readFile(target, "utf8"), follows ? "new\n" : "old\n", link);
+    assert.equal((await lstat(link)).isSymbolicLink(), follows);
+    assert.equal(await readFile(`${link}.bak`, "utf8"), "old\n");
+  }
+
+  // A target in a folder nobody can write in (a Nix store): the link is replaced, not the save refused.
+  const store = join(home, "store");
+  await mkdir(store);
+  await writeFile(join(store, "s.json"), "old\n");
+  await symlink(join(store, "s.json"), join(claude, "nix.json"));
+  await chmod(store, 0o555);
+
+  // Root may write anywhere, so it follows the link.
+  if (process.getuid?.() !== 0) {
+    const link = join(claude, "nix.json");
+    assert.equal(await linkTarget(link, home, claude), link);
+
+    const { status } = spawnSync("sh", ["-c", writeScript(link)], {
+      input: Buffer.from("new\n").toString("base64"),
+      env: { ...process.env, HOME: home },
+    });
+
+    assert.equal(status, 0);
+    assert.equal(await readFile(link, "utf8"), "new\n");
+    assert.equal(await readFile(join(store, "s.json"), "utf8"), "old\n");
+  }
+
+  await chmod(store, 0o755);
+
+  // No link, no file, or a link to nothing: the path itself.
+  await symlink(join(home, "gone"), join(home, "broken"));
+
+  for (const path of [join(claude, "own.json"), join(home, "none"), join(home, "broken")]) {
+    assert.equal(await linkTarget(path, home, claude), path);
+  }
 }
 
 // The level script prints the resolved path, then $HOME, then one child directory per line.
@@ -205,6 +326,22 @@ import { tempDir } from "./test-tmp.js";
 // remote branch asks the box for its `$HOME` and is covered by the script tests above.
 {
   assert.equal(await homeAt({}), homedir());
+}
+
+// A copied attachment is out of reach of the box's other accounts, whatever its umask says.
+{
+  const HOME = tempDir("omc-far-home-");
+
+  const r = spawnSync("sh", ["-c", `umask 022; ${copyScript("a.txt", 2)}`], {
+    input: "hi",
+    encoding: "utf8",
+    env: { ...process.env, HOME },
+  });
+
+  const state = join(HOME, ".local", "state", "dsh-oh-my-claude");
+  assert.equal(r.stdout, join(state, "attachments", "a.txt"), "only the path is printed");
+  assert.equal(await readFile(r.stdout, "utf8"), "hi");
+  assert.equal((await stat(state)).mode & 0o777, 0o700, "the plugin's folder is closed");
 }
 
 // copyToAt streams a local file to a box over stdin and answers the far path. No host here: the
@@ -396,6 +533,37 @@ import { tempDir } from "./test-tmp.js";
     "is asked again",
   );
   console.log("far cwd ok");
+}
+
+// A file read by its lines gives the lines a whole read gives, wherever a piece of it ends.
+{
+  const dir = tempDir("omc-lines-");
+  const path = join(dir, "rows.jsonl");
+
+  const cases = [
+    "",
+    "one",
+    "one\n",
+    "one\n\ntwo\r\nthree",
+    // Three-byte characters, so pieces of a power of two end inside one, over many short lines.
+    Array.from({ length: 90_000 }, (_, n) => `会话${n}`).join("\n"),
+    // A line longer than several pieces, between two short ones.
+    `a\n${"设".repeat(400_000)}\nb`,
+  ];
+
+  for (const text of cases) {
+    await writeFile(path, text);
+    const lines: Array<string> = [];
+    assert.equal(await eachLineAt({}, path, (line) => void lines.push(line)), true);
+    assert.deepEqual(lines, text.split("\n"));
+  }
+
+  assert.equal(await eachLineAt({}, join(dir, "gone.jsonl"), assert.fail), false, "no file");
+  await assert.rejects(
+    eachLineAt({}, dir, assert.fail),
+    "a directory is a fault, not an absent file",
+  );
+  console.log("lines ok");
 }
 
 console.log("remote-fs ok");

@@ -130,13 +130,19 @@ const scoped = (uid: number): { ctx: PluginContext; fiber: { uid: number | null 
     1,
   );
   hub.coalesce("live-turn:s", () => ({ kind: "live-turn", session: "s", data: { n: 1 } }), 5);
-  await sleep(30);
+
+  for (let i = 0; i < 400 && !written.some((t) => t.startsWith("event: live-turn")); i++) {
+    await sleep(5);
+  }
+
+  // Off before the checks: it would take a failed one for the hub's throw, and the file would pass.
+  process.off("uncaughtException", onUncaught);
+
   assert.ok(
     written.some((t) => t.startsWith("event: live-turn")),
     "the throw stayed in its timer and the next event went out",
   );
   assert.ok(!written.some((t) => t.startsWith("event: idle")), "the failed one sent nothing");
-  process.off("uncaughtException", onUncaught);
   assert.ok(!escaped, "the builder's throw did not escape its timer");
   hub.close();
 }

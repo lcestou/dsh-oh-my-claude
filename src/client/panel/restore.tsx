@@ -14,6 +14,8 @@ import {
   isOwnedActive,
   matchesQuery,
   openHere,
+  errorText,
+  boxParam,
 } from "../shared.js";
 import type { ClientCtx, SessionData } from "../shared.js";
 import { t, useLocale } from "../i18n.js";
@@ -51,7 +53,7 @@ function TranscriptRow({
     } catch (error_) {
       setError(
         t("panel.restore.failed", {
-          error: error_ instanceof Error ? error_.message : String(error_),
+          error: errorText(error_),
         }),
       );
     } finally {
@@ -103,13 +105,20 @@ function TranscriptRow({
  * `GET /feature-switches` reports them. Null until the first answer; a failed read stays null,
  * since a warning nobody could read is not worth an error line over a feature that still works.
  */
-export function useFeatureSwitches(cwd: string | undefined): FeatureSwitches | null {
+export function useFeatureSwitches(
+  ctx: ClientCtx,
+  sessionId: string,
+  cwd: string | undefined,
+): FeatureSwitches | null {
   const [switches, setSwitches] = useState<FeatureSwitches | null>(null);
+  const box = boxParam(ctx, sessionId);
   useEffect(() => {
     let live = true;
 
     if (cwd) {
-      fetch(`${ROUTE}/feature-switches?cwd=${encodeURIComponent(cwd)}`)
+      fetch(
+        `${ROUTE}/feature-switches?cwd=${encodeURIComponent(cwd)}&session=${encodeURIComponent(sessionId)}${box}`,
+      )
         .then((r) => readJson<FeatureSwitches>(r))
         .then((b) => live && setSwitches(b))
         .catch(() => {});
@@ -118,7 +127,7 @@ export function useFeatureSwitches(cwd: string | undefined): FeatureSwitches | n
     return () => {
       live = false;
     };
-  }, [cwd]);
+  }, [cwd, sessionId, box]);
 
   return switches;
 }
@@ -137,7 +146,12 @@ export const retentionNote = (s: FeatureSwitches | null): string =>
  * tab and the composer button, which reads it to know whether a blank session has anything to
  * restore before the panel is ever opened.
  */
-export function useTranscripts(cwd: string | undefined): Array<SessionData> | undefined {
+export function useTranscripts(cwd: string | undefined): {
+  list: Array<SessionData> | undefined;
+  /** Why the list could not be read; `list` is then empty, which is not the same as "none". */
+  error: string;
+  retry: () => void;
+} {
   // `undefined` while the workspace's answer is still on its way, so a caller can tell "not known
   // yet" from "none": the panel used to read the in-flight list as empty and open a blank session
   // on the last tab instead of Restore when the flower was clicked before the answer landed
@@ -151,9 +165,12 @@ export function useTranscripts(cwd: string | undefined): Array<SessionData> | un
   // transcripts under the new one's name (owner, 2026-10-21, on a new session in IC-Saves). The
   // clear happens during the render that switches.
   const [listedFor, setListedFor] = useState(cwd);
+  const [error, setError] = useState("");
+  const [tries, setTries] = useState(0);
 
   if (listedFor !== cwd) {
     setListedFor(cwd);
+    setError("");
     setTranscripts(cwd ? undefined : []);
   }
 
@@ -164,15 +181,28 @@ export function useTranscripts(cwd: string | undefined): Array<SessionData> | un
       fetch(`${ROUTE}/sessions?cwd=${encodeURIComponent(cwd)}`)
         .then((r) => readJson<{ sessions?: Array<SessionData> }>(r))
         .then((body) => live && setTranscripts(body.sessions ?? []))
-        .catch(() => live && setTranscripts([]));
+        .catch((cause: unknown) => {
+          if (live) {
+            setTranscripts([]);
+            setError(errorText(cause));
+          }
+        });
     }
 
     return () => {
       live = false;
     };
-  }, [cwd]);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- `tries` is what Retry changes to have the list read again
+  }, [cwd, tries]);
 
-  return transcripts;
+  /** Read the list again, showing it as on its way. */
+  const retry = () => {
+    setTranscripts(undefined);
+    setError("");
+    setTries((n) => n + 1);
+  };
+
+  return { list: transcripts, error, retry };
 }
 
 /** The tab the panel opens on. A blank session opens on Restore when the workspace has a
@@ -242,7 +272,7 @@ export function SessionRepairsNotice({
       // dsh id, as the Restore tab's rows do; the route names the transcript for that.
       await openHere(ctx, { id: seeded.transcriptId ?? id, dsh: { id } }, cwd);
     } catch (error) {
-      setRowError({ id, text: error instanceof Error ? error.message : String(error) });
+      setRowError({ id, text: errorText(error) });
     } finally {
       setBusyId(null);
     }
@@ -319,7 +349,11 @@ export function SessionRepairsNotice({
             {t("panel.repairs.reseed")}
           </button>
           {rowError?.id === r.id && (
-            <span data-omc-session-repairs-error="" style={{ ...errText, flexBasis: "100%" }}>
+            <span
+              role="alert"
+              data-omc-session-repairs-error=""
+              style={{ ...errText, flexBasis: "100%" }}
+            >
               {rowError.text}
             </span>
           )}
@@ -354,7 +388,7 @@ export function RestoreBody({
   useLocale();
   const entry = ctx.sessions.list.getSnapshot()?.byId[sessionId];
   const cwd = entry?.cwd;
-  const loaded = useTranscripts(cwd);
+  const { list: loaded, error, retry } = useTranscripts(cwd);
   // Still on its way: the panel now opens on this tab before the list lands, so the empty line
   // must not stand in for "loading" (it flashed "nothing to restore" and then the rows).
   const loading = loaded === undefined;
@@ -364,7 +398,7 @@ export function RestoreBody({
   // showed eight and nothing said there were more (owner, 2026-09-22); the search is for finding
   // one, not for reaching the ninth. Reset with the query, so a narrowed list starts short again.
   const [shown, setShown] = useState(8);
-  const switches = useFeatureSwitches(cwd);
+  const switches = useFeatureSwitches(ctx, sessionId, cwd);
 
   // Hide when the session already has content or the workspace is unknown.
   if (!cwd || entry?.blank === false) {
@@ -401,7 +435,26 @@ export function RestoreBody({
           <div data-omc-skeleton="" style={{ height: 12, width: "65%", margin: "6px 0" }} />
         </div>
       )}
-      {!loading && candidates.length === 0 && (
+      {error !== "" && (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <span role="alert" data-omc-restore-list-error="" style={errText}>
+            {error}
+          </span>
+          <button
+            type="button"
+            data-omc-restore-retry=""
+            style={btn}
+            onClick={() => {
+              // The button goes while the list loads; the keyboard goes to the tab, not to nowhere.
+              document.querySelector<HTMLElement>("#omc-tab-Restore")?.focus();
+              retry();
+            }}
+          >
+            {t("main.update.retryShort")}
+          </button>
+        </div>
+      )}
+      {!loading && error === "" && candidates.length === 0 && (
         <span data-omc-restore-empty="" style={{ ...meta, padding: "2px 0", whiteSpace: "normal" }}>
           {t("panel.restore.empty", { name })}
         </span>

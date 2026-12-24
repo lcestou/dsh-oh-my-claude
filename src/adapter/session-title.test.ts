@@ -7,7 +7,7 @@ import { ClaudeCodeAdapter, Config } from "../adapter.js";
 import { asSessionId } from "../dsh.js";
 import { cleanTitle } from "./cli.js";
 import { tempDir } from "../test-tmp.js";
-import { fakePluginContext, userTurn } from "../test-context.js";
+import { fakePluginContext, fakeSession, userTurn } from "../test-context.js";
 
 assert.equal(cleanTitle('{"title":"Mailchimp segment change"}'), "Mailchimp segment change");
 
@@ -151,6 +151,32 @@ assert.equal((await titleFrom(answer("Plain title"))).text, "Plain title");
   const fixed = new ClaudeCodeAdapter(fakePluginContext({ on() {} }), Config({}));
   fixed.stateDir = tempDir("omc-session-title-fixed-");
   assert.equal(await modelOf(fixed), "haiku", "a named titleModel still wins");
+}
+
+{
+  // The skill report borrows titleModel too. Empty, it runs on the session's own model: the pick
+  // its next request will use, else the one its last request ran on.
+  const session = (provider: string, model: string) =>
+    fakeSession({
+      snapshotEvents: () => [
+        { type: "model/selection", seq: 0, time: 0, data: { provider, model } },
+      ],
+      requestHeader: () => ({
+        version: 1,
+        config: { provider: "claude-code", model: "claude-ran" },
+      }),
+    });
+
+  /** The report's model for a session that picked `provider` and `model` and has no live process. */
+  const reportModel = (titleModel: string, provider: string, model: string) =>
+    new ClaudeCodeAdapter(
+      fakePluginContext({ on() {}, sessions: { get: () => session(provider, model) } }),
+      Config({ titleModel }),
+    ).skillReportModel("s3");
+
+  assert.equal(reportModel("", "claude-code", "claude-picked"), "claude-picked");
+  assert.equal(reportModel("", "deepseek", "other"), "claude-ran", "another provider's model");
+  assert.equal(reportModel("haiku", "claude-code", "claude-picked"), "haiku");
 }
 
 console.log("session-title ok");

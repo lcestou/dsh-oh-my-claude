@@ -3,7 +3,7 @@
 // The walk is a pure state machine (`recallStep`) so the rules are testable without a DOM; the hook
 // around it owns the list, the key listener and the caret check.
 import { useEffect, useRef } from "react";
-import { ROUTE, boxParam, inOwnComposer, isClaudeSession, readJson } from "./shared.js";
+import { ROUTE, boxParam, composing, inOwnComposer, isClaudeSession, readJson } from "./shared.js";
 import type { ClientCtx } from "./shared.js";
 import { useHintFlag } from "./hints.js";
 
@@ -231,7 +231,7 @@ export function useComposerRecall({
         return;
       }
 
-      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing) {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || composing(e)) {
         return;
       }
 

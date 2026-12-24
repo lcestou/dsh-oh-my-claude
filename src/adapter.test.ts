@@ -78,6 +78,7 @@ import {
   noticeSource,
   RECONNECT_TEXT,
   LIMIT_TEXT,
+  THROTTLE_TEXT,
   clientTimeZone,
   killAfterGrace,
   asideAnswerText,
@@ -92,7 +93,7 @@ import type { ExecLike, ToolResultMeta, TranslatorBlock, TurnRecord } from "./ad
 import { PERMISSION_MODES } from "./state.js";
 import { isJsonValue, isRec } from "./decode.js";
 import { isBlocks } from "./adapter/prompt.js";
-import { AUTO_UNCHECKED_REFUSAL } from "./adapter/cli.js";
+import { AUTO_UNCHECKED_REFUSAL, missingFlags } from "./adapter/cli.js";
 import {
   CHILD_ENV,
   childEnv,
@@ -131,6 +132,7 @@ import type {
   RelayEvent,
   RelayResult,
   SteerAttachment,
+  ElicitationRequest,
   TurnPrep,
   WaitingSteer,
 } from "./process.js";
@@ -181,6 +183,8 @@ const fakeProc = (o: Partial<ClaudeProcess>): ClaudeProcess => {
   if (!p.steers) {
     p.steers = new Map();
   }
+
+  p.turnsRead ??= 0;
 
   // The reaper and the processes view ask every process whether it holds a pending wake.
   if (!("schedules" in p)) {
@@ -492,13 +496,13 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { tmpdir } from "node:os";
 import { firstPartyOf, forgetFirstParty } from "./first-party.js";
-import { unwatchSettings } from "./adapter/routing.js";
+import { unwatchSettings, watchSettingsIn } from "./adapter/routing.js";
 import { homedir } from "node:os";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { serverText } from "./locale.js";
 import { join as joinPath } from "node:path";
 import { STATE_DIR } from "./state.js";
-import { LINEUP_PROBE_ARGS } from "./adapter/catalog.js";
+import { LINEUP_PROBE_ARGS, withCustomModels } from "./adapter/catalog.js";
 import { removeOnExit, tempDir } from "./test-tmp.js";
 import type { McpBridge } from "./mcp.js";
 import type { Decision, SessionOptions } from "./adapter/types.js";
@@ -1010,6 +1014,13 @@ assert.deepEqual(JSON.parse(bridged[bridged.indexOf("--mcp-config") + 1]!).mcpSe
   const keyed = new ClaudeCodeAdapter(bareCtx(), Config({}));
   keyed.mcp = fakeBridge({ base: "http://x", key: "secret" });
   assert.equal(keyed.localEnvOverride()?.DSH_OMC_MCP_KEY, "secret", "the key rides in the env");
+
+  // Claude's Bash inherits it, so what it prints is masked like the secrets dsh started with.
+  keyed.mcp = fakeBridge({ base: "http://x", key: "bridge-key-0001" });
+  assert.equal(
+    keyed.redact?.("DSH_OMC_MCP_KEY=bridge-key-0001"),
+    "DSH_OMC_MCP_KEY=[redacted:DSH_OMC_MCP_KEY]",
+  );
 }
 
 assert.ok(bridgedSystem.startsWith("sys\n\n"), "dsh system prompt comes first");
@@ -1823,7 +1834,12 @@ assert.ok(switched.join(" ").includes("--permission-mode bypassPermissions"));
 // it, and Bypass on a process launched below bypass is stored for the next spawn, never sent (the
 // CLI refuses it on any process not launched in bypass).
 {
-  const a = new ClaudeCodeAdapter(bareCtx(), Config({}));
+  const a = new ClaudeCodeAdapter(
+    bareCtx({ sessions: { get: (id) => fakeSession({ id }) } }),
+    Config({}),
+  );
+
+  a.permissionPresets = { current: () => "danger-full-access" };
   const sent: Array<string> = [];
 
   const proc = fakeProc({
@@ -1831,6 +1847,7 @@ assert.ok(switched.join(" ").includes("--permission-mode bypassPermissions"));
     busy: false,
     spec: { ...emptySpec, mode: "default" },
     liveMode: "default",
+    askedMode: "default",
     controlListener: undefined,
     write(line: string) {
       const req = JSON.parse(line);
@@ -2091,6 +2108,12 @@ assert.ok(!remoteProbe.flags.has("--forward-subagent-text"));
   const blind = (await probeCli(helpful(""), "claude", "rigel")).flags;
   assert.ok(!blind?.has("--effort"));
   assert.ok(blind?.has("--input-format") && blind?.has("--resume"));
+
+  // What an updated CLI stopped listing is named for the log; no answer from the probe names nothing.
+  const all = missingFlags(new Set());
+  assert.ok(all.includes("--effort") && !all.includes("--thinking-display"));
+  assert.deepEqual(missingFlags(new Set(all.filter((f) => f !== "--effort"))), ["--effort"]);
+  assert.deepEqual(missingFlags(null), []);
 }
 
 // A turn whose CLI died on a flag it does not have: the adapter takes the flag out of every later
@@ -2260,7 +2283,7 @@ const soon = Math.floor(Date.now() / 1000) + 120;
     [],
   );
   assert.equal(covered.limitFailure, undefined);
-  // Credits exhausted as well: their reset is the one that drives the wait.
+  // Credits exhausted as well: the plan's window reopens first, and that is enough to go on.
   const drained = new Translator();
   drained.translate({
     type: "rate_limit_event",
@@ -2273,7 +2296,7 @@ const soon = Math.floor(Date.now() / 1000) + 120;
   });
   assert.ok(
     (failureOf(finishOf(drained.translate({ type: "result", is_error: false }).at(-1)))
-      .providerRetryAfterMs ?? 0) > 3_600_000,
+      .providerRetryAfterMs ?? Infinity) <= 3_600_000,
   );
   // Retry banners take the browser's zone when dsh stamped one on a prompt.
   const tokyo = new Translator({ timeZone: "Asia/Tokyo" });
@@ -2352,6 +2375,20 @@ td.translate({
   type: "user",
   message: {
     content: [{ type: "tool_result", is_error: true, content: "boom" }],
+  },
+});
+
+// A program's own words, not a refusal.
+td.translate({
+  type: "user",
+  message: {
+    content: [
+      {
+        type: "tool_result",
+        is_error: true,
+        content: "Exit code 1\ncat: /root/x: Permission denied",
+      },
+    ],
   },
 });
 
@@ -3626,6 +3663,17 @@ console.log("ok");
   );
   assert.deepEqual(acked, [41, 42, 43], "and the keeper is told each was used");
   assert.equal(fake.interruptMark, undefined, "the mark is spent with the answer");
+  // An injected call has no index of its own, so the mark and the index list are one apart.
+  acked.length = 0;
+  Object.assign(fake, {
+    interruptOwed: true,
+    interruptMark: 2,
+    queue: { lines: [{ type: "dsh_relay" }, kept, '{"type":"result","subtype":"success"}'] },
+    queuedIndexes: [50, 51],
+  });
+  note('{"type":"result","subtype":"success"}');
+  assert.deepEqual(acked, [51], "the answer's own line is the one acknowledged");
+  assert.deepEqual(fake.queuedIndexes, [50], "the line still queued keeps its index");
   note('{"type":"result","subtype":"success"}');
   assert.equal(woke, 2, "the one after it is a real idle reply");
   fake.onIdleResult = undefined;
@@ -4901,23 +4949,47 @@ console.log("ok");
 
 {
   // continueAfterLimit: a rerouted session drops the notice, a window still at its cap re-arms,
-  // otherwise (including extra usage on) the continue notice goes through wake.
+  // also with extra usage on (going on would cost money), otherwise the continue notice goes through wake.
   const dir = tempDir("dsh-oh-my-claude-limit-");
 
-  const run = async (provider: string | undefined, windows: Array<any>, extraUsage = false) => {
+  const run = async (
+    provider: string | undefined,
+    windows: Array<any>,
+    extraUsage = false,
+    lastEnd?: string,
+    near?: { resetAt: number; percent: number },
+  ) => {
     const calls: Array<string> = [];
 
     const stub = {
       stateDir: dir,
       providerId: "claude-code",
-      config: {},
+      config: { continueAfterLimit: true },
       claudeHome: "/nowhere",
       processes: new Map(),
       sessionProvider: () => provider,
       route: async () => ({ state: "direct" }),
-      armLimitWait: (id: string, at: number) => calls.push(`arm ${id} ${at}`),
+      limitWaits: {
+        arm: (id: string, at: number) => calls.push(`arm ${id} ${at}`),
+        isThrottled: () => lastEnd !== undefined,
+        near: () => near,
+      },
+      ctx: {
+        sessions: {
+          get: () => ({
+            snapshotEvents: () => [
+              { type: "turn/end", seq: 1, data: { reason: { kind: lastEnd } } },
+            ],
+          }),
+        },
+      },
+      isArchived: () => false,
+      limitModel: () => undefined,
+      agentFor: async () => undefined,
       wake: async (id: string, _proc: unknown, text: string) => {
-        calls.push(`wake ${id} ${text === LIMIT_TEXT ? "limit" : "?"}`);
+        calls.push(
+          `wake ${id} ${text === LIMIT_TEXT ? "limit" : text === THROTTLE_TEXT ? "throttle" : "?"}`,
+        );
 
         return true;
       },
@@ -4942,7 +5014,27 @@ console.log("ok");
   assert.deepEqual(await run(undefined, [{ label: "w", usedPercent: 40, resetsAt: later }]), [
     "wake s limit",
   ]);
-  assert.deepEqual(await run(undefined, full, true), ["wake s limit"], "extra usage on: continue");
+  const almost = [{ label: "w", usedPercent: 99, resetsAt: later }];
+  assert.deepEqual(
+    await run("claude-code", almost, false, undefined, { resetAt: later, percent: 90 }),
+    [`arm s ${later}`],
+  );
+  assert.deepEqual(await run("claude-code", almost), ["wake s limit"]);
+  const early = { resetAt: later, percent: 99 };
+  assert.deepEqual(
+    await run("claude-code", [], true, undefined, early),
+    [`arm s ${later}`],
+    "extra usage on before the reset: the person starts that",
+  );
+  assert.deepEqual(await run("claude-code", [], false, undefined, early), ["wake s limit"]);
+  assert.deepEqual(
+    await run(undefined, full, true),
+    [`arm s ${later}`],
+    "a window still full with extra usage on: the person starts that",
+  );
+  assert.deepEqual(await run(undefined, [], true), ["wake s limit"], "extra usage on, room again");
+  assert.deepEqual(await run("claude-code", [], false, "error"), ["wake s throttle"]);
+  assert.deepEqual(await run("claude-code", [], false, "completed"), [], "the turn was retried");
   console.log("continue-after-limit ok");
 }
 
@@ -5771,7 +5863,7 @@ console.log("schema-guard ok");
     result: "Not logged in · Please run /login",
   });
 
-  assert.match(failureOf(notIn).message, /not logged in on .+claude auth login/);
+  assert.match(failureOf(notIn).message, /not logged in on .+Boxes/);
   // A remote turn names the box it ran on, not this local host, so the user logs in on the right one.
   const remoteOut = finishReason({ is_error: true, result: "Not logged in" }, "nova");
   assert.match(failureOf(remoteOut).message, /not logged in on nova\./);
@@ -5869,13 +5961,13 @@ console.log("schema-guard ok");
   stdin.on("data", (d) => (written += d));
   assert.equal(proc.write("hello\n"), true);
   stdout.write('{"type":"system","subtype":"init"}\n');
-  await sleep(20);
+  await until(() => written !== "" && proc.queue.lines.length > 0);
   assert.equal(written, "hello\n");
   assert.equal(proc.queue.lines.length, 1, "stdout line reached the queue");
   assert.equal(proc.alive, true);
   assert.equal(proc.steers.size, 0, "a fresh process starts with no pending steers");
   proc.kill();
-  await sleep(20);
+  await until(() => !proc.alive);
   assert.equal(terminated, 1);
   assert.equal(proc.alive, false);
   assert.equal(proc.exitCode, 143);
@@ -5910,7 +6002,7 @@ console.log("schema-guard ok");
   stdout.write('{"type":"system","subtype":"session_title_changed","title":"Fix the build"}\n');
   stdout.write('{"type":"assistant"}\n');
   stdout.write('{"type":"result","subtype":"success","result":"done"}\n');
-  await sleep(20);
+  await until(() => proc.queue.lines.length === 3);
   assert.deepEqual(acked, [1], "the title frame is used on arrival; queued lines wait for a turn");
   assert.equal((await proc.nextEvent())?.type, "system");
   assert.equal((await proc.nextEvent())?.type, "assistant");
@@ -5957,7 +6049,7 @@ console.log("schema-guard ok");
   stdout.write(
     `${JSON.stringify({ type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "b1" }] })}\n`,
   );
-  await sleep(20);
+  await until(() => acked.length === 2);
   assert.deepEqual(acked, [0, 2], "both snapshots are used on arrival");
   assert.equal(proc.queue.lines.length, 1, "only the tool result waits for a turn");
   assert.equal((await proc.nextEvent())?.type, "user");
@@ -6376,8 +6468,8 @@ if (savedEnv !== undefined) {
 
 console.log("boot ok");
 
-// hasPendingNotice: a next-turn plugin notice after the last turn/start is pending; one before
-// a later turn/start, a next-step splice, or another plugin's notice is not.
+// hasPendingNotice: a plugin notice in the next-turn queue is pending; one a turn took or the
+// plugin withdrew, a next-step splice, or another plugin's notice is not.
 {
   const notice = (plugin: string, target = "next-turn") => ({
     type: "agent/inbox/spliced",
@@ -6390,8 +6482,28 @@ console.log("boot ok");
   });
 
   const turn = { type: "turn/start", data: { turn: 1 } };
+
+  /** dsh takes `removedCount` messages out from `start`: for a turn, or because they were withdrawn. */
+  const out = (start: number, removedCount = 1) => ({
+    type: "agent/inbox/spliced",
+    data: { target: "next-turn", start, removedCount, inserted: [] },
+  });
+
   assert.equal(hasPendingNotice([notice("dsh-oh-my-claude")], "dsh-oh-my-claude"), true);
-  assert.equal(hasPendingNotice([notice("dsh-oh-my-claude"), turn], "dsh-oh-my-claude"), false);
+  assert.equal(
+    hasPendingNotice([notice("dsh-oh-my-claude"), out(0), turn], "dsh-oh-my-claude"),
+    false,
+  );
+  assert.equal(
+    hasPendingNotice([turn, notice("dsh-oh-my-claude"), out(0)], "dsh-oh-my-claude"),
+    false,
+    "withdrawn without a turn",
+  );
+  assert.equal(
+    hasPendingNotice([notice("other"), notice("dsh-oh-my-claude"), out(1)], "dsh-oh-my-claude"),
+    true,
+    "the other one was taken, ours went in before it",
+  );
   assert.equal(hasPendingNotice([turn, notice("dsh-oh-my-claude")], "dsh-oh-my-claude"), true);
   assert.equal(
     hasPendingNotice([notice("dsh-oh-my-claude", "next-step")], "dsh-oh-my-claude"),
@@ -6439,6 +6551,61 @@ console.log("pending-notice ok");
 
 // buildRedactor masks secret-looking env values, longest first, and leaves short or unnamed ones.
 {
+  // A name with no underscore before the word is one too: libpq reads PGPASSWORD.
+  assert.equal(
+    buildRedactor({ PGPASSWORD: "hunter2hunter2", APIKEY: "abcdefgh12", SECRETARY: "Jane Doe Jr" })(
+      "hunter2hunter2 abcdefgh12 Jane Doe Jr",
+    ),
+    "[redacted:PGPASSWORD] [redacted:APIKEY] Jane Doe Jr",
+  );
+  // The short form and a passphrase count, a word that only ends in it does not.
+  assert.equal(
+    buildRedactor({
+      SMTP_PASS: "smtp-value-1",
+      GPG_PASSPHRASE: "gpg-value-1",
+      COMPASS: "north-east",
+    })("smtp-value-1 gpg-value-1 north-east"),
+    "[redacted:SMTP_PASS] [redacted:GPG_PASSPHRASE] north-east",
+  );
+  // An address keeps its host and user; only the password in it is masked, wherever it shows up.
+  assert.equal(
+    buildRedactor({
+      DATABASE_URL: "postgres://app:db-value-1@db:5432/x",
+      HOME_URL: "http://h:8080/a",
+    })("postgres://app:db-value-1@db:5432/x PW=db-value-1 http://h:8080/a"),
+    "postgres://app:[redacted:DATABASE_URL]@db:5432/x PW=[redacted:DATABASE_URL] http://h:8080/a",
+  );
+
+  // Letters alone do not make a word: a random password is masked wherever it shows up.
+  for (const pw of ["qXvTzRbNmKpL", "kfjwqzxhbtrm", "XKCDabcd1234"]) {
+    assert.equal(
+      buildRedactor({ DATABASE_URL: `postgres://app:${pw}@db/x` })(`PGPASSWORD=${pw} psql`),
+      "PGPASSWORD=[redacted:DATABASE_URL] psql",
+      pw,
+    );
+  }
+
+  // The database's own name and a stock password with a number behind it count as words.
+  assert.equal(
+    buildRedactor({
+      A_URL: "postgres://app:storefront@db:5432/storefront?ssl=1",
+      B_URL: "mysql://root:Changeme2024@db/x",
+    })("storefront Changeme2024 :storefront@db :Changeme2024@db"),
+    "storefront Changeme2024 :[redacted:A_URL]@db :[redacted:B_URL]@db",
+  );
+  // One that is an ordinary word is masked where it stands in an address and nowhere else, or every
+  // "postgresql" and "password" in the output would be altered for good.
+  assert.equal(
+    buildRedactor({
+      DATABASE_URL: "postgres://postgres:postgres@db/x",
+      REDIS_URL: "redis://:password1@cache",
+      AMQP_URL: "amqp://svc:q7!@mq",
+    })(
+      "postgresql password1 q7! postgres://postgres:postgres@db/x redis://:password1@cache amqp://svc:q7!@mq",
+    ),
+    "postgresql password1 q7! postgres://postgres:[redacted:DATABASE_URL]@db/x redis://:[redacted:REDIS_URL]@cache amqp://svc:[redacted:AMQP_URL]@mq",
+  );
+
   const redact = buildRedactor({
     MY_API_KEY: "your-key-0001",
     LONGER_TOKEN: "your-key-0001-xyz",
@@ -6661,6 +6828,66 @@ console.log("approval outcomes ok");
 
 console.log("auto on full access ok");
 
+// decide() after the person narrows the shield in the middle of a full access turn: the turn's own
+// mode still says full access, dsh's live one does not, so the ask goes to dsh's approval. The
+// other way round nothing opens up before the next turn.
+{
+  const asked: Array<ApprovalRequest> = [];
+  const session = fakeSession({ id: asSessionId("s-narrow") });
+
+  const ctx = fakePluginContext({
+    on() {},
+    sessions: { get: () => session },
+    approval: { request: async (req: ApprovalRequest) => (asked.push(req), "rejected") },
+  });
+
+  const adapter = new ClaudeCodeAdapter(ctx, Config({}));
+  let live = "workspace-write";
+  adapter.permissionPresets = { current: () => live };
+
+  const base: Decision = {
+    toolName: "Bash",
+    input: { command: "ls" },
+    request: { subtype: "can_use_tool" },
+    toolUseId: "tu-narrow",
+    agent: fakeAgent({ session }),
+    signal: new AbortController().signal,
+    accessMode: "danger-full-access",
+  };
+
+  assert.equal((await adapter.decide(base)).behavior, "deny", "a narrowed turn asks");
+  assert.equal(asked.length, 1);
+
+  live = "danger-full-access";
+  assert.equal((await adapter.decide(base)).behavior, "allow", "still full access, no ask");
+  assert.equal(asked.length, 1);
+
+  await adapter.decide({ ...base, accessMode: "workspace-write" });
+  assert.equal(asked.length, 2, "a turn that started narrower keeps asking");
+
+  // Presets are configurable, and dsh reads "custom" when the policy matches none: a name this
+  // plugin does not know is not full access. Auto runs on full access, so it is no narrowing.
+  for (const name of ["custom", "my-careful-one"]) {
+    live = name;
+    assert.equal((await adapter.decide(base)).behavior, "deny", `${name} asks`);
+  }
+
+  assert.equal(asked.length, 4);
+  live = "auto";
+  assert.equal((await adapter.decide(base)).behavior, "allow", "auto does not ask");
+
+  // Its two settings decide, not its name: one that is full access and never asks is no narrowing.
+  let policy: "ask" | "never" = "never";
+  adapter.sandboxPolicy = { resolve: () => ({ mode: "danger-full-access" }) };
+  ctx.approval.overrideOf = () => policy;
+  live = "my-open-one";
+  assert.equal((await adapter.decide(base)).behavior, "allow");
+  policy = "ask";
+  assert.equal((await adapter.decide(base)).behavior, "deny", "a preset that wants to be asked");
+}
+
+console.log("narrowed mid-turn ok");
+
 // commandNames keeps dsh-grammar names from the init frame; the Translator hands them to onInit.
 {
   assert.deepEqual(commandNames(["afmdamc", "Bad Name", "ok-1", 5, "ok-1", "_x"]), [
@@ -6774,7 +7001,7 @@ console.log("auto on full access ok");
     ["temporary", "btw", "ultracode"],
     "the plugin's own three register at once; the catalog waits",
   );
-  await sleep(35);
+  await until(() => registered.length > 3);
   assert.deepEqual(registered.slice(3), ["mint"], "then one catalog name per wait");
   const second = a.bridgeCommands(["mint", "llama", "wish"], undefined);
   await Promise.all([first, second]);
@@ -6798,7 +7025,7 @@ console.log("auto on full access ok");
   const base = { on() {}, logger: { info() {}, warn() {} }, services: { commands }, fiber };
   const a = new ClaudeCodeAdapter(fakePluginContext(base), Config({ commandBridge: true }));
   const run = a.bridgeCommands(["mint", "llama", "wish"], undefined);
-  await sleep(35);
+  await until(() => registered.length > 3);
   fiber.uid = null;
   await run;
   assert.deepEqual(registered.slice(3), ["mint"], "nothing registers after the scope is gone");
@@ -6941,11 +7168,11 @@ console.log("auto on full access ok");
 
   /** True once the background catalog save holds every name both frames bridged. */
   const saved = async () =>
-    (await loadCommandCatalog(dir)).filter((n) => bridged.includes(n)).length === bridged.length;
+    loadCommandCatalog(dir).filter((n) => bridged.includes(n)).length === bridged.length;
 
   await until(saved);
   assert.deepEqual(
-    (await loadCommandCatalog(dir)).filter((n) => bridged.includes(n)),
+    loadCommandCatalog(dir).filter((n) => bridged.includes(n)),
     bridged,
     "every bridged name, not the last frame",
   );
@@ -6953,11 +7180,11 @@ console.log("auto on full access ok");
   // apply at boot — adds to the file rather than replacing it with its own short catalog.
   const b = new ClaudeCodeAdapter(fakePluginContext(base), Config({ commandBridge: true }));
   b.stateDir = dir;
-  await b.bridgeCommands(["compact"], undefined);
-  await until(async () => (await loadCommandCatalog(dir)).includes("compact"));
-  const after = await loadCommandCatalog(dir);
+  await b.bridgeCommands(["review", "btw"], undefined);
+  await until(() => loadCommandCatalog(dir).includes("review"));
+  const after = loadCommandCatalog(dir);
   assert.ok(
-    after.includes("llama") && after.includes("mint"),
+    after.includes("review") && after.includes("llama") && after.includes("mint"),
     `kept the earlier names: ${after.join(",")}`,
   );
   assert.ok(
@@ -6976,13 +7203,13 @@ console.log("command-catalog-live ok");
 
   await writeFile(joinPath(dir, "commands.json"), JSON.stringify(["gone-repo-cmd", "llama"]));
   await saveCommandCatalog(dir, ["llama"], now);
-  assert.deepEqual(await loadCommandCatalog(dir), ["gone-repo-cmd", "llama"], "the old list kept");
+  assert.deepEqual(loadCommandCatalog(dir), ["gone-repo-cmd", "llama"], "the old list kept");
 
   await saveCommandCatalog(dir, ["llama"], now + COMMAND_UNSEEN_MS - 1);
-  assert.deepEqual(await loadCommandCatalog(dir), ["gone-repo-cmd", "llama"], "not yet a month");
+  assert.deepEqual(loadCommandCatalog(dir), ["gone-repo-cmd", "llama"], "not yet a month");
 
   await saveCommandCatalog(dir, ["llama"], now + COMMAND_UNSEEN_MS);
-  assert.deepEqual(await loadCommandCatalog(dir), ["llama"], "a month unseen, dropped");
+  assert.deepEqual(loadCommandCatalog(dir), ["llama"], "a month unseen, dropped");
 
   const restored = tempDir("omc-catalog-restore-");
 
@@ -6998,8 +7225,8 @@ console.log("command-catalog-live ok");
   a.stateDir = restored;
   await a.bridgeCommands(["from-disk"], undefined, false);
   await a.bridgeCommands(["from-frame"], undefined);
-  await sleep(50);
-  assert.deepEqual(await loadCommandCatalog(restored), ["from-frame"], "only a frame stamps");
+  await until(() => loadCommandCatalog(restored).length > 0);
+  assert.deepEqual(loadCommandCatalog(restored), ["from-frame"], "only a frame stamps");
 
   // A restart restores from the file without a frame, so the load itself leaves out a name no
   // frame has named for COMMAND_UNSEEN_MS.
@@ -7010,7 +7237,7 @@ console.log("command-catalog-live ok");
     joinPath(stale, "commands-seen.json"),
     JSON.stringify({ old: Date.now() - COMMAND_UNSEEN_MS - 1000, fresh: Date.now() }),
   );
-  assert.deepEqual(await loadCommandCatalog(stale), ["fresh"], "a restore skips a stale name");
+  assert.deepEqual(loadCommandCatalog(stale), ["fresh"], "a restore skips a stale name");
 
   // commands.json stays the plain list of names, the shape every released version reads, so a
   // downgraded plugin still restores the menu at boot.
@@ -7025,7 +7252,7 @@ console.log("command-catalog-live ok");
     saveCommandCatalog(both, ["from-b"], now),
   ]);
   assert.deepEqual(
-    (await loadCommandCatalog(both, now)).toSorted(),
+    loadCommandCatalog(both, now).toSorted(),
     ["from-a", "from-b"],
     "neither concurrent save drops the other's name",
   );
@@ -7069,8 +7296,7 @@ console.log("command-catalog-live ok");
   );
 
   a.stateDir = dir;
-  // The constructor read this box's own ultracode.json before the state dir moved to the temp
-  // one; whatever sessions that file names would otherwise be saved along with the test's.
+  // One map and one file for every mount: what an earlier block left would be saved with this one's.
   a.ultracode.clear();
   a.registerUltracodeCommand(commands);
   assert.ok(handler);
@@ -7097,7 +7323,7 @@ console.log("command-catalog-live ok");
   /** Whether ultracode.json reads `want` within two seconds: the save is async, and a fixed 30 ms
    *  wait read a file not yet written on a loaded box (2026-12-11). */
   const saved = async (want: Record<string, boolean>): Promise<boolean> => {
-    const path = joinPath(dir, "ultracode.json");
+    const path = joinPath(STATE_DIR, "ultracode.json");
 
     for (let waited = 0; waited < 2000; waited += 20) {
       const text = await readFile(path, "utf8").catch(() => "");
@@ -7151,13 +7377,13 @@ console.log("command-catalog-live ok");
   assert.equal(run("status").text, serverText("ultracodeStatusOn"));
   a.processFor = () => proc;
   assert.equal(run("off").text, serverText("ultracodeOff"));
-  await sleep(30);
+  await until(() => run("status").text === serverText("ultracodeStatusOff"));
   assert.equal(run("status").text, serverText("ultracodeStatusOff"));
   assert.ok(await saved({ "ultracode-session": false }), "the session is saved as off");
   // A model that does not offer it: asked for, acknowledged, not in force.
   available = false;
   run("on");
-  await sleep(30);
+  await until(() => run("status").text === serverText("ultracodeStatusUnavailable"));
   assert.equal(run("status").text, serverText("ultracodeStatusUnavailable"));
   // A session nobody set is never sent anything.
   sent.length = 0;
@@ -7196,11 +7422,11 @@ console.log("native-rows ok");
 // menu until the next cold start.
 {
   const dir = tempDir("omc-commands-");
-  assert.deepEqual(await loadCommandCatalog(dir), [], "no file reads as no catalog");
+  assert.deepEqual(loadCommandCatalog(dir), [], "no file reads as no catalog");
   await saveCommandCatalog(dir, ["compact", "llama"]);
-  assert.deepEqual(await loadCommandCatalog(dir), ["compact", "llama"]);
+  assert.deepEqual(loadCommandCatalog(dir), ["compact", "llama"]);
   await writeFile(joinPath(dir, "commands.json"), "{ not json", "utf8");
-  assert.deepEqual(await loadCommandCatalog(dir), [], "a damaged file reads as no catalog");
+  assert.deepEqual(loadCommandCatalog(dir), [], "a damaged file reads as no catalog");
 }
 
 console.log("command-catalog ok");
@@ -7388,13 +7614,13 @@ console.log("hook-rows ok");
 
 // A systemd-run that exists but cannot reach its bus exits 1 at once: fall back to a detached
 // keeper. A scope that ends later, or cleanly, is the keeper's own life ending.
-assert.equal(scopeFailed(1, 40), true, "installed, no user bus");
+assert.equal(scopeFailed(1, false), true, "installed, no user bus");
 
-assert.equal(scopeFailed(1, 60_000), false, "the keeper ended after a long life");
+assert.equal(scopeFailed(1, true), false, "the keeper ran and ended");
 
-assert.equal(scopeFailed(0, 40), false, "a clean exit is not a refusal");
+assert.equal(scopeFailed(0, false), false, "a clean exit is not a refusal");
 
-assert.equal(scopeFailed(null, 40), false, "killed by a signal");
+assert.equal(scopeFailed(null, false), false, "killed by a signal");
 
 // keeper mode: the default spawn, one keeper dir per provider id and dsh session, stable across calls.
 {
@@ -7404,7 +7630,7 @@ assert.equal(scopeFailed(null, 40), false, "killed by a signal");
   assert.notEqual(a1, defaultAdapter.keeperDir("s2"));
   assert.notEqual(a1, workAdapter.keeperDir("s1"), "per provider id");
   assert.ok(a1.includes("/keepers/"));
-  assert.equal(defaultAdapter.keeperEnv().MCP_TOOL_TIMEOUT, "3600000");
+  assert.equal(defaultAdapter.keeperEnv().MCP_TOOL_TIMEOUT, "4200000");
   // The plugin's own entrypoint, so a terminal `claude --resume` lists these sessions instead of
   // hiding them as sdk-cli.
   assert.equal(defaultAdapter.keeperEnv().CLAUDE_CODE_ENTRYPOINT, "dsh-oh-my-claude");
@@ -7418,7 +7644,7 @@ assert.equal(scopeFailed(null, 40), false, "killed by a signal");
     EMPTY: undefined,
   });
 
-  assert.equal(composed.MCP_TOOL_TIMEOUT, "3600000", "plugin value wins over the inherited one");
+  assert.equal(composed.MCP_TOOL_TIMEOUT, "4200000", "plugin value wins over the inherited one");
   assert.ok(composed.PATH?.startsWith("/bin:"), "the inherited PATH is carried through, first");
   assert.equal(composed.PATH, withClaudeDirs("/bin"), "the installer folders follow it");
   assert.equal("EMPTY" in composed, false, "unset variables are dropped, not passed as undefined");
@@ -7449,32 +7675,40 @@ console.log("keeper-mode ok");
     },
   };
 
+  /** Only for showing that nothing happens; anything awaited uses `until`. */
   const wait = (ms: number) => sleep(ms);
+
+  // Thirty days is more than a timer holds, and a timer handed too much fires after 1 ms.
+  idleAdapter.armIdle("s0", proc, true, 30 * 86_400_000);
+  await wait(100);
+  assert.equal(killed, 0, "a timeout past a timer's range does not kill at once");
+  assert.deepEqual(injected, [], "nor warn at once");
+  idleAdapter.clearIdle("s0");
 
   idleAdapter.armIdle("s1", proc);
   const first = idleAdapter.idleDeadlineMap.get("s1") ?? 0;
   assert.ok(first > Date.now() + 900, "deadline is one timeout out");
-  await wait(600);
+  await until(() => injected.length === 1);
   assert.deepEqual(injected, ["idle_warning"], "warning queued at half the timeout");
   assert.equal(killed, 0);
   assert.equal(idleAdapter.extendIdle("s1"), true);
   assert.ok(
-    (idleAdapter.idleDeadlineMap.get("s1") ?? 0) > first + 500,
+    (idleAdapter.idleDeadlineMap.get("s1") ?? 0) > first + 400,
     "extend pushed the deadline",
   );
-  await wait(600);
+  await until(() => injected.length === 2);
   assert.equal(killed, 0, "extend postponed the kill");
   assert.equal(injected.length, 2, "a second warning after the extend");
-  await wait(600);
+  await until(() => killed === 1);
   assert.equal(killed, 1, "killed at the new deadline");
   assert.equal(proc.idleKilled, true);
-  assert.equal(idleAdapter.idleDeadlineMap.get("s1"), null);
+  assert.equal(idleAdapter.idleDeadlineMap.get("s1"), null, "ended by the watchdog");
   assert.equal(idleAdapter.extendIdle("s1"), false, "nothing armed: extend is a no-op");
 
   // Aux streams never warn; clearIdle stops the kill.
-  idleAdapter.armIdle("aux", proc, false);
+  idleAdapter.armIdle("aux", proc, false, 200);
   idleAdapter.clearIdle("aux");
-  await wait(1100);
+  await wait(300);
   assert.equal(killed, 1, "cleared watchdog does not kill");
   assert.equal(injected.length, 2, "aux stream queued no warning");
 
@@ -7491,7 +7725,7 @@ console.log("keeper-mode ok");
   );
   idleAdapter.clearIdle("s2");
   idleAdapter.armIdle("s3", proc, false, 200);
-  await wait(400);
+  await until(() => killed === 2);
   assert.equal(killed, 2, "the longer deadline still kills");
   assert.equal(proc.idleKilledAfterMs, 200, "the kill records the deadline it used");
   // An approval, a question or a plan review left open: the silence is the person's, not the
@@ -7506,7 +7740,7 @@ console.log("keeper-mode ok");
   assert.ok((idleAdapter.idleDeadlineMap.get("s4") ?? 0) > Date.now(), "the watchdog stays armed");
   assert.equal(idleAdapter.idleReply("s4").deadline, null, "but the tab is shown no countdown");
   idleAdapter.awaitingInput.delete("s4");
-  await wait(400);
+  await until(() => killed === 3);
   assert.equal(killed, 3, "answered, a silent process is killed as before");
   console.log("idle-watchdog ok");
 }
@@ -8446,6 +8680,17 @@ console.log("interrupt-on-abort ok");
   proc.busy = true;
   await adapter.drainAdopted(proc, "d", 1, 5);
   assert.equal(calls.length, 0, "busy: a turn is already draining");
+  // A turn that started and ended between two looks took the queue: the messages that wait behind
+  // this answer must not wait for the rest of the looks.
+  proc.busy = false;
+  proc.queue = new LineQueue();
+  const looks = adapter.drainAdopted(proc, "d", 20, 5);
+  proc.turnsRead++;
+  assert.equal(await looks, true, "a turn between two looks ends the drain");
+  // After a restart the idle wake can be done before the first look.
+  adapter.reattachWake(proc, "early", new Set(["early"]));
+  assert.equal(await adapter.reattaching.get("early"), true, "a turn before the first look counts");
+  assert.equal(calls.length, 0, "and neither wakes the session again");
   console.log("drain-adopted ok");
 }
 
@@ -8461,6 +8706,11 @@ console.log("interrupt-on-abort ok");
 
     return true;
   };
+
+  // The real two-second look, at 1 ms.
+  const drain = adapter.drainAdopted.bind(adapter);
+  adapter.drainAdopted = (proc, id, _everyMs, _tries, text, ready, turnsBefore) =>
+    drain(proc, id, 1, 2000, text, ready, turnsBefore);
 
   const procs: Array<any> = [];
 
@@ -8483,7 +8733,8 @@ console.log("interrupt-on-abort ok");
   adapter.reattachWake(queued(notice), "stopped", new Set(["running"]));
   adapter.reattachWake(queued(notice), "running", new Set(["running"]));
   adapter.reattachWake(queued(notice, reply), "answered", new Set(["running"]));
-  await sleep(2500);
+  // "stopped" was handed over first, so it has been looked at by the time both others are woken.
+  await until(() => sent.length >= 2);
 
   for (const proc of procs) {
     proc.alive = false;
@@ -8648,6 +8899,7 @@ console.log("interrupt-on-abort ok");
   const adapter = new ClaudeCodeAdapter(bareCtx(), Config({}));
   adapter.mcp = fakeBridge();
   let agentLive = false;
+  let answered = false;
   const written: Array<string> = [];
 
   const proc = fakeProc({
@@ -8667,14 +8919,16 @@ console.log("interrupt-on-abort ok");
             ? { subtype: "success", request_id: r.request_id, response: {} }
             : { subtype: "error", request_id: r.request_id, error: "no live agent" },
         });
+        answered = true;
       }, 0);
 
       return true;
     },
   });
 
-  const background = adapter.reconnectBridge(proc, "s", 30, 100);
-  await sleep(5);
+  // Far apart, so a busy computer fits no background try in while the turn reconnects.
+  const background = adapter.reconnectBridge(proc, "s", 1000, 100);
+  await until(() => answered);
   assert.equal(written.length, 1, "the first background try failed");
   assert.equal(proc.bridgeStale, true, "a reconnect still retrying is owed");
   agentLive = true;
@@ -8965,7 +9219,7 @@ console.log("interrupt-on-abort ok");
   // A success carrying neither a page nor a "nothing to do" flag is a refusal.
   assert.deepEqual(await adapter.mcpAuthenticate("ms", "empty"), {
     ok: false,
-    error: "the CLI answered without a sign-in page",
+    error: "Claude Code gave no sign-in page for this server",
   });
   // A session with no live process is a refusal.
   assert.deepEqual(await adapter.mcpAuthenticate("nope", "dsh"), {
@@ -9060,6 +9314,13 @@ console.log("interrupt-on-abort ok");
   assert.ok(!rest.has("claude-haiku-4-5"), "covered by haiku (dated id)");
   assert.ok(!rest.has("claude-fable-5-1"), "a known model the CLI does not offer leaves");
   assert.deepEqual(mergeCatalog([], KNOWN_MODELS), KNOWN_MODELS, "no CLI list: unchanged");
+  // A row someone adds is named after its own model, not after one whose id only starts the same.
+  assert.equal(
+    mergeCatalog([], KNOWN_MODELS, withCustomModels(undefined, [{ model: "claude-fable-5" }])).find(
+      (m) => m.id === "claude-fable-5",
+    )?.name,
+    "Claude Fable 5",
+  );
   assert.deepEqual(
     mergeCatalog(cli, KNOWN_MODELS, undefined),
     merged,
@@ -9520,16 +9781,16 @@ console.log("interrupt-on-abort ok");
       (await routed.pickerModels()).some((m) => m.off && m.name.includes("Opus")),
       "Settings still shows what is set aside",
     );
-    // The switch that keeps Claude's own rows listed is this mount's hint.
+    // The switch that keeps Claude's own rows listed names this mount in the one hints file.
     await writeFile(
-      joinPath(stateDir("claude-code"), "hints.json"),
+      joinPath(STATE_DIR, "hints.json"),
       JSON.stringify({ "routedClaude:claude-code-route-routed": true }),
     );
     assert.ok(
       (await routed.listModels("claude-code-route-routed")).some((m) => m.name.includes("Opus")),
       "with the switch on Claude's rows are listed too",
     );
-    await rm(joinPath(stateDir("claude-code"), "hints.json"), { force: true });
+    await rm(joinPath(STATE_DIR, "hints.json"), { force: true });
 
     // A process reads its environment once, so the base URL a settings file sets joins the spec
     // that keys it: a session started before the router was switched is replaced on its next
@@ -9555,7 +9816,7 @@ console.log("interrupt-on-abort ok");
     assert.equal((await routed.prepare(on(routedId))).via, "router.test:15721");
     // And the process spec says so, which is what keeps the panel login out of its environment.
     assert.equal((await routed.prepare(on(routedId))).spec.routed, true);
-    const hintsFile = joinPath(stateDir("claude-code"), "hints.json");
+    const hintsFile = joinPath(STATE_DIR, "hints.json");
     await writeFile(
       hintsFile,
       JSON.stringify({ "routerWindow:claude-code-route-routed:sonnet": 262_144 }),
@@ -9656,7 +9917,11 @@ console.log("interrupt-on-abort ok");
         env: { ANTHROPIC_BASE_URL: routerUrl, ANTHROPIC_DEFAULT_SONNET_MODEL_NAME: "Local Qwen" },
       }),
     );
-    await sleep(700);
+    // Told after the adapter is (listeners run in the order they were added), once per burst of
+    // writes: past it, the adapter has seen every write so far.
+    let bursts = 0;
+    watchSettingsIn(home, "test", () => bursts++);
+    await until(() => bursts > 0);
 
     // A router switched while Settings is open: the file changes, and the CLI is asked for its
     // lineup again, since the one in hand was answered under the old file.
@@ -9671,8 +9936,10 @@ console.log("interrupt-on-abort ok");
     // A write that leaves the routing variables alone asks nothing.
     await sleep(100);
     const settled = routedCli.spawned.length;
+    const seen = bursts;
     await writeFile(settings, JSON.stringify({ env: {}, theme: "dark" }));
-    await sleep(900);
+    await until(() => bursts > seen);
+    await sleep(100);
     assert.equal(routedCli.spawned.length, settled, "an unrelated settings write asks nothing");
     assert.equal(
       (await routed.prepare(turn)).spec.route,
@@ -10347,7 +10614,12 @@ const noticeHarness = () => {
     prep,
   );
   assert.equal(writes.length, 1, "no attachment store: still one write");
-  assert.deepEqual(line(), [{ type: "text", text: "look" }], "no attachment store: the text alone");
+  assert.equal(line().length, 1, "no attachment store: the text alone");
+  assert.match(
+    line()[0]?.text ?? "",
+    /^look\n\n\[Image \(sha256:def\): not in this message/,
+    "no attachment store: and that its image is missing",
+  );
   assert.ok(proc.sent.has("r3"), "no attachment store: marked sent");
 
   // A dsh message left unsent at the boundary (it arrived while the process was not busy) goes
@@ -11009,7 +11281,7 @@ const noticeHarness = () => {
     assert.deepEqual(await adapter.releaseHold("s1", "m1", { text: " " }), {
       ok: false,
       reason: "error",
-      error: "text must be non-empty",
+      error: "There is nothing left to send.",
     });
     assert.equal(adapter.steersFor("s1").held.length, 1, "a refused blank save keeps the hold");
     assert.deepEqual(steered, []);
@@ -11124,7 +11396,12 @@ const noticeHarness = () => {
     prep,
   );
   assert.equal(turnWrites.length, 1, "steer mode, image alone: written, not skipped");
-  assert.deepEqual(blocksOf(0), [words("(see attached)")], "never an empty text block");
+  assert.equal(blocksOf(0).length, 1);
+  assert.match(
+    stdinLine(turnWrites[0]).blocks[0]?.text ?? "",
+    /^\[Image .*: not in this message/,
+    "never an empty text block",
+  );
   assert.ok(turnProc.sent.has("r-img"));
 
   turnWrites.length = 0;
@@ -11248,8 +11525,6 @@ const noticeHarness = () => {
   /** The content blocks of the nth stdin line, and its uuid. */
   const lineOf = (n: number) => stdinLine(writes[n]);
 
-  const settle = () => sleep(10);
-
   /** Waits up to two seconds for the nth stdin line: an image steer saves a copy to disk first,
    *  which a loaded machine (the gate runs eight test files at once) can take past a fixed 10 ms. */
   const written = async (n: number) => {
@@ -11353,7 +11628,7 @@ const noticeHarness = () => {
       },
     },
   );
-  await settle();
+  await until(() => oldProc.steers.size > 0);
   assert.equal(oldProc.sent.size, 0, "no fileRequestText: not marked sent");
   assert.equal(oldProc.steers.get("m4")?.boundary, true, "listed as waiting for the boundary");
 
@@ -11407,7 +11682,7 @@ const noticeHarness = () => {
       },
     },
   );
-  await settle();
+  await until(() => throwProc.steerPending && !throwProc.sent.has("r-m5"));
   assert.equal(throwProc.sent.has("r-m5"), false, "a failed load is not left marked sent");
   assert.equal(throwProc.steerPending, true, "and the park still delivers it");
   console.log("live attachment steers ok");
@@ -11662,6 +11937,167 @@ const noticeHarness = () => {
     undefined,
   );
   assert.equal(elicitationQuestions({ mcp_server_name: "srv" }, "r3"), undefined, "no schema");
+
+  // Choices with titles, several choices at once, and a typed answer to a yes or no: the server gets
+  // the values and the types its schema names, not the words on the buttons.
+  const choices: Parameters<typeof elicitationQuestions>[0] = {
+    requested_schema: {
+      type: "object",
+      properties: {
+        color: {
+          type: "string",
+          oneOf: [
+            { const: "r", title: "Red" },
+            { const: "g", title: "Green" },
+          ],
+        },
+        tags: { type: "array", items: { type: "string", enum: ["a", "b", "c"] } },
+        sizes: {
+          type: "array",
+          items: { anyOf: [{ const: "x", title: "Extra" }, { const: "y" }] },
+        },
+        old: { type: "string", enum: ["1", "2"], enumNames: ["One", "Two"] },
+        ok: { type: "boolean" },
+        sure: { type: "boolean" },
+      },
+    },
+  };
+
+  const asked = elicitationQuestions(choices, "r4") ?? [];
+  assert.deepEqual(
+    asked.map((q) => [q.multiSelect, ...q.options.map((o) => o.label)]),
+    [
+      [false, "Red", "Green"],
+      [true, "a", "b", "c"],
+      [true, "Extra", "y"],
+      [false, "One", "Two"],
+      [false, "Yes", "No"],
+      [false, "Yes", "No"],
+    ],
+  );
+  assert.deepEqual(
+    elicitationResult(
+      choices,
+      {
+        answers: [
+          { id: "r4:color", selected: ["Green"] },
+          { id: "r4:tags", selected: ["a", "c"] },
+          { id: "r4:sizes", selected: ["Extra"], custom: "y" },
+          { id: "r4:old", selected: ["Two"] },
+          { id: "r4:ok", selected: [], custom: "yes" },
+          { id: "r4:sure", selected: [], custom: "what is this?" },
+        ],
+      },
+      "r4",
+    ),
+    {
+      action: "accept",
+      content: { color: "g", tags: ["a", "c"], sizes: ["x", "y"], old: "2", ok: true },
+    },
+    "words that are neither yes nor no are not sent as a no",
+  );
+
+  // Numbers go back as numbers in a list too, and in a field that may be left empty, in both ways a
+  // schema says so. A word that is no number is left out, for the server to refuse.
+  const numbers: ElicitationRequest = {
+    requested_schema: {
+      type: "object",
+      properties: {
+        ports: { type: "array", items: { type: "integer" } },
+        picks: { type: "array", items: { type: "integer", enum: [1, 2] } },
+        maybe: { type: ["integer", "null"] },
+        optional: { anyOf: [{ type: "number" }, { type: "null" }], title: "Ratio" },
+        list: { anyOf: [{ type: "array", items: { type: "integer" } }, { type: "null" }] },
+        flag: { type: ["boolean", "null"] },
+        either: { type: ["string", "integer"] },
+        none: { type: "array", items: { type: "integer" } },
+      },
+    },
+  };
+
+  const numeric = elicitationQuestions(numbers, "r6") ?? [];
+  assert.equal(numeric[3]?.question, "Ratio");
+  assert.equal(numeric[4]?.multiSelect, true);
+  assert.deepEqual(
+    numeric[5]?.options.map((o) => o.label),
+    ["Yes", "No"],
+  );
+  assert.deepEqual(
+    elicitationResult(
+      numbers,
+      {
+        answers: [
+          { id: "r6:ports", custom: "80, 443, web" },
+          { id: "r6:picks", selected: ["2"] },
+          { id: "r6:maybe", custom: "5" },
+          { id: "r6:optional", custom: "2.5" },
+          { id: "r6:list", custom: "7" },
+          { id: "r6:flag", selected: ["No"] },
+          { id: "r6:either", custom: "5" },
+          { id: "r6:none", custom: "web" },
+        ],
+      },
+      "r6",
+    ),
+    {
+      action: "accept",
+      content: {
+        ports: [80, 443],
+        picks: [2],
+        maybe: 5,
+        optional: 2.5,
+        list: [7],
+        flag: false,
+        either: "5",
+      },
+    },
+  );
+
+  // A choice whose value is null is an answer too, also when it is the only one.
+  const nulls: ElicitationRequest = {
+    message: "Pick",
+    requested_schema: {
+      type: "object",
+      properties: {
+        plain: { type: ["integer", "null"], enum: [1, 2, null] },
+        titled: {
+          type: ["string", "null"],
+          oneOf: [{ const: "a" }, { const: null, title: "None" }],
+        },
+        list: { type: "array", items: { type: ["integer", "null"], enum: [1, null] } },
+      },
+    },
+  };
+
+  assert.deepEqual(
+    elicitationResult(nulls, { answers: [{ id: "r7:plain", selected: ["null"] }] }, "r7"),
+    { action: "accept", content: { plain: null } },
+  );
+  assert.deepEqual(
+    elicitationResult(
+      nulls,
+      {
+        answers: [
+          { id: "r7:titled", selected: ["None"] },
+          { id: "r7:list", selected: ["1", "null"] },
+        ],
+      },
+      "r7",
+    ),
+    { action: "accept", content: { titled: null, list: [1, null] } },
+  );
+
+  // A form with no fields asks only for a yes; it used to be declined with nobody asked.
+  const confirm = { message: "Delete it?", requested_schema: { type: "object", properties: {} } };
+  const [only] = elicitationQuestions(confirm, "r5") ?? [];
+  assert.equal(only?.question, "Delete it?");
+
+  const say = (selected: Array<string>) =>
+    elicitationResult(confirm, { answers: [{ id: only?.id ?? "", selected }] }, "r5");
+
+  assert.deepEqual(say(["Yes"]), { action: "accept", content: {} });
+  assert.deepEqual(say(["No"]), { action: "decline" });
+  assert.deepEqual(say([]), { action: "cancel" });
   console.log("elicitation ok");
 }
 
@@ -11813,6 +12249,7 @@ const noticeHarness = () => {
       attachmentId: "sha256:abc",
       path: "/state/attachments/abc.png",
     },
+    { mediaType: "image/png", data: "aa", attachmentId: "sha256:def" },
   ]);
 
   assert.ok(notes.includes('"/state/attachments/abc.png"'), "the note names the kept copy");
@@ -11820,6 +12257,14 @@ const noticeHarness = () => {
   assert.ok(!notes.includes("sha256:def"), "an image with no copy gets no note");
   assert.ok(notes.includes("shown above"), "a small image was inlined, the note says so");
   assert.equal(attachmentNotes([{ role: "user", content: "plain" }], []), "");
+
+  // An image that did not load (deleted from dsh's store, or past the newest 20) is not in the
+  // message at all; Claude used to read "(see attached)" with nothing attached and no word of it.
+  const lost = attachmentNotes(turns, [
+    { mediaType: "image/png", data: "aa", attachmentId: "sha256:abc" },
+  ]);
+
+  assert.match(lost, /^\[Image \(sha256:def\): not in this message/);
 
   // Over 2000px on a side the image rides by path only: the stdin line carries no image block
   // (the API refuses it once the conversation holds many images) and the note says to Read it.
@@ -12471,11 +12916,22 @@ const noticeHarness = () => {
     }
 
     assert.equal(g.streaming.has("sg"), false, "the render clears its stream when it ends");
+
+    /** Scans and waits until no scan is left. The file watcher starts scans of its own, and
+     *  `scanTranscript` returns at once while one runs; settling a stream also schedules one more. */
+    const scanned = async () => {
+      await g.scanTranscript("sg");
+
+      while (g.watchers.get("sg")!.scanning) {
+        await sleep(10);
+      }
+    };
+
     // The turn finishes in the transcript; the scan marks the stream done and moves the baseline.
     g.streaming.set("sg", { ...sg, done: false, shown: 0 });
-    await fsp.appendFile(gp, `${runRow("g4", [{ type: "text", text: "all done" }], "end_turn")}\n`);
     const before = g.watchers.get("sg")!.seen;
-    await g.scanTranscript("sg");
+    await fsp.appendFile(gp, `${runRow("g4", [{ type: "text", text: "all done" }], "end_turn")}\n`);
+    await scanned();
     assert.equal(g.streaming.get("sg")!.done, true, "the scan marks the finished stream done");
     assert.ok(g.watchers.get("sg")!.seen > before, "the baseline advances past the finished turn");
 
@@ -12483,17 +12939,10 @@ const noticeHarness = () => {
     // ended, so it settles on that rather than waiting for nothing to be running — the hang that
     // froze the baseline and left every later prompt unmirrored for STREAM_MAX_MS — and the baseline
     // stops at its end, leaving the newer exchange ahead of it for the completed path.
-    // Settling schedules one more scan for whatever landed behind the exchange; let it finish, or it
-    // lands mid-setup below and settles that stream instead. That scan sets `scanning` before this
-    // scan returns, so polling the flag waits for exactly it rather than a fixed 60 ms.
-    for (let i = 0; i < 100 && g.watchers.get("sg")!.scanning; i++) {
-      await sleep(10);
-    }
-
     g.watchers.get("sg")!.seen = before;
     g.streaming.set("sg", { ...sg, done: false, shown: 0 });
     await fsp.appendFile(gp, `${userRow("g5", "next question")}\n`);
-    await g.scanTranscript("sg");
+    await scanned();
     assert.equal(g.streaming.get("sg")!.done, true, "a newer prompt still settles the stream");
     const after = g.watchers.get("sg")!.seen;
     assert.ok(after > before, "the baseline advances past the streamed exchange");
@@ -12606,7 +13055,7 @@ const noticeHarness = () => {
 {
   // The seam: `prepare` is what reads hints.json, and nothing above this block touches it. Without
   // this, an omitted argument in `prepare` leaks every block back into the prompt with a green suite.
-  const hints = joinPath(stateDir("claude-code"), "hints.json");
+  const hints = joinPath(STATE_DIR, "hints.json");
   // Master switch on, one block cleared: with the switch off (the default) both blocks drop and the
   // per-source key proves nothing about whether `prepare` read the file.
   await writeFile(hints, '{"dshContextOn":true,"dshContextSkillsOff":true}');
@@ -13749,8 +14198,8 @@ for (const [outcome, behavior, message] of [
     chunks.push(c);
   }
 
-  // Let a decision that settled as the stream closed write its answer.
-  await sleep(20);
+  // A decision that settled as the stream closed still has its answer to write.
+  await until(() => controlAnswers(written).length > 0);
 
   // The prompt itself goes down the same pipe and is not always JSON.
   const answers = controlAnswers(written);
@@ -13874,9 +14323,10 @@ console.log("approval beside relay ok");
       let item = queue.shift();
 
       while (typeof item === "function") {
+        const before = controlAnswers(written).length;
         item();
-        // Let the decision settle and write its answer before the next frame is read.
-        await sleep(5);
+        // The decision writes its answer before the next frame is read.
+        await until(() => controlAnswers(written).length > before);
         item = queue.shift();
       }
 
@@ -13912,7 +14362,7 @@ console.log("approval beside relay ok");
     chunks.push(c);
   }
 
-  await sleep(20);
+  await until(() => controlAnswers(written).length === 2);
 
   const answers = controlAnswers(written).map((r) => [
     pathIn(r, "behavior"),
@@ -14064,7 +14514,7 @@ console.log("approval beside relay ok");
     chunks.push(c);
   }
 
-  await sleep(20);
+  await until(() => controlAnswers(written).length > 0);
 
   const answers = controlAnswers(written).map((r) => [
     pathIn(r, "behavior"),
@@ -14538,7 +14988,7 @@ console.log("approval beside relay ok");
     Config({ commandBridge: true, configDir: home }),
   );
 
-  await rm(joinPath(own.stateDir, "hints.json"), { force: true });
+  await rm(joinPath(STATE_DIR, "hints.json"), { force: true });
   await own.bridgeCommands(["wish", "probe", "verify"], undefined);
   sent.length = 0;
 
@@ -14594,13 +15044,13 @@ console.log("approval beside relay ok");
   assert.equal(sent.length, 0);
   await mkdir(own.stateDir, { recursive: true });
   await writeFile(
-    joinPath(own.stateDir, "hints.json"),
+    joinPath(STATE_DIR, "hints.json"),
     JSON.stringify({ claudeSkillsAnywhereOff: true }),
   );
   const off = await handlers.get("wish")!({ agent: target, rawInput: "", attachments: [], signal });
   assert.equal(off.kind, "error", "the switch off refuses the name again");
   assert.equal(sent.length, 0);
-  await rm(joinPath(own.stateDir, "hints.json"), { force: true });
+  await rm(joinPath(STATE_DIR, "hints.json"), { force: true });
 
   const remote = new ClaudeCodeAdapter(
     fakePluginContext(ctx),
@@ -14659,3 +15109,6 @@ console.log("approval beside relay ok");
   new ClaudeCodeAdapter(bareCtx(), Config({})).modelsUpdated();
   console.log("models updated ok");
 }
+
+// Fake processes above never answer `list_models`, and its 10 s timers would hold the run open.
+process.exit(0);

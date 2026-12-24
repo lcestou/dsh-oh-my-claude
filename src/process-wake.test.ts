@@ -89,6 +89,8 @@ await feed({ type: "tool_progress", tool_use_id: "t1", elapsed_time_seconds: 30 
 
 assert.ok(proc.lastUsed > 0, "tool_progress counts as use, so the idle reaper waits");
 
+assert.equal(proc.turnOpen, true, "Claude is in a turn, with or without a dsh one");
+
 await feed({ type: "system", subtype: "task_notification", status: "completed" });
 
 assert.equal(proc.hasTurnOutput(), true, "a finished background task wakes");

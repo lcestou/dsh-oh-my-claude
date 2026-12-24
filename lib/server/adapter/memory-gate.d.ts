@@ -67,10 +67,11 @@ export declare class MemoryGate {
      * Waits until a local spawn fits, then records it. `onWait(true)` fires once if the first check
      * finds no room (not while only queued behind another admission), and `onWait(false)` once the
      * wait ends whichever way. Rejects with `signal.reason` when the turn is stopped, while queued or
-     * while waiting. Resolves `timeout` after `maxWaitMs` without room; that spawn is not recorded.
+     * while waiting. Resolves `timeout` after `maxWaitMs` without room, the time
+     * in the queue included; that spawn is not recorded.
      */
     admit(settings: MemoryGateSettings, signal?: AbortSignal, onWait?: (waiting: boolean) => void): Promise<Admission>;
-    /** The check loop for the admission at the head of the queue. */
+    /** The check loop for the admission at the head of the queue, asked for at `start`. */
     private check;
 }
 /** The gate every adapter in this dsh shares: accounts are separate adapters spawning into one

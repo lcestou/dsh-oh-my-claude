@@ -1,6 +1,13 @@
 // Offline self-check: bun src/mcp-add-remove.test.ts. No CLI, no file, no network.
 import assert from "node:assert/strict";
-import { buildAddServer, isMcpName, isMcpScope, scopeNeedsCwd } from "./mcp-add-remove.js";
+import {
+  buildAddServer,
+  isMcpName,
+  isMcpScope,
+  isRemovableName,
+  scopeNeedsCwd,
+} from "./mcp-add-remove.js";
+import { setClientLocale } from "./locale.js";
 
 /** The built server of a form that was meant to be accepted; a refusal fails where it happened. */
 const built = (out: ReturnType<typeof buildAddServer>) => {
@@ -11,14 +18,26 @@ const built = (out: ReturnType<typeof buildAddServer>) => {
   return out;
 };
 
-// A name is one argv word: no dash in front, no spaces, nothing the shell or the CLI would read.
+// A new name follows `claude mcp add-json` (2.1.355): letters, numbers, hyphens and underscores,
+// and no dash in front, which argv would read as a flag.
 {
-  for (const ok of ["fs", "my_server", "a-b", "@scope/name", "x1"]) {
+  for (const ok of ["fs", "my_server", "a-b", "x1"]) {
     assert.ok(isMcpName(ok), ok);
   }
 
-  for (const bad of ["", "-s", " fs", "a b", "a;b", "a$b", 7, null, undefined]) {
+  for (const bad of ["", "-s", " fs", "a b", "a;b", "a$b", "@scope/name", "a.b", 7, null]) {
     assert.equal(isMcpName(bad), false, JSON.stringify(bad));
+  }
+}
+
+// A name written by hand in `.mcp.json` has no such rule, and `claude mcp remove` takes it.
+{
+  for (const ok of ["fs", "a.b", "x y", "@scope/name"]) {
+    assert.ok(isRemovableName(ok), ok);
+  }
+
+  for (const bad of ["", "-s", "--scope", 7, null, undefined]) {
+    assert.equal(isRemovableName(bad), false, JSON.stringify(bad));
   }
 }
 
@@ -156,6 +175,29 @@ const built = (out: ReturnType<typeof buildAddServer>) => {
     { name: "a", scope: "user", transport: "http", url: "http://h", headers: "no colon here" },
     "a header line without a colon",
   );
+}
+
+// The form shows these refusals as they come, so each one a person can cause there is in the
+// language the page shows.
+{
+  const base = { name: "a", scope: "user", transport: "stdio", command: "x" };
+  setClientLocale("zh-CN");
+
+  try {
+    for (const form of [
+      { ...base, name: "a b" },
+      { ...base, command: "" },
+      { ...base, env: "no equals sign" },
+      { ...base, transport: "http", url: "example.com" },
+      { ...base, transport: "http", url: "ftp://h" },
+      { ...base, transport: "http", url: "http://h", headers: "no colon" },
+    ]) {
+      const out = buildAddServer(form);
+      assert.match("error" in out ? out.error : "", /\p{Script=Han}/u, JSON.stringify(form));
+    }
+  } finally {
+    setClientLocale(undefined);
+  }
 }
 
 console.log("mcp-add-remove ok");

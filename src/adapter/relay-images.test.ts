@@ -53,7 +53,7 @@ assert.deepEqual(rpcResult(reply).content, [
 
 // Loading goes straight to the store, so a screenshot over 2000 px a side rides back too: the CLI
 // scales an MCP image itself, unlike a stdin one. An image the store cannot read is skipped and
-// reported, and the result keeps its text.
+// reported, and the result keeps its text and says that one is missing.
 {
   const wide = { attachmentId: "w", mediaType: "image/png", bytes: 3, width: 2560, height: 1440 };
   const lost = { attachmentId: "x", mediaType: "image/png", bytes: 3, width: 10, height: 10 };
@@ -78,7 +78,10 @@ assert.deepEqual(rpcResult(reply).content, [
 
   await loadRelayImages(results, store, undefined, (m) => void warned.push(m));
   assert.deepEqual(results, [
-    { text: "Read image w.png", images: [{ mediaType: "image/png", data: "AQID" }] },
+    {
+      text: "Read image w.png\n[1 image of this result could not be loaded and is not shown.]",
+      images: [{ mediaType: "image/png", data: "AQID" }],
+    },
     { text: "plain" },
   ]);
   assert.deepEqual(warned, ["relayed image x not loaded: gone"]);

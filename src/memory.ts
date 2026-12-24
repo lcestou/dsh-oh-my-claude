@@ -15,8 +15,10 @@ export interface MemoryFile {
   summary: string;
 }
 
-/** A bare `*.md` file name inside the memory dir, never a path. */
-export const isMemoryName = (name: string): boolean => /^\w[\w.-]{0,127}\.md$/.test(name);
+/** A bare `*.md` file name inside the memory dir, never a path or a hidden file. Any language and
+ *  spaces inside are fine: Claude names some files itself, a person the others. */
+export const isMemoryName = (name: string): boolean =>
+  /^[^\s./\\\p{Cc}][^/\\\p{Cc}]{0,127}\.md$/u.test(name);
 
 /** The `description:` line of the frontmatter, else "". */
 export function memorySummary(text: string): string {
@@ -60,11 +62,14 @@ export async function listMemory(box: FsBox, dir: string): Promise<Array<MemoryF
     );
 }
 
-/** Drops every index line that links `name`, so the index stays in step after a delete. */
+/** Drops every index line that links `name`, so the index stays in step after a delete. A name with
+ *  spaces or accents can stand there encoded or in angle brackets. */
 export function dropIndexLine(index: string, name: string): string {
+  const links = [name, encodeURI(name), `<${name}>`].map((at) => `](${at})`);
+
   return index
     .split("\n")
-    .filter((line) => !line.includes(`](${name})`))
+    .filter((line) => !links.some((link) => line.includes(link)))
     .join("\n");
 }
 
@@ -72,6 +77,8 @@ export function dropIndexLine(index: string, name: string): string {
  *  leaves no index to update. */
 export async function deleteMemory(box: FsBox, dir: string, name: string): Promise<void> {
   await removeAt(box, join(dir, name));
+  // The copy a save from the panel left.
+  await removeAt(box, join(dir, `${name}.bak`));
 
   if (name === "MEMORY.md") {
     return;

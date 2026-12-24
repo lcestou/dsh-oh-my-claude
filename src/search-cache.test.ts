@@ -8,6 +8,7 @@ import {
   resetSearchCacheLoad,
   saveSearchCache,
   searchCache,
+  searchRecordsAt,
   searchSavePending,
 } from "./search-cache.js";
 import { tempDir } from "./test-tmp.js";
@@ -142,5 +143,46 @@ await writeFile(pathB, "");
 searchCache.clear();
 
 resetSearchCacheLoad();
+
+// A long transcript is read for its records in pieces, with the event loop running between them:
+// read whole, one held every open session for as long as it took.
+{
+  const path = join(dir, "long.jsonl");
+  const pad = "x".repeat(20_000);
+
+  const rows = Array.from({ length: 200 }, (_, n) =>
+    JSON.stringify({ type: "user", message: { role: "user", content: `ask ${n} ${pad}` } }),
+  );
+
+  await writeFile(path, rows.join("\n"));
+
+  const { parse } = JSON;
+  // Parses in a row with nothing else let in. Not counted per pass of the event loop: a busy
+  // computer has Bun finish several reads in one.
+  let run = 0;
+  let longest = 0;
+
+  Object.defineProperty(JSON, "parse", {
+    configurable: true,
+    get() {
+      run += 1;
+      longest = Math.max(longest, run);
+      queueMicrotask(() => {
+        run = 0;
+      });
+
+      return parse;
+    },
+  });
+
+  try {
+    assert.equal((await searchRecordsAt(path))?.length, rows.length);
+  } finally {
+    Object.defineProperty(JSON, "parse", { configurable: true, writable: true, value: parse });
+  }
+
+  assert.ok(longest < rows.length / 2, `${longest} of ${rows.length} lines parsed in one go`);
+  assert.equal(await searchRecordsAt(join(dir, "gone.jsonl")), undefined);
+}
 
 console.log("search-cache ok");

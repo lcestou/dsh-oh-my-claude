@@ -1,7 +1,7 @@
 // The accounts under This box in Settings → Boxes: one row per extra Claude Code login on this box,
 // with Log in, Log out and Remove, and the Add account form. index.tsx hands this to the Boxes card,
 // which renders it right under This box's row.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { defaultAccountDir } from "../accounts.js";
 import { BoxRow, LoginSteps, useLoginFlow } from "./boxes.js";
@@ -72,6 +72,8 @@ export function Accounts({ tick }: { tick: number }) {
   const [status, setStatus] = useState<Record<string, AccountStatus | null>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  /** Why the last read failed, kept apart from an action's refusal: the next good read clears it. */
+  const [loadError, setLoadError] = useState("");
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState({ name: "", configDir: "" });
 
@@ -82,6 +84,7 @@ export function Accounts({ tick }: { tick: number }) {
       try {
         const b = await readJson<{ accounts: Array<AccountRow> }>(await fetch(`${ROUTE}/accounts`));
         setRows(b.accounts);
+        setLoadError("");
 
         if (b.accounts.length > 0) {
           const s = await readJson<{
@@ -91,7 +94,7 @@ export function Accounts({ tick }: { tick: number }) {
           setStatus(Object.fromEntries(s.accounts.map((a) => [a.provider, a.status])));
         }
       } catch (error_) {
-        setError(errorText(error_));
+        setLoadError(errorText(error_));
       }
     })();
   }, []);
@@ -145,12 +148,26 @@ export function Accounts({ tick }: { tick: number }) {
   };
 
   const suggested = defaultAccountDir(draft.name);
+  const nameField = useRef<HTMLInputElement>(null);
+  const openButton = useRef<HTMLButtonElement>(null);
+  const wasAdding = useRef(false);
+
+  // The pressed button leaves the page with its half of the form, so the keyboard goes to the other.
+  useEffect(() => {
+    if (adding) {
+      nameField.current?.focus();
+    } else if (wasAdding.current) {
+      openButton.current?.focus();
+    }
+
+    wasAdding.current = adding;
+  }, [adding]);
 
   return (
     <div data-omc-accounts="">
-      {error && (
+      {(error || loadError) && (
         <p role="alert" style={{ color: T.err, fontSize: 13, margin: "4px 0" }}>
-          {error}
+          {error || loadError}
         </p>
       )}
       {(rows ?? []).map((a) => {
@@ -263,6 +280,7 @@ export function Accounts({ tick }: { tick: number }) {
             style={{ ...inputStyle, flex: "0 1 140px" }}
             placeholder={t("accounts.namePlaceholder")}
             aria-label={t("accounts.nameLabel")}
+            ref={nameField}
             data-omc-account-name=""
             value={draft.name}
             onChange={(e) => setDraft({ ...draft, name: e.target.value })}
@@ -304,6 +322,7 @@ export function Accounts({ tick }: { tick: number }) {
             type="button"
             style={btn}
             disabled={busy}
+            ref={openButton}
             data-omc-account-open=""
             onClick={() => setAdding(true)}
           >

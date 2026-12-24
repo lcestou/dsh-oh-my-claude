@@ -13,8 +13,8 @@ import type { CronResult, SessionSchedules } from "./cron-time.js";
 const GRACE_MS = 2 * 60_000;
 
 /** The longest a transcript seed counts as pending: past this one that never settled stops
- *  keeping the process. */
-const SEED_WAIT_MS = 10_000;
+ *  keeping the process. The reads run one after the other, 46 s for 37 sessions on a busy computer. */
+const SEED_WAIT_MS = 5 * 60_000;
 
 /** The CLI clamps a ScheduleWakeup delay to this range, in seconds. */
 const WAKE_MIN_S = 60;

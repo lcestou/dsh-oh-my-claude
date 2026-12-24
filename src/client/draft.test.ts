@@ -1,6 +1,6 @@
 // Offline self-check: bun src/client/draft.test.ts. No DOM, no server.
 import assert from "node:assert/strict";
-import { queueDraft, takeDraft, subscribeDraft } from "./draft.js";
+import { belowDraft, queueDraft, takeDraft, subscribeDraft } from "./draft.js";
 
 // Session guard: the draft for one session does not leak to another.
 queueDraft("session-a", "a text");
@@ -39,5 +39,10 @@ assert.equal(takeDraft("session-a"), "second", "last call wins, not both");
   queueDraft("session-x", "y");
   assert.equal(fired, false, "stops after unsubscribe");
 }
+
+// A button that writes into the composer adds to a half-typed prompt.
+assert.equal(belowDraft("  \n", "Run this"), "Run this");
+
+assert.equal(belowDraft("look at this \n", "Run this"), "look at this\n\nRun this");
 
 console.log("draft ok");

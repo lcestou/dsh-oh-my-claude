@@ -9,15 +9,15 @@
 // is only what prompts need, never the fold itself, and both caches are bounded by entry count and
 // by an estimate of their bytes, so a box with thousands of transcripts holds a few MB at most.
 //
-// A transcript that only grew is folded whole again, not from its old end: `foldTranscript` reads
-// the whole text twice before it folds (`deliveredAsPrompt`, `userRowUuids`), so a line appended
+// A transcript that only grew is folded whole again, not from its old end: the fold looks over
+// every row twice before it starts (`deliveredAsPrompt`, `userRowUuids`), so a line appended
 // later can change how an earlier one folds, and the trailing turn it dropped as unfinished becomes
 // a turn once its reply lands.
 import { stat } from "node:fs/promises";
 import { join } from "./host-path.js";
-import { isEnoent, readAt } from "./remote-fs.js";
+import { isEnoent } from "./remote-fs.js";
 import type { FsBox } from "./remote-fs.js";
-import { foldTranscript } from "./transcript.js";
+import { foldTranscriptAt } from "./transcript.js";
 import type { FoldedTurn } from "./transcript.js";
 
 /** The part of a folded turn prompt history and recall read: its prompt, its time, whether a
@@ -182,9 +182,9 @@ export async function transcriptPromptTurns(
   path: string,
 ): Promise<Array<PromptTurn> | undefined> {
   if (box.sshHost) {
-    const file = await readAt(box, path);
+    const folded = await foldTranscriptAt(box, path);
 
-    return file === null ? undefined : promptTurnsOf(foldTranscript(file.text).turns);
+    return folded && promptTurnsOf(folded.turns);
   }
 
   // A stat that fails for any reason but absence (a permission flip) leaves the stamp empty: the
@@ -206,13 +206,13 @@ export async function transcriptPromptTurns(
     return hit;
   }
 
-  const file = await readAt(box, path);
+  const folded = await foldTranscriptAt(box, path);
 
-  if (file === null) {
+  if (folded === undefined) {
     return undefined;
   }
 
-  const turns = promptTurnsOf(foldTranscript(file.text).turns);
+  const turns = promptTurnsOf(folded.turns);
 
   if (stamp !== "") {
     transcripts.set(path, stamp, turns, turnsBytes(turns));

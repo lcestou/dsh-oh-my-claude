@@ -3,12 +3,19 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { access, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync, watch } from "node:fs";
 import { dirname } from "../host-path.js";
 import { hostname, tmpdir, totalmem } from "node:os";
 import { basename, join } from "../host-path.js";
-import type { FarEnv, Spawner, SubprocessHandle, CliModel, WaitingSteer } from "../process.js";
+import type {
+  FarEnv,
+  Spawner,
+  SubprocessHandle,
+  CliModel,
+  WaitingSteer,
+  KeeperSpec,
+} from "../process.js";
 import { acceptProgram, acceptProgramPath, runCli, withAcceptProgram } from "./accept-program.js";
 import type { AcceptReply } from "./accept-program.js";
 import type { CliProblem } from "../cli-problem.js";
@@ -47,12 +54,18 @@ import { hub } from "../events.js";
 import type { OmcEvent } from "../events.js";
 import { gateHookFor } from "./test-gate.js";
 import { managedDir } from "../instructions.js";
-import { readUsage, stillLimitedUntil } from "../usage.js";
+import { limitStanding, readUsage, stillLimitedUntil } from "../usage.js";
+import type { UsageReply } from "../usage.js";
+import { endStep, takeFailure } from "./failed-step.js";
+import type { RetryRule } from "./failed-step.js";
+import { LimitWaits } from "./limit-waits.js";
+import type { LimitHost, LimitOutcome } from "./limit-waits.js";
 import { MCP_PATH } from "../mcp.js";
 import type { McpBridge } from "../mcp.js";
 import { KEY_ENV } from "../mcp-config.js";
 import { ISOLATED_ENV, engineConfigFor, engineDigest } from "./isolate.js";
 import { engineOverlay, presetOfSession } from "./engine-mode.js";
+import { promptArgsFor } from "./prompt-file.js";
 import {
   ClaudeProcess,
   allowResult,
@@ -65,10 +78,10 @@ import {
   interruptLine,
   controlRequestLine,
   decodeRewindResult,
+  trackPrompt,
   decodeCancelled,
   decodeContextUsage,
   turnDelta,
-  costStateOf,
   appliedEffort,
   appliedUltracode,
   flagsOf,
@@ -89,6 +102,7 @@ import {
   farTokenLine,
   attachKeeper,
   keeperHolder,
+  KEEPER_START_MS,
   launchKeeper,
   lazyHandle,
   pidAlive,
@@ -111,6 +125,9 @@ import type {
 } from "../dsh.js";
 import {
   ACCESS_MODES,
+  TAKEN_BACK,
+  TELLING_JOBS,
+  WAITING_SWEPT,
   ADAPTER_CURRENT,
   COMMAND_CATALOG,
   COMPACT_OWNED,
@@ -146,6 +163,7 @@ import {
   rememberStarted,
   CLAUDE_HOME,
   resolveClaudeHome,
+  loadCommandCatalog,
   saveCommandCatalog,
   savePermissionMode,
   saveTurnRecords,
@@ -164,14 +182,15 @@ import {
 } from "../state.js";
 import { suggestRule } from "../permissions.js";
 import type { ToolMode, ToolModeInfo } from "../rows-probe.js";
-import { readSshToken, THIS_BOX } from "../ssh-login.js";
+import { knownSshTokens, readSshToken, THIS_BOX } from "../ssh-login.js";
 import { CHILD_ENV, SECURE_STORAGE_ENV, childEnv, errorText, windowEnvPairs } from "../process.js";
 import {
   KEEPER_OFF,
-  ORPHAN_FLOOR_MS,
+  TIMER_MAX_MS,
   configuredSpawn,
   flipOnly,
   keeperOwner,
+  orphanMsFor,
   ownsKeeper,
   spawnModeFor,
 } from "./spawn-mode.js";
@@ -183,7 +202,7 @@ import {
   mirrorReply,
   mirrorReplyBlocks,
   alreadyShown,
-  readTranscript,
+  foldScheduleCalls,
 } from "../transcript.js";
 import { sessionSchedulesFrom } from "../scheduled-tasks.js";
 import { CLOCK_SLACK_MS } from "../cron-time.js";
@@ -202,15 +221,24 @@ import { NEW_FILE_MAX_BYTES, opinions, requestText } from "./second-opinion.js";
 import type { TurnDeps } from "./second-opinion.js";
 import {
   READY as READY_MARK,
+  UNREACHED,
   asHoldRecord,
   holdCleanScript,
   holdHandle,
   holdName,
   holdStartScript,
+  promptHanded,
   sshRunner,
 } from "../hold.js";
-import type { HoldRecord } from "../hold.js";
-import { dropHold, isCliHome, loadHolds, saveHold, secureStorageDir } from "../state.js";
+import type { HoldRecord, RunOnBox } from "../hold.js";
+import {
+  dropHold,
+  isCliHome,
+  loadHolds,
+  saveHold,
+  secureStorageDir,
+  serialQueue,
+} from "../state.js";
 import { knownRefusal } from "../session-repair.js";
 import { healLog, rawLogPath } from "../session-heal.js";
 import type { HealHost } from "../session-heal.js";
@@ -218,6 +246,32 @@ import { forkTranscriptText } from "../transcript.js";
 import { buildMirror } from "../claude-home.js";
 import { anthropicStatus, degradedNote, peekStatus } from "../anthropic-status.js";
 import { Translator, HOOK_RUNS_KEPT, applyTaskPatch } from "../translator.js";
+import { accessOf, SHIELD_EVENTS, SHIELD_WAIT_MS } from "./access.js";
+import type { Shield } from "./access.js";
+import { keysOfTurnBefore } from "./cut-turn.js";
+import {
+  endedJobs,
+  forgetJobs,
+  isLostJobsText,
+  jobEnded,
+  lostJobs,
+  lostJobsText,
+  noteJob,
+} from "./lost-jobs.js";
+import type { JobLine } from "./lost-jobs.js";
+import {
+  canceledMessages,
+  forgetWaiting,
+  noteWaiting,
+  readWaiting,
+  cutByShutdown,
+  lastTurnFailed,
+  stoppedSince,
+} from "./waiting-messages.js";
+import { stopSettled } from "./stop-settle.js";
+import { renewLogin } from "./renew-login.js";
+import { costStateAt } from "./cost-tail.js";
+import { dropEndedKeeper, dropWhenOver } from "./ended-keeper.js";
 import { mergeStopped, stopLiveTasks } from "./stopped-tasks.js";
 import { addTrusted, folderTrust, shippedConfig, shortPath, tildePath } from "./trust.js";
 import { trustCheckOn } from "../trust-check.js";
@@ -387,6 +441,7 @@ import {
   modeForAccess,
   permissionModeFor,
   defaultModesFor,
+  missingFlags,
   probeCli,
   renameTitle,
   rowsSupported,
@@ -405,6 +460,7 @@ import {
   hasPendingTodo,
   idleFor,
   INTERRUPT_GRACE_MS,
+  NO_RESULT_MS,
   interruptOnAbort,
   isLoginFailure,
   resultMessage,
@@ -412,8 +468,12 @@ import {
   isStaleResume,
   WAKE_THROUGH_PARENT_HOLD_MS,
   killAfterGrace,
+  leftForNextBoot,
   LIMIT_GRACE_MS,
+  isContinuation,
   LIMIT_TEXT,
+  THROTTLE_TEXT,
+  isLimitNotice,
   MIRROR_TURN_TIMEOUT_MS,
   NATIVE_RESULT_WAIT_MS,
   nativeToolRows,
@@ -454,6 +514,7 @@ import {
   wantedUltracode,
   WATCH_LOOKBACK_BYTES,
   isSpliceEvent,
+  isOwnSource,
 } from "./turn.js";
 import { relayedNotTyped, typedSteerUuid } from "../typed-steers.js";
 import type {
@@ -465,7 +526,8 @@ import type {
   TurnsReply,
   UltracodeState,
 } from "./turn.js";
-import { subagentLinkOf } from "./wake-subagent.js";
+import { CONTINUATIONS, startQueuedNotice, subagentLinkOf } from "./wake-subagent.js";
+import type { SubagentLink } from "./wake-subagent.js";
 import { mcpAllowSettings, mcpPluginIds, withPluginsOff } from "./mcp-allow.js";
 import { subagentIdleMs, subagentLimitsFrom } from "../subagent-hints.js";
 import { loadState } from "./load.js";
@@ -483,6 +545,24 @@ const notifier = new Notifier({
   hints: () => readHints(join(STATE_DIR, "hints.json")),
 });
 
+/** The turn's messages with a line that names the subagents going on by themselves. */
+const withChildrenLine = (
+  options: SessionOptions,
+  childIds: ReadonlyArray<string>,
+): SessionOptions => {
+  const text = childrenContinuedText(childIds);
+
+  const line = createUserMessage({
+    content: [{ type: "text", text }],
+    source: noticeSource(text, false),
+  });
+
+  return { ...options, messages: [...(options.messages ?? []), line] };
+};
+
+/** Where a system prompt too long for a Windows command line waits for the CLI to read it. */
+const PROMPT_FILES = join(STATE_DIR, "system-prompts");
+
 /** Whether a request names its session; the persistent path needs one. */
 const hasSession = (options: GenerateOptions<string>): options is SessionOptions =>
   options.sessionId !== undefined && options.sessionId !== null && options.sessionId !== "";
@@ -498,6 +578,17 @@ const restoreQuietly = (work: () => Promise<void>): void => {
  *  CLI then names itself. */
 const steerUuidFor = (m: LooseMessage): string | undefined =>
   m.source?.kind === "user" ? typedSteerUuid() : undefined;
+
+/** The one map of messages a Stop took back, shared by every instance and kept across a reload. */
+function takenBackMessages(): Map<string, ReadonlySet<string>> {
+  const shared: typeof globalThis & { [TAKEN_BACK]?: Map<string, ReadonlySet<string>> } =
+    globalThis;
+
+  return (shared[TAKEN_BACK] ??= new Map<string, ReadonlySet<string>>());
+}
+
+/** A dialog that waits for a person. */
+type OpenInput = { kind: "approval" | "question" | "plan"; id: string; since: number };
 
 /** The LlmAdapter that drives the logged-in Claude Code CLI: it owns the live `claude` processes, bridges dsh's commands and routes into them, and mirrors their transcript back into dsh. */
 export class ClaudeCodeAdapter extends LlmAdapter {
@@ -529,11 +620,31 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** Sessions whose live keeper or hold belongs to the other dsh on this box, found at adoption;
    *  the boot nudge leaves them to that dsh. */
   foreignSessions = new Set<string>();
+  /** Set while the boot pass is still picking up the Claudes that outlived dsh. A turn or a restart
+   *  notice before its end would start a second Claude on a session whose first one still works. */
+  pickingUp?: Promise<void>;
+  /** The transcript reads of `seedSchedules`, one after the other. */
+  private scheduleReads = serialQueue();
   /** dsh's permission preset service, when mounted: the shield's current preset per session. */
   permissionPresets?: PluginContext["permissionPresets"];
+  /** dsh's sandbox policy service, when mounted: the file policy it enforces per session. */
+  sandboxPolicy?: PluginContext["sandboxPolicy"];
+  /** Settles once `sandboxPolicy` is set, on the instance dsh hands it to; undefined elsewhere. */
+  shieldReady?: Promise<void>;
+  /** The abort signal of each session's running dsh turn, also while it waits on a dsh tool and no
+   *  step of it is streaming here: aborted before the turn has ended means it was stopped. */
+  turnSignals = new Map<string, AbortSignal>();
+  /** Messages (`steerKey`) by session that a Stop took back before Claude began them. They go out
+   *  with the next prompt, also through a new process: the person may write again an hour later. */
+  takenBack = takenBackMessages();
+  /** Per session cut by a restart, the wait for the notice that continues it. */
+  reattaching = new Map<string, Promise<boolean>>();
   processes: Map<string, ClaudeProcess>;
   /** Per session, the timer that continues the task once its usage limit resets. */
-  limitTimers: Map<string, ReturnType<typeof setTimeout>>;
+  /** Sessions a usage limit stopped, waiting for its reset. */
+  readonly limitWaits: LimitWaits;
+  /** The usage last read for those waits, by box: they all fall due together. */
+  limitUsage = new Map<string, { at: number; reply: Promise<UsageReply> }>();
   mcp?: McpBridge;
   /** On the instance that mounts the bridge: settles once `mcp` is set or the mount failed. */
   mcpMounting?: Promise<unknown>;
@@ -559,7 +670,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** What a heal needs from dsh, handed over by the session routes; undefined until they load. */
   heal?: HealHost;
   /** Masks secret env values in tool results; undefined when `redactSecrets` is off. */
-  readonly redact: ((s: string) => string) | undefined;
+  readonly redact?: (s: string) => string;
   /** dsh sessions marked temporary with /temporary; on globalThis so a reload keeps them. */
   readonly temporary: Set<string>;
   /** Per-session turn accounting buffer (last 50 turns); keyed by dsh sessionId. Lives on
@@ -589,12 +700,15 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** Holds local spawns while the box is short of memory. Shared by every adapter in this dsh
    *  (each account is one), since they all spawn into the same memory. */
   memoryGate: MemoryGate = localSpawnGate;
-  /** The model last written to workspace-models.json per cwd, so a turn on the same model writes nothing. */
-  readonly workspaceModelWritten = new Map<string, string>();
+  /** The model last written to workspace-models.json per cwd, so a turn on the same model writes
+   *  nothing. Shared by every mount, as the file is: one that knew only its own writes took another
+   *  mount's for its own. The same for the sizes below. */
+  static readonly workspaceModelWritten = new Map<string, string>();
   /** The sizes last written to context-sizes.json per cwd, as `key:value` pairs in a fixed order,
    *  so a workspace whose blocks did not change writes nothing. */
-  readonly contextSizesWritten = new Map<string, string>();
-  /** Per-session idle watchdog deadline in epoch ms; null means no active arm. */
+  static readonly contextSizesWritten = new Map<string, string>();
+  /** Per-session idle watchdog deadline in epoch ms; null once it ended the process, no entry when
+   *  nothing is armed. */
   readonly idleDeadlineMap = new Map<string, number | null>();
   /** Per-session kill and warning timers, keyed by session id. */
   readonly idleKillTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -605,6 +719,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   permissionModes: Map<string, string | null>;
   /** dsh access mode seen on each session's last turn, so the effective mode can be reported. */
   accessModes: Map<string, string | undefined>;
+  /** Provider ids whose boot pass over the waiting messages has begun (`WAITING_SWEPT`). */
+  waitingSwept: Set<string>;
   /** Sessions whose last runtime snapshot said dsh auto-denies every approval ask. */
   approvalsOff: Set<string>;
   /** Callers waiting for the CLI's `control_response` to a request this plugin sent, by request id. */
@@ -682,7 +798,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     this.realClaudeHome = resolveClaudeHome(config.configDir);
     this.claudeHome = this.realClaudeHome;
-    this.redact = config.redactSecrets ? buildRedactor(process.env) : undefined;
+
+    if (config.redactSecrets) {
+      const inherited = buildRedactor(process.env);
+      this.redact = (text) => this.maskHanded(inherited(text));
+    }
+
     this.displayName =
       config.providerName ||
       (this.providerId === "claude-code"
@@ -719,11 +840,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       }
     });
     restoreQuietly(async () => {
-      this.toolMode = await loadToolMode(this.stateDir);
+      this.toolMode = await loadToolMode(STATE_DIR);
     });
     // Unreadable state leaves the field's own default, which is off.
     restoreQuietly(async () => {
-      const on = await loadTerminalSync(this.stateDir);
+      const on = await loadTerminalSync(STATE_DIR);
 
       if (on !== undefined) {
         this.terminalSync = on;
@@ -746,17 +867,21 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         }
       }
     });
-    this.limitTimers = new Map();
+    this.limitWaits = new LimitWaits(this.limitHost());
     // Waits armed before a restart: re-arm them, no earlier than the boot resume nudge.
     restoreQuietly(async () => {
-      for (const [id, at] of await loadLimitWaits(this.stateDir)) {
-        this.armLimitWait(id, at, RESUME_DELAY_MS + LIMIT_GRACE_MS);
+      for (const [id, { at, ...kept }] of await loadLimitWaits(this.stateDir)) {
+        this.limitWaits.arm(id, at, {
+          since: 0,
+          ...kept,
+          atLeastMs: RESUME_DELAY_MS + LIMIT_GRACE_MS,
+        });
       }
     });
     // What each session asked for before a restart: unconfirmed again until a process says.
     // No file: nobody has set it.
     restoreQuietly(async () => {
-      const text = await readFile(join(this.stateDir, "ultracode.json"), "utf8");
+      const text = await readFile(join(STATE_DIR, "ultracode.json"), "utf8");
 
       for (const [id, wanted] of flagsOf(toJsonValue(JSON.parse(text)))) {
         if (!this.ultracode.has(id)) {
@@ -777,6 +902,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       [COMPACT_OWNED]?: WeakSet<Agent>;
       [PERMISSION_MODE_OVERRIDES]?: Map<string, string | null>;
       [ACCESS_MODES]?: Map<string, string | undefined>;
+      [WAITING_SWEPT]?: Set<string>;
     } = globalThis;
 
     this.processes = registry[PROCESS_REGISTRY] ??= new Map<string, ClaudeProcess>(); // providerId:sessionId → ClaudeProcess
@@ -788,6 +914,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // Shared too: a session whose turns moved to another account still had its old mount answer the
     // shield with the access mode of that mount's last turn, and a pick matching it sent nothing (#409).
     this.accessModes = registry[ACCESS_MODES] ??= new Map<string, string | undefined>();
+    this.waitingSwept = registry[WAITING_SWEPT] ??= new Set<string>();
     this.turnBuffer = registry[TURN_RECORDS] ??= new Map<string, Array<TurnRecord>>();
     this.temporary = registry[TEMPORARY_SESSIONS] ??= new Set<string>();
     this.compactOwned = registry[COMPACT_OWNED] ??= new WeakSet<Agent>();
@@ -801,6 +928,41 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       const sessionId = key.slice(this.providerId.length + 1);
       proc.onIdleResult = () => this.wake(sessionId, proc);
     }
+
+    // dsh loaded a session: from here it can say what the shield is, for a Claude that was kept.
+    ctx.on?.("session/created", (session) => {
+      setImmediate(() => void this.followShield(idOf(session) ?? ""));
+    });
+
+    // The next load of a session dsh had closed on its own. At boot the pass over all of them does
+    // it, behind the notices that continue cut turns.
+    ctx.on?.("agent/created", (payload) => {
+      const sessionId = isRec(payload) ? idOf(payload.agent) : undefined;
+
+      if (sessionId !== undefined && this.waitingSwept.has(this.providerId)) {
+        if (readWaiting(this.stateDir)[sessionId]) {
+          setImmediate(() => void this.restoreWaitingIn(sessionId, 0, 1));
+        }
+
+        if (lostJobs(this.stateDir)[sessionId]) {
+          setImmediate(() => void this.tellLostJobsIn(sessionId, 0, 1));
+        }
+      }
+    });
+
+    // The failure of a step whose text was kept (`failed-step.ts`). `global`, so that no scope dsh
+    // gives an agent keeps it from this listener: unheard, the turn would read as completed.
+    ctx.on?.(
+      "agent/turn-stopping",
+      (payload) => {
+        const failure = takeFailure((isRec(payload) ? idOf(payload.agent) : undefined) ?? "");
+
+        if (failure !== undefined) {
+          throw LlmError.fromFailure(failure);
+        }
+      },
+      { global: true },
+    );
 
     // Steers: dsh only delivers them at step boundaries, and a Claude turn has none of its own.
     // Forward them to Claude's stdin as they arrive; the CLI injects them at its next tool call.
@@ -830,8 +992,36 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         }
       }
 
+      if (isRec(event) && SHIELD_EVENTS.has(String(event.type))) {
+        // dsh writes one event per setting; read once all of them are in.
+        setImmediate(() => void this.followShield(sessionId));
+      }
+
+      if (isRec(event) && event.type === "turn/end") {
+        // A step that ended for a dsh tool left the mark on; the turn is over now. Read from the
+        // event, since a hot reload in the tool leaves this instance without the turn's signal.
+        if (!cutByShutdown(isRec(event.data) ? event.data : {})) {
+          this.markIdle(sessionId);
+        }
+
+        this.turnSignals.delete(sessionId);
+        takeFailure(sessionId);
+      }
+
+      if (
+        isRec(event) &&
+        isRec(event.data) &&
+        (event.type === "job/registered" || event.type === "job/settled")
+      ) {
+        this.followJob(sessionId, event.type, event.data);
+      }
+
       if (!isSpliceEvent(event)) {
         return undefined;
+      }
+
+      if (event.data?.outcome === "canceled" && !event.data.inserted?.length) {
+        this.keepWaiting(sessionId, event.seq);
       }
 
       if (event.data?.target === "next-turn") {
@@ -2449,11 +2639,22 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       this.log("info", `claude ${cli.version}, stdin input ${usesStdin(cli.flags) ? "on" : "off"}`);
     }
 
-    // Which binary a turn was measured against, once per target. The plugin's logger goes to dsh's
+    // Which binary a turn was measured against, once per target and version. The plugin's logger goes to dsh's
     // console, which nothing on a box keeps; resume.log is the plugin's own file and is where a
     // "wrong flags for that box" report can be answered with evidence instead of a guess.
-    if (!this.probeTraced.has(targetHost ?? "")) {
-      this.probeTraced.add(targetHost ?? "");
+    const traced = `${targetHost ?? ""} ${cli.version}`;
+
+    if (!this.probeTraced.has(traced)) {
+      this.probeTraced.add(traced);
+      const missing = missingFlags(cli.flags);
+
+      if (missing.length > 0) {
+        this.log(
+          "warn",
+          `claude ${cli.version} on ${targetHost ?? hostname()} does not list ${missing.join(", ")}; sessions run without`,
+        );
+      }
+
       void trace(
         join(this.stateDir, "resume.log"),
         `probe ${targetHost ?? "local"}: claude ${cli.version}, ${cli.flags?.size ?? "unknown"} flags, cwd ${cwd}`,
@@ -2488,8 +2689,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     // One small file read per turn, next to a process spawn. No cache: the Settings card writes
-    // this file, and a stale set is a switch that visibly does nothing.
-    const hints = await readHints(join(this.stateDir, "hints.json"));
+    // this file, and a stale set is a switch that visibly does nothing. One file for every mount.
+    const hints = await readHints(join(STATE_DIR, "hints.json"));
     const drops = contextDrops(hints);
     // Asked of the base URL the CLI will really use, which settings.json can set over the head of
     // dsh's own environment: with a router there and a forwarding proxy exported, the exported
@@ -2510,12 +2711,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // spawn under `isolate` (the config's or the session's preset's) loads no source at all, so
     // there is nothing to ask and no card to raise. With the Settings switch off (the default) none
     // of it runs: no trust read, no flag, no card, as before the check existed.
-    // Box-wide hints: the default instance's file, which the Settings route writes; read here once
-    // and kept for the subagent limits below.
-    const boxHints =
-      this.stateDir === STATE_DIR ? hints : await readHints(join(STATE_DIR, "hints.json"));
-
-    const checkTrust = trustCheckOn(boxHints) && !options.purpose && !engineConfig.isolate;
+    const checkTrust = trustCheckOn(hints) && !options.purpose && !engineConfig.isolate;
 
     if (!checkTrust && options.sessionId && !options.purpose) {
       this.dropTrustCard(options.sessionId);
@@ -2565,9 +2761,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const dshMode = cfg.systemPrompt === "dsh" && !options.purpose;
     // Under `systemPrompt: dsh` the prompt dsh wrote replaces Claude Code's (`buildArgs`).
     const dshSystem = dshMode ? dshSystemPrompt(options.messages, options.system) : undefined;
-    // Claude Code loads no CLAUDE.md under `isolate` and expands no `/skill` line under
-    // `verbatimPrompts`, so dsh's copies of those are then the only ones and are kept.
-    const copies = { claudeMd: !engineConfig.isolate, skills: !cfg.verbatimPrompts };
+    const copies = this.copiesFor(options.sessionId, engineConfig, targetHost !== undefined);
     // No transcript to resume: dsh's log becomes one, so the CLI resumes the conversation as turns
     // and only the new turn goes as the prompt. Every earlier reply then counts, whichever route
     // wrote it, so the prompt starts after the last of them.
@@ -2617,9 +2811,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const model =
       options.purpose === "session-title" ? this.config.titleModel || options.model : options.model;
 
-    const accessMode = accessModeOf(options.messages);
+    const accessMode = await this.turnAccess(options);
 
-    if (options.sessionId) {
+    // A side call (a title, a compaction) names no access; what the session's turn found stands.
+    if (options.sessionId && !options.purpose) {
       this.accessModes.set(options.sessionId, accessMode);
 
       if (approvalsDisabled(options.messages)) {
@@ -2684,9 +2879,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // Settings → Lighter subagents, read from the box's hints at each spawn. The default instance's file is
     // the one the Settings route writes, so a second instance (an SSH box, a second login) reads it
     // too. Kept for the keeper this turn may start (`keeperSlice`).
-    const limits = subagentLimitsFrom(boxHints);
+    const limits = subagentLimitsFrom(hints);
 
-    this.boxHintsSeen = boxHints;
+    this.boxHintsSeen = hints;
 
     // The MCP choice trims a subagent's servers on this box: the plugin list it switches off is
     // read from the local install, so a box or a remote workspace keeps what it loads, and under
@@ -2821,15 +3016,13 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // running process on its session's next turn, never during one. The switch lives in the
     // default instance's hints file, which the Settings route writes, so a second instance (an SSH
     // box, a second login) reads that file too; `readHints` caches by mtime.
-    const spawnMode = spawnModeFor(
-      this.spawnSetting,
-      boxHints[KEEPER_OFF] === true,
-      process.platform,
-    );
+    const spawnMode = spawnModeFor(this.spawnSetting, hints[KEEPER_OFF] === true, process.platform);
 
     if (spawnMode !== "keeper") {
       spec.child = spawnMode;
     }
+
+    const promptId = randomUUID();
 
     return {
       cwd,
@@ -2838,8 +3031,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       spec,
       accessMode,
       input: stdin
-        ? buildInput(prompt, images, undefined, this.composedFor(options.sessionId, prompt))
+        ? buildInput(prompt, images, promptId, this.composedFor(options.sessionId, prompt))
         : null,
+      promptId,
       drops,
       copies,
       sizes,
@@ -2905,7 +3099,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** dsh session id → what `/ultracode` last asked for, and what the CLI last said about it.
    *  `confirmed` is absent until a read-back lands. Written to `ultracode.json` on every change, so
    *  a session keeps its setting across a dsh restart and a relaunch of its process. */
-  readonly ultracode = new Map<string, UltracodeState>();
+  static readonly ultracodeStates = new Map<string, UltracodeState>();
+  /** One map for every mount: the default one registers the command, the session's own starts the
+   *  process. */
+  readonly ultracode = ClaudeCodeAdapter.ultracodeStates;
   /** The last write of `ultracode.json`; the next one waits for it. */
   private ultracodeSaved: Promise<void> = Promise.resolve();
   /** dsh session id → the tool names its last init frame reported; absent until one arrives. */
@@ -2952,6 +3149,26 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     return cfg;
   }
 
+  /**
+   * What Claude Code adds of its own in this session, so dsh's copy is left out. It loads no
+   * CLAUDE.md under `isolate` and expands no `/skill` line under `verbatimPrompts`. Which skills it
+   * has is asked of this session's own list: the box-wide one is whatever session started last, and
+   * a skill that one had and this session's box or folder has not reached Claude as a bare `/name`.
+   * Before this session's list has come, only a plain local session goes by the box-wide one.
+   */
+  copiesFor(
+    sessionId: string | undefined,
+    cfg: Pick<Config, "isolate" | "verbatimPrompts">,
+    onBox: boolean,
+  ): NativeCopies {
+    const own = sessionId ? this.sessionCommands.get(sessionId) : undefined;
+
+    return {
+      claudeMd: !cfg.isolate,
+      skills: !cfg.verbatimPrompts && (own ?? (!onBox && !cfg.isolate)),
+    };
+  }
+
   /** Whether a stdin line for `sessionId` goes marked as written (`verbatimPrompts`): never for a
    *  slash line naming one of the CLI's commands, which the mark would stop it dispatching. */
   composedFor(sessionId: string | undefined, text: string): boolean {
@@ -2995,13 +3212,40 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    *  ponytail: one entry per live session, dropped by `forgetSession` when its process goes. */
   readonly sessionFallbacks = new Map<string, FallbackRecord>();
   /** dsh session id → the prompt this session is waiting on, so a background tab can be told. One
-   *  entry per session, set when a prompt opens and cleared when it settles. In memory on purpose:
+   *  entry per session, set when a prompt opens and cleared when the last one settles. In memory on purpose:
    *  a prompt is live state and a restart re-asks.
    *  ponytail: one entry per live session, dropped by `forgetSession` when its process goes. */
-  readonly awaitingInput = new Map<
-    string,
-    { kind: "approval" | "question" | "plan"; id: string; since: number }
-  >();
+  readonly awaitingInput = new Map<string, OpenInput>();
+  /** Every dialog open per session, oldest first; `awaitingInput` names the newest. Two subagents, or
+   *  two tools of one step, can each have one open. */
+  private readonly openInputs = new Map<string, Array<OpenInput>>();
+
+  /** Note a dialog that opened, for the waiting mark and the idle watchdog. */
+  private inputOpened(sessionId: string, kind: OpenInput["kind"], id: string): void {
+    const opened = { kind, id, since: Date.now() };
+    this.openInputs.set(sessionId, [...(this.openInputs.get(sessionId) ?? []), opened]);
+    this.awaitingInput.set(sessionId, opened);
+    this.publishAwaiting();
+  }
+
+  /** Note that dialog `id` is settled, or with no `id` that none of the session's is open. */
+  private inputSettled(sessionId: string, id?: string): void {
+    const left = (this.openInputs.get(sessionId) ?? []).filter(
+      (one) => id !== undefined && one.id !== id,
+    );
+
+    const newest = left.at(-1);
+
+    if (newest) {
+      this.openInputs.set(sessionId, left);
+      this.awaitingInput.set(sessionId, newest);
+    } else {
+      this.openInputs.delete(sessionId);
+      this.awaitingInput.delete(sessionId);
+    }
+
+    this.publishAwaiting();
+  }
 
   /** Whether dsh serves a user-invocable skill named `name` for this agent, user and project roots
    *  both. False when dsh has no skill service or the lookup fails, so the command refuses as before. */
@@ -3057,6 +3301,15 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    */
   mountCompactOverride(agent: Agent | undefined): void {
     if (agent?.ctx?.plugin === undefined || this.compactOwned.has(agent)) {
+      return;
+    }
+
+    // Not for a dsh child agent. Registering and unwinding each have every open page ask again for
+    // the commands of every session it holds: 20 children and a page with six sessions made 240
+    // requests, and the page's own waited for seconds (2026-12-22). A child opened in the page never
+    // used it: dsh runs no commands there and sends a typed `/compact` as a plain prompt, which the
+    // child's Claude compacts on.
+    if (this.isSubagentSession(agent.session?.id ?? String(agent.id))) {
       return;
     }
 
@@ -3136,6 +3389,61 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   }
 
   /**
+   * Put the commands in dsh's menu at boot, where no init frame has come yet: the plugin's own
+   * three, then the catalog saved on disk. A box where Claude never ran has no catalog and still
+   * needs the three: `/temporary` typed before the first turn went to Claude as a message. The
+   * load answers `[]` on any failure; a failed bridge rejects.
+   *
+   * The catalog goes in from dsh's boot signal, in one tick. dsh lets no page open its event stream
+   * before that signal, so the hundreds of `commands/change` reach nobody, and a tab that was open
+   * across the restart asks for each session's commands once, when it connects again. Not earlier:
+   * every plugin has mounted by then, so a name one of them owns is still seen as taken. A signal
+   * that has already fired (the plugin switched on in a running dsh) means a page may be connected,
+   * and the names go in spaced.
+   */
+  restoreCommands(): Promise<void> {
+    this.registerOwnCommands();
+
+    const restore = async (atOnce: boolean) => {
+      const names = loadCommandCatalog(this.stateDir);
+
+      if (names.length > 0) {
+        await this.bridgeCommands(names, undefined, false, atOnce);
+      }
+    };
+
+    const appReady = this.ctx?.get("appReady");
+
+    if (!appReady) {
+      return restore(false);
+    }
+
+    return new Promise((resolve) => {
+      let booting = false;
+      // dsh calls the listener inside this very call when the signal has already fired.
+      appReady.onReady(() => resolve(restore(booting)));
+      booting = true;
+    });
+  }
+
+  /** Register the plugin's own three commands, each once, and answer dsh's command service;
+   *  undefined when the bridge is off, on a second mount, or before dsh mounts the service. */
+  registerOwnCommands(): PluginContext["commands"] {
+    // Optional service: cordis rejects `ctx.commands` unless it is in `inject`; `get` does not.
+    const commands = this.ctx?.get("commands");
+
+    if (!this.config.commandBridge || this.providerId !== "claude-code" || !commands) {
+      return undefined;
+    }
+
+    this.registerTemporaryCommand(commands);
+    this.registerAsideCommand(commands);
+    this.registerUltracodeCommand(commands);
+
+    return commands;
+  }
+
+  /**
    * Register Claude Code's slash commands (from the CLI's init frame) as dsh `/commands`. The
    * handler hands the line to Claude as the next prompt, where the CLI expands the skill or
    * custom command the way the terminal does; dsh keeps its own command of the same name.
@@ -3150,17 +3458,20 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * a `commands_changed` bridging at once cannot both claim a name.
    *
    * `fromFrame` is false for a restore (the saved file, or the catalog a hot reload carried): those
-   * names are bridged but not stamped as seen in the saved catalog.
+   * names are bridged but not stamped as seen in the saved catalog. `atOnce` drops the spacing, for
+   * a caller that knows no page is connected.
    */
   async bridgeCommands(
     names: Array<string>,
     agent: Agent | undefined,
     fromFrame = true,
+    atOnce = false,
   ): Promise<void> {
-    // Optional service: cordis rejects `ctx.commands` unless it is in `inject`; `get` does not.
-    const commands = this.ctx?.get("commands");
+    // The plugin's own three first: three registrations cannot overrun the tab, and spaced behind
+    // a full catalog they would reach the menu seconds after a restart.
+    const commands = this.registerOwnCommands();
 
-    if (!this.config.commandBridge || this.providerId !== "claude-code" || !commands) {
+    if (!commands) {
       return;
     }
 
@@ -3168,11 +3479,6 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const g: typeof globalThis & { [COMMAND_CATALOG]?: Array<string> } = globalThis;
     g[COMMAND_CATALOG] = names;
     const failed: Array<string> = [];
-    // The plugin's own three first: three registrations cannot overrun the tab, and spaced behind
-    // a full catalog they would reach the menu seconds after a restart.
-    this.registerTemporaryCommand(commands);
-    this.registerAsideCommand(commands);
-    this.registerUltracodeCommand(commands);
 
     // globalThis carries the catalog across a hot reload; the file carries it across a restart,
     // which adopts the running Claude and so never sees a second init frame. It is written now,
@@ -3198,7 +3504,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         continue;
       }
 
-      await sleep(25);
+      if (!atOnce) {
+        await sleep(25);
+      }
 
       // A reload or toggle during the wait leaves this instance dead: its registrations would
       // throw on the inactive scope, and the instance mounted now bridges for itself.
@@ -3247,8 +3555,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
               // skills live on the far box and this box's `~/.claude` says nothing about them.
               const own =
                 this.config.sshHost ||
-                (await readHints(join(this.stateDir, "hints.json"))).claudeSkillsAnywhereOff ===
-                  true
+                (await readHints(join(STATE_DIR, "hints.json"))).claudeSkillsAnywhereOff === true
                   ? undefined
                   : await claudeCommandText(
                       cmd,
@@ -3366,31 +3673,106 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
   }
 
-  /** The effective mode for a session and the stored override, for the header chip. */
-  /**
-   * The session's dsh access mode right now: the shield's current preset from dsh's own service
-   * when it is mounted (a pick there is live at once), else the last runtime-context snapshot.
-   */
-  currentAccessMode(sessionId: string): string | null {
+  /** What dsh's own services say about a session's access at this moment. Empty when dsh does not
+   *  hold the session or mounts none of them. */
+  private shieldOf(sessionId: string): Shield {
+    const shield: Shield = {};
+
     try {
       const session = this.ctx.sessions.get(asSessionId(sessionId));
 
-      // Only the default mount is handed dsh's service; an account or box mount borrows it, or it
-      // answered from its last turn's snapshot while dsh had moved on (#409).
-      const presets =
-        this.permissionPresets ??
-        [...ClaudeCodeAdapter.mounts(this)].find((m) => m.permissionPresets)?.permissionPresets;
-
-      const preset = session ? presets?.current(session) : undefined;
-
-      if (preset && modeForAccess(preset) !== undefined) {
-        return preset;
+      if (!session) {
+        return shield;
       }
+
+      // Only the default mount is handed dsh's services; an account or box mount borrows them, or
+      // it answered from its last turn's snapshot while dsh had moved on (#409).
+      const mounts = [...ClaudeCodeAdapter.mounts(this)];
+      const presets = mounts.find((m) => m.permissionPresets)?.permissionPresets;
+      const sandbox = mounts.find((m) => m.sandboxPolicy)?.sandboxPolicy;
+      const approval = this.ctx.approval;
+
+      shield.preset = presets?.current(session) || undefined;
+      shield.approval = approval?.overrideOf?.(session) ?? approval?.config?.policy;
+      // Last: it throws for a session whose folder dsh cannot use, and the rest still counts.
+      shield.sandbox = sandbox?.resolve({ session }).mode;
     } catch {
-      // no session yet, or the service is not mounted: fall through
+      // no session yet, or a service is not mounted: what was read so far stands
     }
 
-    return this.accessModes.get(sessionId) ?? null;
+    return shield;
+  }
+
+  /**
+   * The access mode a turn runs under. dsh's services answer first: the same line in the messages
+   * is a copy of theirs, and a turn after a restart may not carry it, since the context of the turn
+   * that was cut is Claude's already and is left out. Before they are mounted a turn waits for
+   * them, for at most `SHIELD_WAIT_MS`. A session nobody can answer for then runs read-only.
+   */
+  private async turnAccess(options: GenerateOptions<string>): Promise<string | undefined> {
+    const { sessionId } = options;
+
+    if (sessionId === undefined || options.purpose) {
+      return accessModeOf(options.messages);
+    }
+
+    const ready = [...ClaudeCodeAdapter.mounts(this)].flatMap((m) => m.shieldReady ?? [])[0];
+
+    if (ready) {
+      const waited = new AbortController();
+
+      await Promise.race([
+        ready,
+        sleep(SHIELD_WAIT_MS, undefined, { ref: false, signal: waited.signal }).catch(() => {}),
+      ]);
+      waited.abort();
+    }
+
+    return (
+      accessOf(this.shieldOf(sessionId)) ??
+      accessModeOf(options.messages) ??
+      (ready ? "read-only" : undefined)
+    );
+  }
+
+  /** `followShield` for every Claude of this mount: one that outlived a hot reload missed what
+   *  moved while no instance was listening. */
+  followShields(): void {
+    const own = `${this.providerId}:`;
+
+    for (const key of this.processes.keys()) {
+      if (key.startsWith(own)) {
+        void this.followShield(key.slice(own.length));
+      }
+    }
+  }
+
+  /** What dsh's services say this session may do now, undefined while they cannot say: the session
+   *  is not loaded, or the sandbox policy is not mounted yet. A running Claude is only ever moved
+   *  on this answer, never on the access its last turn ran under. */
+  private liveAccess(sessionId: string): string | undefined {
+    const mounts = [...ClaudeCodeAdapter.mounts(this)];
+
+    if (mounts.some((m) => m.shieldReady !== undefined) && !mounts.some((m) => m.sandboxPolicy)) {
+      return undefined;
+    }
+
+    return accessOf(this.shieldOf(sessionId));
+  }
+
+  /** Whether dsh answers this session's approvals itself, with nobody asked. */
+  private asksNobody(sessionId: string): boolean {
+    const { approval } = this.shieldOf(sessionId);
+
+    return approval === undefined ? this.approvalsOff.has(sessionId) : approval === "never";
+  }
+
+  /**
+   * The session's dsh access mode right now, from dsh's own services when they are mounted (a pick
+   * there is live at once), else the one its last turn ran under.
+   */
+  currentAccessMode(sessionId: string): string | null {
+    return accessOf(this.shieldOf(sessionId)) ?? this.accessModes.get(sessionId) ?? null;
   }
 
   /** The permission mode a session may use now: its stored override on top of the shield's access mode, with the config default as the floor and every mode up to the ceiling allowed. */
@@ -3484,20 +3866,79 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return { ...info, live: false };
     }
 
-    // 5 s: the CLI answers at once when it reads stdin; a longer wait would only stall the chip.
-    const reply = await this.control(
-      proc,
-      { subtype: "set_permission_mode", mode: info.mode },
-      5000,
-    );
+    // Until dsh has loaded the session, `info` rests on what its last turn ran under, and Claude may
+    // have been narrowed since. Only plan is sure not to widen it; any other pick is stored, and
+    // `session/created` or the next turn applies it.
+    if (info.mode !== "plan" && this.liveAccess(sessionId) === undefined) {
+      return { ...info, live: false };
+    }
+
+    const reply = await this.askMode(proc, info.mode);
 
     if (!reply.ok) {
       return { ...info, live: true, error: reply.error };
     }
 
-    proc.liveMode = info.mode;
-
     return { ...this.permissionModeInfo(sessionId), live: true };
+  }
+
+  /** Ask a running Claude for a mode. Without its yes nobody knows where it is, since a late answer
+   *  may still move it: `askedMode` is emptied then, so the next pick, report or turn asks again
+   *  whatever it wants. One that asked meanwhile has the last word. */
+  private async askMode(proc: ControlledProcess, mode: string) {
+    proc.askedMode = mode;
+
+    // 5 s: the CLI answers at once when it reads stdin; a longer wait would only stall the chip.
+    const reply = await this.control(proc, { subtype: "set_permission_mode", mode }, 5000);
+
+    if (proc.askedMode === mode) {
+      if (reply.ok) {
+        proc.liveMode = mode;
+      } else {
+        proc.askedMode = "";
+      }
+    }
+
+    return reply;
+  }
+
+  /**
+   * Move a running Claude to the mode the shield stands for now, for a pick made anywhere in dsh:
+   * a turn in bypassPermissions asks for nothing, so `decide` never sees that the shield moved.
+   * Sent only when the mode dsh wants differs from the one it last asked for, so an event that
+   * changes nothing leaves Claude where it is. A plan mode Claude entered by itself is stricter
+   * than any shield but read-only and is left alone; the CLI's report that it left (`onMode`) comes
+   * back here. Bypass cannot be given to a process not launched in it: the next turn respawns.
+   */
+  async followShield(sessionId: string): Promise<void> {
+    const proc = this.processes.get(registryKey(this.providerId, sessionId));
+
+    const allowed = this.liveAccess(sessionId);
+
+    // Before dsh has loaded the session (a kept Claude reports its mode sooner than that after a
+    // restart) nobody knows the shield; `session/created` comes back here.
+    if (!proc?.alive || allowed === undefined) {
+      return;
+    }
+
+    const mode = this.getPermissionMode(sessionId, allowed);
+    const ownPlan = proc.liveMode === "plan" && proc.askedMode !== "plan";
+
+    if (
+      mode === proc.askedMode ||
+      ownPlan ||
+      (mode === "bypassPermissions" && proc.spec.mode !== "bypassPermissions")
+    ) {
+      return;
+    }
+
+    const reply = await this.askMode(proc, mode);
+
+    if (!reply.ok) {
+      this.log("warn", `permission mode ${mode} not taken by ${sessionId}: ${reply.error}`);
+    }
+
+    this.publishPermissionMode(sessionId);
   }
 
   /**
@@ -3517,9 +3958,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   }
 
   /**
-   * A spec that differs from the live process only by model, effort or both is switched in place,
+   * A spec that differs from the live process only by model, effort or mode is switched in place,
    * so the change keeps the process and its MCP bridge instead of a kill and `--resume`: the model
-   * with `set_model`, the effort with `apply_flag_settings`. Anything else (cwd, mode, session
+   * with `set_model`, the effort with `apply_flag_settings`, the mode with `set_permission_mode`
+   * unless it is bypass, which only a launch gives. Anything else (cwd, session
    * flags) still respawns, and so does a switch the CLI did not make. On success the process
    * carries the new spec and key.
    *
@@ -3532,8 +3974,30 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * mismatch and respawns with the new flags, which is correct, only one spawn later than ideal.
    */
   async retarget(proc: ControlledProcess, spec: ClaudeProcessSpec): Promise<boolean> {
-    if (specKey({ ...proc.spec, model: spec.model, effort: spec.effort }) !== specKey(spec)) {
+    const { model, effort, mode } = spec;
+
+    if (specKey({ ...proc.spec, model, effort, mode }) !== specKey(spec)) {
       return false;
+    }
+
+    if (proc.spec.mode !== mode) {
+      // A Claude planning by itself goes back to its launch mode when it is done planning.
+      const ownPlan = proc.liveMode === "plan" && proc.askedMode !== "plan";
+
+      if (mode === "bypassPermissions" || ownPlan) {
+        return false;
+      }
+
+      // Usually there already: `followShield` told it when the shield moved.
+      if (proc.askedMode !== mode) {
+        const reply = await this.askMode(proc, mode);
+
+        if (!reply.ok) {
+          this.log("warn", `permission mode ${mode} refused: ${reply.error}; respawning`);
+
+          return false;
+        }
+      }
     }
 
     if (proc.spec.model !== spec.model) {
@@ -3864,7 +4328,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     );
 
     if (how !== "restore" && how !== "drop" && how.text.trim() === "" && kept.length === 0) {
-      return { ok: false, reason: "error", error: "text must be non-empty" };
+      return { ok: false, reason: "error", error: serverText("steerBlank") };
     }
 
     clearTimeout(hold.timer);
@@ -3888,7 +4352,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       back.set(holdId, { ...hold, timer: this.holdTimer(sessionId, holdId) });
       this.publishAsides(sessionId);
 
-      return { ok: false, reason: "error", error: "session not reachable" };
+      return { ok: false, reason: "error", error: serverText("sessionUnreachable") };
     }
 
     const first = hold.messages[0];
@@ -4019,7 +4483,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     if (!agent?.cancel || !agent.whenIdle) {
       await this.releaseHold(sessionId, held.holdId, "restore");
 
-      return { ok: false, reason: "error", error: "this dsh cannot cut a turn short" };
+      return { ok: false, reason: "error", error: serverText("steerNoCut") };
     }
 
     agent.cancel({ kind: "user" }, { keepInbox: true });
@@ -4072,7 +4536,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     });
 
     if (!conv.ok) {
-      return { ...reply, ok: false, error: `files rewound, conversation not: ${conv.error}` };
+      return { ...reply, ok: false, error: serverText("rewindHalf", { error: conv.error }) };
     }
 
     return reply;
@@ -4215,7 +4679,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // the CLI lists one lineup with its "the proxy is Anthropic" flag and a longer one
       // without, and `proxyFirstParty` is otherwise only as fresh as the last turn (false at
       // boot). Without this the menu would change shape each time the probe ran.
-      const hints = await readHints(join(this.stateDir, "hints.json"));
+      const hints = await readHints(join(STATE_DIR, "hints.json"));
       this.proxyFirstParty = wantsFirstParty(
         hints,
         await detectFirstParty(routeEnvIn(await this.claudeEnv()).baseUrl),
@@ -4383,7 +4847,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return { ok: true };
     }
 
-    return { ok: false, error: "the CLI answered without a sign-in page" };
+    return { ok: false, error: serverText("mcpNoAuthPage") };
   }
 
   /** Pin one MCP server's tools back to asking, or clear the pin
@@ -4576,6 +5040,20 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     if (owner.untrustedFolders.delete(sessionId)) {
       this.publishAsides(sessionId);
     }
+  }
+
+  /** Whether the session's Claude runs without the person's settings (`isolate`); false for a
+   *  session whose folder is not known, which has no engine config to read. */
+  async isolatedSession(sessionId: string): Promise<boolean> {
+    const cwd = this.sessionCwd(sessionId);
+
+    if (cwd === undefined) {
+      return false;
+    }
+
+    const targetHost = boxFor(this.config.sshHost, remoteWorkspaceFor(cwd)?.host);
+
+    return engineConfigFor(await this.sessionConfigOf(sessionId), targetHost).isolate;
   }
 
   /** The session's trust state as the dock asks for it when the session opens, before any turn,
@@ -4973,7 +5451,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       event,
       tool,
       detail: maskedDetail(detail, this.redact),
-      still: () => requestId === undefined || this.awaitingInput.get(sessionId)?.id === requestId,
+      still: () =>
+        requestId === undefined ||
+        this.openInputs.get(sessionId)?.some(({ id }) => id === requestId) === true,
       title: () => {
         const titles = this.ctx?.get?.("sessionTitle");
         const session = this.ctx?.sessions?.get?.(asSessionId(sessionId));
@@ -5097,6 +5577,27 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     };
   }
 
+  /** The model the skill report's one-shot names: the live process's, else `titleModel`, else,
+   *  with that left empty, the one the session's log says it runs on here. Undefined leaves the
+   *  CLI's own default: a log that cannot be read, or that names no model of this provider. */
+  skillReportModel(sessionId: string): string | undefined {
+    const named =
+      this.processes.get(registryKey(this.providerId, sessionId))?.spec?.model ||
+      this.config.titleModel;
+
+    if (named) {
+      return named;
+    }
+
+    try {
+      const { picked, ran } = this.sessionRoutes(sessionId) ?? {};
+
+      return [picked, ran].find((route) => route?.provider === this.providerId)?.model;
+    } catch {
+      return undefined;
+    }
+  }
+
   /**
    * The CLI's own context breakdown (`/context` in the TUI) for a session with a live process;
    * answered between turns as well as inside one. 5 s: the CLI replies at once when it reads stdin.
@@ -5112,7 +5613,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const cli = await probeCli(execFile, this.commandFor(host), host);
 
     if (!cli.flags) {
-      return { ok: false, error: "skill report failed to start: no claude binary on this box" };
+      return { ok: false, error: serverText("skillReportNoCli") };
     }
 
     // Without --no-session-persistence a one-shot leaves a transcript under the workspace's project
@@ -5120,9 +5621,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const persist = supports(cli.flags, "--no-session-persistence");
     const runCwd = persist ? cwd : await auxCwd();
 
-    const model =
-      this.processes.get(registryKey(this.providerId, sessionId))?.spec?.model ??
-      this.config.titleModel;
+    const model = this.skillReportModel(sessionId);
 
     // buildArgs' session-title purpose returns exactly the arg list a probe confirmed returns the
     // report (-p, stream-json in/out, --verbose, --model, --tools "" --max-turns 1, and
@@ -5179,14 +5678,16 @@ export class ClaudeCodeAdapter extends LlmAdapter {
               return skillDoctorReply(
                 event && event.type === "result" ? event : null,
                 !persist,
-                `skill report failed to start: ${(proc.stderr || proc.stray).trim() || `claude exited ${proc.exitCode}`}`,
+                serverText("skillReportNotStarted", {
+                  error: (proc.stderr || proc.stray).trim() || `claude exited ${proc.exitCode}`,
+                }),
               );
             }
           }
         })(),
         new Promise<SkillDoctorReply>((resolve) => {
           timer = setTimeout(
-            () => resolve({ ok: false, error: "the skill report timed out" }),
+            () => resolve({ ok: false, error: serverText("skillReportTimeout") }),
             20_000,
           );
         }),
@@ -5218,7 +5719,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     let hints: Record<string, boolean | number> = {};
 
     try {
-      hints = await readHints(join(this.stateDir, "hints.json"));
+      hints = await readHints(join(STATE_DIR, "hints.json"));
     } catch (error) {
       this.log("warn", `hints unreadable before initialize: ${errorText(error)}`);
     }
@@ -5251,8 +5752,33 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * Wire the per-process hooks that outlive any one turn: the suggestion traces and the CLI's
    * session name following into dsh. One place for the spawn, adopt and reattach sites, which
    * carried three copies of the suggestion pair before the title hook made it three triples.
+   * Not every process is hooked again after a hot reload (an SSH hold, a child of dsh), so each
+   * hook asks for the instance mounted at that moment: the one that set it may be gone, and what
+   * it remembers of the session is old.
    */
   hookProcess(proc: ClaudeProcess, sessionId: string): void {
+    const mounted = () => mountedInstance(this.providerId) ?? this;
+
+    proc.onMode = () => {
+      const { askedMode, liveMode } = proc;
+
+      const upTo = (mode: string) =>
+        isPermissionMode(mode) && modesUpTo(mode).some((m) => m === liveMode);
+
+      // An approved plan ends plan mode, for a mode dsh allows or the one that asks for everything.
+      const planDone =
+        askedMode === "plan" &&
+        (liveMode === "default" ||
+          upTo(modeForAccess(mounted().liveAccess(sessionId) ?? "") ?? ""));
+
+      // Wider than what was asked for: an older request landed after it. Ask again.
+      if (!upTo(askedMode) && !planDone) {
+        proc.askedMode = "";
+      }
+
+      void mounted().followShield(sessionId);
+    };
+
     proc.onSuggestionDropped = (reason) => {
       void trace(join(this.stateDir, "resume.log"), `suggestion ${sessionId}: dropped, ${reason}`);
     };
@@ -5262,12 +5788,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         join(this.stateDir, "resume.log"),
         `suggestion ${sessionId}: ${proc.suggestion?.text ?? ""}`,
       );
-      this.publishAsides(sessionId);
+      mounted().publishAsides(sessionId);
     };
 
     proc.onTitle = (title) => {
       void trace(join(this.stateDir, "resume.log"), `title ${sessionId}: Claude says ${title}`);
-      this.renameDshSession(sessionId, title);
+      mounted().renameDshSession(sessionId, title);
     };
   }
 
@@ -5339,8 +5865,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const found = await this.agentFor(sessionId);
 
     if (!found) {
-      return { ok: false, error: "session not reachable" };
+      return { ok: false, error: serverText("sessionUnreachable") };
     }
+
+    // The mark a typed `/compact` sets, for the same reason (`compactQueued`).
+    const owner = mountedInstance(this.providerId) ?? this;
+    owner.compactQueued.add(sessionId);
 
     try {
       found.agent.followup(
@@ -5350,6 +5880,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         }),
       );
     } catch (error) {
+      owner.compactQueued.delete(sessionId);
+
       return { ok: false, error: errorText(error) };
     }
 
@@ -5411,7 +5943,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // The switch is already on and this process predates it: its next turn replaces it (the
       // spec's `firstParty`), so the note says that instead of naming a switch that is on. Read
       // here, not from `proxyFirstParty`, which only refreshes when some session starts a turn.
-      const hints = await readHints(join(this.stateDir, "hints.json"));
+      const hints = await readHints(join(STATE_DIR, "hints.json"));
 
       if (wantsFirstParty(hints, await detectFirstParty(inForce))) {
         usage.followsNext = true;
@@ -5454,9 +5986,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
           return {
             kind: "success",
-            text: on
-              ? "Temporary: on. Claude keeps no transcript for this session from the next turn; after a dsh restart the session continues from dsh's own log."
-              : "Temporary: off. The next turn starts a Claude session that is kept again.",
+            text: serverText(on ? "temporaryOn" : "temporaryOff"),
           };
         },
       });
@@ -5510,7 +6040,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
           // must not leave the earlier one's list on disk.
           this.ultracodeSaved = this.ultracodeSaved
             .then(() =>
-              writeJson(join(this.stateDir, "ultracode.json"), wantedUltracode(this.ultracode)),
+              writeJson(join(STATE_DIR, "ultracode.json"), wantedUltracode(this.ultracode)),
             )
             .catch(() => {});
           const proc = this.processFor(id);
@@ -5620,6 +6150,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     try {
       const { proc, claimedBefore } = await this.acquire({
         ...options,
+        // The access an old turn named says nothing about now: dsh answers, or it is read-only.
+        messages: options.messages.filter((m) => accessModeOf([m]) === undefined),
         signal: signal ?? AbortSignal.timeout(REVIVE_WAIT_MS),
       });
 
@@ -5880,11 +6412,13 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     void saveStarter(this.stateDir, key, text);
   }
 
-  /** Persist a session's aside ring to disk so an answer survives a restart, eviction or hot reload. */
+  /** An answer or a dismissal changed a session's aside ring: save it, so it survives a restart,
+   *  eviction or hot reload, and tell the session's tabs, whose own read is 30 s apart. */
   persistAsides(sessionId: string) {
     const ring = this.sideQuestions.get(sessionId);
 
     if (ring) {
+      this.publishAsides(sessionId);
       void saveAsides(this.stateDir, sessionId, ring);
     }
   }
@@ -5928,7 +6462,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     this.toolMode = mode;
-    await saveToolMode(this.stateDir, mode);
+    await saveToolMode(STATE_DIR, mode);
 
     return this.toolModeInfo();
   }
@@ -5979,7 +6513,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       }
     }
 
-    await saveTerminalSync(this.stateDir, enabled);
+    await saveTerminalSync(STATE_DIR, enabled);
 
     if (enabled) {
       void this.watchLoadedSessions();
@@ -6100,6 +6634,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return [];
     }
 
+    await this.pickingUp;
     const ids = await takeInterrupted(path);
     await trace(
       log,
@@ -6126,8 +6661,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       const proc = this.processes.get(registryKey(this.providerId, id));
 
       if (proc) {
-        // A hot reload, or the user already typed since boot: the turn is live, keep it tracked.
-        if (proc.busy) {
+        // A hot reload, or the user already typed since boot: the turn is live, keep it tracked. So
+        // is a cut one whose wake is still to come: another restart before it must find the mark.
+        if (proc.busy || proc.cutTurn) {
           await markBusy(id, true, path);
         }
 
@@ -6230,6 +6766,20 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     return Object.keys(over).length === 0 ? undefined : over;
   }
 
+  /** Masks the secrets this plugin itself puts in a Claude's environment, which dsh's own does not
+   *  hold. Looked up on every use: the bridge starts after the constructor, and a login can change
+   *  while a session runs. Every box's token counts, since a workspace on an SSH box runs under the
+   *  default mount with that box's login. */
+  private maskHanded(text: string): string {
+    let out = this.mcp?.key ? text.replaceAll(this.mcp.key, `[redacted:${KEY_ENV}]`) : text;
+
+    for (const token of knownSshTokens(STATE_DIR)) {
+      out = out.replaceAll(token, "[redacted:CLAUDE_CODE_OAUTH_TOKEN]");
+    }
+
+    return out;
+  }
+
   /** What a `claude` started on `host` is handed: the box's panel login, withheld from a turn
    *  proven to go to a router there (as `localEnvOverride` does here), and the spec's window. */
   private farEnv(host: string, routed: boolean | undefined, window: number | undefined): FarEnv {
@@ -6281,8 +6831,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       const dir = `${this.keeperDir(sessionId)}-${stamp}`;
       const unit = `omc-keeper-${basename(dir)}`;
       const slice = this.keeperSlice(sessionId);
+      const start = new AbortController();
 
-      return lazyHandle(
+      const handle = lazyHandle(
         spawnKeeper(
           dir,
           {
@@ -6298,11 +6849,16 @@ export class ClaudeCodeAdapter extends LlmAdapter {
             sessionId,
             procSpec: spec,
             owner: this.keeperOwner,
-            orphanMs: Math.max(this.config.processIdleMs, ORPHAN_FLOOR_MS),
+            orphanMs: orphanMsFor(this.config.processIdleMs),
           },
-          (argv) => launchKeeper(argv, unit, slice),
+          (argv, onGone) => launchKeeper(argv, unit, slice, onGone),
+          KEEPER_START_MS,
+          start.signal,
         ),
+        () => start.abort(),
       );
+
+      return dropWhenOver(handle, dir, this.stateDir);
     };
   }
 
@@ -6320,7 +6876,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     args: Array<string>,
   ): SubprocessHandle {
     const holdId = holdName(this.providerId, sessionId);
-    const run = sshRunner(host);
+    const run = this.runnerFor(host);
 
     const record: HoldRecord = {
       sessionId,
@@ -6331,6 +6887,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       cwd,
       procSpec: spec,
       offset: 0,
+      ahead: [],
+      unsent: [],
+      prompted: false,
       startedAt: Date.now(),
     };
 
@@ -6339,6 +6898,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     const far = this.farEnv(host, spec.routed, spec.window);
+
+    // Set by a Stop that comes before the box has answered; the session may have a newer hold by the
+    // time this one does, whose record must stay.
+    let calledOff = false;
 
     const started = new Promise<SubprocessHandle>((resolve, reject) => {
       const s = run(holdStartScript(holdId, cwd, command, args, far));
@@ -6359,48 +6922,95 @@ export class ClaudeCodeAdapter extends LlmAdapter {
           return;
         }
 
-        void saveHold(this.stateDir, sessionId, record);
+        if (!calledOff) {
+          this.keepHold(sessionId, record);
+        }
+
         resolve(this.attachHold(run, record));
       })();
     });
 
-    return lazyHandle(started);
+    return lazyHandle(started, () => {
+      calledOff = true;
+    });
   }
 
-  /** Attach to a hold and keep its record's offset current (at most once a second). */
-  attachHold(run: ReturnType<typeof sshRunner>, record: HoldRecord): SubprocessHandle {
-    let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  /** What runs a hold's scripts on `host`: ssh. A field so a test can play the box. */
+  runnerFor: (host: string) => RunOnBox = sshRunner;
 
-    return holdHandle(
+  /** Write a hold's record under `key`. A failure (a full disk here) is logged: unhandled, it would
+   *  end dsh, and all it costs is a line shown or sent again after a restart. */
+  private keepHold(key: string, record: HoldRecord): void {
+    saveHold(this.stateDir, key, record).catch((cause: unknown) =>
+      this.log("warn", `holds.json: ${errorText(cause)}`),
+    );
+  }
+
+  /** Attach to a hold and keep its record current: at once for a message to Claude, which a box out
+   *  of reach leaves nowhere else, and at most once a second for the rest. */
+  attachHold(run: RunOnBox, record: HoldRecord): SubprocessHandle {
+    let saveTimer: ReturnType<typeof setTimeout> | undefined;
+    let exited = false;
+
+    const saveSoon = () => {
+      if (saveTimer || record.ending || exited) {
+        return;
+      }
+
+      saveTimer = setTimeout(() => {
+        saveTimer = undefined;
+        this.keepHold(record.sessionId, record);
+      }, 1000);
+      saveTimer.unref();
+    };
+
+    const hold = holdHandle(
       run,
       record.name,
-      record.offset,
-      (offset) => {
-        record.offset = offset;
+      record,
+      (position) => {
+        Object.assign(record, position);
+        saveSoon();
+      },
+      (signal) => {
+        exited = true;
+        clearTimeout(saveTimer);
+        const key = record.ending ? record.name : record.sessionId;
+        void dropHold(this.stateDir, key, record.name);
 
-        if (saveTimer) {
+        if (signal === UNREACHED) {
+          void trace(
+            join(this.stateDir, "resume.log"),
+            `gave up ending hold ${record.name} on ${record.host}: not reached for 7 days`,
+          );
+
           return;
         }
 
-        saveTimer = setTimeout(() => {
-          saveTimer = undefined;
-          void saveHold(this.stateDir, record.sessionId, record);
-        }, 1000);
-        saveTimer.unref();
-      },
-      () => {
-        if (saveTimer) {
-          clearTimeout(saveTimer);
-        }
-
-        void dropHold(this.stateDir, record.sessionId, record.name);
         // Our own dir on the box, after the exit line: the log of a live cli is never touched.
         const c = run(holdCleanScript(record.name));
         c.stdin.end();
         c.stdout.on("data", () => {});
         c.stderr.on("data", () => {});
       },
+      record,
+      (added) => (added ? this.keepHold(record.sessionId, record) : saveSoon()),
     );
+
+    return {
+      ...hold,
+      terminate: () => {
+        const first = !record.ending && !exited;
+        hold.terminate();
+
+        // On file as well: the kill can wait hours for the network, and past a restart.
+        if (first) {
+          clearTimeout(saveTimer);
+          this.keepHold(record.name, record);
+          void dropHold(this.stateDir, record.sessionId, record.name);
+        }
+      },
+    };
   }
 
   /**
@@ -6417,7 +7027,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     for (const [sessionId, raw] of Object.entries(all)) {
       const record = asHoldRecord(raw);
 
-      if (!record || record.sessionId !== sessionId) {
+      if (!record || (record.ending ? record.name : record.sessionId) !== sessionId) {
         await trace(join(this.stateDir, "resume.log"), `dropping unreadable hold for ${sessionId}`);
         void dropHold(this.stateDir, sessionId);
         continue;
@@ -6425,7 +7035,19 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
       // The other dsh on this box holds it, and its boot nudge is that dsh's to send.
       if (!ownsKeeper(this.keeperOwner, record.owner)) {
-        this.foreignSessions.add(sessionId);
+        this.foreignSessions.add(record.sessionId);
+        continue;
+      }
+
+      if (record.ending) {
+        await trace(
+          join(this.stateDir, "resume.log"),
+          `still ending hold ${record.name} for ${record.sessionId} on ${record.host}`,
+        );
+        const ending = this.attachHold(this.runnerFor(record.host), record);
+        ending.stdout.resume();
+        ending.stderr.resume();
+        ending.terminate();
         continue;
       }
 
@@ -6440,7 +7062,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         continue;
       } // a hot reload: the process is already ours
 
-      const run = sshRunner(record.host);
+      const run = this.runnerFor(record.host);
+      const handed = promptHanded(record);
 
       const proc = new ClaudeProcess({
         args: record.args,
@@ -6451,6 +7074,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         onExit: (p) => this.processExited(sessionId, key2, p),
       });
 
+      proc.cutPromptHanded = handed;
       proc.key = specKey(record.procSpec);
       proc.resuming = true;
       this.adoptedTrust(sessionId, record.procSpec);
@@ -6472,6 +7096,24 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
   }
 
+  /** Whether a keeper directory with a spec and no record belongs to a keeper still coming up:
+   *  another dsh's, or one a process of this dsh waits for (a hot reload during its start), or the
+   *  server of this same profile (`keeperHolder`). One of a dsh that is gone is not: nobody would send its Claude the prompt. */
+  private async isStarting(dir: string, spec: KeeperSpec): Promise<boolean> {
+    const awaited =
+      !ownsKeeper(this.keeperOwner, spec.owner) ||
+      keeperHolder(dir) !== undefined ||
+      this.processes.get(registryKey(this.providerId, spec.sessionId))?.starting === true;
+
+    if (!awaited) {
+      return false;
+    }
+
+    const written = await stat(join(dir, "spec.json")).catch(() => undefined);
+
+    return written !== undefined && Date.now() - written.mtimeMs < KEEPER_START_MS;
+  }
+
   /**
    * At boot, reattach to keepers whose Claude process is still alive (a dsh restart left them
    * running) and register them as this instance's processes. One with output waiting gets a
@@ -6481,6 +7123,37 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * in case the holder was a dsh still shutting down for a restart.
    */
   async adoptKeepers(only?: Set<string>): Promise<Set<string>> {
+    if (only) {
+      return this.adoptPass(only);
+    }
+
+    let release: (() => void) | undefined;
+
+    const promise = new Promise<void>((done) => {
+      release = done;
+    });
+
+    this.pickingUp = promise;
+
+    /** Let waiting turns and the restart notices go; a second call changes nothing. */
+    const picked = () => {
+      if (this.pickingUp === promise) {
+        this.pickingUp = undefined;
+      }
+
+      release?.();
+    };
+
+    try {
+      return await this.adoptPass(undefined, picked);
+    } finally {
+      picked();
+    }
+  }
+
+  /** The pass itself. `picked` runs once only folders of ended Claudes are left: a busy day leaves
+   *  hundreds, and clearing them can take a minute on a loaded computer. */
+  private async adoptPass(only?: Set<string>, picked?: () => void): Promise<Set<string>> {
     const left = new Set<string>();
     const interrupted = await this.busyAtBoot();
     // In every mode, not only keeper: a keeper left from before the switch went off is still running
@@ -6500,15 +7173,42 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     // Newest keeper first, so when a session has more than one alive (a respawn raced a
-    // shutdown) the current one is adopted and the older one is retired below.
-    dirs.sort((a, b) => (readKeeperInfo(b)?.startedAt ?? 0) - (readKeeperInfo(a)?.startedAt ?? 0));
+    // shutdown) the current one is adopted and the older one is retired below. The ended ones come
+    // after all others; one without a record may be starting and one whose Claude outlived it still
+    // has to be stopped, so neither counts as ended.
+    const found = dirs.map((dir) => {
+      const info = readKeeperInfo(dir);
+
+      return {
+        dir,
+        startedAt: info?.startedAt ?? 0,
+        ended: info !== undefined && !pidAlive(info.pid) && !pidAlive(info.claudePid),
+      };
+    });
+
+    found.sort((a, b) => Number(a.ended) - Number(b.ended) || b.startedAt - a.startedAt);
     // Sessions adopted by this pass. Only a keeper older than one of these is retired: a process
     // already in the registry before the pass is a hot reload's, attached to its keeper right now.
     const adoptedNow = new Set<string>();
 
-    for (const dir of dirs) {
+    for (const { dir, ended } of found) {
+      if (ended) {
+        picked?.();
+      }
+
       const info = readKeeperInfo(dir);
       const spec = readKeeperSpec(dir);
+
+      // Still starting, for another dsh or for this one before a hot reload: it has a spec and no
+      // record yet. Without its spec it could not come up.
+      if (!info && spec && (await this.isStarting(dir, spec))) {
+        // Looked at again, in case the dsh that waits for it is one shutting down.
+        if (keeperHolder(dir) !== undefined) {
+          left.add(dir);
+        }
+
+        continue;
+      }
 
       if (
         !info ||
@@ -6539,31 +7239,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
           orphanKilled = true;
         }
 
-        await trace(
-          join(this.stateDir, "resume.log"),
-          `dropping keeper ${basename(dir)} for ${info?.sessionId ?? "?"}: exit=${JSON.stringify(info?.exit ?? null)} endedBy=${info?.endedBy ?? "?"} keeperAlive=${info ? pidAlive(info.pid) : "?"} claudeAlive=${info ? pidAlive(info.claudePid) : "?"} spec=${spec ? "ok" : "missing"} orphanKilled=${orphanKilled}`,
-        );
-
-        // Tail the keeper's own log before we nuke its directory.
-        try {
-          const logLines = (await readFile(join(dir, "keeper.log"), "utf8")).split("\n");
-
-          for (const l of logLines.slice(-20)) {
-            if (l) {
-              await trace(join(this.stateDir, "resume.log"), `  keeper.log: ${l}`);
-            }
-          }
-        } catch {
-          // No keeper log to tail.
-        }
-
-        // A socket moved out of the directory (keeper-socket.ts) outlives a keeper that was killed
-        // before its exit handler ran; only a name that function makes is removed.
-        if (spec?.sock && /^k-[0-9a-f]{24}\.sock$/.test(basename(spec.sock))) {
-          await rm(spec.sock, { force: true }).catch(() => {});
-        }
-
-        await rm(dir, { recursive: true, force: true }).catch(() => {});
+        await dropEndedKeeper(dir, this.stateDir, orphanKilled);
         continue;
       }
 
@@ -6657,10 +7333,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         cwd: spec.cwd,
         spec: procSpec,
         command: spec.command,
-        spawner: () => lazyHandle(attachKeeper(dir, 5000)),
+        spawner: () => dropWhenOver(lazyHandle(attachKeeper(dir, 5000)), dir, this.stateDir),
         onExit: (p) => this.processExited(spec.sessionId, key2, p),
       });
 
+      proc.cutPromptHanded = info.prompted;
+      proc.unheard = info.unheard;
       proc.key = specKey(procSpec);
       proc.resuming = true;
       this.adoptedTrust(spec.sessionId, procSpec);
@@ -6717,6 +7395,38 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
   }
 
+  /** Claude outlived dsh and has written nothing since: what was cut may be a notice that dsh had
+   *  queued and not started. Answers whether one was there and runs now. */
+  private async startWaiting(proc: ClaudeProcess, sessionId: string): Promise<boolean> {
+    if (!proc.alive || proc.busy || !this.scopeActive()) {
+      return false;
+    }
+
+    const found = await this.agentFor(sessionId);
+    const started = found !== undefined && !proc.busy && startQueuedNotice(found.agent);
+
+    if (started) {
+      this.markWaiting(sessionId);
+    }
+
+    return started;
+  }
+
+  /** Mark a session whose notice was just sent, as its turn will: dsh can go down before that turn
+   *  starts, and then only the mark makes the next dsh look at the session again. */
+  private markWaiting(sessionId: string): void {
+    markBusy(sessionId, true, join(this.stateDir, "busy.json")).catch((cause: unknown) =>
+      this.log("warn", `busy.json: ${errorText(cause)}`),
+    );
+  }
+
+  /** Take a session's mark out of the busy file: no turn of it is running. */
+  private markIdle(sessionId: string): void {
+    markBusy(sessionId, false, join(this.stateDir, "busy.json")).catch((cause: unknown) =>
+      this.log("warn", `busy.json: ${errorText(cause)}`),
+    );
+  }
+
   /** The busy file as this instance's first adoption found it, read once and kept. The boot resume
    *  takes the file at 10 s, while `readoptLeft` keeps adopting for a minute; a fresh read on a
    *  later pass would find it empty and leave a turn that was running at shutdown un-woken. */
@@ -6728,7 +7438,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   private bootBusy: Promise<ReadonlySet<string>> | undefined;
 
   /** After a boot reattach: a session whose turn was running when the last dsh went down (its busy
-   *  mark is still set) is woken with the reconnect notice to show what it did meanwhile. One whose
+   *  mark is still set) is woken with the reconnect notice to show what it did meanwhile, or with
+   *  the restart notice when its Claude never got the prompt. One whose
    *  turn had ended, by a Stop, an abort or on its own, gets no "continue": a wake here opened a
    *  turn nobody asked for (2026-11-16: a subagent its parent had interrupted resumed its cancelled
    *  task). A reply Claude finished on its own in the gap (a background task done, answered) is
@@ -6737,7 +7448,17 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    *  queued is read by the next turn. `interrupted` is read before the boot resume clears the file. */
   reattachWake(proc: ClaudeProcess, sessionId: string, interrupted: ReadonlySet<string>): void {
     if (interrupted.has(sessionId)) {
-      void this.drainAdopted(proc, sessionId);
+      proc.cutTurn = true;
+      proc.turnOpen = true;
+
+      const drained = proc.unheard
+        ? this.drainAdopted(proc, sessionId, undefined, undefined, RESTART_TEXT, () => true, 0)
+        : this.drainAdopted(proc, sessionId, undefined, undefined, undefined, undefined, 0);
+
+      this.reattaching.set(
+        sessionId,
+        drained.then((woke) => woke || this.startWaiting(proc, sessionId)),
+      );
 
       return;
     }
@@ -6751,11 +7472,273 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     );
   }
 
+  /**
+   * dsh threw a session's waiting messages away. When it did so because it is closing the session's
+   * agent, on its way down or to unload it, write down which, for the next load. A row a person
+   * deleted, or a cancel that means the queue too, finds the agent open and stays thrown away. A
+   * steer Claude was handed already is not waiting, and this plugin's own notices are said anew.
+   *
+   * Messages behind a running turn or a compaction would have run by themselves. Behind a Stop
+   * they would not: those are `parked`, and go back without starting anything.
+   */
+  private keepWaiting(sessionId: string, seq: number | undefined): void {
+    try {
+      const agent = this.ctx.agents.get(asSessionId(sessionId));
+      const proc = this.processes.get(registryKey(this.providerId, sessionId));
+
+      // Another provider's session: its mount, if it is ours at all, writes this down.
+      if (
+        !agent?.lifetimeSignal?.aborted ||
+        (!proc && this.sessionProvider(sessionId) !== this.providerId)
+      ) {
+        return;
+      }
+
+      const running =
+        proc?.compacting === true ||
+        (agent.status === "running" && !this.turnSignals.get(sessionId)?.aborted);
+
+      const events = this.ctx.sessions.get(asSessionId(sessionId))?.snapshotEvents() ?? [];
+
+      const ids = canceledMessages(events).flatMap(({ message, seq: at }) =>
+        at === seq &&
+        (!isOwnSource(message.source) || isLostJobsText(textOf(message.content))) &&
+        !proc?.sent.has(steerKey(message) ?? "")
+          ? [String(message.id)]
+          : [],
+      );
+
+      if (ids.length > 0) {
+        noteWaiting(this.stateDir, sessionId, ids, !running);
+      }
+    } catch (error) {
+      this.log("warn", `messages waiting for ${sessionId} not kept: ${errorText(error)}`);
+    }
+  }
+
+  /** At boot: put back what waited in each session when dsh went down (`keepWaiting`). */
+  async restoreWaiting(everyMs = 5000, tries = 24): Promise<void> {
+    this.waitingSwept.add(this.providerId);
+    await Promise.all(
+      Object.keys(readWaiting(this.stateDir))
+        .filter((sessionId) => !this.foreignSessions.has(sessionId))
+        .map((sessionId) => this.restoreWaitingIn(sessionId, everyMs, tries)),
+    );
+  }
+
+  /** One session's share of `restoreWaiting`: behind the notice that continues its cut turn, once
+   *  dsh has its agent. After `tries` looks the entry is left where it is: the session may belong
+   *  to another dsh on this state folder, or be archived for now, and its age removes it. A
+   *  subagent's agent comes back only through its parent. */
+  private async restoreWaitingIn(sessionId: string, everyMs: number, tries: number): Promise<void> {
+    // Asking dsh for an archived session's agent would open it again.
+    if (this.isArchived(sessionId)) {
+      return;
+    }
+
+    await this.reattaching.get(sessionId);
+    const child = await this.subagentLink(sessionId);
+
+    for (let i = 0; i < tries; i++) {
+      const agent = child
+        ? this.ctx.agents.get(asSessionId(sessionId))
+        : (await this.agentFor(sessionId))?.agent;
+
+      const events = this.ctx.sessions.get(asSessionId(sessionId))?.snapshotEvents();
+
+      if (!agent || !events) {
+        await sleep(everyMs, undefined, { ref: false });
+        continue;
+      }
+
+      // Nothing awaits between this read of the log and the writes to it, so a second instance that
+      // comes here finds the messages queued.
+      const entry = readWaiting(this.stateDir)[sessionId];
+
+      // Put back meanwhile: the session's own load and the boot pass can both come here.
+      if (!entry) {
+        return;
+      }
+
+      const ids = new Set(entry.ids);
+      const back = canceledMessages(events).filter(({ message }) => ids.has(String(message.id)));
+
+      const parked =
+        entry.parked ||
+        this.turnSignals.get(sessionId)?.aborted === true ||
+        stoppedSince(events, back.at(-1)?.seq ?? 0);
+
+      for (const { message, target } of back) {
+        if (parked && agent.inbox?.append) {
+          agent.inbox.append(target, message);
+        } else {
+          agent.followup(message);
+        }
+      }
+
+      forgetWaiting(this.stateDir, sessionId);
+      await trace(
+        join(this.stateDir, "resume.log"),
+        `waiting ${sessionId}: put back ${back.length} of ${ids.size} message(s)${parked ? ", parked" : ""}`,
+      );
+
+      return;
+    }
+
+    await trace(join(this.stateDir, "resume.log"), `waiting ${sessionId}: left, no agent here`);
+  }
+
+  /** Keep the list of a session's running dsh jobs (`lost-jobs.ts`) in step with dsh's log. A job
+   *  dsh ends because it closes the session stays on it: nobody is told of that one. */
+  private followJob(sessionId: string, type: string, data: JobLine): void {
+    const id = stringOf(data.jobId);
+
+    if (id === undefined || data.owner !== sessionId) {
+      return;
+    }
+
+    try {
+      if (type === "job/registered") {
+        // Another provider's session is not this plugin's to write to.
+        if (this.sessionProvider(sessionId) === this.providerId) {
+          noteJob(this.stateDir, sessionId, id, stringOf(data.label) ?? "");
+        }
+
+        return;
+      }
+
+      if (jobEnded(data)) {
+        forgetJobs(this.stateDir, sessionId, [id]);
+      } else if (data.cause === "producer") {
+        // Ended by a signal. With dsh still up a moment later it was no restart, and its session has
+        // had dsh's own notice.
+        setTimeout(() => this.forgetKilled(sessionId, id), this.killedJobMs).unref();
+      }
+    } catch (error) {
+      this.log("warn", `job ${id} of ${sessionId} not written down: ${errorText(error)}`);
+    }
+  }
+
+  /** How long dsh has to outlive a job a signal ended before that job counts as reported. */
+  killedJobMs = 5000;
+
+  /** Cross off a job a signal ended, unless its session is closing: then it stays to be told. */
+  private forgetKilled(sessionId: string, id: string): void {
+    try {
+      // Throws once the plugin is reloaded or off, and a throw in a timer would end dsh. The job
+      // then stays listed, and its log tells the next look (`endedJobs`).
+      const agent = this.ctx.agents.get(asSessionId(sessionId));
+
+      if (agent && agent.lifetimeSignal?.aborted !== true) {
+        forgetJobs(this.stateDir, sessionId, [id]);
+      }
+    } catch (error) {
+      this.log("warn", `job ${id} of ${sessionId} not crossed off: ${errorText(error)}`);
+    }
+  }
+
+  /** At boot: tell each session which of its dsh jobs went down with the last dsh. */
+  async tellLostJobs(everyMs = 5000, tries = 24): Promise<void> {
+    await Promise.all(
+      Object.keys(lostJobs(this.stateDir))
+        .filter((sessionId) => !this.foreignSessions.has(sessionId))
+        .map((sessionId) => this.tellLostJobsIn(sessionId, everyMs, tries)),
+    );
+  }
+
+  /** One session's share of `tellLostJobs`, behind the notice that continues its cut turn. One that
+   *  was stopped gets the message in its queue, where it starts nothing; a stopped subagent dsh has
+   *  not loaded gets it at its next load. Told or not, no job is started again. */
+  private async tellLostJobsIn(sessionId: string, everyMs: number, tries: number): Promise<void> {
+    // Shared by every instance, across a hot reload: the message itself loads a subagent, and that
+    // load comes back here.
+    const shared: typeof globalThis & { [TELLING_JOBS]?: Set<string> } = globalThis;
+    const telling = (shared[TELLING_JOBS] ??= new Set<string>());
+
+    // As in `wake`: a mirrored session is someone's terminal, an archived one would be opened again.
+    if (telling.has(sessionId) || this.terminalSync || this.isArchived(sessionId)) {
+      return;
+    }
+
+    telling.add(sessionId);
+
+    const note = (line: string) =>
+      trace(join(this.stateDir, "resume.log"), `jobs ${sessionId}: ${line}`);
+
+    try {
+      await this.reattaching.get(sessionId);
+
+      for (let i = 0; i < tries; i++) {
+        const child = await this.subagentLink(sessionId);
+        const live = this.ctx.agents.get(asSessionId(sessionId));
+
+        if (child?.stopped && !live) {
+          await note("stopped, told at its next load");
+
+          return;
+        }
+
+        const agent = child ? live : (live ?? (await this.agentFor(sessionId))?.agent);
+        const events = this.ctx.sessions.get(asSessionId(sessionId))?.snapshotEvents() ?? [];
+        const listed = lostJobs(this.stateDir)[sessionId] ?? [];
+        // An end nobody here heard, during a hot reload say, is in the log.
+        const ended = child ? child.endedJobs : endedJobs(events);
+        const jobs = listed.filter((job) => !ended.has(job.id));
+
+        if (jobs.length === 0) {
+          forgetJobs(
+            this.stateDir,
+            sessionId,
+            listed.map((job) => job.id),
+          );
+
+          return;
+        }
+
+        const text = lostJobsText(jobs);
+        const ids = listed.map((job) => job.id);
+        const stopped = child ? child.stopped : stoppedSince(events, 0);
+
+        if (agent) {
+          const message = createUserMessage({
+            content: [{ type: "text", text }],
+            source: noticeSource(text, false),
+          });
+
+          if (stopped && agent.inbox?.append) {
+            agent.inbox.append("next-step", message);
+          } else {
+            agent.followup(message);
+          }
+        } else if (
+          !child ||
+          !(await this.sendThroughParent(sessionId, child.parentId, [text], note))
+        ) {
+          await sleep(everyMs, undefined, { ref: false });
+          continue;
+        }
+
+        forgetJobs(this.stateDir, sessionId, ids);
+        await note(`told of ${jobs.length} lost job(s)${stopped ? ", parked" : ""}`);
+
+        return;
+      }
+
+      await note("left, no agent here");
+    } catch (error) {
+      await note(`not told: ${errorText(error)}`);
+    } finally {
+      telling.delete(sessionId);
+    }
+  }
+
   /** Every 2 s for a minute: a reply waiting in an adopted process's queue opens a dsh turn, and the
    *  answer says whether a turn took it (that wake, or a prompt that got there first). A
    *  `system` notice on its own is no reply and wakes nobody; the next turn reads it. The one
    *  notice that wakes is `task_notification`, a background task that finished while dsh was away.
-   *  `ready` narrows what counts as worth a wake (default: any turn output). */
+   *  `ready` narrows what counts as worth a wake (default: any turn output). `turnsBefore` is the
+   *  count of turns this dsh had read from the process: 0 right after a restart, where the idle wake
+   *  can be done before the first look. */
   async drainAdopted(
     proc: ClaudeProcess,
     sessionId: string,
@@ -6763,13 +7746,25 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     tries = 30,
     text = RECONNECT_TEXT,
     ready = () => proc.hasTurnOutput(),
+    turnsBefore = proc.turnsRead,
   ): Promise<boolean> {
+    // On a busy boot dsh's session controller took 56 s, and until then no wake can land. Those
+    // looks do not count, up to four times `tries`.
+    let early = 0;
+
     for (let i = 0; i < tries && proc.alive; i++) {
       await sleep(everyMs);
 
-      if (proc.busy) {
+      if (!this.sessionController && early < tries * 4) {
+        early++;
+        i--;
+      }
+
+      // A prompt or the idle wake got there first: that turn drains the queue itself. It may have
+      // started and ended between two looks.
+      if (proc.busy || proc.turnsRead !== turnsBefore) {
         return true;
-      } // a prompt got there first; the turn drains the queue itself
+      }
 
       if (!ready()) {
         continue;
@@ -7034,7 +8029,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     // Read per spawn, not once: a login made in the panel applies to the next session started.
     const local: Spawner = (command, args, cwd) =>
-      base(command, args, cwd, this.localEnvOverride(firstParty, window, routed, isolate));
+      base(
+        command,
+        promptArgsFor(args, PROMPT_FILES),
+        cwd,
+        this.localEnvOverride(firstParty, window, routed, isolate),
+      );
 
     // A remote-workspace cwd runs the far `claude` over SSH on its box, even when this provider is
     // local: otherwise the session sits in the empty local placeholder dir.
@@ -7239,8 +8239,23 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     clear();
   }
 
+  /** Wait until the boot pass has found the Claudes that outlived dsh. A Stop ends the wait and
+   *  throws as an aborted turn does. Called only while a pass runs: an await with nothing to wait
+   *  for would let a revive slip in between a turn's look at its process and its spawn. */
+  async pickedUp(pass: Promise<void>, signal?: AbortSignal): Promise<void> {
+    try {
+      await untilAbort(pass, signal);
+    } catch {
+      throw new LlmError("aborted", "ABORTED");
+    }
+  }
+
   /** Reuse the session's process when its spec still matches; otherwise replace it. */
   async acquire(options: SessionOptions, forceFresh?: boolean): Promise<Acquired> {
+    if (this.pickingUp) {
+      await this.pickedUp(this.pickingUp, options.signal);
+    }
+
     // The turn's abort signal is dropped: a revive long after this turn must not inherit its abort.
     this.lastTurnOptions.delete(options.sessionId);
     this.lastTurnOptions.set(options.sessionId, { ...options, signal: undefined });
@@ -7290,8 +8305,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // sessions ahead of time on the deployment default, so nothing else carries a provider over).
       const written = `${this.providerId}\0${prep.spec.model}\0${prep.spec.effort ?? ""}`;
 
-      if (this.workspaceModelWritten.get(wsCwd) !== written) {
-        this.workspaceModelWritten.set(wsCwd, written);
+      if (ClaudeCodeAdapter.workspaceModelWritten.get(wsCwd) !== written) {
+        ClaudeCodeAdapter.workspaceModelWritten.set(wsCwd, written);
         void saveWorkspaceModel(
           STATE_DIR,
           wsCwd,
@@ -7312,8 +8327,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         .map((k) => `${k}:${prep.sizes?.[k]}`)
         .join(",");
 
-      if (this.contextSizesWritten.get(wsCwd) !== measured) {
-        this.contextSizesWritten.set(wsCwd, measured);
+      if (ClaudeCodeAdapter.contextSizesWritten.get(wsCwd) !== measured) {
+        ClaudeCodeAdapter.contextSizesWritten.set(wsCwd, measured);
         void saveContextSizes(STATE_DIR, wsCwd, { ...prep.sizes }).catch(() => {});
       }
     }
@@ -7451,9 +8466,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         proc.claimed = true;
         proc.claimedAt = Date.now();
         this.processes.set(key2, proc);
+        this.thinkingBudgets.delete(options.sessionId); // a new process starts on its default
         this.publishProcesses();
         // Awaited: the write must precede the first prompt's (see sendInitialize).
         await this.sendInitialize(proc);
+        // The shield may have moved since `prepare` read it: a spawn can wait for memory.
+        void this.followShield(options.sessionId);
         // The spawn is where `liveMode` changes without a pick.
         this.publishPermissionMode(options.sessionId);
 
@@ -7567,7 +8585,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     try {
       const home = box.sshHost ? `${await homeAt(box)}/.claude` : this.claudeHome;
       const cwd = await farCwd(box, remoteCwdFor(box.sshHost ?? "", proc.cwd));
-      folded = await readTranscript(box, `${home}/projects/${projectDirName(cwd)}/${id}.jsonl`);
+      const path = `${home}/projects/${projectDirName(cwd)}/${id}.jsonl`;
+      // One at a time: a dsh start asks for every session whose Claude still runs, at once.
+      folded = await this.scheduleReads(() => foldScheduleCalls(box, path));
     } catch (error) {
       this.log("warn", `seed schedules ${id}: ${errorText(error)}`);
 
@@ -7608,13 +8628,13 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     try {
       const where = await this.transcriptLocation(cwd, claudeId);
 
-      // ponytail: the whole file is read, on this box only. A box over SSH keeps the stand-in;
+      // ponytail: read on this box only. A box over SSH keeps the stand-in;
       // read its tail there if a box's totals are ever seen to drift.
       if (where === undefined || where.box.sshHost !== undefined) {
         return;
       }
 
-      const state = costStateOf(await readFile(where.path, "utf8"));
+      const state = await costStateAt(where.path);
 
       if (state === undefined) {
         return;
@@ -8266,7 +9286,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     if (!agent) {
       this.log("warn", `wake: no agent for session ${sessionId}; reply waits for the next prompt`);
-      await note(`no agent (${how}, controller ${this.sessionController ? "up" : "missing"})`);
+      await this.noteNoAgent(note, sessionId, "no agent");
 
       return undefined;
     }
@@ -8274,8 +9294,24 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     return { agent, how };
   }
 
-  /** Drop processes idle past processIdleMs, then keep the live count under maxProcesses by
-   *  killing the longest-idle ones that are not mid-turn. Called before each spawn. */
+  /** Sessions whose wake has said that it waits for dsh's session controller. */
+  private readonly controllerAwaited = new Set<string>();
+
+  /** Trace a wake that found no agent. Until dsh mounts its session controller (a minute into a busy
+   *  boot) that is only a wait, tried again every two seconds: said once per session. */
+  private async noteNoAgent(
+    note: (line: string) => Promise<void>,
+    sessionId: string,
+    line: string,
+  ): Promise<void> {
+    if (this.sessionController) {
+      await note(line);
+    } else if (!this.controllerAwaited.has(sessionId)) {
+      this.controllerAwaited.add(sessionId);
+      await note("waiting for dsh's session controller");
+    }
+  }
+
   /** Live processes belonging to this mount; the registry is shared across mounts. */
   ownProcessCount(): number {
     let n = 0;
@@ -8312,13 +9348,19 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     this.hookRuns.delete(sessionId);
     this.sessionFallbacks.delete(sessionId);
     this.permissionAsks.delete(sessionId);
-    this.awaitingInput.delete(sessionId);
-    this.publishAwaiting();
+    this.inputSettled(sessionId);
   }
 
   /** The session id inside a registry key this adapter owns. */
   private ownSessionId(key: string): string {
     return key.slice(`${this.providerId}:`.length);
+  }
+
+  /** Whether Claude is in the middle of a turn that dsh has none open for, as after a restart until
+   *  the session is continued: its command may print nothing for minutes. Believed for as long as an
+   *  idle process is kept, so an end nobody saw does not keep it for good. */
+  private inOwnTurn(p: ClaudeProcess): boolean {
+    return p.turnOpen && Date.now() - p.lastUsed <= this.config.processIdleMs;
   }
 
   /**
@@ -8330,7 +9372,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    */
   workingFor(sessionId: string, p: ClaudeProcess): boolean {
     return (
-      this.liveTasksFor(sessionId).some((t) => t.endedAt === undefined) || p.schedules.pending()
+      this.liveTasksFor(sessionId).some((t) => t.endedAt === undefined) ||
+      p.schedules.pending() ||
+      this.inOwnTurn(p)
     );
   }
 
@@ -8399,7 +9443,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const candidates: Array<{ key: string; p: ClaudeProcess; working: boolean }> = [];
 
     for (const [key, p] of this.processes) {
-      if (key.startsWith(`${this.providerId}:`) && isSettled(p) && !p.claimed) {
+      if (
+        key.startsWith(`${this.providerId}:`) &&
+        isSettled(p) &&
+        !p.claimed &&
+        !this.inOwnTurn(p)
+      ) {
         candidates.push({ key, p, working: this.workingFor(this.ownSessionId(key), p) });
       }
     }
@@ -8425,6 +9474,38 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
   }
 
+  /** `messages` without a prompt that was stopped before it drew a reply. dsh lists it again beside
+   *  whatever comes next, and an aside or a terminal's turn must not start that work again. */
+  private withoutStopped(sessionId: string, messages: SessionOptions["messages"]) {
+    return dropSent(
+      dropSent(messages, this.takenBack.get(sessionId)),
+      this.processes.get(registryKey(this.providerId, sessionId))?.stoppedPrompt,
+    );
+  }
+
+  /** `messages` with what a Stop took back placed after the last reply, where the next prompt is
+   *  read from: Claude's own turn may have spoken before the Stop, and dsh logs that as a reply to
+   *  them. A turn dsh opened only to show Claude's output leaves them out, so it does not start the
+   *  stopped work. A message no longer in the session (rewound) stays gone. */
+  private withTakenBack(sessionId: string, messages: SessionOptions["messages"]) {
+    const keys = this.takenBack.get(sessionId);
+
+    if (!keys) {
+      return messages;
+    }
+
+    const rest = dropSent(messages, keys);
+
+    if (wakeOnlyTurn(rest, {})) {
+      return rest;
+    }
+
+    const back = (messages ?? []).filter((m) => !rest.includes(m));
+    const fresh = afterLastAssistant(rest).length;
+
+    return [...rest.slice(0, rest.length - fresh), ...back, ...rest.slice(rest.length - fresh)];
+  }
+
   /**
    * How this dsh request continues the session's Claude process, if at all:
    * - `relay`: parked on relayed tool call(s) and dsh brought every result: answer them, keep going.
@@ -8437,6 +9518,34 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   continuationFor(options: SessionOptions, forceFresh?: boolean): Continuation {
     const held = this.processes.get(registryKey(this.providerId, options.sessionId));
     const live = held?.alive && !forceFresh ? held : undefined;
+
+    // Output since the last dsh went down proves that turn's messages arrived. Without any, and
+    // without a hold's record of handing them over, the prompt may have been lost and goes again.
+    if (live?.cutTurn) {
+      live.cutTurn = false;
+
+      if (live.cutPromptHanded || live.hasTurnOutput()) {
+        const session = this.ctx?.sessions?.get?.(asSessionId(options.sessionId));
+
+        for (const key of keysOfTurnBefore(session?.snapshotEvents() ?? [])) {
+          live.sent.add(key);
+        }
+      }
+    }
+
+    // The prompt a Stop cut before any reply is Claude's already. With nothing beside it, dsh is
+    // running that same turn again, and it goes out.
+    if (live?.stoppedPrompt) {
+      const filter = { sent: live.stoppedPrompt };
+      live.stoppedPrompt = undefined;
+
+      if (hasPendingInput(options.messages, filter) || wakeOnlyTurn(options.messages, filter)) {
+        for (const key of filter.sent) {
+          live.sent.add(key);
+        }
+      }
+    }
+
     const fresh = afterLastAssistant(options.messages);
 
     const onlySent =
@@ -8459,8 +9568,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return { mode: "steer", proc: live, options };
     }
 
-    const messages =
-      (held?.sent.size ?? 0) > 0 ? dropSent(options.messages, held?.sent) : options.messages;
+    const messages = this.withTakenBack(
+      options.sessionId,
+      (held?.sent.size ?? 0) > 0 ? dropSent(options.messages, held?.sent) : options.messages,
+    );
 
     // A fresh turn: a steer flag left by the last turn's final tool call would park this one at
     // its first tool result for nothing, and re-read the batch after the last assistant message.
@@ -8752,6 +9863,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       });
     }
 
+    trackPrompt(
+      proc,
+      prep.promptId,
+      new Set(afterLastAssistant(cont.options.messages).flatMap((m) => steerKey(m) ?? [])),
+    );
+    this.takenBack.delete(cont.options.sessionId);
     proc.promptSentAt = Date.now();
     notifier.cancel(cont.options.sessionId);
     // The guess was for the prompt that just went out; the result that follows brings a new one,
@@ -8772,8 +9889,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * silence is the person's, and stepping away for an hour killed Claude along with the dialog. Shortly before the kill (60 s, or half the
    * timeout when it is under 120 s) a warning event is queued on the process so the turn loop draws
    * a countdown row; `warn: false` skips that for the aux stream, whose loop has no reasoning lane.
+   * A wait longer than a timer holds is cut to the longest one that fits.
    */
-  armIdle(key: string, proc: IdleTarget, warn = true, timeoutMs = this.config.idleTimeoutMs): void {
+  armIdle(key: string, proc: IdleTarget, warn = true, waitMs = this.config.idleTimeoutMs): void {
+    const timeoutMs = Math.min(waitMs, TIMER_MAX_MS);
     const warnMs = timeoutMs < 120_000 ? Math.round(timeoutMs / 2) : 60_000;
     this.clearIdle(key);
     const deadline = Date.now() + timeoutMs;
@@ -8827,7 +9946,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     this.idleKillTimers.delete(key);
     this.idleWarnTimers.delete(key);
     this.idleTargets.delete(key);
-    this.idleDeadlineMap.set(key, null);
+    this.idleDeadlineMap.delete(key); // a side call's key is never used again
     this.publishIdle(key);
   }
 
@@ -8856,7 +9975,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     const host = this.hostLabelFor(options.sessionId);
 
-    if (!denyCliFlag(this.config.command, host, flag)) {
+    if (!denyCliFlag(this.commandFor(host), host, flag)) {
       return false;
     }
 
@@ -8866,18 +9985,106 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   }
 
   /** Ask the CLI to stop what it is running; it answers with a result and stays alive. False when
-   *  the request could not be written. */
-  private interruptCli(proc: ClaudeProcess): boolean {
+   *  the request could not be written. With `over`, the CLI has already sent its turn's result: an
+   *  idle CLI answers an interrupt with no result at all (probed on 2.1.355), so none is owed, and
+   *  waiting for one swallowed the next background reply's wake. */
+  private interruptCli(proc: ClaudeProcess, over = false): boolean {
     noteInterrupt(proc);
 
     if (!proc.write(interruptLine(`interrupt-${randomUUID()}`))) {
       return false;
     }
 
-    proc.interruptOwed = true;
-    proc.interruptMark = proc.queue.lines.length;
+    if (!over) {
+      proc.interruptOwed = true;
+      proc.interruptMark = proc.queue.lines.length;
+    }
 
     return true;
+  }
+
+  /** On a Stop: ask the CLI for this turn's prompt back when Claude has not begun it. An interrupt
+   *  stops only what runs, so a prompt just written, or behind a turn of Claude's own, outlived it
+   *  and was answered after the Stop (probed on 2.1.250 and 2.1.357). Given up by the CLI, its
+   *  messages go out with the next prompt. Nothing happens on a CLI that keeps the prompt: the
+   *  interrupt then ends it like any other. */
+  private takeBackPrompt(sessionId: string, proc: ClaudeProcess): void {
+    const { promptId, promptKeys } = proc;
+
+    if (!promptId || proc.promptStarted) {
+      return;
+    }
+
+    proc.onPromptDropped = () => {
+      proc.stoppedPrompt = undefined;
+      this.takenBack.set(sessionId, promptKeys);
+
+      // With no turn of its own running, the CLI has nothing left to end and sends no result: the
+      // next prompt would wait out the whole grace for one. A turn of its own that has yet to print
+      // anything ends within this time.
+      setTimeout(() => {
+        if (proc.promptId === promptId && !proc.turnOpen) {
+          proc.interruptOwed = false;
+        }
+      }, NO_RESULT_MS).unref?.();
+    };
+
+    void this.control(proc, { subtype: "cancel_async_message", message_uuid: promptId }, 5000);
+  }
+
+  /** The finish a step sends: a failure after text is held for the turn's end (`failed-step.ts`). A
+   *  refusal reported as a failure is not: that text is never to be shown to a model. */
+  private finishOf(options: SessionOptions, tr: Translator, reason: FinishReason): FinishReason {
+    let rule: RetryRule | undefined;
+    let waiting: number | undefined;
+
+    try {
+      if (reason.kind === "error") {
+        rule = this.ctx?.llm?.providerRetryPolicy?.(options.provider);
+        waiting = this.ctx?.agents?.get?.(asSessionId(options.sessionId))?.inbox?.nextStep.length;
+      }
+    } catch {
+      // The mount was taken away while the turn ran: with neither, the failure goes out as it is.
+      rule = undefined;
+    }
+
+    return endStep(reason, {
+      sessionId: options.sessionId,
+      saidText: tr.saidText && !tr.refusalEnded,
+      waiting,
+      rule,
+    });
+  }
+
+  /** Pass a Stop on to Claude while dsh runs a tool for a turn Claude began on its own: no step reads
+   *  then, so `onAbort` is not there to hear it. In a prompt's own turn nothing is sent: Claude waits
+   *  for the tool's answer, and the next message brings it. A CLI that does not report where the
+   *  prompt stands counts as in the prompt's turn. */
+  private stopDuringTool({ sessionId, signal }: SessionOptions, proc: ClaudeProcess): void {
+    const onStop = () => {
+      const own = proc.promptId === undefined || proc.promptQueued;
+
+      if (!own || proc.relays.size === 0 || abortKind(signal) === "disposed") {
+        return;
+      }
+
+      // Stopped stays stopped: this turn left a wait standing that a prompt would have ended.
+      this.currentLimitWaits().clear(sessionId);
+      this.takeBackPrompt(sessionId, proc);
+
+      if (!this.interruptCli(proc)) {
+        return;
+      }
+
+      // Given up by the CLI, the prompt goes out with the next one (`takeBackPrompt`).
+      proc.stoppedPrompt = proc.promptId === undefined ? undefined : proc.promptKeys;
+      // The CLI hangs up on the calls as it stops, and that settles them. Left here, the next
+      // message would go out as their answer.
+      proc.relays.clear();
+      this.publishAsides(sessionId);
+    };
+
+    signal?.addEventListener("abort", onStop, { once: true });
   }
 
   /** Why a turn that neither finished nor parked ended. */
@@ -8921,6 +10128,16 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   async *turn(options: SessionOptions, forceFresh?: boolean): AsyncGenerator<StreamChunk> {
     this.compactQueued.delete(options.sessionId);
 
+    if (options.signal) {
+      this.turnSignals.set(options.sessionId, options.signal);
+    }
+
+    // Before anything reads the session's process: what this turn sends depends on what the Claude
+    // from before a restart already has, and that one is not registered until it is picked up.
+    if (this.pickingUp) {
+      await this.pickedUp(this.pickingUp, options.signal);
+    }
+
     const asides = sideQuestionsIn(options.messages).filter(
       (a) => a.message.source?.rpcId === undefined || !this.asked.has(a.message.source.rpcId),
     );
@@ -8953,7 +10170,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // Nothing else was typed and no step is waiting on us: the aside is the whole turn.
       const midTurn = held?.alive === true && (held.relays.size > 0 || held.parked !== undefined);
 
-      if (!midTurn && !hasPendingInput(messages, { sent: held?.sent })) {
+      const typed = this.withoutStopped(options.sessionId, messages);
+
+      if (!midTurn && !hasPendingInput(typed, { sent: held?.sent })) {
         yield* new Translator({ toolActivity: false }).wholeBlock(
           "text",
           `Asked as a side question. The answer opens in the ✻ aside bubble.`,
@@ -8976,7 +10195,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       options = { ...options, messages };
       yield* this.streamMirror(options.sessionId, stream);
 
-      if (!typedAfterMirror(messages)) {
+      if (!typedAfterMirror(this.withoutStopped(options.sessionId, messages))) {
         yield { type: "finish", reason: { kind: "stop" } };
         setTimeout(() => void this.pumpMirror(options.sessionId), 1000).unref?.();
 
@@ -9000,7 +10219,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         mirrorReply(flight.turn, this.config.toolTextLimit),
       );
 
-      if (!typedAfterMirror(messages)) {
+      if (!typedAfterMirror(this.withoutStopped(options.sessionId, messages))) {
         yield { type: "finish", reason: { kind: "stop" } };
         // The next exchange, once dsh has closed this turn: a followup sent while it closes would
         // ride in as a steer. ponytail: a fixed second stands in for a turn/end hook dsh does not
@@ -9011,8 +10230,23 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       }
     }
 
+    // First of all, the CLI's answer to the last Stop: it says whether that prompt was taken back,
+    // which decides what this one carries. A step that answers a relayed call has no Stop behind it.
+    const last = this.processes.get(registryKey(this.providerId, options.sessionId));
+
+    if (!last?.relays.size) {
+      await stopSettled(last, options.signal);
+    }
+
     const cont = this.continuationFor(options, forceFresh);
     options = cont.options;
+
+    const goingOn = cont.mode === "prompt" ? this.childrenGoingOn(options) : [];
+
+    if (goingOn.length > 0) {
+      options = cont.options = withChildrenLine(options, goingOn);
+    }
+
     // The usage this request reports is what dsh prices next, so a compaction before it is spent.
     this.compactedSinceRequest.delete(options.sessionId);
 
@@ -9182,6 +10416,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const tr = new Translator({
       toolActivity: this.config.toolActivity,
       continueAfterLimit: this.config.continueAfterLimit,
+      throttleDelay: () => this.currentLimitWaits().throttleDelay(options.sessionId),
       refusalAsFailure: this.config.refusalAsFailure,
       timeZone: clientTimeZone(options.messages),
       toolTextLimit: this.config.toolTextLimit,
@@ -9484,6 +10719,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       cont.mode === "prompt" &&
       wakeOnlyTurn(options.messages, { drops: prep.drops, copies: prep.copies });
 
+    // Whether the CLI has something of this step's to stop: a new prompt is not with it yet.
+    let opened = cont.mode !== "prompt" || wakeOnly;
+
     const onAbort = () => {
       // A dsh shutdown in keeper mode: leave Claude alone. It finishes the turn into the keeper's
       // buffer and the next boot drains it (2026-09-05: the interrupt here cancelled the reply that
@@ -9508,13 +10746,41 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // Ask the CLI to stop; it answers with a result and stays alive for the next turn. Kill only
       // if it does not.
       tr.aborting = true;
-      // Any abort but dsh's own shutdown is a person's Stop; only a kill below makes it matter.
+      // Any abort but dsh's own shutdown is a person's Stop.
       const byPerson = kind !== "disposed";
 
-      if (!this.interruptCli(proc)) {
+      if (byPerson) {
+        // Stopped stays stopped: a usage reset does not start the session again.
+        this.currentLimitWaits().clear(options.sessionId);
+      }
+
+      // No turn of this step's is running: its prompt has not gone out, or its result was read, or
+      // that result is queued behind the ones the turn still has to skip.
+      const over = !opened || tr.finished || (proc.countStaleResults?.() ?? 0) > proc.staleResults;
+
+      // Claude has yet to start, so it has read nothing and hears no interrupt: call the start off
+      // and give the prompt out with the next one.
+      if (proc.starting) {
+        if (proc.promptKeys.size > 0) {
+          this.takenBack.set(options.sessionId, proc.promptKeys);
+        }
+
         proc.stoppedByPerson = byPerson;
 
         return proc.kill();
+      }
+
+      this.takeBackPrompt(options.sessionId, proc);
+
+      if (!this.interruptCli(proc, over)) {
+        proc.stoppedByPerson = byPerson;
+
+        return proc.kill();
+      }
+
+      // From the write on, the prompt is Claude's; one held back by this Stop goes out next time.
+      if (cont.mode === "prompt" && opened && !wakeOnly) {
+        proc.stoppedPrompt = proc.promptKeys;
       }
 
       // A process that ignores the interrupt is killed after a grace period, except under a keeper:
@@ -9540,7 +10806,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     };
 
     options.signal?.addEventListener("abort", onAbort, { once: true });
+
+    // Stopped during the waits above, before there was a listener to hear it.
+    if (options.signal?.aborted && opened) {
+      onAbort();
+    }
+
     proc.busy = true;
+    proc.turnsRead++;
     this.publishProcesses();
 
     if (cont.mode === "prompt") {
@@ -9549,7 +10822,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     proc.claimed = false;
     proc.lastUsed = Date.now();
-    this.clearLimitWait(options.sessionId); // a prompt (or our own notice) supersedes the wait
+    // A prompt, our own notice too, takes the place of the wait. A turn that only shows what Claude
+    // wrote by itself does not: it may have nothing to show and end at once.
+    const waits = this.currentLimitWaits();
+    const waitedUntil = wakeOnly ? waits.until(options.sessionId) : waits.clear(options.sessionId);
+    this.childrenNamed(options.sessionId, goingOn);
     markBusy(options.sessionId, true, join(this.stateDir, "busy.json")).catch((cause: unknown) =>
       this.log("warn", `busy.json: ${errorText(cause)}`),
     );
@@ -9585,6 +10862,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return summary;
     };
 
+    /** The event's chunks, with the finish of a failed turn put as `finishOf` says. */
+    const translated = (event: ClaudeEvent) =>
+      tr
+        .translate(event)
+        .map((c) =>
+          c.type === "finish" ? { ...c, reason: this.finishOf(options, tr, c.reason) } : c,
+        );
+
     const dispatch = async function* (event: ClaudeEvent) {
       if (event.type === "idle_warning") {
         yield* tr.wholeBlock(
@@ -9617,23 +10902,49 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         return "continue";
       }
 
+      // The stopped prompt was given up before Claude began it: no result may follow.
+      if (
+        event.type === "command_lifecycle" &&
+        event.state === "cancelled" &&
+        event.command_uuid === proc.promptId &&
+        tr.aborting
+      ) {
+        return "ended";
+      }
+
       if (isStaleResume(event) && proc.resuming && !forceFresh) {
         return "retry";
       }
 
-      if (event.type === "result" && proc.staleResults > 0) {
-        // End of a turn Claude ran on its own between prompts (see ClaudeProcess.countStaleResults).
+      const stale = proc.staleResults > 0;
+
+      // After a Stop the next result ends the step, whichever turn it stopped.
+      if (
+        event.type === "result" &&
+        (stale || (!tr.aborting && proc.promptQueued && event.origin))
+      ) {
+        // End of a turn Claude ran on its own, before the prompt was written (see
+        // ClaudeProcess.countStaleResults) or ahead of answering it (see ClaudeProcess.promptQueued).
         // Its text already streamed into this step. On a wake-only turn the last one ends the
         // turn; under a real prompt, draw a rule and keep reading for the real reply.
-        proc.staleResults--;
+        if (stale) {
+          proc.staleResults--;
+        }
 
         if (wakeOnly && proc.staleResults === 0) {
-          yield* tr.translate(event);
+          yield* translated(event);
 
           return "finished";
         }
 
-        yield* tr.wholeBlock("text", "\n\n---\n\n");
+        // Its first chunk was not the reply's.
+        firstChunkAt = 0;
+        yield* tr.drawFailureText();
+
+        // A leftover task's notice can end without a word from Claude: nothing to set apart.
+        if (event.num_turns !== 0) {
+          yield* tr.wholeBlock("text", "\n\n---\n\n");
+        }
 
         return "continue";
       }
@@ -9642,7 +10953,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         firstChunkAt = Date.now();
       }
 
-      yield* tr.translate(event);
+      yield* translated(event);
 
       // The CLI's compaction summary never rides the stream; it is in the transcript by the time
       // the boundary frame lands, or a moment after. Folded under the ✓ line the way dsh's own
@@ -9867,6 +11178,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     try {
       // A relay dsh never answered would otherwise hand its figures to the next turn.
       if (cont.mode === "prompt") {
+        trackPrompt(proc, undefined);
         this.liveTurn.delete(options.sessionId);
         hub.flush(`live-turn:${options.sessionId}`, {
           kind: "live-turn",
@@ -9901,6 +11213,21 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         await this.reconnectIfStale(proc, options.sessionId);
       }
 
+      // Stopped before the prompt went out (the process was still starting or reconnecting). An
+      // abort that came before the listener above was added fires nothing, so the prompt used to be
+      // written all the same: Claude began a turn nobody wanted and the process was then killed.
+      // A dsh shutdown is not a Stop: its prompt still goes out for the next boot to pick up.
+      const stopped = options.signal?.aborted && abortKind(options.signal) !== "disposed";
+
+      if (stopped && cont.mode === "prompt" && !wakeOnly) {
+        outcome = "finished";
+        yield { type: "finish", reason: this.endReason(proc, options, false) };
+
+        return;
+      }
+
+      opened = true;
+
       if (!wakeOnly) {
         await this.openTurn(cont, proc, prep);
       }
@@ -9933,8 +11260,16 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         break;
       }
 
-      if (tr.limitResetAt !== undefined && this.config.continueAfterLimit) {
-        this.armLimitWait(options.sessionId, tr.limitResetAt);
+      const refused = tr.limitResetAt !== undefined || tr.limitRefused;
+
+      if (refused && !tr.aborting && this.config.continueAfterLimit) {
+        this.currentLimitWaits().refused(options.sessionId, tr.limitResetAt, waitedUntil);
+      } else if (!refused && tr.throttled) {
+        if (!tr.aborting && this.config.continueAfterLimit) {
+          this.currentLimitWaits().throttled(options.sessionId);
+        }
+      } else if (!refused && outcome === "finished") {
+        this.currentLimitWaits().answered(options.sessionId);
       }
 
       // What this step spent, once, just before the chunk that closes it. A step that streamed
@@ -9944,6 +11279,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       }
 
       if (outcome === "relayed") {
+        this.stopDuringTool(options, proc);
         yield { type: "finish", reason: { kind: "tool-calls" } };
       } else if (outcome === "parked") {
         yield { type: "finish", reason: { kind: "stop" } };
@@ -9969,7 +11305,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
           await rememberStarted(prep.session.id, false);
         }
       } else {
-        yield { type: "finish", reason: this.endReason(proc, options, proc.idleKilled) };
+        const reason = this.endReason(proc, options, proc.idleKilled);
+        yield { type: "finish", reason: this.finishOf(options, tr, reason) };
       }
     } finally {
       // The step is over, whichever way it ended, and dsh writes step/end the moment this
@@ -10011,9 +11348,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       // Backstop: the clears above run when a decision settles, which needs the answerer to honour
       // the abort. A stranded controller is harmless; a stranded awaiting entry announces a prompt
       // that no longer exists, on every reload.
-      this.awaitingInput.delete(options.sessionId);
-      this.publishAwaiting();
+      this.inputSettled(options.sessionId);
       proc.busy = false;
+      proc.dropStoppedTail?.();
       this.publishProcesses();
       proc.lastUsed = Date.now();
       void this.watchTranscript(options.sessionId, prep.cwd, prep.session?.id);
@@ -10037,11 +11374,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
           `kept busy ${options.sessionId}: the step died after a hot reload replaced this instance`,
         );
         void this.resumeAfterReload(options.sessionId);
-      } else {
-        markBusy(options.sessionId, false, join(this.stateDir, "busy.json")).catch(
-          (cause: unknown) => this.log("warn", `busy.json: ${errorText(cause)}`),
-        );
+      } else if (isSettled(proc) || !this.turnSignals.has(options.sessionId)) {
+        this.markIdle(options.sessionId);
       }
+      // Else dsh runs a tool for this turn (a `job_output` can wait for an hour) and calls again
+      // with its result: the turn goes on, and `turn/end` clears the mark.
 
       if (outcome === "retry" || outcome === "ended") {
         // A dsh shutdown ends the stream with a "disposed" abort; in keeper mode the process must
@@ -10130,32 +11467,137 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
   }
 
-  /** A usage limit ended the session's turn: once it resets (plus a grace), drop the continue
-   *  notice through the same path a restart uses. Persisted so a restart re-arms it. */
-  armLimitWait(sessionId: string, resetAt: number, atLeastMs = 0) {
-    const log = join(this.stateDir, "resume.log");
-    const delay = Math.max(resetAt - Date.now() + LIMIT_GRACE_MS, atLeastMs, 0);
-    const old = this.limitTimers.get(sessionId);
+  /** The subagents that go on by themselves, when a prompt came before this lead's own notice after a
+   *  usage limit, or after the API throttled them and not their lead. The first thing a lead hears
+   *  then is that they failed, and it would hand out their work again. */
+  private childrenGoingOn(options: SessionOptions): Array<string> {
+    const { sessionId } = options;
+    const waits = this.currentLimitWaits();
 
-    if (old) {
-      clearTimeout(old);
+    if (wakeOnlyTurn(options.messages)) {
+      return [];
     }
 
-    const timer = setTimeout(() => {
-      this.limitTimers.delete(sessionId);
-      saveLimitWait(this.stateDir, sessionId, undefined).catch(() => {});
-      this.continueAfterLimit(sessionId).catch((cause: unknown) =>
-        trace(log, `limit wait ${sessionId}: ${errorText(cause)}`),
-      );
-    }, delay);
+    const inLine = waits.childrenInLine(sessionId);
 
-    timer.unref?.();
-    this.limitTimers.set(sessionId, timer);
-    saveLimitWait(this.stateDir, sessionId, resetAt).catch(() => {});
-    void trace(
-      log,
-      `limit wait ${sessionId}: armed for ${new Date(resetAt).toISOString()} (+${Math.round(delay / 1000)}s)`,
-    );
+    if (waits.until(sessionId) === undefined) {
+      return inLine;
+    }
+
+    const continued = ClaudeCodeAdapter.continuedChildren.get(sessionId) ?? [];
+
+    return [...new Set([...continued, ...inLine])];
+  }
+
+  /** The lead's prompt is on its way with `childIds` named, so no later notice names them again. Not
+   *  sooner: a prompt that found no Claude goes out a second time and has to name them too. */
+  private childrenNamed(leadId: string, childIds: ReadonlyArray<string>): void {
+    const continued = ClaudeCodeAdapter.continuedChildren.get(leadId);
+    const waits = this.currentLimitWaits();
+
+    for (const id of childIds) {
+      continued?.delete(id);
+      waits.name(id);
+    }
+
+    if (continued?.size === 0) {
+      ClaudeCodeAdapter.continuedChildren.delete(leadId);
+    }
+  }
+
+  /** The waits of the instance mounted now. A step can outlive a reload, and a wait armed on the
+   *  replaced instance would never end. */
+  private currentLimitWaits(): LimitWaits {
+    return (mountedInstance(this.providerId) ?? this).limitWaits;
+  }
+
+  /** What the waits for a usage reset ask of this adapter (`LimitWaits`). */
+  private limitHost(): LimitHost {
+    return {
+      active: () => this.scopeActive(),
+      elsewhere: (sessionId) => {
+        const provider = this.sessionProvider(sessionId);
+
+        return (
+          provider !== undefined &&
+          provider !== this.providerId &&
+          mountedInstance(provider) !== undefined
+        );
+      },
+      parentOf: async (sessionId) => (await this.subagentLink(sessionId))?.parentId,
+      proceed: (sessionId, holds) => this.continueAfterLimit(sessionId, undefined, holds),
+      standing: async (sessionId, model, near) =>
+        limitStanding(
+          await this.usageForLimit(sessionId),
+          this.limitModel(sessionId) ?? model,
+          near,
+        ),
+      modelOf: (sessionId) => this.limitModel(sessionId),
+      save: (sessionId, wait) => {
+        saveLimitWait(this.stateDir, sessionId, wait).catch(() => {});
+      },
+      note: (line) => {
+        void trace(join(this.stateDir, "resume.log"), `limit wait ${line}`);
+      },
+    };
+  }
+
+  /** The plan usage of the box a session runs on, read at most once a minute for all of them. */
+  usageForLimit(sessionId: string): Promise<UsageReply> {
+    const host = this.hostLabelFor(sessionId);
+    const kept = this.limitUsage.get(host ?? "");
+
+    // Either way round: a clock set back must not keep an old answer.
+    if (kept && Math.abs(Date.now() - kept.at) < 60_000) {
+      return kept.reply;
+    }
+
+    const read = () => readUsage(fetch, this.config.configDir ? this.claudeHome : undefined, host);
+
+    const reply = read().then(async (first) => {
+      if (first.ok || !first.ranOut) {
+        return first;
+      }
+
+      // Nobody works while all wait, so nobody else renews it.
+      const renewed = await this.renewLogin(sessionId);
+      void trace(join(this.stateDir, "resume.log"), `login ran out, renewed=${renewed}`);
+
+      return read();
+    });
+
+    this.limitUsage.set(host ?? "", { at: Date.now(), reply });
+
+    return reply;
+  }
+
+  /** Have Claude renew the login of the box this session runs on. */
+  private async renewLogin(sessionId: string): Promise<boolean> {
+    try {
+      const cwd = this.sessionCwd(sessionId);
+      const aux = await auxCwd();
+      // Never with the token the panel stored: it is not the login that ran out, and a router must
+      // not get it.
+      const spawn = this.spawner(undefined, undefined, undefined, true);
+
+      // A remote workspace's directory is what sends the spawner to its box.
+      return await renewLogin((args) =>
+        spawn(this.config.command, args, cwd && remoteWorkspaceFor(cwd) ? cwd : aux),
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  /** The model the session's next request runs on; undefined when dsh has not loaded it. */
+  private limitModel(sessionId: string): string | undefined {
+    try {
+      const routes = this.sessionRoutes(sessionId);
+
+      return routes?.picked?.model ?? routes?.ran?.model;
+    } catch {
+      return undefined;
+    }
   }
 
   /** The wait fired. Two things may have changed meanwhile: the session may have been rerouted
@@ -10164,14 +11606,30 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    *  before the notice goes out; a probe that cannot answer lets the wake try. Extra usage turned
    *  on meanwhile needs no detection: a prompt cancels the wait, and once Claude runs, its own
    *  rate_limit_event says whether credits cover the overflow. */
-  async continueAfterLimit(sessionId: string, probe = readUsage) {
+  async continueAfterLimit(
+    sessionId: string,
+    probe: () => Promise<UsageReply> = () => this.usageForLimit(sessionId),
+    holds: () => boolean = () => true,
+  ): Promise<LimitOutcome> {
     const log = join(this.stateDir, "resume.log");
+
+    if (!this.config.continueAfterLimit || this.isArchived(sessionId)) {
+      await trace(log, `limit wait ${sessionId}: switched off or archived, notice dropped`);
+
+      return "gone";
+    }
+
+    // After a restart dsh has not loaded the session yet, and only then says where it runs now.
+    if (this.sessionProvider(sessionId) === undefined) {
+      await this.agentFor(sessionId);
+    }
+
     const provider = this.sessionProvider(sessionId);
 
     if (provider !== undefined && provider !== this.providerId) {
       await trace(log, `limit wait ${sessionId}: session now on ${provider}, notice dropped`);
 
-      return;
+      return "gone";
     }
 
     // The box may have been switched to a router meanwhile. The wake's turn would run there, and
@@ -10179,24 +11637,59 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // since nothing says when the router goes off again.
     if ((await this.route().catch((): Route => ({ state: "unknown" }))).state === "routed") {
       await trace(log, `limit wait ${sessionId}: box is routed now, notice dropped`);
-      this.clearLimitWait(sessionId);
 
-      return;
+      return "gone";
     }
 
-    const reply = await probe(fetch, this.config.configDir ? this.claudeHome : undefined);
-    const until = stillLimitedUntil(reply);
+    const usage = await probe();
+
+    // A message was typed and answered while the figures were read.
+    if (!holds()) {
+      return "gone";
+    }
+
+    // Before the reset only figures that show room let it go on: a failed reading does not, nor does
+    // extra usage, which would spend money nobody asked for. A wait without a printed reset has no
+    // such time, so with extra usage on a window that is still full holds it.
+    const near = this.limitWaits.near(sessionId);
+    const model = this.limitModel(sessionId);
+    const standing = limitStanding(usage, model, near);
+
+    const full = () =>
+      usage.ok && stillLimitedUntil({ ...usage, extraUsage: undefined }, Date.now(), model);
+
+    const held = standing === "unknown" ? (near?.resetAt ?? (full() || undefined)) : standing;
+    const until = held === "open" ? undefined : held;
 
     if (until !== undefined) {
       await trace(log, `limit wait ${sessionId}: still at the cap, re-armed`);
-      this.armLimitWait(sessionId, until);
+      this.limitWaits.arm(sessionId, until);
 
-      return;
+      return "waits";
     }
 
     const proc = this.processes.get(registryKey(this.providerId, sessionId));
-    const sent = await this.wake(sessionId, proc, LIMIT_TEXT);
+
+    if (proc?.busy) {
+      return "busy";
+    }
+
+    const throttled = this.limitWaits.isThrottled(sessionId);
+
+    /** The session's log, read only for a throttled turn. */
+    const events = () => this.ctx?.sessions?.get?.(asSessionId(sessionId))?.snapshotEvents() ?? [];
+
+    // dsh or another plugin tried the turn again meanwhile, on this model or another.
+    if (throttled && !lastTurnFailed(events())) {
+      await trace(log, `limit wait ${sessionId}: went on without us, notice dropped`);
+
+      return "gone";
+    }
+
+    const sent = await this.wake(sessionId, proc, throttled ? THROTTLE_TEXT : LIMIT_TEXT);
     await trace(log, `limit wait ${sessionId}: fired, notice ${sent ? "sent" : "not sent"}`);
+
+    return sent ? "sent" : "unsent";
   }
 
   /** The provider a session runs on, resolved the way dsh's session controller does: the newest
@@ -10252,19 +11745,6 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       picked: pendingSelection(session.snapshotEvents()),
       ran: session.requestHeader()?.config,
     };
-  }
-
-  /** Cancel and forget a session's limit-wait timer, if any, so a usage reset does not fire it twice. */
-  clearLimitWait(sessionId: string) {
-    const timer = this.limitTimers.get(sessionId);
-
-    if (!timer) {
-      return;
-    }
-
-    clearTimeout(timer);
-    this.limitTimers.delete(sessionId);
-    saveLimitWait(this.stateDir, sessionId, undefined).catch(() => {});
   }
 
   /** Claude Code's summary for the compaction whose boundary reported `preTokens`, read from the
@@ -10525,6 +12005,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     };
 
     proc.busy = true;
+    proc.turnsRead++;
     this.publishProcesses();
     proc.compacting = true;
     proc.lastUsed = Date.now();
@@ -10639,7 +12120,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     const { agent, how } = found;
 
-    if (text === RESTART_TEXT || text === RELOAD_TEXT) {
+    if (text === RESTART_TEXT || text === RELOAD_TEXT || isLimitNotice(text)) {
       // A notice from a previous boot or reload may still sit in the durable inbox: do not stack
       // another (the old instance's idle wake and the new one's takeover can both reach here).
       try {
@@ -10647,13 +12128,19 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
         if (
           session &&
-          hasPendingNotice(session.snapshotEvents(), "dsh-oh-my-claude", [
-            RESTART_TEXT,
-            RECONNECT_TEXT,
-            RELOAD_TEXT,
-          ])
+          // Only a notice that continues the session holds this one back, not one that merely shows
+          // output or names lost jobs.
+          hasPendingNotice(session.snapshotEvents(), "", CONTINUATIONS)
         ) {
-          await trace(`wake ${sessionId}: restart notice already pending, not stacking another`);
+          const again = startQueuedNotice(agent);
+
+          if (again) {
+            this.markWaiting(sessionId);
+          }
+
+          await trace(
+            `wake ${sessionId}: restart notice already pending, ${again ? "sent again" : "not stacking another"}`,
+          );
 
           return true;
         }
@@ -10665,10 +12152,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     // Subagents this process already continued through this session: its notice names them once.
-    const continued =
-      text === RESTART_TEXT || text === RECONNECT_TEXT || text === RELOAD_TEXT
-        ? ClaudeCodeAdapter.continuedChildren.get(sessionId)
-        : undefined;
+    const continued = isContinuation(text)
+      ? ClaudeCodeAdapter.continuedChildren.get(sessionId)
+      : undefined;
 
     const extra = continued?.size ? childrenContinuedText([...continued]) : finished;
 
@@ -10700,6 +12186,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       });
 
       agent.followup(notice);
+
+      if (isContinuation(text)) {
+        this.markWaiting(sessionId);
+      }
 
       if (text === WAKE_TEXT || text === RECONNECT_TEXT) {
         const ids = ClaudeCodeAdapter.drainNotices.get(sessionId) ?? new Set<string>();
@@ -10795,9 +12285,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** The parent of a subagent's session, and whether a restart notice already waits in its inbox;
    *  undefined for any other session (a fork carries a parent too, but dsh resumes it like any
    *  root). Read from the live session when dsh holds it, else from the log without loading it. */
-  async subagentLink(
-    sessionId: string,
-  ): Promise<{ parentId: string; noticePending: boolean } | undefined> {
+  async subagentLink(sessionId: string): Promise<SubagentLink | undefined> {
     try {
       const live = this.ctx?.sessions?.get?.(asSessionId(sessionId));
 
@@ -10832,14 +12320,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    *  message (the finished-task line beside a wake notice). */
   async wakeThroughParent(
     sessionId: string,
-    child: { parentId: string; noticePending: boolean },
+    child: SubagentLink,
     text: string,
     extra?: string,
   ): Promise<boolean> {
     const note = (line: string) =>
       trace(join(this.stateDir, "resume.log"), `wake ${sessionId}: ${line}`);
 
-    const continuation = text === RESTART_TEXT || text === RECONNECT_TEXT || text === RELOAD_TEXT;
+    const continuation = isContinuation(text);
     const waking = ClaudeCodeAdapter.wokeThroughParent;
 
     if (waking.has(sessionId)) {
@@ -10848,7 +12336,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return true;
     }
 
-    if (continuation && child.noticePending) {
+    // A subagent that is not at work does not start for what an earlier dsh queued. The message sent
+    // now starts it, and dsh hands it both in one turn.
+    const running = this.ctx?.agents?.get?.(asSessionId(sessionId))?.status === "running";
+
+    if (continuation && child.noticePending && running) {
       await note("restart notice already pending, not stacking another");
 
       return true;
@@ -10856,8 +12348,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     // Claimed before the first await: a second wake in the same moment stops at the check above.
     waking.add(sessionId);
+    // Read before the send: the turn it starts ends the wait that knows.
+    const named = this.currentLimitWaits().isNamed(sessionId);
     const blocks = extra ? [text, extra] : [text];
     const sent = await this.sendThroughParent(sessionId, child.parentId, blocks, note);
+
+    if (sent && continuation) {
+      this.markWaiting(sessionId);
+    }
 
     if (!sent) {
       waking.delete(sessionId);
@@ -10868,7 +12366,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // By now the child's turn has started; a later wake is a new one.
     setTimeout(() => waking.delete(sessionId), WAKE_THROUGH_PARENT_HOLD_MS).unref?.();
 
-    if (continuation) {
+    if (continuation && !named) {
       const set = ClaudeCodeAdapter.continuedChildren.get(child.parentId) ?? new Set<string>();
       ClaudeCodeAdapter.continuedChildren.set(child.parentId, set.add(sessionId));
     }
@@ -10912,7 +12410,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     if (!parent) {
-      await note(`no agent for parent ${parentId}`);
+      await this.noteNoAgent(note, sessionId, `no agent for parent ${parentId}`);
 
       return false;
     }
@@ -11015,12 +12513,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
           ? "plan"
           : "approval";
 
-    this.awaitingInput.set(options.sessionId, {
-      kind: awaitKind,
-      id: requestId,
-      since: Date.now(),
-    });
-    this.publishAwaiting();
+    this.inputOpened(options.sessionId, awaitKind, requestId);
     this.notifyLater(options.sessionId, awaitKind, {
       requestId,
       tool: toolName,
@@ -11039,6 +12532,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     // Decide asynchronously so the stream keeps flowing while the user thinks; the CLI waits on stdin.
     const reply = (line: string) => {
+      if (leftForNextBoot(options.signal, proc)) {
+        return;
+      }
+
       if (!proc.write(line)) {
         this.log("warn", `control response for ${toolName} dropped: claude process already exited`);
       }
@@ -11058,12 +12555,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       .catch((cause: unknown) => reply(controlErrorLine(requestId, errorText(cause))))
       .finally(() => {
         pending.delete(requestId);
-        const held = this.awaitingInput.get(options.sessionId);
-
-        if (held?.id === requestId) {
-          this.awaitingInput.delete(options.sessionId);
-          this.publishAwaiting();
-        }
+        this.inputSettled(options.sessionId, requestId);
       });
   }
 
@@ -11083,6 +12575,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const who = request.display_name ?? request.mcp_server_name ?? "MCP server";
 
     const reply = (line: string) => {
+      if (leftForNextBoot(options.signal, proc)) {
+        return;
+      }
+
       if (!proc.write(line)) {
         this.log("warn", `elicitation response for ${who} dropped: claude process already exited`);
       }
@@ -11114,12 +12610,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     );
     const controller = new AbortController();
     pending.set(requestId, controller);
-    this.awaitingInput.set(options.sessionId, {
-      kind: "question",
-      id: requestId,
-      since: Date.now(),
-    });
-    this.publishAwaiting();
+    this.inputOpened(options.sessionId, "question", requestId);
     this.notifyLater(options.sessionId, "question", {
       requestId,
       detail: () => request.message ?? questions[0]?.question,
@@ -11138,12 +12629,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       .catch(() => reply(controlResponseLine(requestId, { action: "cancel" })))
       .finally(() => {
         pending.delete(requestId);
-        const held = this.awaitingInput.get(options.sessionId);
-
-        if (held?.id === requestId) {
-          this.awaitingInput.delete(options.sessionId);
-          this.publishAwaiting();
-        }
+        this.inputSettled(options.sessionId, requestId);
       });
   }
 
@@ -11237,7 +12723,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       }
     }
 
-    if (accessMode === "danger-full-access") {
+    // A pick on the shield is live at once, so a turn that began on full access asks from the moment
+    // the shield leaves it; one that began narrower keeps asking until its next turn.
+    const askedFor = agent?.session?.id;
+    const shield = askedFor === undefined ? null : this.currentAccessMode(askedFor);
+
+    if (accessMode === "danger-full-access" && (shield ?? accessMode) === accessMode) {
       // Since 2.1.337 auto mode asks, where it used to refuse, about an action its safety check
       // could not judge. Full access allowing that ask would run exactly the unchecked actions, and
       // full access never asks, so it is refused as before 2.1.337. Bypass mode never asks at all.
@@ -11297,7 +12788,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     // Under dsh's "never" policy every ask comes back rejected without anyone seeing it, and "the
     // user denied" would send Claude arguing with a person who was never asked.
-    if (outcome === "rejected" && sessionId !== undefined && this.approvalsOff.has(sessionId)) {
+    if (outcome === "rejected" && sessionId !== undefined && this.asksNobody(sessionId)) {
       return denyResult(
         toolUseId,
         "dsh auto-denied this action: approval prompts are disabled in this session, so nobody was asked. The user can re-enable approvals in dsh or pick the Bypass permission mode.",

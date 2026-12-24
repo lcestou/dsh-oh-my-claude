@@ -13,15 +13,24 @@ export const SWITCH_HIT: CSSProperties = { position: "absolute", inset: "-2px 0"
 export const SWITCH_FOCUS_CSS =
   "[data-omc-switch]:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,var(--omc-accent,#D97757)));outline-offset:2px}";
 
-/** Write the focus sheet into the page; rewritten on every call, so a hot reload never keeps an
+/** The switch under forced colours (Windows contrast themes), which paint every background the
+ *  page colour: pill and thumb were both gone, and on and off looked the same. System colours are
+ *  kept there, so the pill gets an edge, the thumb a fill, and an on switch the highlight. */
+export const SWITCH_FORCED_CSS =
+  "@media (forced-colors:active){[data-omc-switch]{border:1px solid ButtonText!important;padding:1px!important}[data-omc-switch]>span:last-child{background:ButtonText!important}" +
+  '[data-omc-switch][aria-checked="true"]{background:Highlight!important}[data-omc-switch][aria-checked="true"]>span:last-child{background:HighlightText!important}}';
+
+const SWITCH_CSS = SWITCH_FOCUS_CSS + SWITCH_FORCED_CSS;
+
+/** Write the switch's sheet into the page; rewritten on every call, so a hot reload never keeps an
  *  older rule. Switches render inside dsh's Settings dialog too, where the panel sheet may not be. */
 function ensureSwitchStyle(): void {
   const existing = document.getElementById("omc-switch-style");
   const el = existing ?? document.createElement("style");
   el.id = "omc-switch-style";
 
-  if (el.textContent !== SWITCH_FOCUS_CSS) {
-    el.textContent = SWITCH_FOCUS_CSS;
+  if (el.textContent !== SWITCH_CSS) {
+    el.textContent = SWITCH_CSS;
   }
 
   if (!existing) {

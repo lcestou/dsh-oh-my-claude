@@ -13,6 +13,7 @@ interface FakeRes {
   chunks: Array<string>;
   ended: boolean;
   onClose: (() => void) | undefined;
+  onDrain: (() => void) | undefined;
   needDrain: boolean;
 }
 
@@ -25,6 +26,7 @@ const fakeRes = (): FakeRes => {
     chunks: [],
     ended: false,
     onClose: undefined,
+    onDrain: undefined,
     needDrain: false,
   };
 
@@ -58,6 +60,8 @@ const fakeRes = (): FakeRes => {
         value: (ev: string, cb: () => void) => {
           if (ev === "close") {
             f.onClose = cb;
+          } else if (ev === "drain") {
+            f.onDrain = cb;
           }
 
           return res;
@@ -147,6 +151,35 @@ const fakeRes = (): FakeRes => {
   h.close();
 }
 
+// E2. what a full socket missed goes out as it drains: the newest of each kind, for its session
+{
+  const h = new EventHub();
+  const a = fakeRes();
+  h.attach(a.res, "s1", []);
+  a.needDrain = true;
+  h.publish({ kind: "idle", session: "s1", data: { n: 1 } });
+  h.publish({ kind: "awaiting", session: null, data: { n: 2 } });
+  h.publish({ kind: "idle", session: "s1", data: { n: 3 } });
+  h.publish({ kind: "idle", session: "s2", data: { n: 4 } });
+  assert.equal(a.chunks.length, 1, "nothing is buffered on the full socket");
+  a.needDrain = false;
+  a.onDrain?.();
+  assert.deepEqual(
+    a.chunks.slice(1).map((c) => /"n":(\d)/.exec(c)?.[1]),
+    ["2", "3"],
+    "each kind's newest, once, and no other session's",
+  );
+  a.onDrain?.();
+  assert.equal(a.chunks.length, 3, "and only once");
+  a.needDrain = true;
+  h.publish({ kind: "idle", session: "s1", data: { n: 5 } });
+  a.needDrain = false;
+  h.publish({ kind: "idle", session: "s1", data: { n: 6 } });
+  a.onDrain?.();
+  assert.match(a.chunks.at(-1) ?? "", /"n":6/, "an older frame never follows a newer one");
+  h.close();
+}
+
 // F. coalesce sends once per window with the newest builder; flush sends now and cancels
 const h = new EventHub();
 const a = fakeRes();
@@ -161,7 +194,9 @@ h.coalesce("s1", () => ({ kind: "live-turn", session: "s1", data: { tokens: 3 } 
 
 assert.equal(a.chunks.length, 1, "nothing goes out before the window ends");
 
-await sleep(300);
+for (let i = 0; i < 400 && a.chunks.length < 2; i++) {
+  await sleep(5);
+}
 
 assert.equal(a.chunks.length, 2, "one frame after the window");
 

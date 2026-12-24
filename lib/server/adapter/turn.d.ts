@@ -36,10 +36,13 @@ export interface TurnRecord {
 /** dsh splicing messages into a session's inbox mid-turn; the steers this adapter forwards live. */
 export type SpliceEvent = {
     type?: string;
+    seq?: number;
     data?: {
         target?: string;
         inserted?: Array<LooseMessage>;
         removedCount?: number;
+        /** `canceled` when the rows were thrown away; absent when a turn took them. */
+        outcome?: string;
     };
 };
 /**
@@ -93,14 +96,20 @@ export interface ResultFrame {
     result?: unknown;
     errors?: Array<unknown>;
     api_error_status?: number;
+    api_error?: string;
     subtype?: string;
 }
-/** The result's own words, for the error text and the login match. */
+/** The result's own words, for the error text and the login match: its text, else its errors, else
+ *  its subtype. Never empty: dsh refuses a failure without a message and shows that refusal. */
 export declare const resultMessage: (result: ResultFrame) => string;
 /** A turn that failed because the box's Claude has no usable login: the CLI's own wording, or the
  *  API's 401 once a stored token has been revoked. The one test both the error text and the login
  *  card key on, so they cannot disagree about what counts. */
 export declare function isLoginFailure(result: ResultFrame): boolean;
+/** A turn the API ended by throttling, once the CLI's own retries ran out: overloaded (529), or a 429
+ *  in the CLI's words for one that is no usage limit. The words are asked for because an older CLI
+ *  names no `api_error`, and a full plan window or missing credits are a 429 as well. */
+export declare const isThrottled: (result: ResultFrame) => boolean;
 /**
  * On an error result it builds the message a person sees: it names the box the turn ran on and,
  * for a 5xx, appends the incident the status page reports so the failure reads as the provider's.
@@ -164,6 +173,14 @@ export declare function forgetSteers(proc: {
 }): void;
 /** Whether an aborted stream should interrupt Claude: always, except a dsh shutdown under a keeper. */
 export declare function interruptOnAbort(kind: string | undefined, spawn: string): boolean;
+/** Whether a request Claude waits on is left open because dsh is going down: its keeper hands the
+ *  request to the next dsh, which asks again. Only a process that keeps unanswered lines can do
+ *  that; on any other the closing dialog still answers, or Claude would wait for good. */
+export declare const leftForNextBoot: (signal: AbortSignal | undefined, proc: {
+    child?: {
+        ack?: unknown;
+    };
+}) => boolean;
 /** The `kind` in an abort signal's `{ kind }` reason, which is disposed, aborted or cancelled, or
  * undefined for a plain abort, so a caller can tell a dispose from a user cancel. */
 export declare function abortKind(signal: AbortSignal | undefined): string | undefined;
@@ -175,8 +192,8 @@ export declare function toolResultFor(messages: Array<LooseMessage> | undefined,
  * straight from dsh's store, without the 2000 px rule a stdin image gets: that rule exists because
  * a stdin image is not scaled, while the CLI scales and re-encodes an MCP image itself (2.1.325
  * showed a 2560x1440 PNG at 2000x1125, and sent a 4 MB PNG as a 0.5 MB JPEG). An image the store
- * cannot read is skipped and reported through `warn`, so the text still goes back; without a store
- * every result goes back as text alone.
+ * cannot read is skipped and reported through `warn`, so the text still goes back, with a line that
+ * says how many are missing; without a store that is every one.
  */
 export declare function loadRelayImages(results: Array<RelayResult>, store: PluginContext["attachments"] | undefined, signal: AbortSignal | undefined, warn: (msg: string) => void): Promise<void>;
 /** Messages dsh delivered after the last assistant step. */
@@ -225,6 +242,10 @@ export declare const STREAM_MAX_MS: number;
 export declare const RECONNECT_TEXT = "[Oh My Claude] dsh restarted and reattached to your still-running Claude Code process; what you did meanwhile is shown above. Continue where you are.";
 /** Sent when a usage limit that ended a turn has reset, so Claude picks the task back up. */
 export declare const LIMIT_TEXT = "[Oh My Claude] your usage limit has reset. Continue the task where the limit stopped you.";
+/** Sent some minutes after a throttled or overloaded API ended a turn. */
+export declare const THROTTLE_TEXT = "[Oh My Claude] the API was limiting requests for a while, not your usage limit, and that ended your last turn. Continue the task where it stopped.";
+/** Whether a notice lets a session go on that the API had refused. */
+export declare const isLimitNotice: (text: string) => boolean;
 /** Sent after a hot reload of this plugin cut short the step that was streaming: Claude's process may
  *  have kept going (its output is drained into the same turn) or may be gone. */
 export declare const RELOAD_TEXT = "[Oh My Claude] the plugin reloaded while this turn was in progress and the step that was streaming ended early. If your Claude Code process kept running, what it did meanwhile is shown above. Pick up where the transcript stops and finish the task.";
@@ -232,6 +253,9 @@ export declare const RESTART_TEXT = "[Oh My Claude] dsh restarted while this tur
 /** Added to a parent's restart notice when some of its subagents were continued through it, so the
  *  parent waits for their reports instead of sending them the work a second time. */
 export declare function childrenContinuedText(childIds: ReadonlyArray<string>): string;
+/** Whether a notice asks a session to go on with work something cut: its lead is told, so that it does
+ *  not start the same work again. */
+export declare const isContinuation: (text: string) => boolean;
 /** How long a subagent woken through its parent ignores further wakes: long enough for the turn
  *  the message opened to start and mark the process busy. */
 export declare const WAKE_THROUGH_PARENT_HOLD_MS = 10000;
@@ -260,7 +284,7 @@ export declare const typedAfterMirror: (messages: Array<LooseMessage> | undefine
  *  wrote. Anything else waiting in the same batch, whoever produced it, makes it a normal turn. */
 export declare function wakeOnlyTurn(messages: Array<LooseMessage> | undefined, filter?: PendingFilter): boolean;
 /** Drop messages Claude already received live on stdin (matched by `steerKey`). */
-export declare function dropSent<T extends LooseMessage>(messages: Array<T> | undefined, sent: Set<string> | undefined): Array<T>;
+export declare function dropSent<T extends LooseMessage>(messages: Array<T> | undefined, sent: ReadonlySet<string> | undefined): Array<T>;
 /** What dsh delivered at this step boundary besides the tool result: steers the user sent while
  *  the tool ran, subagent notices, other injections. Claude only sees the tool result, so they
  *  ride along with it. Empty when there is nothing. A message already written live to stdin is
@@ -333,6 +357,9 @@ export declare const NATIVE_RESULT_WAIT_MS = 10000;
 export declare const DIALOG_POLL_MS = 250;
 /** After asking the CLI to interrupt, how long before falling back to killing the process. */
 export declare const INTERRUPT_GRACE_MS = 5000;
+/** How long after a stopped prompt was given up a `result` may still come, when Claude had printed
+ *  nothing. An idle CLI sends none; a turn of its own ended within 100 ms in every probe. */
+export declare const NO_RESULT_MS = 500;
 /**
  * Whether Claude's own tool calls may be appended as raw `tool/call`/`tool/result` rows. Only a
  * format-0 session (dsh before 0.1.5) takes them: from 0.1.5 the session format is versioned and

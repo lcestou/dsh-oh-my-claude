@@ -8,10 +8,12 @@ import {
   attachSubagents,
   commandTitle,
   foldTranscript,
+  foreignTurns,
   lastModelOf,
   listTranscripts,
   listedFileCount,
   settingsEvents,
+  transcriptRows,
   subagentText,
   subagentsDir,
   toMarkdown,
@@ -779,10 +781,10 @@ assert.ok(validateBoxes("nope").error);
   ].join("\n");
 
   // The subagent's tool calls stay out: the live row folds its text only.
-  assert.equal(subagentText(agentFile), "read the file\nfound it");
-  assert.equal(subagentText(agentFile, 4), "read");
+  assert.equal(subagentText(transcriptRows(agentFile)), "read the file\nfound it");
+  assert.equal(subagentText(transcriptRows(agentFile), 4), "read");
 
-  attachSubagents(folded, new Map([["toolu_1", agentFile]]));
+  attachSubagents(folded, new Map([["toolu_1", subagentText(transcriptRows(agentFile))]]));
   const step = folded.turns[0]?.steps[0];
   assert.ok(step);
   assert.deepEqual(
@@ -1342,6 +1344,29 @@ assert.equal(
   "dsh 0.2.2's block, with its supersedes sentence on the marker line, dropped whole",
 );
 
+// A `/name` line Claude Code cannot expand goes out with the skill's text behind it, in dsh's shape.
+// Rewind and recall bring back the line alone, with what came after it. The skill's own text can
+// hold anything, dsh's marker included.
+{
+  const block = (name: string, body: string) =>
+    `<skill_content name="${name}">\n<skill_resources>\nBase directory for this skill: /s\n</skill_resources>\n\n<skill_instructions>\n${body}\n</skill_instructions>\n</skill_content>`;
+
+  const review = block("review", "Read it.\n\nCurrent runtime context.\nnot dsh's\n\nDone.");
+  assert.equal(typedPrompt(`/review the diff\n\n${review}`), "/review the diff");
+  assert.equal(
+    typedPrompt(`/review a and /tidy b\n\n${review}\n\n${block("tidy", "Tidy.")}\n\nand then this`),
+    "/review a and /tidy b\n\nand then this",
+    "one block each, the next message kept",
+  );
+
+  const typed = 'Why does\n\n<skill_content name="review">text</skill_content>\n\nshow in /review?';
+  assert.equal(typedPrompt(typed), typed, "a tag a person typed is not the block");
+  const pasted = `What is this?\n\n${review.replaceAll("Current runtime context.", "x")}`;
+  assert.equal(typedPrompt(pasted), pasted, "nor is a whole one with no /review line");
+  const path = `Look at src/reviewers.ts and /review/x, why is this sent?\n\n${block("review", "Read it.")}`;
+  assert.equal(typedPrompt(path), path, "a path that holds /review is not that line");
+}
+
 assert.equal(typedPrompt("  Plain question?  "), "Plain question?", "plain text only trimmed");
 
 assert.equal(
@@ -1779,4 +1804,98 @@ assert.equal(commandTitle("<local-command-stdout>Set model</local-command-stdout
     [[["run it", "\n\nand hurry"], 1]],
   );
   console.log("typed steers in the fold ok");
+}
+
+// A stretch of transcript is parsed once per line, though its rows are looked at several times: the
+// mirror reads up to 4 MB of it each time a terminal writes.
+{
+  const T = "2026-12-22T08:00:00.000Z";
+
+  const text = Array.from({ length: 20 }, (_, n) =>
+    [
+      { type: "user", uuid: `u${n}`, message: { role: "user", content: `ask ${n}` } },
+      {
+        type: "assistant",
+        uuid: `a${n}`,
+        message: {
+          id: `m${n}`,
+          role: "assistant",
+          content: [{ type: "text", text: "ok" }],
+          stop_reason: "end_turn",
+        },
+      },
+    ]
+      .map((row) => JSON.stringify({ ...row, entrypoint: "cli", timestamp: T }))
+      .join("\n"),
+  ).join("\n");
+
+  const { parse } = JSON;
+  let parses = 0;
+
+  Object.defineProperty(JSON, "parse", {
+    configurable: true,
+    get() {
+      parses += 1;
+
+      return parse;
+    },
+  });
+
+  try {
+    assert.equal(foreignTurns(text, "dsh-oh-my-claude").turns.length, 20);
+  } finally {
+    Object.defineProperty(JSON, "parse", { configurable: true, writable: true, value: parse });
+  }
+
+  assert.equal(parses, 40);
+  console.log("one parse per line ok");
+}
+
+// Esc in a terminal ends the exchange there: no reply with a stop reason ever follows, so waiting
+// for one kept the mirror's place at that prompt, and each later read took in everything since.
+{
+  const own = "dsh-oh-my-claude";
+
+  const row = (entrypoint: string, type: "user" | "assistant", id: string, content: unknown) =>
+    JSON.stringify({
+      type,
+      uuid: id,
+      entrypoint,
+      timestamp: "2026-12-22T08:00:00.000Z",
+      message:
+        type === "user"
+          ? { role: "user", content }
+          : { id, role: "assistant", content, stop_reason: "tool_use" },
+    });
+
+  const prompt = row("cli", "user", "u1", "build it");
+  const step = row("cli", "assistant", "a1", [{ type: "text", text: "Building." }]);
+  const text = (s: string) => [{ type: "text", text: s }];
+
+  for (const said of [
+    "[Request interrupted by user]",
+    "[Request interrupted by user for tool use]",
+  ]) {
+    const esc = row("cli", "user", "u2", text(said));
+    const later = row(own, "user", "u3", "asked in dsh");
+    const cut = [prompt, step, esc, later].join("\n") + "\n";
+    const found = foreignTurns(cut, own);
+
+    assert.equal(found.consumed, cut.length, "the place moves past an interrupted exchange");
+    assert.equal(found.firstEnd, [prompt, step, esc].join("\n").length + 1);
+    assert.equal(found.lastPromptAt, 0, "the exchange starts at its prompt, not at the Esc");
+    assert.equal(found.running, undefined);
+    assert.deepEqual(
+      found.turns.map((t) => t.content.map((c) => c.text)),
+      [["build it"]],
+      "what it answered so far is shown, the Esc is not a prompt",
+    );
+
+    // Stopped before any reply: nothing to show, and still nothing to wait for.
+    const bare = foreignTurns([prompt, esc, later].join("\n") + "\n", own);
+    assert.deepEqual(bare.turns, []);
+    assert.equal(bare.consumed, [prompt, esc, later].join("\n").length + 1);
+  }
+
+  console.log("terminal interrupt ok");
 }

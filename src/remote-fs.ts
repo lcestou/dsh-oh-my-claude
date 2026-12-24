@@ -14,8 +14,9 @@
  * argument at 128 KiB, so a skill or memory file past about 96 KB failed with `spawn E2BIG`.
  */
 import { execFile } from "node:child_process";
-import { createReadStream } from "node:fs";
+import { constants, createReadStream } from "node:fs";
 import {
+  access,
   lstat,
   mkdir,
   open,
@@ -26,16 +27,21 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
+import { serverText } from "./locale.js";
+import { StringDecoder } from "node:string_decoder";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, relative, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import nodePath from "node:path";
 import { pipeline } from "node:stream/promises";
 import { nodeSpawner, shq, sshArgs } from "./process.js";
 import type { SubprocessHandle } from "./process.js";
+import { CLAUDE_HOME } from "./state.js";
 
 /** The part of a mount this module needs: an empty `sshHost` means this PC. */
 export interface FsBox {
   sshHost?: string;
+  /** This account's Claude config folder on this PC; absent, the default one. */
+  configDir?: string;
 }
 
 /** A file as the panel reads it: its text, and when it last changed. */
@@ -137,18 +143,78 @@ export function splitDirs(out: string): DirLevel {
 export const childPath = (dir: string, name: string): string =>
   dir.endsWith("/") ? `${dir}${name}` : `${dir}/${name}`;
 
+/** `linkTarget` for a box: sets `$r` to the file a save replaces. A box whose `readlink` has no `-f`
+ *  replaces the link. */
+const linkTargetScript = (path: string): string => {
+  const [p, dir] = [shq(path), shq(dirname(path))];
+
+  return (
+    `r=${p}; if [ -L ${p} ]; then q=$(readlink -f -- ${p} 2>/dev/null); d=$(cd -- ${dir} && pwd -P); ` +
+    `if [ -f "$q" ] && [ -w "$(dirname -- "$q")" ]; then case ${p} in ` +
+    `"$HOME"/.claude/skills/*|"$HOME"/.claude/plugins/*) ;; "$HOME"/.claude/*) r=$q;; esac; ` +
+    `case "$q" in "$d"/*) r=$q;; esac; if [ ${dir} = "$HOME" ]; then r=$q; fi; fi; fi;`
+  );
+};
+
+/** Whether `path` is somewhere below `dir`, both absolute. */
+const isUnder = (dir: string, path: string): boolean => {
+  const rest = relative(dir, path);
+
+  return rest !== "" && rest !== ".." && !rest.startsWith(`..${sep}`) && !isAbsolute(rest);
+};
+
+/**
+ * The file a save of `path` replaces: `path` itself, or what it links to, so that a `CLAUDE.md` kept
+ * in a dotfiles folder stays a link. Followed only where the link is the person's own (directly in the
+ * home folder, or in their Claude config folder) or stays below its own folder (`CLAUDE.md` beside
+ * `AGENTS.md`). A link a downloaded project or skill brought along could point a save at the
+ * person's own settings; such a link is replaced. So is one into a folder nobody can write in, such
+ * as a Nix store.
+ */
+export async function linkTarget(
+  path: string,
+  home = homedir(),
+  claudeHome = CLAUDE_HOME,
+): Promise<string> {
+  try {
+    if (!(await lstat(path)).isSymbolicLink()) {
+      return path;
+    }
+
+    const dir = dirname(path);
+    const [target, realDir] = await Promise.all([realpath(path), realpath(dir)]);
+
+    await access(dirname(target), constants.W_OK);
+
+    const downloaded = ["skills", "plugins"].some((d) => isUnder(join(claudeHome, d), path));
+    const own = dir === home || (isUnder(claudeHome, path) && !downloaded);
+
+    return own || isUnder(realDir, target) ? target : path;
+  } catch {
+    // no file yet, a link to nothing, or a target that cannot be replaced: written in its place
+    return path;
+  }
+}
+
 /**
  * Back the file up the way a local write does, then replace it through a temp file so a dropped
  * connection cannot leave a half-written settings file the CLI would refuse to start on.
  * `base64 -d` is in coreutils and busybox alike. It answers the mtime it left behind, which the
  * editor checks its next write against: reading it back in a second round trip would both cost a
  * connection and report on a file that may have moved on since.
+ *
+ * `cp -p` gives the backup and the temp file the mode of the file they stand in for: settings can
+ * hold API keys, and a new file would be open to whoever the box's umask lets in.
+ * The two copies are separate steps, so a backup that cannot be written does not cost the file its
+ * mode, and when the second copy fails the new file is made for its owner only.
  */
 export const writeScript = (path: string): string =>
   // `$$` is the remote shell's pid: two writes to one path at once would otherwise share a temp
   // name, and the second `mv` would find the file the first one already moved.
-  `mkdir -p ${shq(dirname(path))} && { [ -e ${shq(path)} ] && cp -- ${shq(path)} ${shq(`${path}.bak`)} || true; } && ` +
-  `t=${shq(`${path}.tmp`)}.$$ && base64 -d > "$t" && mv -- "$t" ${shq(path)} && ` +
+  `mkdir -p ${shq(dirname(path))} && { ${linkTargetScript(path)} t="$r.tmp.$$"; } && ` +
+  `{ [ ! -e ${shq(path)} ] || { cp -pf -- ${shq(path)} ${shq(`${path}.bak`)} || true; ` +
+  `cp -p -- ${shq(path)} "$t" && chmod u+w "$t" || { rm -f -- "$t"; umask 077; }; }; } && ` +
+  `base64 -d > "$t" && mv -- "$t" "$r" && ` +
   `{ stat -c %Y -- ${shq(path)} 2>/dev/null || stat -f %m -- ${shq(path)} 2>/dev/null || echo 0; }`;
 
 /** Delete, and stay silent about a file that was already gone. */
@@ -184,7 +250,7 @@ interface Ran {
 /** ssh could not run the script at all (bad key, unknown host, timeout) rather than the file missing. */
 const transportError = (host: string, r: Ran): Error =>
   new Error(
-    `${host}: ${r.err || (r.code === 0 ? "the script printed no answer" : `ssh exited ${r.code}`)}`,
+    `${host}: ${r.err || (r.code === 0 ? serverText("boxNoScriptAnswer") : serverText("boxSshExited", { code: String(r.code) }))}`,
   );
 
 /**
@@ -284,6 +350,72 @@ export async function readAt(box: FsBox, path: string): Promise<FileRead | null>
   }
 
   return splitRead(r.out);
+}
+
+/** How much of a local file `eachLineAt` takes at a time: a few milliseconds of parsing. */
+const LINES_CHUNK_BYTES = 256 * 1024;
+
+/**
+ * Hands `onLine` every line of the file in order, a last one without a newline included, and
+ * answers false when there is no file. A local file is never held whole, and the event loop runs
+ * between its pieces, so the size of the file is not the length of a freeze. One on a box arrives
+ * whole over ssh and is small (`ssh`'s buffer cap). Throws when the box cannot be reached.
+ */
+export async function eachLineAt(
+  box: FsBox,
+  path: string,
+  onLine: (line: string) => void,
+): Promise<boolean> {
+  if (box.sshHost) {
+    const file = await readAt(box, path);
+    file?.text.split("\n").forEach((line) => onLine(line));
+
+    return file !== null;
+  }
+
+  const file = await open(path).catch((error: unknown) => {
+    if (!isEnoent(error)) {
+      throw error;
+    }
+
+    return null;
+  });
+
+  if (file === null) {
+    return false;
+  }
+
+  try {
+    const chunk = Buffer.allocUnsafe(LINES_CHUNK_BYTES);
+    const decoder = new StringDecoder("utf8"); // a character can be cut in two by a piece's end
+    let rest = "";
+
+    for (;;) {
+      const { bytesRead } = await file.read(chunk, 0, chunk.length, null);
+
+      if (bytesRead === 0) {
+        break;
+      }
+
+      const piece = decoder.write(chunk.subarray(0, bytesRead));
+      const cut = piece.lastIndexOf("\n");
+
+      // Only appended while a line runs on: splitting it again per piece would copy it each time.
+      if (cut === -1) {
+        rest += piece;
+        continue;
+      }
+
+      (rest + piece.slice(0, cut)).split("\n").forEach((line) => onLine(line));
+      rest = piece.slice(cut + 1);
+    }
+
+    onLine(rest + decoder.end());
+  } finally {
+    await file.close();
+  }
+
+  return true;
 }
 
 /** The file's size, or null when it does not exist. Throws when the box cannot be reached. */
@@ -430,6 +562,55 @@ export async function listNamesAt(box: FsBox, dir: string): Promise<Array<string
   }
 
   return r.out.split("\n").filter((n) => n !== "");
+}
+
+/** Every `.md` file under a directory, at any depth, one path per line; nothing when it is absent.
+ *  `-L` follows a linked file or folder and ends at a link that leads back into itself. */
+export const markdownScript = (dir: string): string =>
+  `if [ -d ${shq(dir)} ]; then find -L ${shq(dir)} -name '*.md' ! -type d 2>/dev/null; fi; exit 0`;
+
+/** The paths of every `.md` file under a directory, at any depth, linked folders included. An absent
+ *  directory lists empty. */
+export async function listMarkdownAt(
+  box: FsBox,
+  dir: string,
+  /** The real folders above this one. */
+  above: ReadonlyArray<string> = [],
+): Promise<Array<string>> {
+  if (box.sshHost) {
+    const r = await ssh(box.sshHost, markdownScript(dir));
+
+    if (r.code !== 0) {
+      throw transportError(box.sshHost, r);
+    }
+
+    return r.out.split("\n").filter((n) => n !== "");
+  }
+
+  const real = await realpath(dir).catch(() => null);
+
+  // A link that leads back to a folder above it would be walked forever.
+  if (real === null || above.includes(real)) {
+    return [];
+  }
+
+  const found: Array<string> = [];
+
+  for (const kid of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+    const at = join(dir, kid.name);
+
+    const isDir =
+      kid.isDirectory() ||
+      (kid.isSymbolicLink() && (await stat(at).catch(() => null))?.isDirectory() === true);
+
+    if (isDir) {
+      found.push(...(await listMarkdownAt(box, at, [...above, real])));
+    } else if (kid.name.endsWith(".md")) {
+      found.push(at);
+    }
+  }
+
+  return found;
 }
 
 /**
@@ -649,6 +830,12 @@ export async function removeDirAt(box: FsBox, dir: string): Promise<void> {
   }
 }
 
+/** Shell: closes the plugin's folder in the far `$HOME` to other accounts. What Claude printed and the
+ *  files a person attached are in there, and `mkdir` follows a umask that often lets everyone read.
+ *  Never fails: a box that refuses it still works as before. */
+export const CLOSE_FAR_STATE =
+  'chmod 700 "$HOME"/.local/state/dsh-oh-my-claude 2>/dev/null || true';
+
 /** Where an attachment lands on a box: under the far `$HOME`, beside the hold dir this plugin
  *  already keeps there. Unquoted in the script so the far shell expands it. */
 const FAR_ATTACHMENTS = '"$HOME"/.local/state/dsh-oh-my-claude/attachments';
@@ -672,7 +859,7 @@ const isSegment = (name: string): boolean =>
  * cost a second connection per new file, and the caller remembers what it has copied.
  */
 export const copyScript = (name: string, bytes: number): string =>
-  `d=${FAR_ATTACHMENTS} && mkdir -p "$d" && p="$d"/${shq(name)} && ` +
+  `d=${FAR_ATTACHMENTS} && mkdir -p "$d" && { ${CLOSE_FAR_STATE}; } && p="$d"/${shq(name)} && ` +
   `if [ -e "$p" ]; then cat >/dev/null; else t="$p.tmp.$$"; cat > "$t" && ` +
   `[ "$(($(wc -c < "$t")))" -eq ${Math.trunc(bytes)} ] && mv -- "$t" "$p" || ` +
   `{ rm -f -- "$t"; echo "short copy of ${Math.trunc(bytes)} bytes" >&2; exit 1; }; fi && ` +

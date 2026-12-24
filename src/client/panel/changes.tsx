@@ -14,6 +14,7 @@ import {
   activeClaudeSession,
   hasRunTurn,
   errorText,
+  shownError,
 } from "../shared.js";
 import type { ClientCtx } from "../shared.js";
 import { t, useLocale } from "../i18n.js";
@@ -101,10 +102,10 @@ export function ChangesBody({
       if (body.ok) {
         onClose();
       } else {
-        setNote(body.error ?? t("panel.plugins.actionFailed"));
+        setNote(shownError(body.error ?? t("panel.plugins.actionFailed")));
       }
     } catch (error) {
-      setNote(error instanceof Error ? error.message : String(error));
+      setNote(errorText(error));
     } finally {
       setAsking(null);
     }
@@ -155,7 +156,7 @@ export function ChangesBody({
       {reply === null ? (
         <span style={stateText}>{t("loading")}</span>
       ) : !reply.ok ? (
-        <span style={errText}>{reply.error}</span>
+        <span style={errText}>{shownError(reply.error)}</span>
       ) : current ? (
         <>
           <div style={{ display: "flex", gap: 8, alignItems: "center", padding: "2px 0" }}>
