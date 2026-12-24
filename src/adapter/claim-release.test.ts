@@ -3,10 +3,58 @@
 import { strict as assert } from "node:assert";
 import { asSessionId } from "../dsh.js";
 import { ClaudeProcess } from "../process.js";
-import { fakePluginContext, fakePrep, fakeSpec, fakeSubprocessHandle } from "../test-context.js";
+import {
+  fakePluginContext,
+  fakePrep,
+  fakeSpec,
+  fakeSubprocessHandle,
+  userTurn,
+} from "../test-context.js";
 import { ClaudeCodeAdapter } from "./class.js";
 import { Config } from "./config.js";
 import { registryKey } from "./types.js";
+
+{
+  // A turn whose read of dsh's log format fails, after it claimed its process and before it marked it
+  // busy, hands the claim back. The read is made once per run, so it has to fail before any adapter
+  // is made: here it cannot tell which dsh runs the plugin.
+  const entry = process.argv[1];
+
+  Object.defineProperty(process.argv, 1, {
+    configurable: true,
+    get() {
+      throw new Error("no entry to look from");
+    },
+  });
+
+  const a = new ClaudeCodeAdapter(
+    fakePluginContext({
+      on() {},
+      sessions: { get: () => undefined },
+      agents: { get: () => undefined },
+    }),
+    Config({}),
+  );
+
+  Object.defineProperty(process.argv, 1, { configurable: true, value: entry, writable: true });
+
+  a.prepare = async () => fakePrep({ input: "{}" });
+  a.admitSpawn = async () => {};
+
+  a.spawnerFor = () => () => fakeSubprocessHandle();
+  a.sendInitialize = async () => {};
+
+  await assert.rejects(async () => {
+    // Nothing arrives before the failure; the first step is where it throws.
+    await a.stream(userTurn("cr1", "hi", { model: "m" })).next();
+  }, /no entry to look from/);
+
+  const proc = a.processes.get(registryKey("claude-code", "cr1"));
+
+  assert.ok(proc, "the turn started a process before it failed");
+  assert.equal(proc.claimed, false, "the failed turn handed its claim back");
+  a.processes.delete(registryKey("claude-code", "cr1"));
+}
 
 {
   // A spawn whose setup throws (the initialize write) hands back the claim it made on the process
