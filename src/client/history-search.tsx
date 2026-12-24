@@ -361,6 +361,7 @@ export function HistorySearch({
 
   const entries = lists[scope];
   const rows = historyMatches(entries ?? [], query);
+  const placeOf = new Map(rows.map((row, i) => [row, i]));
   const picked = rows[Math.min(at, Math.max(0, rows.length - 1))];
 
   const fill = () => {
@@ -490,45 +491,52 @@ export function HistorySearch({
         ) : rows.length === 0 ? (
           <span style={{ ...meta, padding: "2px 0" }}>{t("main.history.none")}</span>
         ) : (
-          rows.map((row, i) => (
-            <button
-              key={`${row.time}:${row.text}`}
-              type="button"
-              id={historyOptionId(listId, i)}
-              // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a native <option> lives only in a <select>, which cannot hold the field's keys or draw a styled row
-              role="option"
-              aria-selected={row === picked}
-              data-omc-history-row={i}
-              tabIndex={-1}
-              onMouseEnter={() => setAt(i)}
-              onClick={() => {
-                setAt(i);
-                setDraft(row.text);
-                close();
-              }}
-              style={{
-                ...rowBtn,
-                width: "100%",
-                height: 28,
-                padding: "0 8px",
-                fontSize: 13,
-                background: row === picked ? T.hover : "transparent",
-              }}
-            >
-              <span
+          // Every entry is drawn and a key only hides the ones that do not match: a row added or taken
+          // out restyles the whole conversation (body-layer.ts), a quarter of a second a key on a phone.
+          entries.map((row) => {
+            const i = placeOf.get(row);
+
+            return (
+              <button
+                key={`${row.time}:${row.text}`}
+                type="button"
+                id={i === undefined ? undefined : historyOptionId(listId, i)}
+                // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a native <option> lives only in a <select>, which cannot hold the field's keys or draw a styled row
+                role="option"
+                aria-selected={row === picked}
+                data-omc-history-row={i}
+                tabIndex={-1}
+                onMouseEnter={() => setAt(i ?? 0)}
+                onClick={() => {
+                  setAt(i ?? 0);
+                  setDraft(row.text);
+                  close();
+                }}
                 style={{
-                  flex: 1,
-                  minWidth: 0,
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  whiteSpace: "nowrap",
-                  textAlign: "left",
+                  ...rowBtn,
+                  ...(i === undefined && { display: "none" }),
+                  width: "100%",
+                  height: 28,
+                  padding: "0 8px",
+                  fontSize: 13,
+                  background: row === picked ? T.hover : "transparent",
                 }}
               >
-                {row.text}
-              </span>
-            </button>
-          ))
+                <span
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                    textAlign: "left",
+                  }}
+                >
+                  {row.text}
+                </span>
+              </button>
+            );
+          })
         )}
       </div>
       {/* The field's aria-activedescendant reads each picked row; this line says how many match. */}

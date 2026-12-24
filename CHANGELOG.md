@@ -6,6 +6,24 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ## [Unreleased]
 
+### Changed
+
+- The page does far less work while Claude writes, most of all on a phone. The browser skips the finished parts of a long conversation that are off screen, and the running line moves without redrawing the page 60 times a second. On a stand-in for a slow phone, Send in a long conversation came back in 0.7 s instead of 1.2 s.
+- The Oh My Claude panel, its tabs, its search field, the cost dialog and the prompt history's search answer faster in a long conversation, and the Settings card shows its first screen before the rest is drawn.
+- A tab in the background sends no requests of its own while nothing happens, and coming back to the page after the phone slept reconnects at once with about half the requests.
+- Claude waits for background jobs and subagents with one call that ends at the first result, instead of several waits that ran one after another.
+
+### Fixed
+
+- After a dsh restart, running sessions keep their dsh tools. Claude Code used to take dsh's answer during a slow start for a sign-in request, give up after five tries and lose the tools for a minute or more. Its calls now wait until dsh is ready.
+- A subagent on a smaller model reports back with dsh's own message tool. It could pick a tool of Claude Code's with nearly the same name, which cannot reach its parent, and the report was lost.
+- A message no longer waits for Anthropic's model list when the list is due for a refresh.
+- On a slow connection the context ring no longer shows the figure of the session you just left.
+- An open session is no longer asked for its context use every time another session works.
+- A page left open over a dsh restart shows the stored turn costs, corrected ones included, without waiting for the next turn.
+- The cost dialog no longer covers the open sidebar on a phone, and stays with the message box when an approval takes its place, instead of jumping to the top of the screen.
+- With terminal sync on, closing a session frees its memory again. A closed session also no longer stays in memory while its Claude waits to be stopped.
+
 ## [1.8.2] - 2026-12-24
 
 dsh: runs on 0.3.0-alpha.1 through 0.4.0-alpha.1; built and tested on 0.4.0-alpha.1. On dsh 0.2.3, stay on 1.7.6 (npm tag `dsh-0.2.3`).

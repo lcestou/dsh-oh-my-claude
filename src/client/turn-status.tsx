@@ -28,6 +28,8 @@ import { openStream, pollEvery, streamOpening, streamSession, subscribe } from "
 import type { LiveTurnBody } from "./events.js";
 import { useHintFlag } from "./hints.js";
 import { changedElements, onBodyMutation, pageIsDark, setText } from "./dom.js";
+import { REST_CSS, restRows, watchRests } from "./rest-rows.js";
+import { checkHeaderAway, watchHeaderAway } from "./header-away.js";
 import type { SettingsFile } from "./boxes.js";
 import { isObj } from "./boxes.js";
 import {
@@ -50,6 +52,7 @@ import { COST_DIALOG_CSS } from "./cost.js";
 import { claudeWorkOn, markPanelSubagents } from "./subagent-glyphs.js";
 import { SETTINGS_EVENT } from "./picker.js";
 import { isHTMLElement, isStyleElement } from "./dom-guards.js";
+import { visibleInterval } from "./visible-interval.js";
 
 /** Default frames, played out and back on the CLI's eased 2 s cosine (see spinnerFrameAt). */
 const DEFAULT_FRAMES = ["·", "✢", "✳", "✶", "✻", "✻"] as const;
@@ -106,6 +109,14 @@ const accentRgb = (fallback: Rgb): Rgb => {
   return /^#[0-9a-f]{6}$/i.test(v) ? hexToRgb(v) : fallback;
 };
 
+/** On dsh's row or header while the plugin's running line is in it; the sheet hides dsh's own text by
+ *  it. A mark rather than `:has()`: while a `:has()` rule with a `span` subject is in the page, every
+ *  element dsh inserts makes Chrome style every span of the conversation again (2026-12-24). */
+const LINED_MARK = "data-omc-lined";
+
+/** The same mark for the closing line in a finished turn's header. */
+const CLOSING_SHOWN = "data-omc-closing-shown";
+
 /** Inject (or re-inject after a hot reload) the Claude-orange rule; idempotent by id. Reuses the
  *  element and compares its text: a hot reload lands a new bundle in a page still carrying the last
  *  one's sheet, and returning early on the element alone left the old rules in force until a hand
@@ -157,14 +168,13 @@ export const ensureTurnStatusStyle = () => {
   // The working line's sweep is the CLI's glimmer by mode (2.1.280): left to right in 1.5 s while
   // the request is out, right to left in 6 s while a block streams (its 50 ms and 200 ms per cell
   // over a ten-letter verb plus the twenty-cell run-out), and during a tool call the whole verb
-  // breathes between the accent and the shimmer on a 2 s round trip instead, drawn by sliding a
-  // three-stop gradient two hundred times wider than the line so the visible slice is one colour.
-  // A ramp's flat `--omc-row-bg` set inline wins over the pulse's; since the tints snap off when a
-  // tool starts, the pulse begins at once.
+  // breathes between the accent and the shimmer on a 2 s round trip instead, drawn by
+  // fading the lighter copy in and out. A ramp's flat `--omc-row-bg` set inline hides that copy;
+  // since the tints snap off when a tool starts, the pulse begins at once.
   // Accent text takes the mixed shades: the plain orange read 3.5:1 (dark) and 2.8:1 (light) on
   // dsh's hover shade, and 3.1:1 as a composer chip on white. Borders keep the plain accent
   // (non-text needs 3:1). A pressed segment (Boxes add form) keeps its fill under the pointer.
-  const css = `${gated("row", `${TURN_STATUS_SELECTOR}:not([class*="visuallyHidden"])`)},${gated("row", "[data-dsh-oh-my-claude-turn]", false)}{background-image:var(--omc-row-bg,linear-gradient(90deg,var(--omc-accent) 0%,var(--omc-accent) 40%,var(--omc-shimmer) 50%,var(--omc-accent) 60%,var(--omc-accent) 100%))}@keyframes omc-word{from{-webkit-text-fill-color:var(--omc-word-lo)}to{-webkit-text-fill-color:var(--omc-word-hi)}}[data-omc-turn-word]{animation:omc-word 1s ease-in-out 3s infinite alternate}@media (prefers-reduced-motion:reduce){[data-omc-turn-word]{animation:none}}[data-dsh-oh-my-claude-turn]>span[aria-hidden]{display:inline-block;width:1.3em;text-align:start;flex:none}[data-dsh-oh-my-claude-turn]{max-width:100%;min-width:0}[data-omc-turn-detail]{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}button[data-turn-process]:has([data-omc-turn-line])>span:not([data-omc-turn-line]),[data-chat-running]:has([data-omc-turn-line])>span:not([data-omc-turn-line]):not([role]):not([aria-hidden]){display:none}[data-omc-turn-closing]{display:none}${gated("row", "[data-omc-turn-closing]", false)}{display:inline}${gated("row", "button[data-turn-process]:has([data-omc-turn-closing])>span:not([data-omc-turn-closing])", false)}{display:none}[data-omc-turn-line]{background-clip:text;-webkit-background-clip:text;color:transparent;-webkit-text-fill-color:transparent;background-size:200% 100%;animation:omc-verb-sheen 1.5s linear infinite;max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-flex;align-items:center;gap:2px}@keyframes omc-verb-sheen{from{background-position:200% 0}to{background-position:-200% 0}}[data-omc-turn-line][data-omc-mode="responding"],[data-omc-turn-line][data-omc-mode="thinking"]{animation-duration:6s;animation-direction:reverse}[data-omc-turn-line][data-omc-mode="tool-use"]{--omc-row-bg:linear-gradient(90deg,var(--omc-accent) 0%,var(--omc-shimmer) 50%,var(--omc-accent) 100%);background-size:20000% 100%;animation:omc-verb-pulse 1s ease-in-out infinite alternate}@keyframes omc-verb-pulse{from{background-position:0% 0}to{background-position:50% 0}}@media (prefers-reduced-motion:reduce){[data-omc-turn-line],[data-omc-turn-line][data-omc-mode]{animation:none}}button[data-turn-process]:has([data-omc-turn-line]){min-width:0;max-width:100%}${gated("panel", "[data-omc-login-card] button:hover", false)},${gated("panel", "[data-omc-update-card] button:not(:disabled):hover", false)}{color:${ACCENT_TEXT_HOVER}!important;background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.1))!important}${gated("panel", "[data-omc-login-card] button:focus-visible", false)},${gated("panel", "[data-omc-update-card] button:focus-visible", false)}{color:${ACCENT_TEXT}!important;border-color:var(--omc-accent)!important}${controlStatesCss("[data-omc-settings]")}${controlStatesCss('[role="dialog"][aria-label="Oh My Claude"]')}${/* !important: the buttons carry their border inline (`btn`), which beats any sheet rule. */ ""}${/* Hover is dsh's row look: the background tints and the text takes the accent; the border stays put. It used to go accent too, and in dark mode a faint hairline turning orange read as a border appearing under the pointer on every tab (owner, 2026-09-23). The accent border is the keyboard focus ring only. */ ""}${gated("panel", '[data-omc-settings] button:not([role="switch"]):not([aria-expanded]):not([aria-pressed="true"]):not(:disabled):hover', false)},${gated("panel", '[role="dialog"][aria-label="Oh My Claude"] button:not([role="switch"]):not([aria-expanded]):not([aria-pressed="true"]):not(:disabled):hover', false)}{color:${ACCENT_TEXT_HOVER}!important;background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.1))!important}${gated("panel", '[data-omc-settings] button:not([role="switch"]):not([aria-expanded]):focus-visible', false)},${gated("panel", '[role="dialog"][aria-label="Oh My Claude"] button:not([role="switch"]):not([aria-expanded]):focus-visible', false)}{color:${ACCENT_TEXT}!important;border-color:var(--omc-accent)!important}[data-omc-card]:hover{border-color:var(--dsw-alias-label-dimmed,rgba(128,128,128,.5))}[data-omc-card]>button:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#3b82f6);outline-offset:-2px}[data-omc-card]>button:hover{background:none}@keyframes omc-sheen{from{background-position:200% 0}to{background-position:-200% 0}}[data-omc-skeleton]{border-radius:6px;background:linear-gradient(90deg,${T.border} 30%,${T.hover} 50%,${T.border} 70%);background-size:200% 100%;animation:omc-sheen 1.4s linear infinite}@keyframes omc-rise{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}@keyframes omc-drain{from{width:100%}to{width:0}}[data-omc-arrived]{animation:omc-rise .18s ease-out}@media (prefers-reduced-motion:reduce){[data-omc-skeleton],[data-omc-arrived]{animation:none}}${gated("prose", '[role="tablist"]>[role="tab"][aria-selected="true"]')}{color:var(--omc-accent)}${gated("prose", '[role="tablist"]>[role="tab"][aria-selected="true"]::after')}{background:var(--omc-accent)}${gated("prose", '[class*="_markdown"] blockquote')}{border-left-color:color-mix(in srgb,var(--omc-accent) 50.2%,transparent)}${gated("prose", '[class*="_markdown"] hr')}{background:color-mix(in srgb,var(--omc-accent) 34.9%,transparent)}${gated("prose", '[class*="_markdown"] a')}{color:var(--omc-accent);text-decoration-color:color-mix(in srgb,var(--omc-accent) 40%,transparent)}${gated("prose", '[class*="_markdown"] a:hover')}{color:var(--omc-shimmer);text-decoration-color:var(--omc-shimmer)}${/* A file path in Claude's answer is dsh's file-mention button (opens the file in the sidebar), drawn in the same link blue as a link and with no hook of its own, so its module class is matched by suffix like the rules above. */ ""}${gated("prose", 'button[class*="_fileMention"]')}{color:var(--omc-accent)}${gated("prose", 'button[class*="_fileMention"]:hover')},${gated("prose", 'button[class*="_fileMention"]:focus')}{color:var(--omc-shimmer);text-decoration-color:var(--omc-shimmer)}${gated("prose", 'button[class*="_fileMention"]:focus-visible')}{box-shadow:0 0 0 2px var(--omc-accent)}${gated("prose", '[class*="_markdown"] input[type="checkbox"]')}{accent-color:var(--omc-accent)}${/* The chips dsh draws in a sent bubble for a skill it knows (`/ic-logos`) and for a file mention: its business blue and its link blue. Selected by dsh's own `data-ref-chip` hook, which names the kind, not by the hashed class. */ ""}${gated("prose", "[data-ref-chip]")}{color:var(--omc-accent)}${gated("prose", "[data-ref-chip]:hover")},${gated("prose", "[data-ref-chip]:focus")}{color:var(--omc-shimmer);text-decoration-color:var(--omc-shimmer)}${gated("prose", "[data-ref-chip]:focus-visible")}{box-shadow:0 0 0 2px var(--omc-accent)}${/* The quote chip (dsh 0.2.2: "Quote text" on a selection), which dsh paints whole in its business blue, mark and text alike: in the composer while composing, where `data-composer-quote` wraps it, and in the sent bubble's preview, which sits in the `conversation.user.text.node` slot. Both wrappers are dsh's own hooks; the chip's class is hashed. Attribute values dumped from the page 2026-11-04. */ ""}${gated("composer", "[data-composer-input] [data-composer-quote] [data-quote-preview]")}{color:var(--omc-accent)}${gated("composer", "[data-composer-input] [data-composer-quote] [data-quote-preview]:hover")}{color:var(--omc-shimmer)}${gated("prose", "[data-message-bubble] [data-quote-preview]")}{color:var(--omc-accent)}${gated("prose", "[data-message-bubble] [data-quote-preview]:hover")}{color:var(--omc-shimmer)}${/* The selection popover's buttons (selection-actions.tsx) wear dsh's floating pill, copied from message-quotes' QuoteSelection.module.css since its class is hashed, and take the accent in a Claude session like the quote chip they make. */ ""}[data-omc-selection-action]{padding:5px 10px;border:none;border-radius:999px;corner-shape:round;background:var(--dsw-alias-button-floating-fill);--dsw-elevation-stroke-color:var(--dsw-alias-border-l3);box-shadow:var(--dsw-elevation-panel);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);cursor:pointer;white-space:nowrap}[data-omc-selection-action]:focus-visible{background:var(--dsw-alias-button-floating-hover)}@media (hover:hover){[data-omc-selection-action]:not([aria-disabled="true"]):hover{background:var(--dsw-alias-button-floating-hover)}}[data-omc-selection-action][aria-disabled="true"]{opacity:.4;cursor:default}${gated("prose", "[data-omc-selection-action]")}{color:var(--omc-accent)}${gated("prose", '[data-omc-selection-action]:not([aria-disabled="true"]):hover')},${gated("prose", "[data-omc-selection-action]:focus-visible")}{color:var(--omc-shimmer)}${/* A slash command typed in the composer: dsh's editor colours that text run with an inline `color: var(--dsw-alias-state-business-primary)`, its blue, and no hook of its own, so the inline token is the match. Inline, hence !important. Its other form, a command node the editor draws itself, carries dsh's `_reference _textRef` classes instead; the module suffix is matched. On dsh 0.2.1-rc.2 the command is a decorator chip under dsh's own `data-composer-command` hook, coloured on its `_chip` span (`.yAWgPa_chip{color:var(--dsw-alias-state-business-primary)}`), so that span is matched through the hook (owner saw blue commands, 2026-10-21). */ ""}${gated("composer", '[data-composer-input] [data-lexical-text][style*="business-primary"]')},${gated("composer", '[data-composer-input] [class*="_textRef"]')},${gated("composer", '[data-composer-input] [data-composer-command] [class*="_chip"]')}{color:${ACCENT_TEXT}!important}${/* The composer's own chips (`@` file mention, session reference) draw the same blue from a hashed class and tint it on hover; dsh's `data-composer-chip` hook holds the chip as its only child. */ ""}${gated("composer", "[data-composer-input] [data-composer-chip]>span")}{color:var(--omc-accent)}${gated("composer", "[data-composer-input] [data-composer-chip]>span:hover")}{background:color-mix(in srgb,var(--omc-accent) 14%,transparent)}${/* The composer's text cursor: dsh sets `caret-color` to its business blue on the editor itself. */ ""}${gated("composer", "[data-composer-input]")}{caret-color:var(--omc-accent)}${gated("prose", "[data-workflow-run] button[data-member-status] [data-member-label]")}{color:var(--omc-accent)}${/* The icon tile on dsh's changed-files card is dsh's link blue; `data-changed-files` is dsh's own hook, and the class is matched by its module suffix since the prefix is generated per build. */ ""}${gated("prose", '[data-changed-files] [class*="_tile"]')}{background:var(--omc-accent)}body[data-omc-panel-open] [data-width-handle]{pointer-events:none}body[data-omc-panel-open] [class*="_toBottomSlot"],body[data-omc-cost-open] [class*="_toBottomSlot"]{opacity:0;pointer-events:none;transition:opacity .1s}${/* dsh's Back-to-bottom button sits `--dsh-composer-height` above the page bottom, and that height is the composer stack's, our strip included; while the strip is mounted its height (published on body by the strip) comes back off, so the button stays where it was. dsh's module suffix, as the rule above. Lowered onto the strip, the button sits inside the composer seat's box, and from dsh 0.2.2 that seat is sticky at z-index 9 against the slot's 8: the strip painted over the button and took its clicks (owner, 2026-11-05), so the slot is lifted above the seat while the strip shows. The slot itself is `pointer-events:none`, so only the button takes clicks. */ ""}body[data-omc-dock-shown] [class*="_toBottomSlot"]{bottom:calc(var(--dsh-composer-height,152px) + 16px - var(--omc-dock-height,0px) - var(--dsh-composer-stack-gap,6px));z-index:10}${/* Held there, the button lands on the strip's row at its right end, so the strip's column leaves the button's footprint free while the button is drawn and the line's ellipsis takes the cut instead of a collision (owner, 2026-09-23). */ ""}[data-omc-dock-status][data-omc-bottom-button]>div{padding-right:44px}@keyframes omc-pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--omc-accent) 55%,transparent)}100%{box-shadow:0 0 0 12px transparent}}${gated("panel", 'button[aria-label="Oh My Claude"][data-omc-pulse]', false)}{animation:omc-pulse 1.1s ease-out 3}@media (prefers-reduced-motion:reduce){button[aria-label="Oh My Claude"][data-omc-pulse]{animation:none}}${gated("prose", "[data-presented-files-row] button")}{color:var(--omc-accent)}${gated("prose", "[data-presented-files-row] button:hover")}{color:var(--omc-shimmer)}${gated("prose", '[class*="_optionLine"]>[class*="_badge"]')}{background:color-mix(in srgb,var(--omc-accent) 16%,transparent);color:var(--omc-accent)}[data-omc-cost-over]{color:var(--omc-accent)}${/* The running glyph is StateDot's ongoing loader: an svg on dsh 0.2.3-alpha.3, a span on alpha.4 (its track and arcs stroked with `currentColor`, the span itself grey from `--dsw-alias-label-tertiary`). Both carry `data-state="ongoing"` and `aria-hidden="true"`, and that pair is the whole match, so the next svg/span swap keeps the colour; `color` on the glyph is what recolours it. The first rule reaches every loader on the page while a Claude session is open (the session panel, the chat, the composer docks, the model picker's portal, the side panels) except three that are not Claude's work: the Trajectory view's history loader and the pages dsh opens in place of the conversation, which sit under its `data-global-panel` (Plugins, Automation tasks). */ ""}${gated("row", '[data-state="ongoing"][aria-hidden="true"]:not([role="treeitem"] *):not([data-session-panel-activities="subagents"] *):not([data-trajectory-scroll] *):not([data-global-panel] *)')},${gated("row", '[role="treeitem"][data-omc-claude] [data-state="ongoing"][aria-hidden="true"]', false)},${gated("row", '[data-activity-row][data-omc-claude] [data-state="ongoing"][aria-hidden="true"]', false)}{color:var(--omc-accent)}${/* The glow dsh 0.2.3-alpha.4 put on the session panel's toggle: a soft disc circling the toggle's border while the open session has work running (`data-running` on the toggle). The glow span takes its `color` from `--dsw-alias-label-secondary` and the disc paints with `currentColor`, so `color` set on the glow span itself is what recolours it; set on the toggle it would not reach. The span has no hook of its own; it is the toggle's last child and the only one hidden from assistive tech so that is the match instead of its hashed class. No `[data-running]` in the selector: the glow fades out over 400 ms after the work stops, and it would turn grey for that fade. Same group and session gate as the running glyph above (owner, 2026-12-04). */ ""}${gated("row", '[data-session-panel-toggle] > [aria-hidden="true"]:last-child')}{color:var(--omc-accent)}${/* Claude's model names in the composer's picker (trigger, the menu's current value, each option row). Since dsh 0.2.1-alpha.5 every name sits in a span carrying `data-provider-id`, dsh's documented hook for styling the label without taking its single-occupant slot, which dsh's own badge plugin holds from 0.2.1-rc.1. Its own group, so it can be turned off alone, and ungated by session, because the picker lists Claude rows in every session. */ ""}${gated("models", '[data-provider-id^="claude-code"]', false)}{color:var(--omc-accent)}${/* The suggestion card at phone width: two rows, the label and the buttons on the first and the guess on its own line under them (owner, 2026-10-21). On the card's own width, not the viewport's, so a narrow desktop column gets the same. */ ""}[data-omc-suggestion-card]{container-type:inline-size}@container (max-width:480px){[data-omc-suggestion-card] [data-omc-suggestion-text]{order:9;flex:1 1 100%}[data-omc-suggestion-card] [data-omc-suggestion-use],[data-omc-suggestion-card] [data-omc-suggestion-send]{padding:4px 8px!important}}${COST_DIALOG_CSS}`;
+  const css = `${REST_CSS}${gated("row", `${TURN_STATUS_SELECTOR}:not([class*="visuallyHidden"])`)},${gated("row", "[data-dsh-oh-my-claude-turn]", false)}{background-image:var(--omc-row-bg,linear-gradient(var(--omc-accent),var(--omc-accent)))}@keyframes omc-fade{from{opacity:0}to{opacity:1}}[data-dsh-oh-my-claude-turn] [data-omc-spin]{display:inline-block;width:1.3em;text-align:start;flex:none}[data-dsh-oh-my-claude-turn]{max-width:100%;min-width:0}[data-omc-turn-detail]{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}button[${LINED_MARK}]>span:not([data-omc-turn-line]),[data-chat-running][${LINED_MARK}]>span:not([data-omc-turn-line]):not([role]):not([aria-hidden]){display:none}[data-omc-turn-closing]{display:none}${gated("row", "[data-omc-turn-closing]", false)}{display:inline}${gated("row", `button[${CLOSING_SHOWN}]>span:not([data-omc-turn-closing])`, false)}{display:none}[data-omc-turn-line]{position:relative;background-clip:text;-webkit-background-clip:text;color:transparent;-webkit-text-fill-color:transparent;max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-flex;align-items:center;gap:2px}[data-omc-glow]{position:absolute;inset:0;overflow:hidden;pointer-events:none;-webkit-text-fill-color:var(--omc-shimmer);mask-image:linear-gradient(90deg,transparent 30%,#000 50%,transparent 70%);transform:translateX(-100%);animation:omc-glow .75s linear infinite}[data-omc-glow]>span{display:flex;align-items:center;gap:2px;height:100%;white-space:nowrap;transform:translateX(100%);animation:omc-glow .75s linear infinite reverse}@keyframes omc-glow{from{transform:translateX(-100%)}to{transform:translateX(100%)}}[data-omc-mode="responding"]>[data-omc-glow],[data-omc-mode="thinking"]>[data-omc-glow]{animation-duration:3s;animation-direction:reverse}[data-omc-mode="responding"]>[data-omc-glow]>span,[data-omc-mode="thinking"]>[data-omc-glow]>span{animation-duration:3s;animation-direction:normal}[data-omc-mode="tool-use"]>[data-omc-glow]{mask-image:none;transform:none;opacity:0;animation:omc-fade 1s ease-in-out infinite alternate}[data-omc-mode="tool-use"]>[data-omc-glow]>span{transform:none;animation:none}[data-omc-turn-line][style*="--omc-row-bg"]>[data-omc-glow]{display:none}@media (prefers-reduced-motion:reduce){[data-omc-turn-line]>[data-omc-glow]{display:none}}button[${LINED_MARK}]{min-width:0;max-width:100%}${gated("panel", "[data-omc-login-card] button:hover", false)},${gated("panel", "[data-omc-update-card] button:not(:disabled):hover", false)}{color:${ACCENT_TEXT_HOVER}!important;background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.1))!important}${gated("panel", "[data-omc-login-card] button:focus-visible", false)},${gated("panel", "[data-omc-update-card] button:focus-visible", false)}{color:${ACCENT_TEXT}!important;border-color:var(--omc-accent)!important}${controlStatesCss("[data-omc-settings]")}${controlStatesCss('[role="dialog"][aria-label="Oh My Claude"]')}${/* !important: the buttons carry their border inline (`btn`), which beats any sheet rule. */ ""}${/* Hover is dsh's row look: the background tints and the text takes the accent; the border stays put. It used to go accent too, and in dark mode a faint hairline turning orange read as a border appearing under the pointer on every tab (owner, 2026-09-23). The accent border is the keyboard focus ring only. */ ""}${gated("panel", '[data-omc-settings] button:not([role="switch"]):not([aria-expanded]):not([aria-pressed="true"]):not(:disabled):hover', false)},${gated("panel", '[role="dialog"][aria-label="Oh My Claude"] button:not([role="switch"]):not([aria-expanded]):not([aria-pressed="true"]):not(:disabled):hover', false)}{color:${ACCENT_TEXT_HOVER}!important;background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.1))!important}${gated("panel", '[data-omc-settings] button:not([role="switch"]):not([aria-expanded]):focus-visible', false)},${gated("panel", '[role="dialog"][aria-label="Oh My Claude"] button:not([role="switch"]):not([aria-expanded]):focus-visible', false)}{color:${ACCENT_TEXT}!important;border-color:var(--omc-accent)!important}[data-omc-card]:hover{border-color:var(--dsw-alias-label-dimmed,rgba(128,128,128,.5))}[data-omc-card]>button:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#3b82f6);outline-offset:-2px}[data-omc-card]>button:hover{background:none}@keyframes omc-sheen{from{background-position:200% 0}to{background-position:-200% 0}}[data-omc-skeleton]{border-radius:6px;background:linear-gradient(90deg,${T.border} 30%,${T.hover} 50%,${T.border} 70%);background-size:200% 100%;animation:omc-sheen 1.4s linear infinite}@keyframes omc-rise{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}@keyframes omc-drain{from{width:100%}to{width:0}}[data-omc-arrived]{animation:omc-rise .18s ease-out}@media (prefers-reduced-motion:reduce){[data-omc-skeleton],[data-omc-arrived]{animation:none}}${gated("prose", '[role="tablist"]>[role="tab"][aria-selected="true"]')}{color:var(--omc-accent)}${gated("prose", '[role="tablist"]>[role="tab"][aria-selected="true"]::after')}{background:var(--omc-accent)}${gated("prose", '[class*="_markdown"] blockquote')}{border-left-color:color-mix(in srgb,var(--omc-accent) 50.2%,transparent)}${gated("prose", '[class*="_markdown"] hr')}{background:color-mix(in srgb,var(--omc-accent) 34.9%,transparent)}${gated("prose", '[class*="_markdown"] a')}{color:var(--omc-accent);text-decoration-color:color-mix(in srgb,var(--omc-accent) 40%,transparent)}${gated("prose", '[class*="_markdown"] a:hover')}{color:var(--omc-shimmer);text-decoration-color:var(--omc-shimmer)}${/* A file path in Claude's answer is dsh's file-mention button (opens the file in the sidebar), drawn in the same link blue as a link and with no hook of its own, so its module class is matched by suffix like the rules above. */ ""}${gated("prose", 'button[class*="_fileMention"]')}{color:var(--omc-accent)}${gated("prose", 'button[class*="_fileMention"]:hover')},${gated("prose", 'button[class*="_fileMention"]:focus')}{color:var(--omc-shimmer);text-decoration-color:var(--omc-shimmer)}${gated("prose", 'button[class*="_fileMention"]:focus-visible')}{box-shadow:0 0 0 2px var(--omc-accent)}${gated("prose", '[class*="_markdown"] input[type="checkbox"]')}{accent-color:var(--omc-accent)}${/* The chips dsh draws in a sent bubble for a skill it knows (`/ic-logos`) and for a file mention: its business blue and its link blue. Selected by dsh's own `data-ref-chip` hook, which names the kind, not by the hashed class. */ ""}${gated("prose", "[data-ref-chip]")}{color:var(--omc-accent)}${gated("prose", "[data-ref-chip]:hover")},${gated("prose", "[data-ref-chip]:focus")}{color:var(--omc-shimmer);text-decoration-color:var(--omc-shimmer)}${gated("prose", "[data-ref-chip]:focus-visible")}{box-shadow:0 0 0 2px var(--omc-accent)}${/* The quote chip (dsh 0.2.2: "Quote text" on a selection), which dsh paints whole in its business blue, mark and text alike: in the composer while composing, where `data-composer-quote` wraps it, and in the sent bubble's preview, which sits in the `conversation.user.text.node` slot. Both wrappers are dsh's own hooks; the chip's class is hashed. Attribute values dumped from the page 2026-11-04. */ ""}${gated("composer", "[data-composer-input] [data-composer-quote] [data-quote-preview]")}{color:var(--omc-accent)}${gated("composer", "[data-composer-input] [data-composer-quote] [data-quote-preview]:hover")}{color:var(--omc-shimmer)}${gated("prose", "[data-message-bubble] [data-quote-preview]")}{color:var(--omc-accent)}${gated("prose", "[data-message-bubble] [data-quote-preview]:hover")}{color:var(--omc-shimmer)}${/* The selection popover's buttons (selection-actions.tsx) wear dsh's floating pill, copied from message-quotes' QuoteSelection.module.css since its class is hashed, and take the accent in a Claude session like the quote chip they make. */ ""}[data-omc-selection-action]{padding:5px 10px;border:none;border-radius:999px;corner-shape:round;background:var(--dsw-alias-button-floating-fill);--dsw-elevation-stroke-color:var(--dsw-alias-border-l3);box-shadow:var(--dsw-elevation-panel);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);cursor:pointer;white-space:nowrap}[data-omc-selection-action]:focus-visible{background:var(--dsw-alias-button-floating-hover)}@media (hover:hover){[data-omc-selection-action]:not([aria-disabled="true"]):hover{background:var(--dsw-alias-button-floating-hover)}}[data-omc-selection-action][aria-disabled="true"]{opacity:.4;cursor:default}${gated("prose", "[data-omc-selection-action]")}{color:var(--omc-accent)}${gated("prose", '[data-omc-selection-action]:not([aria-disabled="true"]):hover')},${gated("prose", "[data-omc-selection-action]:focus-visible")}{color:var(--omc-shimmer)}${/* A slash command typed in the composer: dsh's editor colours that text run with an inline `color: var(--dsw-alias-state-business-primary)`, its blue, and no hook of its own, so the inline token is the match. Inline, hence !important. Its other form, a command node the editor draws itself, carries dsh's `_reference _textRef` classes instead; the module suffix is matched. On dsh 0.2.1-rc.2 the command is a decorator chip under dsh's own `data-composer-command` hook, coloured on its `_chip` span (`.yAWgPa_chip{color:var(--dsw-alias-state-business-primary)}`), so that span is matched through the hook (owner saw blue commands, 2026-10-21). */ ""}${gated("composer", '[data-composer-input] [data-lexical-text][style*="business-primary"]')},${gated("composer", '[data-composer-input] [class*="_textRef"]')},${gated("composer", '[data-composer-input] [data-composer-command] [class*="_chip"]')}{color:${ACCENT_TEXT}!important}${/* The composer's own chips (`@` file mention, session reference) draw the same blue from a hashed class and tint it on hover; dsh's `data-composer-chip` hook holds the chip as its only child. */ ""}${gated("composer", "[data-composer-input] [data-composer-chip]>span")}{color:var(--omc-accent)}${gated("composer", "[data-composer-input] [data-composer-chip]>span:hover")}{background:color-mix(in srgb,var(--omc-accent) 14%,transparent)}${/* The composer's text cursor: dsh sets `caret-color` to its business blue on the editor itself. */ ""}${gated("composer", "[data-composer-input]")}{caret-color:var(--omc-accent)}${gated("prose", "[data-workflow-run] button[data-member-status] [data-member-label]")}{color:var(--omc-accent)}${/* The icon tile on dsh's changed-files card is dsh's link blue; `data-changed-files` is dsh's own hook, and the class is matched by its module suffix since the prefix is generated per build. */ ""}${gated("prose", '[data-changed-files] [class*="_tile"]')}{background:var(--omc-accent)}body[data-omc-panel-open] [data-width-handle]{pointer-events:none}body[data-omc-panel-open] [class*="_toBottomSlot"],body[data-omc-cost-open] [class*="_toBottomSlot"]{opacity:0;pointer-events:none;transition:opacity .1s}${/* dsh's Back-to-bottom button sits `--dsh-composer-height` above the page bottom, and that height is the composer stack's, our strip included; while the strip is mounted its height (published on body by the strip) comes back off, so the button stays where it was. dsh's module suffix, as the rule above. Lowered onto the strip, the button sits inside the composer seat's box, and from dsh 0.2.2 that seat is sticky at z-index 9 against the slot's 8: the strip painted over the button and took its clicks (owner, 2026-11-05), so the slot is lifted above the seat while the strip shows. The slot itself is `pointer-events:none`, so only the button takes clicks. */ ""}body[data-omc-dock-shown] [class*="_toBottomSlot"]{bottom:calc(var(--dsh-composer-height,152px) + 16px - var(--omc-dock-height,0px) - var(--dsh-composer-stack-gap,6px));z-index:10}${/* Held there, the button lands on the strip's row at its right end, so the strip's column leaves the button's footprint free while the button is drawn and the line's ellipsis takes the cut instead of a collision (owner, 2026-09-23). */ ""}[data-omc-dock-status][data-omc-bottom-button]>div{padding-right:44px}@keyframes omc-pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--omc-accent) 55%,transparent)}100%{box-shadow:0 0 0 12px transparent}}${gated("panel", 'button[aria-label="Oh My Claude"][data-omc-pulse]', false)}{animation:omc-pulse 1.1s ease-out 3}@media (prefers-reduced-motion:reduce){button[aria-label="Oh My Claude"][data-omc-pulse]{animation:none}}${gated("prose", "[data-presented-files-row] button")}{color:var(--omc-accent)}${gated("prose", "[data-presented-files-row] button:hover")}{color:var(--omc-shimmer)}${gated("prose", '[class*="_optionLine"]>[class*="_badge"]')}{background:color-mix(in srgb,var(--omc-accent) 16%,transparent);color:var(--omc-accent)}[data-omc-cost-over]{color:var(--omc-accent)}${/* The running glyph is StateDot's ongoing loader: an svg on dsh 0.2.3-alpha.3, a span on alpha.4 (its track and arcs stroked with `currentColor`, the span itself grey from `--dsw-alias-label-tertiary`). Both carry `data-state="ongoing"` and `aria-hidden="true"`, and that pair is the whole match, so the next svg/span swap keeps the colour; `color` on the glyph is what recolours it. The first rule reaches every loader on the page while a Claude session is open (the session panel, the chat, the composer docks, the model picker's portal, the side panels) except three that are not Claude's work: the Trajectory view's history loader and the pages dsh opens in place of the conversation, which sit under its `data-global-panel` (Plugins, Automation tasks). */ ""}${gated("row", '[data-state="ongoing"][aria-hidden="true"]:not([role="treeitem"] *):not([data-session-panel-activities="subagents"] *):not([data-trajectory-scroll] *):not([data-global-panel] *)')},${gated("row", '[role="treeitem"][data-omc-claude] [data-state="ongoing"][aria-hidden="true"]', false)},${gated("row", '[data-activity-row][data-omc-claude] [data-state="ongoing"][aria-hidden="true"]', false)}{color:var(--omc-accent)}${/* The glow dsh 0.2.3-alpha.4 put on the session panel's toggle: a soft disc circling the toggle's border while the open session has work running (`data-running` on the toggle). The glow span takes its `color` from `--dsw-alias-label-secondary` and the disc paints with `currentColor`, so `color` set on the glow span itself is what recolours it; set on the toggle it would not reach. The span has no hook of its own; it is the toggle's last child and the only one hidden from assistive tech so that is the match instead of its hashed class. No `[data-running]` in the selector: the glow fades out over 400 ms after the work stops, and it would turn grey for that fade. Same group and session gate as the running glyph above (owner, 2026-12-04). */ ""}${gated("row", '[data-session-panel-toggle] > [aria-hidden="true"]:last-child')}{color:var(--omc-accent)}${/* Claude's model names in the composer's picker (trigger, the menu's current value, each option row). Since dsh 0.2.1-alpha.5 every name sits in a span carrying `data-provider-id`, dsh's documented hook for styling the label without taking its single-occupant slot, which dsh's own badge plugin holds from 0.2.1-rc.1. Its own group, so it can be turned off alone, and ungated by session, because the picker lists Claude rows in every session. */ ""}${gated("models", '[data-provider-id^="claude-code"]', false)}{color:var(--omc-accent)}${/* The suggestion card at phone width: two rows, the label and the buttons on the first and the guess on its own line under them (owner, 2026-10-21). On the card's own width, not the viewport's, so a narrow desktop column gets the same. */ ""}[data-omc-suggestion-card]{container-type:inline-size}@container (max-width:480px){[data-omc-suggestion-card] [data-omc-suggestion-text]{order:9;flex:1 1 100%}[data-omc-suggestion-card] [data-omc-suggestion-use],[data-omc-suggestion-card] [data-omc-suggestion-send]{padding:4px 8px!important}}${COST_DIALOG_CSS}`;
 
   // Runs for each running row, and dsh draws a new one on every tool step. Writing the same text or
   // moving the element makes the browser style the whole page again, and dsh's theme code reads the
@@ -251,8 +261,7 @@ const SPINNER_LIGHT = {
 } as const;
 
 const STALL_RED: Rgb = [171, 43, 63];
-const WORD_GREY_LO: Rgb = [153, 153, 153];
-const WORD_GREY_HI: Rgb = [185, 185, 185];
+const WORD_GREY: Rgb = [153, 153, 153];
 
 /** `n` held inside 0 to 1. */
 const clamp01 = (n: number): number => Math.min(Math.max(n, 0), 1);
@@ -399,6 +408,8 @@ const turnStatusRow = (found: HTMLElement): HTMLElement | undefined => {
     const already = found.querySelector<HTMLElement>(":scope > [data-omc-turn-line]");
 
     if (already !== null) {
+      found.setAttribute(LINED_MARK, "1");
+
       return already;
     }
 
@@ -418,6 +429,7 @@ const turnStatusRow = (found: HTMLElement): HTMLElement | undefined => {
     // so the seed cannot be blank. It is replaced before the next frame.
     line.append(document.createTextNode("…"));
     found.append(line);
+    found.setAttribute(LINED_MARK, "1");
 
     return line;
   }
@@ -443,9 +455,9 @@ const turnStatusRow = (found: HTMLElement): HTMLElement | undefined => {
 };
 
 /** What `stopTurnLine` reads off a turn line: its mark, its turn group (to mark done), and
- *  removing it. A real `HTMLElement` is one; a test passes a plain object. */
+ *  removing it; `closest` also finds the element wearing the lined mark. A real `HTMLElement` is one; a test passes a plain object. */
 export type TurnLine = Pick<Element, "hasAttribute" | "remove"> & {
-  closest(selectors: string): Pick<Element, "setAttribute"> | null;
+  closest(selectors: string): Pick<Element, "setAttribute" | "removeAttribute"> | null;
 };
 
 /** Give a 0.1.7 process group its own sentence back: removing the plugin's line is enough, because
@@ -465,6 +477,7 @@ export const stopTurnLine = (el: TurnLine, ended = true): void => {
     el.closest("button[data-turn-process]")?.setAttribute("data-omc-turn-done", "1");
   }
 
+  el.closest(`[${LINED_MARK}]`)?.removeAttribute(LINED_MARK);
   el.remove();
 };
 
@@ -489,7 +502,27 @@ const wireTurnStatus = (
   // Build the leading spinner span.
   const spinner = document.createElement("span");
   spinner.setAttribute("aria-hidden", "true");
+  spinner.setAttribute("data-omc-spin", "");
   el.prepend(spinner);
+
+  // The sweep: a copy of the glyph and verb in the lighter shade, seen through a soft window. The
+  // window and the copy move against each other, so the copy stays on the letters under it. Both move
+  // by `transform`, which Chrome animates without the page's thread; a sliding gradient on the text
+  // itself drew a full frame 60 times a second for as long as Claude worked (2026-12-24).
+  const glow = document.createElement("span");
+  glow.setAttribute("aria-hidden", "true");
+  glow.setAttribute("data-omc-glow", "");
+  const glowSpinner = spinner.cloneNode();
+  const glowVerb = document.createElement("span");
+  const glowRow = document.createElement("span");
+  glowRow.append(glowSpinner, glowVerb);
+  glow.append(glowRow);
+
+  /** One frame of the spinner, on the line and on the sweep's copy of it. */
+  const showGlyph = (glyph: string) => {
+    setText(spinner, glyph);
+    setText(glowSpinner, glyph);
+  };
 
   // Find the original text node (first child before the clock span).
   const textNode = Array.from(el.childNodes).find(
@@ -509,13 +542,13 @@ const wireTurnStatus = (
     } // still running: keep this verb for the next remount
 
     if (prefersReducedMotion()) {
-      setText(spinner, "✻");
+      showGlyph("✻");
 
       return;
     }
 
     // spinnerFrameAt answers an index in [0, frames.length), so the empty fallback never shows.
-    setText(spinner, frames[spinnerFrameAt(Date.now() - spinStart, frames.length)] ?? "");
+    showGlyph(frames[spinnerFrameAt(Date.now() - spinStart, frames.length)] ?? "");
   };
 
   // Set below once the gone watcher is registered; a no-op while it runs immediately on a retired
@@ -572,6 +605,7 @@ const wireTurnStatus = (
     stop();
     el.removeAttribute(TURN_MARK);
     spinner.remove();
+    glow.remove();
     // The turn is still running; the next bundle's first scan wires a fresh line onto this group.
     stopTurnLine(el, false);
   });
@@ -587,6 +621,7 @@ const wireTurnStatus = (
 
   if (textNode) {
     textNode.nodeValue = verbLabel;
+    glowVerb.textContent = verbLabel;
   }
 
   // Everything after the verb sits in one quiet bracket, the way the CLI's status line writes it.
@@ -614,7 +649,7 @@ const wireTurnStatus = (
   // 16px, hence the ratio; the copy still takes over the moment the node is there.
   detailSpan.style.fontSize = "0.875em";
   detailSpan.style.fontWeight = "400";
-  el.append(detailSpan);
+  el.append(detailSpan, glow);
 
   /** dsh's own elapsed-time node. Found, not hidden: the time belongs inside the bracket, but hiding
    *  it as a side effect of looking meant one failed read left the row showing no time at all. */
@@ -679,7 +714,6 @@ const wireTurnStatus = (
   /** Whether the bracket has taken the clock's measured face yet (the guess above until then). */
   let clockFaceCopied = false;
   const wordNode = document.createElement("span");
-  wordNode.setAttribute("data-omc-turn-word", "1");
 
   const paint = () => {
     const now = Date.now();
@@ -812,7 +846,7 @@ const wireTurnStatus = (
 
     // The CLI's colours. Verb and spinner: Claude orange, toward the warning shade by the thinking
     // ramp, toward its stall red by the stall ramp; the spinner goes bold past half. The word:
-    // a slow grey pulse, itself pulled toward the warning shade by the thinking ramp. Time, count
+    // a dim grey, itself pulled toward the warning shade by the thinking ramp. Time, count
     // and the brackets stay dim. Once either ramp is above zero the verb is one flat colour, no
     // shimmer: the CLI's glimmer only draws when neither ramp is up.
     // Both tints snap to zero when their state ends and the stall wins when both would draw, as
@@ -824,9 +858,8 @@ const wireTurnStatus = (
           ? mixRgb(claude, palette.warning, ti)
           : undefined;
 
-    const lo = cssRgb(mixRgb(WORD_GREY_LO, palette.warning, ti));
-    const hi = cssRgb(mixRgb(WORD_GREY_HI, palette.warning, ti));
-    const key = `${parts.join("\0")}\0${word}\0${cssRgb(claude)}\0${tint ? cssRgb(tint) : ""}\0${lo}\0${hi}\0${ti >= 0.5}\0${mode}`;
+    const lo = cssRgb(mixRgb(WORD_GREY, palette.warning, ti));
+    const key = `${parts.join("\0")}\0${word}\0${cssRgb(claude)}\0${tint ? cssRgb(tint) : ""}\0${lo}\0${ti >= 0.5}\0${mode}`;
 
     if (key === painted) {
       return;
@@ -848,6 +881,7 @@ const wireTurnStatus = (
       el.style.removeProperty("--omc-row-bg");
     }
 
+    // The sweep's copy is never bold: it is hidden for as long as a tint is on.
     spinner.style.fontWeight = ti >= 0.5 ? "bold" : "";
 
     if (word) {
@@ -863,14 +897,10 @@ const wireTurnStatus = (
       setText(wordNode, word);
 
       if (thinking) {
-        // The grey pulse, pulled toward the warning shade by the ramp.
-        wordNode.setAttribute("data-omc-turn-word", "1");
-        wordNode.style.setProperty("--omc-word-lo", lo);
-        wordNode.style.setProperty("--omc-word-hi", hi);
+        // A steady grey, pulled toward the warning shade by the ramp.
         wordNode.style.setProperty("-webkit-text-fill-color", lo, "important");
       } else {
         // "thought for Ns": the warning shade while the ramp is still fading, dim after.
-        wordNode.removeAttribute("data-omc-turn-word");
         const c = ti > 0 ? cssRgb(palette.warning) : T.faint;
         wordNode.style.setProperty("-webkit-text-fill-color", c, "important");
       }
@@ -1105,48 +1135,6 @@ const BOTTOM_SLOT_SELECTOR = '[class*="_toBottomSlot"]';
 /** The strip's height, on the slot that holds dsh's Back-to-bottom button. */
 const DOCK_HEIGHT = "--omc-dock-height";
 
-/** The nearest ancestor that scrolls vertically, which clips `el` on top of the viewport; null when
- *  none does and the viewport is the only clip. */
-const scrollerOf = (el: HTMLElement): HTMLElement | null => {
-  // dsh marks the conversation's scrollport; finding it by that mark reads no style. The walk below
-  // reads each ancestor's computed overflow, which forces a style recalc when the header is looked
-  // up right after a session switch.
-  const port = el.closest<HTMLElement>("[data-conversation-scroll]");
-
-  if (port !== null) {
-    return port;
-  }
-
-  for (let up = el.parentElement; up !== null; up = up.parentElement) {
-    if (/auto|scroll/.test(getComputedStyle(up).overflowY)) {
-      return up;
-    }
-  }
-
-  return null;
-};
-
-/** Whether any of `el` shows inside both the viewport and its scroller. A zero-height box (folded,
- *  `display: none`) counts as off screen, as it did for the IntersectionObserver this replaced. */
-const onScreen = (el: HTMLElement, box: HTMLElement | null): boolean => {
-  const r = el.getBoundingClientRect();
-
-  if (r.height === 0 || r.bottom <= 0 || r.top >= window.innerHeight) {
-    return false;
-  }
-
-  if (box === null) {
-    return true;
-  }
-
-  const c = box.getBoundingClientRect();
-
-  return r.bottom > c.top && r.top < c.bottom;
-};
-
-/** How long a starting turn waits for dsh to draw its header before the dock line takes its place. */
-const DOCK_HEADER_GRACE_MS = 1000;
-
 /**
  * The turn's working line a second time, above the composer, in dsh's `conversation.input.dock`.
  * dsh 0.1.7 keeps the line in the turn's header, which a long run of tool cards scrolls away, and
@@ -1180,69 +1168,22 @@ export function DockStatus({ sessionId, ctx }: { sessionId: string; ctx: ClientC
 
     return ctx.sessions.list.subscribe?.(read);
   }, [ctx, sessionId]);
-  // The running turn's header verb line, when dsh drew the header: read on every animation frame,
-  // so the dock hides while the header is on screen and shows once it scrolls off or was never
-  // drawn. A frame read, not an IntersectionObserver: the observer reports a frame after the paint
-  // that moved the header, so each time the header came back on screen both lines showed for a
-  // frame or two before the dock left. A phone's short column scrolls the header away far more
-  // often, so that is where it showed (owner, 2026-09-25). Read in the frame, before the paint,
-  // and committed with `flushSync`, the dock leaves in the same frame the header arrives. The read
-  // costs about 5 µs a frame on a 3,700-node page (measured 2026-09-25); the header is looked up
-  // only when missing or dropped, React renders only on a change, and a hidden tab gets no frames.
+  // The dock hides while the running turn's own line is on screen, and shows once that scrolls off
+  // or was never drawn. Nothing to decide while the line is switched off. Committed with `flushSync`,
+  // so the dock leaves in the frame the header arrives in.
   useEffect(() => {
-    // Nothing to decide while the line is switched off, so no frame loop runs.
-    const watching = running && !off;
-    const startedAt = Date.now();
-    let header: HTMLElement | null = null;
-    let box: HTMLElement | null = null;
-    let away = false;
-    let frame = 0;
-
-    const check = () => {
-      frame = requestAnimationFrame(check);
-
-      // The header's own verb line: the plugin wires it only on the running turn's newest header,
-      // never on a completed turn (those are marked done) and never on dsh's 1px hidden announcer.
-      // So this is the running turn's header when dsh drew it. Watching the process button instead
-      // pointed at a completed turn on a long run, whose header sits below the running one, and
-      // hid the dock at the wrong scroll position (owner, 2026-09-23). Looked up again once dsh's
-      // virtual list drops the node; on a long turn dsh draws no running header until "Load
-      // earlier", so none is found and the dock is the only place the verb shows.
-      // On dsh 0.2 the header is the running row under the turn's content, so the dock shows only
-      // once that row is scrolled out of view.
-      if (header === null || !header.isConnected) {
-        header = document.querySelector<HTMLElement>(
-          "button[data-turn-process] [data-omc-turn-line], [data-chat-running] [data-omc-turn-line]",
-        );
-        box = header === null ? null : scrollerOf(header);
-      }
-
-      // Right after a send dsh has not drawn the new turn's header yet, and reading that as "never
-      // drawn" flashed the line before the header turned up on screen (owner, 2026-09-24). Only a
-      // header still missing after the grace counts as not drawn.
-      const next =
-        header === null ? Date.now() - startedAt >= DOCK_HEADER_GRACE_MS : !onScreen(header, box);
-
-      if (next === away) {
-        return;
-      }
-
-      away = next;
-      flushSync(() => setHeaderAway(next));
-    };
-
-    if (watching) {
-      frame = requestAnimationFrame(check);
+    if (!running || off) {
+      return undefined;
     }
+
+    const stop = watchHeaderAway((away) => flushSync(() => setHeaderAway(away)));
 
     // A turn that ended with its header scrolled away left `headerAway` true, and resetting it
     // when the next turn started came one render late: the first render of the new turn drew the
     // dock beside the new header. Reset as the turn ends instead, so the next one starts hidden.
     return () => {
-      if (watching) {
-        cancelAnimationFrame(frame);
-        setHeaderAway(false);
-      }
+      stop();
+      setHeaderAway(false);
     };
   }, [running, off]);
   const shown = running && hasTheme("row") && !off && headerAway;
@@ -1462,6 +1403,7 @@ const paintClosing = (group: HTMLElement, sessionId: string, newest: boolean): v
     // In the label's place, not at the end: a group with content puts dsh's chevron after its label,
     // and an appended line sat after the chevron, which pushed the glyph off the left edge.
     label.after(line);
+    group.setAttribute(CLOSING_SHOWN, "1");
   } else if (line.lastChild?.nodeValue !== text && line.lastChild !== null) {
     line.lastChild.nodeValue = text;
   }
@@ -1485,8 +1427,19 @@ const dropSpinner = () => {
  *  session, keep the body marked to the active Claude session, and tear both down on unmount. */
 export function watchTurnStatus(ctx: ClientCtx) {
   ensureTurnStatusStyle(); // a hot reload keeps the old module's sheet (no data-plugin on it) and its marked elements
+
+  // A bundle from before the mark left closing lines whose header does not carry it.
+  for (const line of document.querySelectorAll(`[${CLOSING_MARK}]`)) {
+    line.parentElement?.setAttribute(CLOSING_SHOWN, "1");
+  }
+
   window.addEventListener("resize", forgetFace);
-  whenContextGone(() => window.removeEventListener("resize", forgetFace));
+  window.addEventListener("resize", restRows);
+  watchRests();
+  whenContextGone(() => {
+    window.removeEventListener("resize", forgetFace);
+    window.removeEventListener("resize", restRows);
+  });
 
   // Keep a body flag in step with the open session so the first-paint colour rule applies before
   // the observer runs (the flash of dsh's blue the owner saw on first load).
@@ -1508,17 +1461,20 @@ export function watchTurnStatus(ctx: ClientCtx) {
 
   markBody();
 
-  // The same beat marks the session panel's running Claude subagent rows, whose glyphs dsh draws
+  // The same beat looks once more whether the dock line belongs on screen, in case something moved
+  // the header that none of its own triggers saw. It also marks the session panel's running Claude subagent rows, whose glyphs dsh draws
   // grey and which have no slot of their own to mark them from.
-  const beat = setInterval(
+  const stopBeat = visibleInterval(
     guard(() => {
       markBody();
       markPanelSubagents(ctx);
+      checkHeaderAway();
+      restRows();
     }),
     1000,
   );
 
-  whenContextGone(() => clearInterval(beat));
+  whenContextGone(stopBeat);
 
   window.addEventListener(SETTINGS_EVENT, dropSpinner);
   whenContextGone(() => window.removeEventListener(SETTINGS_EVENT, dropSpinner));

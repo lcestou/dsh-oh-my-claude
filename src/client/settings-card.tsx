@@ -24,6 +24,7 @@ import {
   DOCK_CARD,
   errorText,
 } from "./shared.js";
+import { sameRead } from "./same-read.js";
 import type { ClientCtx } from "./shared.js";
 import { themeOf } from "./theme.js";
 import { StarNudge } from "./update-pill.js";
@@ -253,7 +254,7 @@ function watchStaleModel(ctx: ClientCtx, sessionId: string): (() => void) | unde
     void (async () => {
       try {
         const b = await readJson<{ models?: Array<PickerBox> }>(
-          await fetch(`${ROUTE}/models?all=1`),
+          await sameRead(`${ROUTE}/models?all=1`),
         );
 
         const route = b.models?.find((box) => box.provider === cur.provider)?.route;
@@ -1943,7 +1944,7 @@ export function ModelsBlock() {
 
       try {
         const b = await readJson<{ models?: Array<PickerBox> }>(
-          await fetch(`${ROUTE}/models?all=1`),
+          await sameRead(`${ROUTE}/models?all=1`),
         );
 
         if (!live || seq !== latest) {

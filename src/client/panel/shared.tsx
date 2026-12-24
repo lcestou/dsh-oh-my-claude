@@ -2,7 +2,8 @@
 // button, and the session, workspace, and path labels. This file imports no tab file.
 import { useEffect, useLayoutEffect, useState } from "react";
 import type { CSSProperties } from "react";
-import { btn, sectionHead, nested, readJson, ROUTE, PANEL_INSET } from "../shared.js";
+import { btn, sectionHead, nested, ROUTE, PANEL_INSET } from "../shared.js";
+import { askHints } from "../hints.js";
 import { t, useLocale } from "../i18n.js";
 import { prefersReducedMotion } from "../reduced-motion.js";
 
@@ -20,36 +21,44 @@ const FIT_MARGIN = 8;
  * ancestor that clips it, whichever is less. dsh's `useAnchoredMaxHeight` measures to the top of
  * the window instead, and dsh's conversation scroller starts 40 px down, under its top strip. On a
  * blank session in a short window the composer sits mid-screen, so the panel reached the window's
- * top and its first 36 px, the Restore search among them, were cut off. Remeasured on open, on
- * resize and on any scroll.
+ * top and its first 36 px, the Restore search among them, were cut off. `over` is the card the panel
+ * is drawn over: the panel itself hangs in the body layer, where nothing clips it. Remeasured on
+ * open, on resize and on any scroll.
  */
 export function useFitAbove(
   ref: { current: HTMLElement | null },
   cap: number,
   open: boolean,
+  over: HTMLElement | null,
 ): number {
   const [maxHeight, setMaxHeight] = useState(cap);
   useLayoutEffect(() => {
     // The panel mounts as it opens, so the element is there to measure only while `open`.
     const el = open ? ref.current : null;
 
-    return el === null ? undefined : watchFit(el, cap, setMaxHeight);
-  }, [ref, cap, open]);
+    return el === null ? undefined : watchFit(el, over ?? el.parentElement, cap, setMaxHeight);
+  }, [ref, cap, open, over]);
 
   return maxHeight;
 }
 
-/** useFitAbove's measuring for one mounted panel: fits now, again on resize and on any scroll
- *  (one fit per frame), and returns the cleanup that stops listening. */
+/** useFitAbove's measuring for one mounted panel: fits now, again on resize, on any scroll and
+ *  when the card under it changes size (one fit per frame), and returns the cleanup that stops listening. */
 function watchFit(
   el: HTMLElement,
+  over: HTMLElement | null,
   cap: number,
   setMaxHeight: (height: number) => void,
 ): () => void {
   const fit = () => {
+    // Off the screen for an approval: nothing to measure until it is back.
+    if (over?.getClientRects().length === 0) {
+      return;
+    }
+
     let top = 0;
 
-    for (let a = el.parentElement; a; a = a.parentElement) {
+    for (let a = over; a; a = a.parentElement) {
       const c = getComputedStyle(a);
 
       if (c.overflowX !== "visible" || c.overflowY !== "visible") {
@@ -91,6 +100,12 @@ function watchFit(
   };
 
   fit();
+  const size = new ResizeObserver(fitSoon);
+
+  if (over) {
+    size.observe(over);
+  }
+
   window.addEventListener("resize", fitSoon);
   window.addEventListener("scroll", fitSoon, true);
   window.visualViewport?.addEventListener("resize", fitSoon);
@@ -101,6 +116,7 @@ function watchFit(
       cancelAnimationFrame(queued);
     }
 
+    size.disconnect();
     window.removeEventListener("resize", fitSoon);
     window.removeEventListener("scroll", fitSoon, true);
     window.visualViewport?.removeEventListener("resize", fitSoon);
@@ -182,9 +198,7 @@ let hintsCache: Promise<Record<string, boolean | number> | null> | undefined;
 /** Returns the cached `GET /hints` answer, fetched once and kept; resolves null on a failed
  *  read, so a box that cannot remember is treated as no hints rather than an error. */
 export const readHints = (): Promise<Record<string, boolean | number> | null> =>
-  (hintsCache ??= fetch(`${ROUTE}/hints`)
-    .then((r) => readJson<Record<string, boolean | number>>(r))
-    .catch(() => null));
+  (hintsCache ??= askHints().catch(() => null));
 
 /** Record a numbered hint (a dismissal that names what it dismissed) the way `markHint` records a
  *  flag: the box remembers it, and this tab's cache sees it without a refetch. */

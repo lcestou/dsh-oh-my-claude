@@ -132,7 +132,7 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  globalThis so the route registered at boot reads what a hot-reloaded adapter fills. */
     readonly turnBuffer: Map<string, Array<TurnRecord>>;
     /** Settles once the stored turn records are in `turnBuffer`, or could not be read. */
-    private readonly turnsLoaded;
+    readonly turnsLoaded: Promise<void>;
     /** Set for good by a notice a pre-step listener wrote about a message with no sender
      *  (`plainMessages`): a producer writes about every message (recall cues), and from then on
      *  every mid-step message waits for its notices (`waitsForNotices`). The words a turn opens with
@@ -287,7 +287,7 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  set each variable (`settingsEnvAt`). Nothing for an ssh box. */
     private settingsEnv;
     /**
-     * Set when the key a turn in `cwd` sends comes from a settings file's `env`
+     * Set when the key a turn sends comes from a settings file's `env`
      * (`ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY`) and not from the Claude login: what a
      * router writes beside its address. A 401 on such a turn says nothing about the login, so it
      * must not log the box out or tell anyone to log in. `host` is where the request goes;
@@ -328,7 +328,7 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      */
     private routerOnly;
     /**
-     * The window a session on `model` in `cwd` has to be started with, or undefined when the CLI's
+     * The window a session on `model` under `settings` has to be started with, or undefined when the CLI's
      * own figure stands: every model of Claude's, and every row whose entry states no size. Set
      * for a router's alias (the size kept in Settings, or the default) and for an added model with
      * a stated size. A window someone chose themselves outranks it and leaves this undefined:
@@ -1269,6 +1269,10 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** The asides body for one session to its streams, read from the session's mount. A publish
      *  does not re-arm hold timers (`touch: false`); only the card's own read does. */
     private publishAsides;
+    /** A session's turn records to its streams. The page reads them only while its stream is down, so
+     *  whatever changes them calls this. Nothing is built for a session nobody has open: a boot reads
+     *  back every session at once. */
+    private publishTurns;
     /** The idle deadline for one session, coalesced to once a second: the turn loop re-arms the
      *  watchdog on every frame. `key` is the session id, except the aux decide stream's `aux-`
      *  keys, which share the map and reach no tab. */
@@ -1739,6 +1743,13 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  only way a remote one is read, and for a local one it catches what inotify could not deliver
      *  (a scan that stood down because the session was archived). */
     pollTranscript(sessionId: string): Promise<void>;
+    /**
+     * Run `start` without the agent whose turn this is. Node hands a turn's async context to every
+     * watch, process and timer made in it, and one that outlives the turn then keeps the agent, and
+     * the session's whole log, in memory after dsh has closed the session. dsh refuses while its
+     * agents service shuts down: `start` runs all the same, as it does with no such service.
+     */
+    private outsideTurn;
     /** Watch the session's transcript from the end of this turn on, so a terminal that picks the
      *  session up (`claude /resume`) is noticed while dsh sits idle. One watcher per session; the
      *  baseline moves only by scans. */

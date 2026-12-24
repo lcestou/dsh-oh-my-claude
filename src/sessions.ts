@@ -38,6 +38,7 @@ import {
 } from "./transcript.js";
 import type { FoldedTranscript, FoldedTurn } from "./transcript.js";
 import { holdsAnyCall, storedCallIds } from "./recall-prompts.js";
+import { StampedLru, stringBytes } from "./prompt-fold-cache.js";
 import { shq, shqCommand, sshArgs } from "./process.js";
 import { cliProblem } from "./cli-problem.js";
 import type { CliProblem } from "./cli-problem.js";
@@ -1542,13 +1543,57 @@ export interface SettingsFile {
   mtime: number;
 }
 
-/** Read Claude Code's settings file on the session's own box; a missing file reads as an empty object. */
+/** The local settings files as last read. Every turn asks for the same few several times over. */
+const settingsRead = new StampedLru<SettingsFile>(200, 4 * 1024 * 1024);
+
+/** How old a local file's last change must be before its text is kept: a second write inside the
+ *  same clock tick leaves the stamp as it was. */
+const SETTINGS_SETTLED_MS = 1000;
+
+/**
+ * Read Claude Code's settings file on the session's own box; a missing file reads as an empty object.
+ * A local file is stat'ed every time and read again only when it changed (its ctime counts, so a
+ * `chmod` does too), so an edit is still seen at once.
+ */
 async function readSettings(box: FsBox, path: string): Promise<SettingsFile> {
+  const absent = { path, exists: false, text: "{}\n", mtime: 0 };
+  let stamp: string | undefined;
+
+  if (!box.sshHost) {
+    try {
+      const st = await stat(path);
+
+      if (Date.now() - st.ctimeMs > SETTINGS_SETTLED_MS) {
+        stamp = `${st.mtimeMs}:${st.ctimeMs}:${st.size}:${st.ino}`;
+      }
+    } catch (error) {
+      if (isEnoent(error)) {
+        return absent;
+      }
+
+      throw error;
+    }
+  }
+
+  const kept = stamp === undefined ? undefined : settingsRead.get(path, stamp);
+
+  if (kept !== undefined) {
+    return { ...kept };
+  }
+
   const file = await readAt(box, path);
 
-  return file === null
-    ? { path, exists: false, text: "{}\n", mtime: 0 }
-    : { path, exists: true, text: file.text, mtime: file.mtimeMs };
+  if (file === null) {
+    return absent;
+  }
+
+  const read = { path, exists: true, text: file.text, mtime: file.mtimeMs };
+
+  if (stamp !== undefined) {
+    settingsRead.set(path, stamp, { ...read }, stringBytes([file.text]));
+  }
+
+  return read;
 }
 
 /**

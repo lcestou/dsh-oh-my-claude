@@ -355,6 +355,14 @@ export function dshToolsGuidance(
     out.push("Each returns the child's name at once; its answer arrives as a completion notice.");
   }
 
+  // dsh's messages to a child say "use send_message(...)" with no prefix: Sonnet called it so and
+  // Haiku took Claude Code's own SendMessage, which knows no dsh agent, so nothing was delivered.
+  if (allNative && byName.has("send_message")) {
+    out.push(
+      `send_message in dsh text means ${bridgedName("send_message")}, never the built-in SendMessage.`,
+    );
+  }
+
   // Code mode: dsh offers only run_code, so subagents and jobs live inside its programs and the
   // rules above never fire; the one about native Agent children still has to reach Claude.
   if (byName.has("run_code")) {
@@ -400,6 +408,19 @@ export function dshToolsGuidance(
       `finish notice arrives next turn${jobs.length > 0 ? `; ${jobs.join(", ")}` : ""}.`,
       `Short foreground commands stay on ${native}; do not use ${native} \`run_in_background\``,
       "because dsh cannot see it.",
+    );
+  }
+
+  // dsh runs parallel `job_output` waits in turn, and `wait_agent` returns at whichever notice comes
+  // first. dsh's own prompt says not to poll, but Claude does not get that prompt. 50 minutes, not
+  // the hour dsh allows: Claude's prompt cache lasts one hour, and a full wait outlived it.
+  if (byName.has("wait_agent")) {
+    out.push(
+      `To wait for jobs or children, call \`${bridgedName("wait_agent")}\` with \`timeout_ms: 3000000\`:`,
+      "the first notice ends it, and a job's notice usually holds its output. Never sleep or poll",
+      byName.has("job_output")
+        ? `for them, nor wait on several with \`${bridgedName("job_output")}\`, which runs one wait at a time.`
+        : "for them.",
     );
   }
 

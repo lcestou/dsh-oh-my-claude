@@ -208,7 +208,8 @@ export declare class Translator {
     /** IANA zone for reset clocks: the browser's when dsh stamped one, else the box's. */
     timeZone: string | undefined;
     hostLabel: string | undefined;
-    /** Set when this turn's model needs a router the box is not behind: see `finishReason`. */
+    /** This turn's model by name, when it needs a router the box is not behind (`finishReason`).
+     *  The turn looks it up once the CLI reports a failure, before that result is translated. */
     routerOnly: string | undefined;
     /** Set when this turn's key came from a settings file: see `finishReason`. */
     settingsKey: SettingsKey | undefined;
@@ -322,7 +323,7 @@ export declare class Translator {
     private fireToolCall;
     /** Every option is optional: a bare Translator shows tool activity, relays nothing and reports
      *  to no callbacks, which is what a one-shot call wants. */
-    constructor({ toolActivity, continueAfterLimit, throttleDelay, refusalAsFailure, timeZone, toolTextLimit, relay, dshIds, dshCalls, relayed, log, onToolCall, onToolResult, onResult, redact, onInit, onProgress, onModel, noteApiKey, onTask, onHookRun, hostLabel, routerOnly, settingsKey, via, statusNote, }?: {
+    constructor({ toolActivity, continueAfterLimit, throttleDelay, refusalAsFailure, timeZone, toolTextLimit, relay, dshIds, dshCalls, relayed, log, onToolCall, onToolResult, onResult, redact, onInit, onProgress, onModel, noteApiKey, onTask, onHookRun, hostLabel, settingsKey, via, statusNote, }?: {
         toolActivity?: boolean;
         continueAfterLimit?: boolean;
         throttleDelay?: () => number | undefined;
@@ -347,8 +348,6 @@ export declare class Translator {
         onHookRun?: (run: HookRun) => void;
         /** The box a remote turn runs on, so a logged-out error names it, not this local host. */
         hostLabel?: string;
-        /** This turn's model by name, when only a router answers for it and the box is not routed. */
-        routerOnly?: string;
         /** Set when this turn's key came from a settings file, so a 401 is not about the login. */
         settingsKey?: SettingsKey;
         /** The router or gateway this turn goes to, when it is not Anthropic. */

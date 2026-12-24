@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import type { ClaudeUpdateState } from "../claude-update.js";
 import { BOXES_EVENT, SETTINGS_EVENT } from "./picker.js";
 import { btn, errText, meta, nested, readJson, ROUTE, select, T, errorText } from "./shared.js";
+import { sameRead } from "./same-read.js";
 import { LiveNote } from "./live-note.js";
 import { Switch } from "./switch.js";
 import { onBox, read, readTunables, updateSettings } from "./tune.js";
@@ -80,7 +81,7 @@ export function ClaudeUpdateDetails() {
   useEffect(() => {
     /** Reads the ssh boxes; a failed read keeps the list as it is. */
     const load = () => {
-      fetch(`${ROUTE}/ssh-boxes`)
+      sameRead(`${ROUTE}/ssh-boxes`)
         .then((r) => readJson<{ boxes?: Array<UpdateBox> }>(r))
         .then((b) => setBoxes([LOCAL_BOX, ...(b.boxes ?? [])]))
         .catch(() => {});
@@ -109,7 +110,7 @@ export function ClaudeUpdateDetails() {
 
   useEffect(() => {
     let live = true;
-    fetch(`${ROUTE}/claude-update?host=${encodeURIComponent(host)}`)
+    sameRead(`${ROUTE}/claude-update?host=${encodeURIComponent(host)}`)
       .then((r) => readJson<UpdateReply>(r))
       .then((s) => live && setUpd(s))
       .catch((cause: unknown) => live && setErr(errorText(cause)));

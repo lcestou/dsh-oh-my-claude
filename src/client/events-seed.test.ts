@@ -10,7 +10,10 @@ import {
   lastTurns,
   OPEN_GRACE_MS,
   openStream,
+  STALE_MS,
   seed,
+  seedOnReturn,
+  streamCovers,
   streamHas,
   streamOpening,
 } from "./events.js";
@@ -91,6 +94,7 @@ const counter = () => {
 {
   openStream("a");
   assert.equal(streamOpening("a"), true);
+  assert.equal(streamCovers("idle", "a"), true, "its snapshot is on the way");
   assert.equal(
     streamOpening("b"),
     false,
@@ -281,6 +285,49 @@ const counter = () => {
   assert.deepEqual(lastTurns.get("again"), [record], "the records outlive the stream");
   assert.equal(lastPermissionMode.get("again"), mode, "and so does the mode");
   assert.equal(lastTurns.get("elsewhere"), undefined, "a session not heard of has none");
+}
+
+// A tab comes back into view. A stream heard from within one heartbeat answers for its kinds, so no
+// read goes; one silent for longer may be dead without the browser knowing, so it is opened again
+// once for all the widgets, whose reads wait for its snapshot.
+{
+  openStream("back");
+  const first = FakeSource.last;
+  first?.frame("idle", "back");
+  first?.frame("snapshot-done", "back");
+
+  // The grace has to be over: until then the stream is opening and is left alone anyway.
+  await sleep(OPEN_GRACE_MS + 200);
+  assert.equal(streamCovers("idle", "back"), true, "a live stream answers for what it delivered");
+  assert.equal(streamCovers("turns", "back"), false, "but not for a kind it never sent");
+
+  const glance = counter();
+  seedOnReturn("idle", "back", glance.read);
+  assert.equal(glance.c.runs, 0, "no read behind a live stream");
+  assert.equal(FakeSource.last, first, "which is kept");
+
+  const now = Date.now;
+  Date.now = () => now() + STALE_MS;
+  assert.equal(streamCovers("idle", "back"), false, "nor one that went silent");
+  Date.now = () => now() + 31_000;
+  const idle = counter();
+  const turns = counter();
+  const stopIdle = seedOnReturn("idle", "back", idle.read);
+  const second = FakeSource.last;
+  const stopTurns = seedOnReturn("turns", "back", turns.read);
+  Date.now = now;
+
+  assert.notEqual(second, first, "a silent stream is opened again");
+  assert.equal(first?.readyState, FakeSource.CLOSED, "and the old one let go");
+  assert.equal(FakeSource.last, second, "once, however many widgets ask");
+  assert.equal(second?.url.endsWith("session=back"), true, "for the same session");
+  assert.equal(idle.c.runs + turns.c.runs, 0, "the reads wait for its snapshot");
+  second?.frame("idle", "back");
+  assert.equal(idle.c.runs, 0, "which stands in for them");
+  second?.fail();
+  assert.equal(turns.c.runs, 1, "and they go out when it fails");
+  stopIdle();
+  stopTurns();
 }
 
 console.log("client events: seed ok");

@@ -190,6 +190,14 @@ export declare function catalogNow(cli?: Array<CliModel>, picker?: PickerSetting
 /** Serves the model catalog from cache, fetching Anthropic's API when the cache is stale, and
  *  keeps the last good catalog on any failure so the picker never goes empty. */
 export declare function getCatalog(fetchImpl?: typeof fetch, cli?: Array<CliModel>, picker?: PickerSettings, route?: RouteFilter): Promise<CatalogModel[]>;
+/**
+ * The rows to resolve `model` from, for a session that runs on it. dsh asks before every step of a
+ * turn, so a list that already knows the model answers at once, however old, and the API is read
+ * behind the caller for the next step. Waits for the API as `getCatalog` does when no row is the
+ * model itself, or when no list of the API's was ever read here: a longer id that begins with this
+ * one may be another model, with another name, window and efforts.
+ */
+export declare function catalogFor(model: string, cli: Array<CliModel>, picker?: PickerSettings, fetchImpl?: typeof fetch): Promise<CatalogModel[]>;
 /** The provider-scoped half of a model entry; every Claude model takes text and images. */
 export declare function modelInfo(provider: string, model: {
     id?: string;

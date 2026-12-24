@@ -45,8 +45,16 @@ dot into a glow, with no upgrade guide; the colour rules keyed on `svg` and `_gl
 gone grey. They now match `[data-state="ongoing"][aria-hidden="true"]` inside the conversation
 or a marked row, and the toggle's last `aria-hidden` child.
 
-**Anything that floats renders through `createPortal(…, document.body)`,** never beside the
-element it hangs from. A fixed-positioned node takes its coordinates from the nearest ancestor
+**Anything that floats renders through `createPortal(…, bodyLayer())`,** never beside the
+element it hangs from and never straight into `document.body`. `bodyLayer()`
+(`src/client/body-layer.ts`) is one element at the end of the body that stays there. dsh's sheets
+make Chrome restyle the whole conversation for each element added to the composer, and for a child of
+the body removed from in front of another: about 4,000 elements, a quarter of a second on a phone.
+Inside the layer only the new element is styled. The layer sits under dsh's phone drawer, menus and
+dialogs, so a card needs no z-index of its own. A card hung on the composer or a pill also calls
+`hideWithAnchor`, or it stays open off the screen when an approval takes the composer's place.
+
+The portal itself is about position. A fixed-positioned node takes its coordinates from the nearest ancestor
 with a transform, filter, `will-change: transform` or `contain`, and dsh's composer seat gained
 `will-change: transform` in 0.2.2-alpha.3 without any hook or type changing: the cost dialog,
 rendered beside the pill inside that seat, kept its correct viewport coordinates and drew 770px

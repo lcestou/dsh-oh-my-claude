@@ -369,9 +369,11 @@ function savedCommandStamps(dir: string): Map<string, number> {
 /** The saved catalog as name to the time (ms) an init frame last named it. A name with no stamp
  *  (a list saved before the stamps, or by an older version) counts as seen at `now`, so its first
  *  prune is a month out. Empty when `commands.json` is missing or unreadable. Never throws. */
-function commandStamps(dir: string, now: number): Map<string, number> {
-  const seen = savedCommandStamps(dir);
-
+function commandStamps(
+  dir: string,
+  now: number,
+  seen = savedCommandStamps(dir),
+): Map<string, number> {
   return new Map(savedCommandNames(dir).map((n) => [n, seen.get(n) ?? now]));
 }
 
@@ -389,17 +391,31 @@ export function loadCommandCatalog(dir: string, now = Date.now()): Array<string>
  *  write them interleaved, leaving `commands.json` from one and `commands-seen.json` from the other. */
 const catalogQueue = serialQueue();
 
+/** How old a name's stamp may be before a frame that names it again is worth a write. Claude sends
+ *  a frame with every turn, and against `COMMAND_UNSEEN_MS` a day more or less does not matter. */
+const COMMAND_RESTAMP_MS = 24 * 60 * 60 * 1000;
+
 /** Stamp `names` as named by an init frame at `now`, keep the other saved names, and drop every
  *  name no frame has named for `COMMAND_UNSEEN_MS`. Writes the names to `commands.json` and their
- *  stamps to `commands-seen.json`. A write that fails leaves the menu to the next init frame, not
- *  an error. */
+ *  stamps to `commands-seen.json`, and neither while every name is saved with a stamp from the last
+ *  day and none is due to drop. A write that fails leaves the menu to the next init frame, not an
+ *  error. */
 export function saveCommandCatalog(
   dir: string,
   names: Array<string>,
   now = Date.now(),
 ): Promise<void> {
   return catalogQueue(async () => {
-    const stamps = commandStamps(dir, now);
+    const seen = savedCommandStamps(dir);
+    const stamps = commandStamps(dir, now, seen);
+
+    const current =
+      names.every((n) => stamps.has(n) && now - (seen.get(n) ?? 0) < COMMAND_RESTAMP_MS) &&
+      [...stamps.values()].every((at) => now - at < COMMAND_UNSEEN_MS);
+
+    if (current) {
+      return;
+    }
 
     for (const name of names) {
       stamps.set(name, now);
@@ -1032,24 +1048,33 @@ export function saveTurnRecords(
 ): Promise<void> {
   const run = turnsQueue(async () => {
     const file = TURNS_FILE(dir);
-    const obj = await turnsMap(file);
+    const texts = await turnsTexts(file);
 
-    obj[sessionId] = records;
-    await writeTurns(file, obj);
+    texts.set(sessionId, turnsText(sessionId, records));
+    await writeTurns(file, texts);
   });
 
   return run;
 }
 
-/** The map each turns file held after this process last wrote it. Every write of the file goes
- *  through `turnsQueue`, so this is the file's content; a turn end then skips re-reading and
- *  re-parsing a file that grows with every session (1.6 MB, 32 ms a turn on a heavy box). A hand
- *  edit made while dsh runs is overwritten by the next turn end. */
-const turnsWritten = new Map<string, Record<string, unknown>>();
+/** What each turns file held after this process last wrote it: per session, its `"id":[rows]` text.
+ *  Every write of the file goes through `turnsQueue`, so this is the file's content; a turn end then
+ *  skips re-reading and re-parsing a file that grows with every session (1.6 MB, 32 ms a turn on a
+ *  heavy box), and turns only its own session's rows into text again, not everyone's (12 ms more).
+ *  A hand edit made while dsh runs is overwritten by the next turn end. */
+const turnsWritten = new Map<string, Map<string, string>>();
 
-/** The stored turns map for `file`: the copy this process last wrote, else the file parsed. An
+/** One session's place in the file, without the comma that follows it. */
+const turnsText = (id: string, rows: unknown): string =>
+  `${JSON.stringify(id)}:${JSON.stringify(rows)}`;
+
+/** The whole file's text. */
+const turnsJson = (texts: ReadonlyMap<string, string>): string =>
+  `{${[...texts.values()].join(",")}}`;
+
+/** The stored sessions' texts for `file`: the copy this process last wrote, else from the file. An
  *  absent or unreadable file, or one of the wrong shape, answers an empty map. */
-async function turnsMap(file: string): Promise<Record<string, unknown>> {
+async function turnsTexts(file: string): Promise<Map<string, string>> {
   const known = turnsWritten.get(file);
 
   if (known) {
@@ -1059,25 +1084,31 @@ async function turnsMap(file: string): Promise<Record<string, unknown>> {
   try {
     const parsed: unknown = JSON.parse(await readFile(file, "utf8"));
 
-    // An array is an object too, and a key set on one is not written back: every record lost.
+    // An array is an object too, but its keys are places in it, not sessions.
     if (isRec(parsed)) {
-      return parsed;
+      return new Map(Object.entries(parsed).map(([id, rows]) => [id, turnsText(id, rows)]));
     }
   } catch {
     // No file yet, or not JSON: start from an empty map.
   }
 
-  return {};
+  return new Map();
 }
 
-/** Write the turns map atomically and remember it as the file's content. A failed write forgets
- *  the copy, so the next write reads the file again rather than trusting memory. */
-async function writeTurns(file: string, obj: Record<string, unknown>): Promise<void> {
+/** Write the turns file atomically and remember its content. A failed write forgets the copy, so
+ *  the next write reads the file again rather than trusting memory. */
+async function writeTurns(file: string, texts: Map<string, string>): Promise<void> {
   const ours = turnsWritten.has(file);
 
   turnsWritten.delete(file);
-  await writeJson(file, obj, { ours });
-  turnsWritten.set(file, obj);
+  await mkdir(dirname(file), { recursive: true });
+
+  if (!ours) {
+    await keepUnreadable(file);
+  }
+
+  await replaceFile(file, turnsJson(texts));
+  turnsWritten.set(file, texts);
 }
 
 /** The time of a stored session's newest turn row; 0 for a value that is not a list of rows. */
@@ -1112,13 +1143,16 @@ export function pruneTurnRecords(
     }
 
     const file = TURNS_FILE(dir);
-    const obj = await turnsMap(file);
+    const texts = await turnsTexts(file);
+    const parsed: unknown = JSON.parse(turnsJson(texts));
+    const obj = isRec(parsed) ? parsed : {};
 
     let dropped = 0;
 
     for (const [id, rows] of Object.entries(obj)) {
       if (!live.has(id) && now - lastAt(rows) > TURNS_GRACE_MS) {
         delete obj[id];
+        texts.delete(id);
         dropped++;
       }
     }
@@ -1131,14 +1165,14 @@ export function pruneTurnRecords(
         .slice(TURNS_SESSIONS_MAX);
 
       for (const id of oldest) {
-        delete obj[id];
+        texts.delete(id);
       }
 
       dropped += oldest.length;
     }
 
     if (dropped > 0) {
-      await writeTurns(file, obj);
+      await writeTurns(file, texts);
     }
 
     return dropped;

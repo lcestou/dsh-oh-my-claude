@@ -36,6 +36,7 @@ import { holdTimer } from "./hold-timer.js";
 import type { HoldTimer } from "./hold-timer.js";
 import { isNode } from "./dom-guards.js";
 import { updateRunEnd } from "../update.js";
+import { visibleInterval } from "./visible-interval.js";
 
 /** Slot wrapper: reads the live draft through dsh's own input hook before handing the card its props.
  *  The hook comes in as a prop, so the read has to happen in a component dsh renders, not in the
@@ -180,9 +181,9 @@ export const sameCard = (a: ClaudeUpdateCardData | null, b: ClaudeUpdateCardData
 const claudeReleaseNotes = (version: string): string =>
   `https://code.claude.com/docs/en/changelog#${version.replaceAll(".", "-")}`;
 
-/** The loudest plan limit the session's model counts against, rechecked every minute through the
- *  usage route's own one-minute cache, so a model switched mid-session is picked up on the next
- *  read. Undefined while nothing binding is past normal, or when usage cannot be read. */
+/** The loudest plan limit the session's model counts against, rechecked every minute in view
+ *  through the usage route's own one-minute cache, so a model switched mid-session is picked up on
+ *  the next read. Undefined while nothing binding is past normal, or when usage cannot be read. */
 export function useBindingLimit(sessionId: string, ctx: ClientCtx) {
   const [limit, setLimit] = useState<ReturnType<typeof worstLimit>>(undefined);
   useEffect(() => {
@@ -196,7 +197,7 @@ export function useBindingLimit(sessionId: string, ctx: ClientCtx) {
 
     void read();
     // read never rejects: its rejection handler drops a failed read.
-    const timer = setInterval(() => void read(), 60_000);
+    const stopClock = visibleInterval(() => void read(), 60_000);
     // A model switch changes which limits count, so it rereads at once rather than on the clock;
     // usage itself comes from the route's cache, so this costs no request.
     let off: (() => void) | undefined;
@@ -209,7 +210,7 @@ export function useBindingLimit(sessionId: string, ctx: ClientCtx) {
 
     return () => {
       live = false;
-      clearInterval(timer);
+      stopClock();
       off?.();
     };
   }, [sessionId, ctx]);

@@ -3,6 +3,7 @@
 import { t, useLocale } from "./i18n.js";
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { bodyLayer, hideWithAnchor, useSettledOpen } from "./body-layer.js";
 import { useDismissOnOutsidePointer } from "@deepseek-ai/dsh-client-ui-primitives";
 import {
   ROUTE,
@@ -20,7 +21,8 @@ import {
   whenContextGone,
 } from "./shared.js";
 import type { ClientCtx } from "./shared.js";
-import { lastTurns, pollEvery, seed, subscribe } from "./events.js";
+import { lastTurns, pollEvery, seed, seedOnReturn, streamCovers, subscribe } from "./events.js";
+import { visibleInterval } from "./visible-interval.js";
 import type { TurnRecord, TurnsReply } from "./events.js";
 import { paintSpeed, touchesSpeed, tokensPerSecond } from "./speed.js";
 import { Spark, sparkNode } from "./spark.js";
@@ -355,10 +357,10 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
     };
 
     // While the stream is opening for this session its snapshot carries the records.
-    const cancelFirst = seed("turns", sessionId, (fresh) => void fetchTurns(fresh));
+    let cancelFirst = seed("turns", sessionId, (fresh) => void fetchTurns(fresh));
 
-    // A new record arrives on the event stream when a turn ends; the read is the fallback: every
-    // 30 s while the stream is up, every 10 s when it is not. The same rule as the read: only
+    // A new record arrives on the event stream when a turn ends; the read is the fallback, every
+    // 10 s while the stream is down. The same rule as the read: only
     // records replace records, so an empty list never zeroes the row.
     const offTurns = subscribe("turns", (session, data) => {
       if (session !== sessionId || !alive) {
@@ -375,7 +377,11 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     const tick = () => {
-      if (visibleRef.current) {
+      // An empty list is read again even then: after a dsh restart the stored records come back
+      // without an event.
+      const covered = turnsRef.current.length > 0 && streamCovers("turns", sessionId);
+
+      if (visibleRef.current && !covered) {
         void fetchTurns();
       }
 
@@ -387,8 +393,10 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
     const onVisibility = () => {
       visibleRef.current = document.visibilityState === "visible";
 
+      cancelFirst();
+
       if (visibleRef.current) {
-        void fetchTurns();
+        cancelFirst = seedOnReturn("turns", sessionId, (fresh) => void fetchTurns(fresh));
       }
     };
 
@@ -521,7 +529,9 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
   // which makes it the containing block for a fixed descendant, and the dialog drew 770px below
   // the pill, off the bottom of the screen (owner, 2026-11-03). The window insets need the viewport.
   const [open, setOpen] = useState(false);
-  const openRef = useRef(open);
+  const settled = useSettledOpen(open);
+  // What the pill's `aria-expanded` says, once the dialog is up.
+  const openRef = useRef(settled);
   const pillRef = useRef<HTMLElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const anchorName = `--omc-cost-${useId().replaceAll(/[^\w-]/g, "")}`;
@@ -551,19 +561,40 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
       panelRef.current?.focus({ preventScroll: true });
     }
   }, [open]);
-  // dsh's Back-to-bottom button steps aside while the dialog is open. A mark on the body, set before
-  // paint, stands in for `body:has([data-omc-cost-dialog])`: a `:has()` on the body made Chrome
-  // restyle the whole page whenever dsh drew a button anywhere, several times a session switch
-  // (2026-12-11).
+  // Has the dialog look again at whether its pill is on screen; the hook below calls it for a new pill.
+  const seatRef = useRef<() => void>(() => {});
   useLayoutEffect(() => {
-    if (!open) {
+    if (!open || !panelRef.current) {
       return undefined;
     }
 
-    document.body.setAttribute("data-omc-cost-open", "");
+    const seat = hideWithAnchor(panelRef.current, () => pillRef.current);
+    seatRef.current = seat.look;
 
-    return () => document.body.removeAttribute("data-omc-cost-open");
+    return () => {
+      seat.stop();
+      seatRef.current = () => {};
+    };
   }, [open]);
+  // dsh's Back-to-bottom button steps aside while the dialog is open. A mark on the body stands in for `body:has([data-omc-cost-dialog])`: a `:has()` on the body made Chrome
+  // restyle the whole page whenever dsh drew a button anywhere, several times a session switch
+  // (2026-12-11).
+  useLayoutEffect(() => {
+    if (!settled) {
+      return undefined;
+    }
+
+    // The pill's state in the same step, not with the next repaint of the pill: each of the two
+    // restyles the whole conversation.
+    const tell = (is: boolean) => {
+      document.body.toggleAttribute("data-omc-cost-open", is);
+      pillRef.current?.querySelector("button")?.setAttribute("aria-expanded", String(is));
+    };
+
+    tell(true);
+
+    return () => tell(false);
+  }, [settled]);
 
   // A cost that left the row takes its dialog with it.
   if (!text && open) {
@@ -595,11 +626,11 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
   useLayoutEffect(() => {
     textRef.current = text;
     titleRef.current = title;
-    openRef.current = open;
+    openRef.current = settled;
     overRef.current = over;
     syncRef.current();
     // The refs keep one identity for the component's life, so listing them reruns nothing.
-  }, [text, title, open, over, textRef, titleRef, openRef, overRef]);
+  }, [text, title, settled, over, textRef, titleRef, openRef, overRef]);
   // A layout effect, so the frame it asks for is the one that first paints the session.
   useLayoutEffect(() => {
     let inline: HTMLSpanElement | undefined;
@@ -815,6 +846,7 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
       }
 
       statsRow.append(inline);
+      seatRef.current();
       debug("hooked the stats row", { text: textRef.current });
       setHooked(true);
     };
@@ -836,6 +868,7 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
       body = undefined;
       trigger = undefined;
       pillRef.current = null;
+      seatRef.current();
       lastRow = undefined; // a fresh hook looks the row up again rather than trusting an old pane
       setHooked(false);
     };
@@ -891,13 +924,13 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
 
     // Fallback for a change no mutation reports at all (a row moved by CSS, a bubble reused), and
     // for a new speed while dsh's figure stays put.
-    const timer = setInterval(() => {
+    const stopBeat = visibleInterval(() => {
       speedDirty = true;
       sync();
     }, 1000);
 
     return () => {
-      clearInterval(timer);
+      stopBeat();
       off();
       syncRef.current = () => {};
 
@@ -999,7 +1032,7 @@ export function CostLine({ sessionId, ctx }: { sessionId: string; ctx: ClientCtx
               {subscription && <p data-omc-cost-note="">{t("main.cost.subscriptionNote")}</p>}
             </div>
           </div>,
-          document.body,
+          bodyLayer(),
         )}
     </>
   );

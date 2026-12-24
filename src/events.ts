@@ -55,12 +55,14 @@ export const frame = (e: OmcEvent): string =>
  * one. The hub owns no state beyond its timers.
  */
 export class EventHub {
-  readonly connections = new Set<Connection>();
   private readonly pending = new Map<
     string,
     { timer: ReturnType<typeof setTimeout>; build: () => OmcEvent }
   >();
   private beat: ReturnType<typeof setInterval> | undefined;
+
+  /** Hubs given the same `connections` reach the same pages; without one a hub has its own. */
+  constructor(readonly connections = new Set<Connection>()) {}
 
   /** Hold `res` open as an event stream for `session` (null: only tab-wide kinds). Writes the
    *  headers, a `: connected` comment and every snapshot event, then keeps the response until the
@@ -174,6 +176,11 @@ export class EventHub {
     }
   }
 
+  /** Whether a page has `session` open, for a caller whose event is not worth building otherwise. */
+  watched(session: string): boolean {
+    return [...this.connections].some((c) => c.session === session);
+  }
+
   /** Send `e` to every connection whose session matches, or to all when `e.session` is null. */
   publish(e: OmcEvent): void {
     const text = frame(e);
@@ -273,6 +280,12 @@ export class EventHub {
   }
 }
 
+/** The open streams on globalThis: a hot reload of changed code loads this module again, and a turn
+ *  still running on the old copy has to reach the pages that came back to the new one. */
+const CONNECTIONS = Symbol.for("dsh-oh-my-claude.event-connections");
+
+const shared: typeof globalThis & { [CONNECTIONS]?: Set<Connection> } = globalThis;
+
 /** The one hub every adapter instance publishes to and the route attaches to: the plugin mounts
  *  one adapter per SSH box, and a box's session publishes from the box's instance. */
-export const hub = new EventHub();
+export const hub = new EventHub((shared[CONNECTIONS] ??= new Set<Connection>()));

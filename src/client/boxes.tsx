@@ -36,6 +36,7 @@ import {
   parseJson,
   shownError,
 } from "./shared.js";
+import { sameRead } from "./same-read.js";
 import type { ClientCtx, Json, JsonObject } from "./shared.js";
 
 /** JSON.parse hands back one of six shapes; this tells the plain object apart. */
@@ -1178,11 +1179,11 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
   const [tsServer, setTsServer] = useState({ loginServer: "", authKey: "" });
 
   const loadNets = useCallback(() => {
-    fetch(`${ROUTE}/tailscale/status`)
+    sameRead(`${ROUTE}/tailscale/status`)
       .then((r) => readJson<TailscaleStatusRow>(r))
       .then(setTs)
       .catch(() => {});
-    fetch(`${ROUTE}/wireguard/status`)
+    sameRead(`${ROUTE}/wireguard/status`)
       .then((r) =>
         readJson<{ installed: boolean; peers: Array<WireguardPeerRow>; error?: string }>(r),
       )
@@ -1245,7 +1246,7 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
    *  click having done nothing. */
   const loadMe = useCallback(
     () =>
-      fetch(`${ROUTE}/status`)
+      sameRead(`${ROUTE}/status`)
         .then((r) => readJson<RuntimeStatus | null>(r))
         .then(setMe)
         .catch(() => {}),
@@ -1265,7 +1266,7 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
    *  and drop the box the other tab saved. */
   const loadSsh = useCallback(
     () =>
-      fetch(`${ROUTE}/ssh-boxes`)
+      sameRead(`${ROUTE}/ssh-boxes`)
         .then((r) => readJson<{ boxes?: Array<SshBoxData> }>(r))
         .then((b) => setSsh(b.boxes ?? []))
         .catch((cause: unknown) => setError(errorText(cause))),
@@ -2366,7 +2367,7 @@ function BoxUpdateButton({
   const url = `${ROUTE}/claude-update?host=${encodeURIComponent(host)}`;
   useEffect(() => {
     let live = true;
-    fetch(url)
+    sameRead(url)
       .then((r) => readJson<BoxUpdateState>(r))
       .then((s) => live && setState(s))
       .catch(() => {});
