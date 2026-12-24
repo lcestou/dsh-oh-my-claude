@@ -906,9 +906,38 @@ export async function getCatalog(
   route?: RouteFilter,
 ) {
   await Promise.all([seedFromDisk(), seedLiveWindows()]);
+  await refreshIfStale(fetchImpl);
 
+  return mergeCatalog(cli, catalog.models, picker, route);
+}
+
+/**
+ * The rows to resolve `model` from, for a session that runs on it. dsh asks before every step of a
+ * turn, so a list that already knows the model answers at once, however old, and the API is read
+ * behind the caller for the next step. Waits for the API as `getCatalog` does when no row describes
+ * the model, or when no list of the API's was ever read here.
+ */
+export async function catalogFor(
+  model: string,
+  cli: Array<CliModel>,
+  picker?: PickerSettings,
+  fetchImpl = fetch,
+) {
+  const rows = await catalogNow(cli, picker);
+
+  if (catalog.models === KNOWN_MODELS || !rowFor(model, [...rows, ...catalog.models])) {
+    return getCatalog(fetchImpl, cli, picker);
+  }
+
+  void refreshIfStale(fetchImpl).catch(() => {});
+
+  return rows;
+}
+
+/** Read the Models API again when the kept list is past its time; settles at once when it is not. */
+async function refreshIfStale(fetchImpl: typeof fetch): Promise<void> {
   if (Date.now() - catalog.at < CATALOG_TTL_MS) {
-    return mergeCatalog(cli, catalog.models, picker, route);
+    return;
   }
 
   // One read of the Models API at a time: every mount asks when the cache goes stale, and each
@@ -917,8 +946,6 @@ export async function getCatalog(
     apiRead = undefined;
   });
   await apiRead;
-
-  return mergeCatalog(cli, catalog.models, picker, route);
 }
 
 /** The Models API read in flight, shared by every caller that finds the cache stale meanwhile. */
@@ -1001,6 +1028,18 @@ export function modelInfo(
   return info;
 }
 
+/**
+ * The row that describes `modelId`, undefined when none does.
+ * A session stored before the ids settled asks for the dated one; it still names a model we know.
+ * A `modelPicker.options` row may be written without the prefix (`opus-4-5`), the form the CLI
+ * accepts; without the last lookup it resolved with no efforts and a stored effort failed its turns.
+ */
+const rowFor = (modelId: string, pool: Array<ReturnType<typeof M>>) =>
+  pool.find((m) => m.id === modelId) ??
+  pool.find((m) => m.id.startsWith(modelId)) ??
+  pool.find((m) => m.id === stableModelId(modelId)) ??
+  pool.find((m) => m.id === `claude-${modelId}`);
+
 /** Exact model metadata. `id` must echo the requested id: dsh-llm normalizeModelInfo rejects mismatches. */
 export function resolveModelInfo(
   provider: string,
@@ -1013,14 +1052,7 @@ export function resolveModelInfo(
   // every turn that carries a stored effort (dsh refuses an effort the model does not list).
   const pool = [...models, ...catalog.models, ...KNOWN_MODELS];
 
-  // A session stored before the ids settled asks for the dated one; it still names a model we know.
-  // A `modelPicker.options` row may be written without the prefix (`opus-4-5`), the form the CLI
-  // accepts; without the last lookup it resolved with no efforts and a stored effort failed its turns.
-  const found =
-    pool.find((m) => m.id === modelId) ??
-    pool.find((m) => m.id.startsWith(modelId)) ??
-    pool.find((m) => m.id === stableModelId(modelId)) ??
-    pool.find((m) => m.id === `claude-${modelId}`);
+  const found = rowFor(modelId, pool);
 
   const info: LlmResolvedModelInfo = {
     ...modelInfo(provider, { id: modelId, name: found?.name ?? modelId }),

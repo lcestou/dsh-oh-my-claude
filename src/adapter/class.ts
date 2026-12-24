@@ -366,6 +366,7 @@ import type {
 } from "./types.js";
 import {
   CATALOG_TTL_MS,
+  catalogFor,
   catalogNow,
   LINEUP_PROBE_ARGS,
   LINEUP_PROBE_WAIT_MS,
@@ -2316,7 +2317,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // the allowlist excludes keeps resolving it, as the terminal does.
     const rows = picker && { ...picker, availableModels: undefined, replaceBuiltInOptions: false };
     // No route either: a session on a model the route filter leaves out keeps resolving it.
-    const models = await getCatalog(undefined, this.cliModels, rows);
+    const models = await catalogFor(model, this.cliModels, rows);
     const cap = picker?.modelEffortCaps?.[model] ?? picker?.maxEffortLevel;
 
     return resolveModelInfo(provider, model, models, cap);
