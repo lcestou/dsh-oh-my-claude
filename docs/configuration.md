@@ -1,6 +1,15 @@
 # Configuration
 
-Every key the plugin reads, with its default. All keys are optional; a fresh install with none of them works against a logged-in `claude` on `PATH`. Keys go as `config:` on the bundle row in the profile's `cordis.patch.yml` and take effect when dsh next loads the plugin, which a dsh restart does; dsh's Plugins page has no form for them. The switches under Settings → Oh My Claude and in the panel's Tune tab are separate: they apply at once and are kept on the box. Back to the [README](../README.md).
+Every key the plugin reads, with its default. All keys are optional; a fresh install with none of them works against a logged-in `claude` on `PATH`. Keys go as `config:` on the plugin's row in the profile's `cordis.patch.yml` (for `dsh web`, `~/.dsh/profiles/web/cordis.patch.yml`) and take effect when dsh next loads the plugin, which a dsh restart does; dsh's Plugins page has no form for them. The switches under Settings → Oh My Claude and in the panel's Tune tab are separate: they apply at once and are kept on the box. Back to the [README](../README.md).
+
+In a new file this row replaces the `[]`:
+
+```yaml
+- id: oh-my-claude
+  config:
+    maxProcesses: 6
+    hiddenModels: [claude-opus-5]
+```
 
 ## Keys
 

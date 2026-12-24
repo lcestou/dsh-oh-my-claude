@@ -204,12 +204,14 @@ dsh 只发布预发行版，客户端 API 也会在版本之间变动，所以�
 
 ## 配置
 
-设置分两类。设置 → Oh My Claude 下和面板调校标签里的开关会立即保存在本机，所以每个浏览器看到的都一样。调校标签里的项在 Claude 进程下次启动时生效；“思考预算”除外，它会立即作用于正在运行的进程。下面这些键在安装时配置：写在 profile 的 `cordis.patch.yml` 中该 bundle 行的 `config:` 下，dsh 下次加载插件时生效，重启 dsh 即可。dsh 自己的插件页面会列出这个插件并提供开关，但没有这些键的表单。最常改的三个键：
+设置分两类。设置 → Oh My Claude 下和面板调校标签里的开关会立即保存在本机，所以每个浏览器看到的都一样。调校标签里的项在 Claude 进程下次启动时生效；“思考预算”除外，它会立即作用于正在运行的进程。下面这些键在安装时配置：写在 profile 的 `cordis.patch.yml`（`dsh web` 为 `~/.dsh/profiles/web/cordis.patch.yml`）中本插件那一行的 `config:` 下，dsh 下次加载插件时生效，重启 dsh 即可。dsh 自己的插件页面会列出这个插件并提供开关，但没有这些键的表单。最常改的三个键如下；在新文件里，用这一行替换原有的 `[]`：
 
 ```yaml
-permissionMode: dsh      # 跟随会话的盾牌（默认），或固定为 CLI 的六种模式之一
-# spawn: node            # 不设置：由下方的设置开关决定；设为 node 或 dsh 则以此为准
-sshHost: ""              # "[user@]host" 通过 ssh 驱动另一台机器上的 claude
+- id: oh-my-claude
+  config:
+    permissionMode: dsh      # 跟随会话的盾牌（默认），或固定为 CLI 的六种模式之一
+    # spawn: node            # 不设置：由下方的设置开关决定；设为 node 或 dsh 则以此为准
+    sshHost: ""              # "[user@]host" 通过 ssh 驱动另一台机器上的 claude
 ```
 
 每个键及其默认值见 [docs/configuration.md](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/configuration.md)。

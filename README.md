@@ -204,12 +204,14 @@ Defaults you never have to touch, such as secret redaction in tool results and s
 
 ## Configure
 
-Settings come in two kinds. The switches under Settings → Oh My Claude and in the panel's Tune tab are saved at once and kept on the box, so every browser sees the same ones. A Tune row reaches Claude when its process next starts, except Thinking budget, which changes the running one. The keys below are install-time: they go as `config:` on the bundle row in the profile's `cordis.patch.yml` and take effect when dsh next loads the plugin, which a dsh restart does. dsh's own Plugins page lists the plugin with an on/off switch but has no form for these keys. Three keys people change first:
+Settings come in two kinds. The switches under Settings → Oh My Claude and in the panel's Tune tab are saved at once and kept on the box, so every browser sees the same ones. A Tune row reaches Claude when its process next starts, except Thinking budget, which changes the running one. The keys below are install-time: they go as `config:` on the plugin's row in the profile's `cordis.patch.yml` (for `dsh web`, `~/.dsh/profiles/web/cordis.patch.yml`) and take effect when dsh next loads the plugin, which a dsh restart does. dsh's own Plugins page lists the plugin with an on/off switch but has no form for these keys. Three keys people change first; in a new file this row replaces the `[]`:
 
 ```yaml
-permissionMode: dsh      # follow the session's shield (default), or pin one of the CLI's six modes
-# spawn: node            # unset: the Settings switch below decides; node or dsh here wins
-sshHost: ""              # "[user@]host" drives a claude on another machine over ssh
+- id: oh-my-claude
+  config:
+    permissionMode: dsh      # follow the session's shield (default), or pin one of the CLI's six modes
+    # spawn: node            # unset: the Settings switch below decides; node or dsh here wins
+    sshHost: ""              # "[user@]host" drives a claude on another machine over ssh
 ```
 
 Every key, with its default, is in [docs/configuration.md](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/configuration.md).
