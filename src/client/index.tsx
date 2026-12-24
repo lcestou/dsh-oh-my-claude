@@ -258,6 +258,22 @@ export function apply(ctx: ClientCtx) {
     const [openChangelog, setOpenChangelog] = useState(false);
     const [openReport, setOpenReport] = useState(false);
 
+    // The blocks past the first screen come once that screen is painted: some forty drawn at once
+    // held the card back for most of a second on a phone.
+    const [rest, setRest] = useState(false);
+    useEffect(() => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+
+      const frame = requestAnimationFrame(() => {
+        timer = setTimeout(() => setRest(true), 0);
+      });
+
+      return () => {
+        cancelAnimationFrame(frame);
+        clearTimeout(timer);
+      };
+    }, []);
+
     const root = useRef<HTMLDivElement>(null);
     useKeepFocus(root, true);
 
@@ -288,70 +304,74 @@ export function apply(ctx: ClientCtx) {
         <WorkspaceModelSwitch />
         <NewSessionDefaultRow />
         <ModelsBlock />
-        <ToolRowsSwitch />
-        <SuggestionSwitch />
-        <ShortcutSwitches />
-        <ClaudeSkillsSwitch />
-        <CompactNudgeSwitch />
-        <KeeperSwitch />
-        {/* The switches that start off sit together after the ones that start on, so the card reads
+        {rest && (
+          <>
+            <ToolRowsSwitch />
+            <SuggestionSwitch />
+            <ShortcutSwitches />
+            <ClaudeSkillsSwitch />
+            <CompactNudgeSwitch />
+            <KeeperSwitch />
+            {/* The switches that start off sit together after the ones that start on, so the card reads
             as what the plugin does by default first, then what you can add to it. The proxy control
             keeps company with them rather than with the spend field it used to precede: it answers
             a switch's question, not a number's. Terminal mirror stays last, on its own, because it
             is the one experiment here. */}
-        <ContextSwitch ctx={ctx} />
-        <EngineModeCard />
-        <SubagentLimitsBlock />
-        <SubagentIdleField />
-        <ReturnRecapSwitch />
-        <SecondOpinionRow />
-        <GuardRows ctx={ctx} />
-        <PhoneNoticesBlock />
-        <SpendGuardField />
-        <MemoryGateBlock />
-        <ProxyFirstPartySwitch />
-        <TerminalSyncSwitch />
-        {error && <p style={{ color: T.err, fontSize: 13 }}>{error}</p>}
-        {boxes !== null && (
-          <Card
-            id="dsh-oh-my-claude-sessions-card"
-            title={t("main.section.sessionsTitle")}
-            summary={t("main.section.sessionsSummary")}
-            open={openSessions}
-            onToggle={() => setOpenSessions((v) => !v)}
-          >
-            <Sessions ctx={ctx} boxes={boxes} close={props.close} />
-          </Card>
+            <ContextSwitch ctx={ctx} />
+            <EngineModeCard />
+            <SubagentLimitsBlock />
+            <SubagentIdleField />
+            <ReturnRecapSwitch />
+            <SecondOpinionRow />
+            <GuardRows ctx={ctx} />
+            <PhoneNoticesBlock />
+            <SpendGuardField />
+            <MemoryGateBlock />
+            <ProxyFirstPartySwitch />
+            <TerminalSyncSwitch />
+            {error && <p style={{ color: T.err, fontSize: 13 }}>{error}</p>}
+            {boxes !== null && (
+              <Card
+                id="dsh-oh-my-claude-sessions-card"
+                title={t("main.section.sessionsTitle")}
+                summary={t("main.section.sessionsSummary")}
+                open={openSessions}
+                onToggle={() => setOpenSessions((v) => !v)}
+              >
+                <Sessions ctx={ctx} boxes={boxes} close={props.close} />
+              </Card>
+            )}
+            {boxes !== null && (
+              <Boxes
+                ctx={ctx}
+                boxes={boxes}
+                setBoxes={setBoxes}
+                loaded={loaded}
+                open={openBoxes}
+                onToggle={() => setOpenBoxes((v) => !v)}
+                accounts={accountRows}
+              />
+            )}
+            <Card
+              id="dsh-oh-my-claude-changelog-card"
+              title={t("main.section.changelogTitle")}
+              summary={t("main.section.changelogSummary")}
+              open={openChangelog}
+              onToggle={() => setOpenChangelog((v) => !v)}
+            >
+              <ChangelogBlock />
+            </Card>
+            <Card
+              id="dsh-oh-my-claude-report-card"
+              title={t("main.section.reportTitle")}
+              summary={t("main.section.reportSummary")}
+              open={openReport}
+              onToggle={() => setOpenReport((v) => !v)}
+            >
+              <ReportBlock />
+            </Card>
+          </>
         )}
-        {boxes !== null && (
-          <Boxes
-            ctx={ctx}
-            boxes={boxes}
-            setBoxes={setBoxes}
-            loaded={loaded}
-            open={openBoxes}
-            onToggle={() => setOpenBoxes((v) => !v)}
-            accounts={accountRows}
-          />
-        )}
-        <Card
-          id="dsh-oh-my-claude-changelog-card"
-          title={t("main.section.changelogTitle")}
-          summary={t("main.section.changelogSummary")}
-          open={openChangelog}
-          onToggle={() => setOpenChangelog((v) => !v)}
-        >
-          <ChangelogBlock />
-        </Card>
-        <Card
-          id="dsh-oh-my-claude-report-card"
-          title={t("main.section.reportTitle")}
-          summary={t("main.section.reportSummary")}
-          open={openReport}
-          onToggle={() => setOpenReport((v) => !v)}
-        >
-          <ReportBlock />
-        </Card>
       </div>
     );
   }
