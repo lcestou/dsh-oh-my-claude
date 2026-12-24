@@ -41,14 +41,26 @@ adapter.route = () => {
   return route();
 };
 
-/** Runs one turn on `local-llm` that Claude answers with `result`; what dsh is handed, as JSON. */
-const turn = async (id: string, result: object): Promise<string> => {
-  const proc = fakeClaudeProcess({ kill() {} });
+/** What the CLI writes just before the result of a turn that failed (seen on 2.1.358). */
+const failureText = {
+  type: "assistant",
+  is_api_error_message: true,
+  message: { role: "assistant", content: [{ type: "text", text: "There's an issue." }] },
+};
 
+/** Runs one turn on `local-llm` that Claude answers with `result`, on `proc` and stoppable by
+ *  `signal`; what dsh is handed, as JSON. */
+const turn = async (
+  id: string,
+  result: { is_error: boolean } & Record<string, unknown>,
+  proc = fakeClaudeProcess({ kill() {} }),
+  signal?: AbortSignal,
+): Promise<string> => {
   proc.write = (line) => {
     if (line.includes('"type":"user"')) {
       assert.equal(asked, 0, "the prompt goes out before anything is looked up");
-      proc.child.stdout.push(`${JSON.stringify({ type: "result", ...result })}\n`);
+      const frames = [...(result.is_error ? [failureText] : []), { type: "result", ...result }];
+      proc.child.stdout.push(frames.map((f) => `${JSON.stringify(f)}\n`).join(""));
     }
 
     return true;
@@ -60,7 +72,7 @@ const turn = async (id: string, result: object): Promise<string> => {
   asked = 0;
   const chunks: Array<object> = [];
 
-  for await (const chunk of adapter.stream(userTurn(id, "go", { model: "local-llm" }))) {
+  for await (const chunk of adapter.stream(userTurn(id, "go", { model: "local-llm", signal }))) {
     chunks.push(chunk);
   }
 
@@ -89,6 +101,23 @@ assert.match(
   /issue with the selected model/,
   "a lookup that fails leaves the refusal in the CLI's own words",
 );
+
+// A Stop pressed while the lookup runs, with the turn's result already sent: the CLI is idle and
+// answers the interrupt with nothing. Waiting for an answer swallowed the next background reply.
+const stop = new AbortController();
+const stopped = fakeClaudeProcess({ kill() {} });
+
+route = async () => {
+  stop.abort();
+
+  return { state: "direct" };
+};
+
+await turn("stopped", refusal, stopped, stop.signal);
+
+assert.ok(stop.signal.aborted, "the Stop fell inside the lookup");
+
+assert.equal(stopped.interruptOwed, false, "no answer is owed by a CLI that had finished");
 
 rmSync(adapter.stateDir, { recursive: true, force: true });
 

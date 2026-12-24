@@ -11172,7 +11172,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         return "retry";
       }
 
-      if (event.type === "result" && event.is_error) {
+      // The CLI's text for a failure comes just before that turn's result. Looked up here and not at
+      // the result: a Stop during a wait there found a turn neither running nor finished, and an
+      // interrupt no idle CLI answers was left owed.
+      if (
+        event.type === "assistant" &&
+        event.is_api_error_message === true &&
+        !event.parent_tool_use_id
+      ) {
         await noteRouterOnly();
       }
 
