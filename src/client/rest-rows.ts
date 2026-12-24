@@ -2,6 +2,7 @@
 // make every element added to an answer restyle the whole conversation; a skipped part is left out.
 
 import { changedElements, onBodyMutation } from "./dom.js";
+import { touchScreen } from "./selection-actions.js";
 
 /** On a finished answer, tool card or code block Chrome may skip while it is off screen. */
 const REST_MARK = "data-omc-rest";
@@ -74,7 +75,7 @@ export const restRows = (): void => {
   // Phones and tablets only. A part that may be skipped starts on a whole device pixel, which moved
   // the letters of a centred desktop column by under half a pixel; a phone's column is on one already.
   // And a hidden tab draws nothing, so nothing seen now would have a size to remember.
-  if (document.hidden || !matchMedia("(pointer: coarse)").matches) {
+  if (document.hidden || !touchScreen()) {
     return;
   }
 
