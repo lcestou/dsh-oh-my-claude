@@ -47,6 +47,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - A model's context size can be typed as `200k` or `1M`, and a size that cannot be used no longer stays in the field as if it were saved.
 - Passing through a number field in Settings with the keyboard no longer saves its default over your number when the settings could not be read.
 - Changing the model and then the thinking level for new sessions in quick succession keeps both. A slow connection could bring the old model back.
+- When Claude Code was removed while dsh runs, the failed turn says that it is not installed and how to install it, not only `spawn claude ENOENT`.
 - The card that asks to accept a changed program starts fresh for the next program. It showed the last one's failure and output.
 - In Accounts, an error from a failed read goes away with the next good one, and the keyboard stays in place when the Add account form opens or closes.
 - `UltraThink` in mixed case is coloured like the other spellings, and the purple of `ultracode` follows a change between light and dark.

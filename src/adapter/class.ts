@@ -18,6 +18,7 @@ import type {
 } from "../process.js";
 import { acceptProgram, acceptProgramPath, runCli, withAcceptProgram } from "./accept-program.js";
 import type { AcceptReply } from "./accept-program.js";
+import { cliProblem } from "../cli-problem.js";
 import type { CliProblem } from "../cli-problem.js";
 import { boxRouteKnown, boxRouteOf, boxRouteState } from "./box-route.js";
 import { numberOf } from "../plugins.js";
@@ -10255,6 +10256,28 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     signal?.addEventListener("abort", onStop, { once: true });
   }
 
+  /** What a person reads when Claude exited: how to get it back when it is not installed (any more),
+   *  with the raw exit in brackets, else the exit alone. */
+  private exitText(proc: ClaudeProcess, sessionId: string | undefined): string {
+    const far = this.hostLabelFor(sessionId);
+    const host = far ?? hostname();
+    const error = (proc.stderr || proc.stray).trim();
+
+    const exited = serverText("claudeExited", {
+      code: String(proc.exitCode),
+      detail: error || serverText("noOutput"),
+    });
+
+    const missing =
+      // A working folder that is gone fails the spawn with the same words.
+      (/^spawn .+ ENOENT$/m.test(error) && existsSync(proc.cwd)) ||
+      cliProblem({ exit: proc.exitCode, error }, this.commandFor(far))?.kind === "missing";
+
+    return missing
+      ? `${serverText("notInstalledError", { host })} (${exited})`
+      : withAcceptProgram(exited, host);
+  }
+
   /** Why a turn that neither finished nor parked ended. */
   endReason(proc: ClaudeProcess, options: SessionOptions, idle: boolean): FinishReason {
     if (options.signal?.aborted) {
@@ -10273,19 +10296,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       };
     }
 
-    const detail = (proc.stderr || proc.stray).trim();
-    this.noteAcceptProgram(options.sessionId, detail);
+    this.noteAcceptProgram(options.sessionId, (proc.stderr || proc.stray).trim());
 
     return {
       kind: "error",
       failure: {
-        message: withAcceptProgram(
-          serverText("claudeExited", {
-            code: String(proc.exitCode),
-            detail: detail || serverText("noOutput"),
-          }),
-          this.hostLabelFor(options.sessionId) ?? hostname(),
-        ),
+        message: this.exitText(proc, options.sessionId),
         code: "PROVIDER_ERROR",
       },
     };
@@ -13066,10 +13082,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
             failure: {
               message: proc.idleKilled
                 ? `claude produced no output for ${Math.round((proc.idleKilledAfterMs ?? this.config.idleTimeoutMs) / 1000)}s and was stopped`
-                : withAcceptProgram(
-                    `claude exited ${proc.exitCode}: ${(proc.stderr || proc.stray).trim() || "no output"}`,
-                    this.hostLabelFor(options.sessionId) ?? hostname(),
-                  ),
+                : this.exitText(proc, options.sessionId),
               code: proc.idleKilled ? "IDLE_TIMEOUT" : "PROVIDER_ERROR",
             },
           };
