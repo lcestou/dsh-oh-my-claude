@@ -289,6 +289,27 @@ assert.equal(sent.length, 3);
 
 assert.equal(parked.length, 1, "it reads it when the person goes on");
 
+// Another plugin continues what a restart cut so this one says nothing.
+adapter.config.resumeAfterRestart = false;
+
+log("job/registered", "bash-theirs");
+
+assert.deepEqual(readJobs(dir), {}, "not even written down");
+
+noteJob(dir, "s", "bash-before", "from before the switch");
+
+restart();
+
+await adapter.tellLostJobs(0, 1);
+
+assert.equal(sent.length, 3);
+
+assert.equal(parked.length, 1);
+
+forgetJobs(dir, "s", ["bash-before"]);
+
+adapter.config.resumeAfterRestart = true;
+
 // A day later nobody is told, and the entry goes.
 noteJob(dir, "s", "bash-old", "x");
 

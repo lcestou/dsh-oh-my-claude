@@ -3035,6 +3035,8 @@ export class ClaudeProcess {
   child: SubprocessHandle;
   key?: string;
   resuming?: boolean;
+  /** Reattached after a restart with `resumeAfterRestart` off: no turn of its own until one opens. */
+  heldForResume?: boolean;
   /** The adapter's wake for a turn Claude runs on its own with no dsh turn reading: called at that
    *  turn's first output and, when that wake queued nothing, again at its `result`. Its answer says
    *  whether a notice went into the session's inbox, which dsh opens a turn for. */
@@ -3601,7 +3603,7 @@ export class ClaudeProcess {
       return;
     }
 
-    if (this.busy || !this.onIdleResult) {
+    if (this.busy || this.heldForResume || !this.onIdleResult) {
       return;
     }
 
@@ -3640,6 +3642,7 @@ export class ClaudeProcess {
   noteIdleStart(line: string) {
     if (
       this.busy ||
+      this.heldForResume ||
       this.relays.size > 0 ||
       this.parked !== undefined ||
       !this.onIdleResult ||
