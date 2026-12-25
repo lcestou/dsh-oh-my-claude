@@ -73,6 +73,7 @@ export type Config = {
     cliCompaction: boolean;
     debug: boolean;
     approvals: boolean;
+    resumeAfterRestart: boolean;
     processIdleMs: number;
     maxProcesses: number;
     providerId: string;
@@ -142,6 +143,7 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     continueAfterLimit: z<boolean, boolean, "defined">;
     debug: z<boolean, boolean, "defined">;
     approvals: z<boolean, boolean, "defined">;
+    resumeAfterRestart: z<boolean, boolean, "defined">;
     processIdleMs: z<number, number, "defined">;
     maxProcesses: z<number, number, "defined">;
     configDir: z<string, string, "defined">;
@@ -197,6 +199,7 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     continueAfterLimit: z<boolean, boolean, "defined">;
     debug: z<boolean, boolean, "defined">;
     approvals: z<boolean, boolean, "defined">;
+    resumeAfterRestart: z<boolean, boolean, "defined">;
     processIdleMs: z<number, number, "defined">;
     maxProcesses: z<number, number, "defined">;
     configDir: z<string, string, "defined">;

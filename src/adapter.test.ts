@@ -499,7 +499,7 @@ import { tmpdir } from "node:os";
 import { firstPartyOf, forgetFirstParty } from "./first-party.js";
 import { unwatchSettings, watchSettingsIn } from "./adapter/routing.js";
 import { homedir } from "node:os";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { serverText } from "./locale.js";
 import { join as joinPath } from "node:path";
 import { STATE_DIR } from "./state.js";
@@ -8768,6 +8768,99 @@ console.log("interrupt-on-abort ok");
     "a reply Claude finished on its own is shown, without the reconnect notice",
   );
   console.log("reattach wake ok");
+}
+
+// resumeAfterRestart off: another plugin continues what a restart cut off. A
+// reattached process is left alone, including the reply Claude finished while dsh was down (a cut
+// turn whose tool call died with the old dsh): it opens no turn of its own, which would show the
+// reply and leave the session looking like it moved on. The turn the resumer opens releases it.
+// The boot nudge clears the busy file and sends nothing.
+{
+  const adapter = new ClaudeCodeAdapter(bareCtx(), Config({ resumeAfterRestart: false }));
+
+  const sent: Array<string> = [];
+  adapter.wake = async (id) => {
+    sent.push(id);
+
+    return true;
+  };
+
+  const fake = fakeProc({ alive: true, busy: false });
+  fake.onIdleResult = () => adapter.wake("cut", fake);
+
+  adapter.reattachWake(fake, "cut", new Set(["cut"]));
+  ClaudeProcess.prototype.noteIdleResult.call(fake, '{"type":"result","subtype":"success"}');
+  const busy = joinPath(tmpdir(), `omc-resume-off-${process.pid}.json`);
+  await writeFile(busy, JSON.stringify(["cut"]));
+  assert.deepEqual(await adapter.resumeInterrupted(busy), []);
+  assert.deepEqual(JSON.parse(await readFile(busy, "utf8")), [], "the busy file is cleared");
+  await sleep(2500);
+  assert.deepEqual(sent, [], "nothing is woken or nudged");
+  fake.heldForResume = false; // what opening a turn does
+  ClaudeProcess.prototype.noteIdleResult.call(fake, '{"type":"result","subtype":"success"}');
+  await sleep(10);
+  assert.deepEqual(sent, ["cut"], "after a turn, an idle result wakes as before");
+  await rm(busy, { force: true });
+  console.log("resume-after-restart off ok");
+}
+
+// resumeAfterRestart off: the reattached Claude already has the cut turn's prompt. dsh sends it
+// again beside the resumer's notice, and only the notice goes to Claude. A session whose turn had
+// ended keeps everything, and a second restart before the notice's turn still finds the cut mark.
+{
+  const sid = "cut-off";
+
+  const events = [
+    sessionEvent("turn/start", { turn: 1 }),
+    sessionEvent("user/message", { id: "prompt-1", source: { kind: "user" } }),
+    sessionEvent("turn/start", { turn: 2 }),
+  ];
+
+  const adapter = new ClaudeCodeAdapter(
+    bareCtx({
+      sessions: { get: (id) => fakeSession({ id, snapshotEvents: () => events }) },
+    }),
+    Config({ resumeAfterRestart: false }),
+  );
+
+  adapter.stateDir = await mkdtemp(joinPath(tmpdir(), "omc-resume-off-"));
+
+  const prompt: LooseMessage = {
+    id: "prompt-1",
+    role: "user",
+    source: { kind: "user" },
+    content: [{ type: "text", text: "do it" }],
+  };
+
+  const notice: LooseMessage = {
+    id: "notice-1",
+    role: "user",
+    content: [{ type: "text", text: "continue" }],
+  };
+
+  const sent = (interrupted: ReadonlySet<string>) => {
+    const proc = fakeProc({ alive: true, busy: false, queue: new LineQueue(), relays: new Map() });
+    proc.sent = new Set();
+    proc.cutPromptHanded = true;
+    adapter.processes.set(registryKey(adapter.providerId, sid), proc);
+    adapter.reattachWake(proc, sid, interrupted);
+
+    return () =>
+      adapter
+        .continuationFor(turnOptions(sid, { messages: wireMessages([prompt, notice]) }))
+        .options.messages?.map((m) => m.id);
+  };
+
+  assert.deepEqual(sent(new Set())(), ["prompt-1", "notice-1"]);
+
+  const busy = joinPath(adapter.stateDir, "busy.json");
+  await writeFile(busy, JSON.stringify([sid]));
+  const next = sent(new Set([sid]));
+  await adapter.resumeInterrupted(busy);
+  assert.deepEqual(JSON.parse(await readFile(busy, "utf8")), [sid], "the mark waits for the turn");
+  assert.deepEqual(next(), ["notice-1"], "the prompt Claude has is not sent again");
+  await rm(adapter.stateDir, { recursive: true, force: true });
+  console.log("resume-after-restart off cut turn ok");
 }
 
 // reconnectBridge: with the bridge mounted, a reattached process is told mcp_reconnect for the

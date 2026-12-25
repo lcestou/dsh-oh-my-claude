@@ -694,6 +694,7 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
         continueAfterLimit: import("@deepseek-ai/schemastery").default<boolean, boolean, "defined">;
         debug: import("@deepseek-ai/schemastery").default<boolean, boolean, "defined">;
         approvals: import("@deepseek-ai/schemastery").default<boolean, boolean, "defined">;
+        resumeAfterRestart: import("@deepseek-ai/schemastery").default<boolean, boolean, "defined">;
         processIdleMs: import("@deepseek-ai/schemastery").default<number, number, "defined">;
         maxProcesses: import("@deepseek-ai/schemastery").default<number, number, "defined">;
         configDir: import("@deepseek-ai/schemastery").default<string, string, "defined">;

@@ -6,6 +6,10 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ## [Unreleased]
 
+### Added
+
+- A `resumeAfterRestart` key, on by default. Off, the plugin only reattaches Claude after a dsh restart and sends nothing itself, for a dsh where another plugin, such as dsh's session-auto-resume bundle, already continues cut turns.
+
 ### Changed
 
 - The page does far less work while Claude writes, most of all on a phone. The browser skips the finished parts of a long conversation that are off screen, and the running line moves without redrawing the page 60 times a second. On a stand-in for a slow phone, Send in a long conversation came back in 0.7 s instead of 1.2 s.

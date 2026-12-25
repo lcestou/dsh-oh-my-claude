@@ -140,6 +140,7 @@ export type Config = {
   cliCompaction: boolean;
   debug: boolean;
   approvals: boolean;
+  resumeAfterRestart: boolean;
   processIdleMs: number;
   maxProcesses: number;
   providerId: string;
@@ -369,6 +370,12 @@ export const Config = z.object({
     .default(true)
     .description(
       "Route Claude Code permission prompts and AskUserQuestion to dsh dialogs (--permission-prompt-tool stdio)",
+    ),
+  resumeAfterRestart: z
+    .boolean()
+    .default(true)
+    .description(
+      "Continue the turns a dsh restart cut off: nudge sessions that were mid-turn, tell them which dsh jobs the restart ended, and wake reattached Claude processes. Turn it off when another plugin (such as dsh's session-auto-resume bundle) continues cut turns; this plugin then only reattaches the processes, and the turn that plugin opens shows what Claude did meanwhile.",
     ),
   processIdleMs: z
     .number()
