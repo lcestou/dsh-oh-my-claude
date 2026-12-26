@@ -8,7 +8,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Added
 
-- A `resumeAfterRestart` key, on by default. Off, the plugin only reattaches Claude after a dsh restart and sends nothing itself, for a dsh where another plugin, such as dsh's session-auto-resume bundle, already continues cut turns. Thanks to @soffits (#455).
+- A `resumeAfterRestart` key, on by default. Off, the plugin only reattaches Claude after a dsh restart and leaves cut turns alone, for a dsh where another plugin, such as dsh's session-auto-resume bundle, already continues cut turns. Thanks to @soffits (#455).
 
 ### Changed
 

@@ -7277,7 +7277,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       this.adoptedTrust(sessionId, record.procSpec);
       this.carryTotals(proc, sessionId);
       void this.seedSchedules(proc, { sshHost: record.host }, record.startedAt);
-      proc.heldForResume = !this.config.resumeAfterRestart; // before the hook: the replay reaches it
+      // Before the hook: the replay reaches it.
+      proc.heldForResume = !this.config.resumeAfterRestart && interrupted.has(sessionId);
       proc.onIdleResult = () => this.wake(sessionId, proc);
       this.hookProcess(proc, sessionId);
       this.processes.set(key2, proc);
@@ -7504,6 +7505,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
         if (kept) {
           kept.onIdleResult = () => this.wake(spec.sessionId, kept);
+          kept.heldForResume &&= !this.config.resumeAfterRestart; // the reload may have turned it on
           this.hookProcess(kept, spec.sessionId);
         }
 
@@ -7547,7 +7549,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
       this.carryTotals(proc, spec.sessionId);
       void this.seedSchedules(proc, {}, proc.startedAt);
-      proc.heldForResume = !this.config.resumeAfterRestart; // before the hook: the replay reaches it
+      // Before the hook: the replay reaches it.
+      proc.heldForResume = !this.config.resumeAfterRestart && interrupted.has(spec.sessionId);
       proc.onIdleResult = () => this.wake(spec.sessionId, proc);
       this.hookProcess(proc, spec.sessionId);
       this.processes.set(key2, proc);
@@ -7650,9 +7653,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     if (cut) {
       proc.cutTurn = true;
+      proc.turnOpen = true; // a quiet command in it must not read as idle to the reaper
     }
 
-    if (!this.config.resumeAfterRestart) {
+    if (cut && !this.config.resumeAfterRestart) {
       void trace(
         join(this.stateDir, "resume.log"),
         `reattached ${sessionId}: resumeAfterRestart off, left waiting`,
@@ -7662,8 +7666,6 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     if (cut) {
-      proc.turnOpen = true;
-
       const drained = proc.unheard
         ? this.drainAdopted(proc, sessionId, undefined, undefined, RESTART_TEXT, () => true, 0)
         : this.drainAdopted(proc, sessionId, undefined, undefined, undefined, undefined, 0);
@@ -7776,10 +7778,19 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       const ids = new Set(entry.ids);
       const back = canceledMessages(events).filter(({ message }) => ids.has(String(message.id)));
 
+      const last = back.at(-1)?.seq ?? 0;
+
+      // With `resumeAfterRestart` off they go back without opening a turn, so that they do not run
+      // ahead of the plugin that continues the session. Once a turn has opened, that is settled.
+      const early =
+        !this.config.resumeAfterRestart &&
+        !events.some(({ type, seq }) => type === "turn/start" && seq > last);
+
       const parked =
+        early ||
         entry.parked ||
         this.turnSignals.get(sessionId)?.aborted === true ||
-        stoppedSince(events, back.at(-1)?.seq ?? 0);
+        stoppedSince(events, last);
 
       // As when it was typed (`queueCompact`): dsh's check before its turn must not compact too.
       if (this.config.resume && back.some(({ message }) => isCompactLine(message))) {

@@ -27,7 +27,7 @@ const session = fakeSession({ id: asSessionId("s"), snapshotEvents: () => log })
 const noted = () => readWaiting(stateDir).s?.ids ?? [];
 
 /** One run of dsh over that log: its adapter, its session's running turn and what it delivered. */
-const boot = ({ archived = false, elsewhere = false } = {}) => {
+const boot = ({ archived = false, elsewhere = false, resumeAfterRestart = true } = {}) => {
   const listeners: Array<(...args: Array<unknown>) => void> = [];
   const loaded: Array<(...args: Array<unknown>) => void> = [];
   const delivered: Array<string> = [];
@@ -93,7 +93,7 @@ const boot = ({ archived = false, elsewhere = false } = {}) => {
       agents: { get: () => (elsewhere ? undefined : agent) },
       services: { workspaceRegistry },
     }),
-    Config({}),
+    Config({ resumeAfterRestart }),
   );
 
   adapter.stateDir = stateDir;
@@ -384,6 +384,24 @@ assert.deepEqual([dsh.parked, dsh.delivered], [["late"], []]);
     lastTurnFailed(turns(["go", "error"], ["again", "completed"], [WAKE_TEXT, "completed"])),
     false,
   );
+}
+
+// `resumeAfterRestart` off: they go back without a turn of their own while the plugin that continues
+// the session has yet to open one, and as usual once it has.
+for (const opened of [false, true]) {
+  log = [];
+  dsh = boot();
+  dsh.queue("mine");
+  dsh.cancel("next-turn", 1, "disposed");
+  dsh = boot({ resumeAfterRestart: false });
+
+  if (opened) {
+    dsh.append("turn/start", { turn: 2 });
+  }
+
+  await dsh.adapter.restoreWaiting(0, 1);
+  assert.deepEqual(dsh.parked, opened ? [] : ["mine"]);
+  assert.deepEqual(dsh.delivered, opened ? ["mine"] : []);
 }
 
 rmSync(stateDir, { recursive: true, force: true });
