@@ -5113,18 +5113,20 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     // A token count alone comes with every step of a subagent; the page reads it with the next
     // change that shows.
-    if (patch.status !== undefined || patch.waiting === true) {
+    if (patch.status !== undefined || patch.backgrounded !== undefined || patch.waiting === true) {
       this.publishTasks(sessionId);
     }
   }
 
-  /** The session's task list to the pages that have it open, for dsh's Session panel. */
+  /** The session's task list to the pages that have it open, for dsh's Session panel. Read from the
+   *  mount that owns the session, so an old account's process ending does not send its empty list
+   *  over work the session runs on another one. */
   private publishTasks(sessionId: string): void {
     if (hub.watched(sessionId)) {
       hub.publish({
         kind: "live-tasks",
         session: sessionId,
-        data: { tasks: this.liveTasksFor(sessionId) },
+        data: { tasks: this.ownerFor(sessionId).liveTasksFor(sessionId) },
       });
     }
   }
@@ -5605,7 +5607,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     out.push(
       { kind: "live-turn", session: sessionId, data: this.liveTurnReply(sessionId) },
       { kind: "asides", session: sessionId, data: this.asidesReply(sessionId) },
-      { kind: "live-tasks", session: sessionId, data: { tasks: this.liveTasksFor(sessionId) } },
+      {
+        kind: "live-tasks",
+        session: sessionId,
+        data: { tasks: this.ownerFor(sessionId).liveTasksFor(sessionId) },
+      },
       { kind: "second-opinion", session: sessionId, data: opinions.reply(sessionId) },
       { kind: "idle", session: sessionId, data: this.idleReply(sessionId) },
       { kind: "turns", session: sessionId, data: this.turnsReply(sessionId) },

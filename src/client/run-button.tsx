@@ -8,7 +8,7 @@ import { useActiveClaude } from "./shared.js";
 import type { ClientCtx } from "./shared.js";
 import { belowDraft, typedDraft } from "./draft.js";
 import { runDraft, SHELL_LANGS } from "./nudge.js";
-import { attachTip } from "./tooltip.js";
+import { attachTip, hideTipFor } from "./tooltip.js";
 import { dockComposer } from "./dock.js";
 
 const FENCE = "conversation.chat.markdown.fence";
@@ -32,10 +32,18 @@ function PlayIcon() {
 function RunButton({ lang, code, look }: { lang: string; code: string; look: string }) {
   useLocale();
   const ref = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(
-    () => (ref.current ? attachTip(ref.current, () => t("main.run.title")) : undefined),
-    [],
-  );
+  useLayoutEffect(() => {
+    const button = ref.current;
+
+    if (!button) {
+      return undefined;
+    }
+
+    attachTip(button, () => t("main.run.title"));
+
+    // A button taken away under the pointer never sees it leave.
+    return () => hideTipFor(button);
+  }, []);
 
   return (
     <button

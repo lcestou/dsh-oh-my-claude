@@ -84,9 +84,10 @@ export function mountSessionTasks(ctx: ClientCtx): void {
   const rows = new Map<string, ReadonlyArray<SessionActivityItem>>();
   const listeners = new Set<() => void>();
 
-  ctx.inject?.(["sessionPanelActivities"], (scope) => {
-    scope.effect(() => {
-      const off = subscribe("live-tasks", (session, data) => {
+  // Apart from dsh's service below: a list that arrives before dsh offers the panel is kept for it.
+  ctx.effect?.(
+    () =>
+      subscribe("live-tasks", (session, data) => {
         if (session === null) {
           return;
         }
@@ -96,8 +97,12 @@ export function mountSessionTasks(ctx: ClientCtx): void {
         for (const fn of listeners) {
           fn();
         }
-      });
+      }),
+    "session-tasks-list",
+  );
 
+  ctx.inject?.(["sessionPanelActivities"], (scope) => {
+    scope.effect(() => {
       const gone = ctx.get?.("sessionPanelActivities")?.register({
         id: ACTIVITY,
         // Right under dsh's own Background jobs (300).
@@ -113,10 +118,7 @@ export function mountSessionTasks(ctx: ClientCtx): void {
         }),
       });
 
-      return () => {
-        off();
-        gone?.();
-      };
+      return () => gone?.();
     }, "session-tasks");
   });
 

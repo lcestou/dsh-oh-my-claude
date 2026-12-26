@@ -46,6 +46,29 @@ try {
     adapter.snapshot("open").some((e) => e.kind === "live-tasks"),
     "a page that opens the session gets the list at once",
   );
+
+  adapter.noteTask("open", "v", { ...start, backgrounded: false });
+  sent.length = 0;
+  adapter.noteTask("open", "v", { backgrounded: true });
+  assert.equal(sent.length, 1, "a move to the background is sent");
+
+  // The session runs on another account or SSH box: that mount's list is the one to send, both to
+  // a page that opens it and when this mount lets go of what it held.
+  const other = new ClaudeCodeAdapter(
+    fakePluginContext({ on() {} }),
+    Config({ providerId: "claude-code-second" }),
+  );
+
+  other.noteTask("open", "theirs", start);
+  adapter.ownerFor = () => other;
+  sent.length = 0;
+  adapter.forgetSession("open");
+
+  for (const e of [sent.at(-1), adapter.snapshot("open").find((e) => e.kind === "live-tasks")]) {
+    assert.deepEqual(e?.data, { tasks: other.liveTasksFor("open") });
+  }
+
+  assert.equal(other.liveTasksFor("open").length, 1);
 } finally {
   hub.publish = publish;
   hub.watched = watched;

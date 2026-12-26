@@ -632,7 +632,7 @@ export function AsideBubble({
     compactAsk.current = context === null || compactCard !== null;
   }, [context, compactCard]);
 
-  // The Run button on shell snippets lives outside React (a body scan); it borrows this entry's
+  // The Run button on shell snippets sits in the chat, outside this entry; it borrows this entry's
   // composer while the entry is on screen.
   useEffect(() => {
     dockComposer = inputActions ?? null;

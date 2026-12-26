@@ -560,6 +560,12 @@ export function openStream(session: string | null): void {
   // Reads waiting for the old session's snapshot will not get it from the new stream.
   if (session !== openSession) {
     flushWaiting();
+
+    // No event for the session left behind arrives from here on, so its list would stay "running"
+    // for good. Opening it again brings a fresh one.
+    if (openSession !== null) {
+      dispatch("live-tasks", openSession, { tasks: [] });
+    }
   }
 
   openSession = session;
