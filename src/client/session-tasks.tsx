@@ -130,8 +130,12 @@ export function mountSessionTasks(ctx: ClientCtx): void {
   });
 }
 
-/** Claude's mark on the panel's button while a task runs, at the 16px dsh gives the slot. In the
- *  button's own grey, like dsh's marks for jobs and subagents beside it (owner, 2026-12-26). */
+/** Claude's mark on the panel's button while a task runs, in the button's own grey. 13px in the 16px
+ *  dsh gives the slot: dsh's marks beside it leave that margin, and this one is drawn to its edge. */
 function TasksIcon() {
-  return <Spark size={16} color="currentColor" />;
+  return (
+    <span style={{ display: "grid", placeItems: "center", width: 16, height: 16 }}>
+      <Spark size={13} color="currentColor" />
+    </span>
+  );
 }
