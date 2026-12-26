@@ -715,6 +715,10 @@ export function applyTaskPatch(
     row.tokens = patch.tokens;
   }
 
+  if (patch.backgrounded !== undefined) {
+    row.backgrounded = patch.backgrounded;
+  }
+
   if (patch.waiting === true && row.endedAt === undefined) {
     row.waiting = true;
   }
@@ -1507,8 +1511,11 @@ export class Translator {
 
           // Above the block guard: a background task outlives the turn that started it, the next
           // turn's translator has no block for it, and its status is still the live list's.
-          if (status && event.task_id) {
-            this.onTask?.(event.task_id, { status });
+          // A command moved to the background mid-run says so here and nowhere else.
+          const backgrounded = patch.is_backgrounded;
+
+          if (event.task_id && (status || backgrounded !== undefined)) {
+            this.onTask?.(event.task_id, { status: status || undefined, backgrounded });
           }
 
           if (!entry || !status || status === entry.lastStatus) {

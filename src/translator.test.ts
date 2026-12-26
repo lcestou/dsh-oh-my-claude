@@ -647,6 +647,24 @@ console.log("translator plugin-warnings ok");
     ["t1", "paused"],
     ["t1", "completed"],
   ]);
+  // Moved to the background mid-run: the frame has no status, only the flag.
+  const moved = new Map<string, LiveTask>();
+  const mover = new Translator({ onTask: (id, patch) => applyTaskPatch(moved, id, patch, 1) });
+  mover.translate({
+    type: "system",
+    subtype: "task_started",
+    task_id: "t3",
+    description: "build",
+  });
+  assert.equal(moved.get("t3")?.backgrounded, false);
+  mover.translate({
+    type: "system",
+    subtype: "task_updated",
+    task_id: "t3",
+    patch: { is_backgrounded: true },
+  });
+  assert.equal(moved.get("t3")?.backgrounded, true);
+  assert.equal(moved.get("t3")?.status, "running");
   // A background task outlives its turn: the next turn's translator has no block for it, and the
   // status still has to reach the list.
   const late: Array<[string, string]> = [];

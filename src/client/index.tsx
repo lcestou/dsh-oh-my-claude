@@ -81,7 +81,8 @@ import { mountShortcutRows } from "./shortcut-rows.js";
 
 import { watchContextMeter } from "./context-meter.js";
 import { watchUltrathink } from "./ultrathink.js";
-import { watchRunButtons } from "./run-button.js";
+import { mountRunButtons } from "./run-button.js";
+import { mountSessionTasks } from "./session-tasks.js";
 import { DraftRelay, StarterSlot } from "./cards.js";
 import { AsideBubble, IdleChip } from "./dock.js";
 import { TestGateCard } from "./test-gate-card.js";
@@ -190,7 +191,8 @@ export function apply(ctx: ClientCtx) {
   watchContextMeter(ctx);
   watchEventStream(ctx);
   watchTurnStatus(ctx);
-  watchRunButtons(ctx);
+  mountRunButtons(ctx);
+  mountSessionTasks(ctx);
   watchSessionNotices(ctx);
   watchPhoneOpen(ctx);
   ensureSendButtonStyle();
