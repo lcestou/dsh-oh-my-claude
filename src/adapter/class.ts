@@ -361,6 +361,7 @@ import type {
   PermissionModeState,
   PermissionReadoutReply,
   RewindReply,
+  PromptOptions,
   SessionOptions,
   SkillDoctorReply,
   SteerCardState,
@@ -2701,7 +2702,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** Everything one turn needs: spawn args + spec for the long-lived process, and the stdin line for this turn. */
   // SAFETY: options shape from dsh LlmAdapter.generate() contract
   async prepare(
-    options: GenerateOptions<string>,
+    options: PromptOptions,
     { forceFresh = false }: { forceFresh?: boolean } = {},
   ): Promise<TurnPrep> {
     // Title/compaction one-shots run from a scratch dir so their transcripts never show up in a
@@ -2873,7 +2874,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       onDshFiles,
     );
 
-    const rules = onDshFiles ? dshRules(options.messages) : undefined;
+    const rules = onDshFiles ? (options.rules ?? dshRules(options.messages)) : undefined;
 
     const files = onDshFiles
       ? [rules, await this.memoryIndexFor(cwd, settingsAt, settings)]
@@ -10044,7 +10045,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       this.publishAsides(options.sessionId);
     }
 
-    return { mode: "prompt", options: { ...options, messages } };
+    return {
+      mode: "prompt",
+      options: { ...options, messages, rules: options.rules ?? dshRules(options.messages) },
+    };
   }
 
   /** Remember the id of a message with no sender, so a notice that names it sets `noticesSeen`.
@@ -13308,7 +13312,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    *  session title. No tool activity is shown, and a permission or control request is refused
    *  rather than asked, since nobody is watching a side call. */
   async *oneShot(options: GenerateOptions<string>): AsyncGenerator<StreamChunk> {
-    const { cwd, args, session, input } = await this.prepare(options);
+    const { cwd, args, session, input, spec } = await this.prepare(options);
 
     const proc = new ClaudeProcess({
       args: args.filter(
@@ -13324,7 +13328,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         temporary: false,
       },
       command: this.config.command,
-      spawner: this.spawner(undefined, undefined, undefined, await this.boxRouted()),
+      spawner: this.spawner(
+        undefined,
+        undefined,
+        undefined,
+        await this.boxRouted(),
+        undefined,
+        spec.instructionEnv,
+      ),
       onExit: () => {},
     });
 

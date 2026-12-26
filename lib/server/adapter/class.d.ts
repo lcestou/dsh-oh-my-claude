@@ -29,7 +29,7 @@ import type { Config } from "./config.js";
 import type { CustomModel } from "./config.js";
 import type { Route } from "./routing.js";
 import type { Acquired, Continuation, ControlledProcess, ControlRequestEvent } from "./types.js";
-import type { AsideEntry, AsidesReply, AwaitingRow, ControlReply, ContextUsageReply, Decision, HeldSteer, HoldReply, IdleReply, AcceptNeed, LoginNeed, LiveTurnReply, McpAuthReply, McpStatusReply, PermissionModeInfo, PermissionModeReply, PermissionModeState, PermissionReadoutReply, RewindReply, SessionOptions, SkillDoctorReply, SteerCardState, SteerEditReply, WorkspaceDiffReply } from "./types.js";
+import type { AsideEntry, AsidesReply, AwaitingRow, ControlReply, ContextUsageReply, Decision, HeldSteer, HoldReply, IdleReply, AcceptNeed, LoginNeed, LiveTurnReply, McpAuthReply, McpStatusReply, PermissionModeInfo, PermissionModeReply, PermissionModeState, PermissionReadoutReply, RewindReply, PromptOptions, SessionOptions, SkillDoctorReply, SteerCardState, SteerEditReply, WorkspaceDiffReply } from "./types.js";
 import type { MirrorQueue, StreamState, TranscriptWatch } from "./transcript-watch.js";
 import type { LoadedImage, LooseMessage, NativeCopies } from "./prompt.js";
 import { CommandRows } from "./lane.js";
@@ -592,7 +592,7 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  read that fails is logged once per folder and the turn goes on without the index. */
     private memoryIndexFor;
     /** Everything one turn needs: spawn args + spec for the long-lived process, and the stdin line for this turn. */
-    prepare(options: GenerateOptions<string>, { forceFresh }?: {
+    prepare(options: PromptOptions, { forceFresh }?: {
         forceFresh?: boolean;
     }): Promise<TurnPrep>;
     /** Claude slash commands already registered as dsh commands, name → disposer. */

@@ -8,7 +8,9 @@ import { join } from "../host-path.js";
 import { autoMemoryDirAt } from "../sessions.js";
 import { STATE_DIR } from "../state.js";
 import { asSessionId } from "../dsh.js";
-import { fakePluginContext } from "../test-context.js";
+import { fakeClaudeProcess, fakePluginContext } from "../test-context.js";
+import { registryKey } from "./types.js";
+import { steerKey } from "./prompt.js";
 import { tempDir } from "../test-tmp.js";
 import { ClaudeCodeAdapter } from "./class.js";
 import { buildArgs } from "./cli.js";
@@ -162,14 +164,17 @@ const tmp = tempDir("omc-dsh-files-");
 
   let cwd = "";
 
+  /** dsh's message type lists only its own sources; the instruction plugin's is not among them. */
+  const wire = (messages: Array<LooseMessage>) =>
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the shape dsh sends, see above
+    messages as unknown as Array<Message>;
+
   const turn = async (sessionId: string, messages: Array<LooseMessage>) => {
     const prep = await adapter.prepare({
       provider: "claude-code",
       model: "m",
       sessionId: asSessionId(sessionId),
-      // dsh's type lists only its own sources; the instruction plugin's is not among them.
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the shape dsh sends, see above
-      messages: messages as unknown as Array<Message>,
+      messages: wire(messages),
     });
 
     cwd = prep.cwd;
@@ -206,6 +211,50 @@ const tmp = tempDir("omc-dsh-files-");
 
   assert.equal(keeper.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS, "1");
   assert.equal(keeper.args[0], "--append-system-prompt-file");
+
+  // A Claude picked up after a dsh restart marks the turn's messages as received. One that replaces
+  // it was told none of them.
+  const marked = { ...rule, id: "r1" };
+  const sessionId = asSessionId("replaced");
+  adapter.processes.set(
+    registryKey("claude-code", "replaced"),
+    fakeClaudeProcess({ alive: true, sent: new Set([steerKey(marked) ?? ""]) }),
+  );
+
+  const next = adapter.continuationFor({
+    provider: "claude-code",
+    model: "m",
+    sessionId,
+    messages: wire([marked, ...talk]),
+  });
+
+  assert.equal(next.options.messages.length, talk.length, "the marked message leaves the turn");
+  adapter.processes.clear();
+  const replaced = await adapter.prepare(next.options);
+  assert.match(
+    replaced.args[replaced.args.indexOf("--append-system-prompt") + 1] ?? "",
+    /use tabs/,
+  );
+
+  // A request with no session runs on a Claude of its own, which must not load its files either.
+  let handed: Readonly<Record<string, string>> | undefined;
+
+  adapter.spawner = (...spawn) => {
+    handed = spawn[5];
+    throw new Error("no spawn in a test");
+  };
+
+  await assert.rejects(async () => {
+    for await (const chunk of adapter.oneShot({
+      provider: "claude-code",
+      model: "m",
+      messages: wire([rule, said("user", "hi")]),
+    })) {
+      assert.fail(`no spawn, no ${chunk.type}`);
+    }
+  }, /no spawn in a test/);
+
+  assert.equal(handed, CLAUDE_MDS_OFF);
 }
 
 console.log("instruction-files ok");
