@@ -33,19 +33,16 @@ export function usesDshInstructions(
  * dsh's instructions as prompt text, from every instruction message the conversation holds: the
  * files dsh read for the first request, then the ones it found or saw change since. They go in the
  * system prompt because dsh writes the first message once: a conversation that was already open when
- * the switch moved, or one Claude has compacted, would have no instructions at all.
- *
- * `first` is the message a turn must then leave out. Later ones stay in their turn, since a running
- * Claude keeps the prompt it started with.
+ * the switch moved, or one Claude has compacted, would have no instructions at all. Undefined when
+ * there are none.
  */
-export function dshRules(messages: ReadonlyArray<LooseMessage> | undefined): {
-  text: string | undefined;
-  first: LooseMessage | undefined;
-} {
-  const all = (messages ?? []).filter((m) => m.source?.kind === "agent-instructions");
-  const parts = all.map((m) => textOf(m.content)).filter((text) => text.trim() !== "");
+export function dshRules(messages: ReadonlyArray<LooseMessage> | undefined): string | undefined {
+  const parts = (messages ?? [])
+    .filter((m) => m.source?.kind === "agent-instructions")
+    .map((m) => textOf(m.content))
+    .filter((text) => text.trim() !== "");
 
-  return { text: parts.length === 0 ? undefined : parts.join("\n\n"), first: all[0] };
+  return parts.length === 0 ? undefined : parts.join("\n\n");
 }
 
 /** Whether dsh has a personal instruction file on this computer that says something: its own, or the

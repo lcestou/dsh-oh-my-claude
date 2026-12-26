@@ -16,7 +16,7 @@ const long = `You are "Sakina" — ação ✓\n${"x".repeat(40_000)}\nEND`;
 const dir = join(tempDir("omc-prompt-file-"), "prompts");
 
 for (const flag of ["--system-prompt", "--append-system-prompt"]) {
-  const args = promptArgsFor(["-p", flag, long, "--verbose"], dir, "win32");
+  const args = promptArgsFor(["-p", flag, long, "--verbose"], dir, false, "win32");
   const path = args[2] ?? "";
 
   assert.equal(args[1], `${flag}-file`);
@@ -30,12 +30,16 @@ assert.equal(readdirSync(dir).length, 1, "the same text is one file, whichever f
 
 const short = ["-p", "--system-prompt", "x".repeat(PROMPT_ARG_MAX), "--verbose"];
 
-assert.equal(promptArgsFor(short, dir, "win32")[1], "--system-prompt", "one that fits stays");
+assert.equal(
+  promptArgsFor(short, dir, false, "win32")[1],
+  "--system-prompt",
+  "one that fits stays",
+);
 
 const onLinux = ["-p", "--system-prompt", long];
 
 assert.equal(
-  promptArgsFor(onLinux, dir, "linux")[1],
+  promptArgsFor(onLinux, dir, false, "linux")[1],
   "--system-prompt",
   "Linux takes far longer ones than Windows",
 );
@@ -44,10 +48,17 @@ assert.equal(
   promptArgsFor(
     ["--append-system-prompt", "é".repeat(60 * 1024)],
     tempDir("omc-long-"),
+    false,
     "linux",
   )[0],
   "--append-system-prompt-file",
   "but not one near its 128 KiB, counted in bytes",
+);
+
+assert.equal(
+  promptArgsFor(["--append-system-prompt", "mine"], tempDir("omc-own-"), true, "linux")[0],
+  "--append-system-prompt-file",
+  "a personal one is never an argument, which other users of the computer can read",
 );
 
 // A file no spawn used for a week is dropped when a new one is written; one in use is kept.
@@ -62,9 +73,9 @@ const [used = ""] = readdirSync(dir).filter((f) => f !== "old.txt");
 
 utimesSync(join(dir, used), week, week);
 
-promptArgsFor(["--system-prompt", long], dir, "win32");
+promptArgsFor(["--system-prompt", long], dir, false, "win32");
 
-promptArgsFor(["--system-prompt", `${long} changed`], dir, "win32");
+promptArgsFor(["--system-prompt", `${long} changed`], dir, false, "win32");
 
 assert.ok(!readdirSync(dir).includes("old.txt"));
 
@@ -79,7 +90,10 @@ mkdirSync(join(stuck, "old"));
 
 utimesSync(join(stuck, "old"), week, week);
 
-assert.equal(promptArgsFor(["--system-prompt", long], stuck, "win32")[0], "--system-prompt-file");
+assert.equal(
+  promptArgsFor(["--system-prompt", long], stuck, false, "win32")[0],
+  "--system-prompt-file",
+);
 
 // The real spawn: a child started with that prompt gets all of it, on every platform.
 const probe = join(tempDir("omc-prompt-probe-"), "probe.js");
@@ -107,6 +121,6 @@ assert.equal(unknownFlagIn("error: unknown option '--system-prompt-file'"), "--s
 
 denyCliFlag("claude", undefined, "--system-prompt-file");
 
-assert.equal(promptArgsFor(["--system-prompt", long], dir, "win32")[0], "--system-prompt");
+assert.equal(promptArgsFor(["--system-prompt", long], dir, false, "win32")[0], "--system-prompt");
 
 console.log("prompt-file ok");

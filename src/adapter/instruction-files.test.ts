@@ -1,10 +1,13 @@
 // "Use dsh's instruction files": Claude Code loads none of its own, dsh's go into its system prompt
 // whole with the memory index, and every session the switch does not cover runs as before.
 import { strict as assert } from "node:assert";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import type { Message } from "@deepseek-ai/dsh-llm";
 import { contextDrops, DSH_FILES_KEY } from "../context-sources.js";
 import { join } from "../host-path.js";
 import { autoMemoryDirAt } from "../sessions.js";
+import { STATE_DIR } from "../state.js";
+import { asSessionId } from "../dsh.js";
 import { fakePluginContext } from "../test-context.js";
 import { tempDir } from "../test-tmp.js";
 import { ClaudeCodeAdapter } from "./class.js";
@@ -17,6 +20,7 @@ import {
   usesDshInstructions,
 } from "./instruction-files.js";
 import type { LooseMessage } from "./prompt.js";
+import { claudeSessionId, projectDirName } from "./transcript-watch.js";
 
 const on = { [DSH_FILES_KEY]: true };
 
@@ -47,8 +51,7 @@ for (const hints of switches) {
   assert.equal(contextDrops(hints, true).has("skills"), contextDrops(hints).has("skills"));
 }
 
-// Every instruction message of the conversation counts, CLAUDE.md sections included, and only the
-// first is taken out of its turn.
+// Every instruction message of the conversation counts, CLAUDE.md sections included.
 const said = (kind: string, text: string): LooseMessage => ({
   role: "user",
   source: { kind },
@@ -57,13 +60,10 @@ const said = (kind: string, text: string): LooseMessage => ({
 
 const first = said("agent-instructions", "Instructions from: CLAUDE.md\nuse tabs");
 const later = said("agent-instructions", "Updated instructions from: AGENTS.md\nuse spaces");
-const rules = dshRules([first, said("user", "hi"), later]);
 
-assert.equal(rules.first, first);
+assert.match(dshRules([first, said("user", "hi"), later]) ?? "", /use tabs[^]*use spaces/);
 
-assert.match(rules.text ?? "", /use tabs[^]*use spaces/);
-
-assert.deepEqual(dshRules([said("user", "hi")]), { text: undefined, first: undefined });
+assert.equal(dshRules([said("user", "hi")]), undefined);
 
 // Both prompt modes carry the files, and a resumed conversation does not replay the prompt it had.
 {
@@ -129,6 +129,83 @@ const tmp = tempDir("omc-dsh-files-");
   );
   assert.equal(await at({}), undefined, "off for this workspace");
   assert.equal(await at({}, {}, null), usual, "an untrusted workspace's files do not count");
+}
+
+// A turn as the CLI gets it: each instruction message reaches Claude once when its conversation
+// starts, and one that comes later is never lost.
+{
+  const claude = join(tmp, "turns");
+  mkdirSync(claude);
+  mkdirSync(STATE_DIR, { recursive: true });
+  writeFileSync(join(STATE_DIR, "hints.json"), JSON.stringify(on));
+
+  const adapter = new ClaudeCodeAdapter(
+    fakePluginContext({
+      on() {},
+      sessions: { get: () => undefined },
+      agents: { get: () => undefined },
+      workspaceRegistry: { list: () => [] },
+    }),
+    Config({ configDir: claude, command: join(tmp, "no-claude") }),
+  );
+
+  const answer: LooseMessage = {
+    role: "assistant",
+    source: { kind: "model", provider: "claude-code", model: "m" },
+    content: [{ type: "text", text: "done" }],
+  };
+
+  const rule = said("agent-instructions", "use tabs");
+
+  const transcript = (id: string) =>
+    join(adapter.claudeHome, "projects", projectDirName(cwd), `${claudeSessionId(id)}.jsonl`);
+
+  let cwd = "";
+
+  const turn = async (sessionId: string, messages: Array<LooseMessage>) => {
+    const prep = await adapter.prepare({
+      provider: "claude-code",
+      model: "m",
+      sessionId: asSessionId(sessionId),
+      // dsh's type lists only its own sources; the instruction plugin's is not among them.
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the shape dsh sends, see above
+      messages: messages as unknown as Array<Message>,
+    });
+
+    cwd = prep.cwd;
+
+    return {
+      spec: prep.spec,
+      system: prep.args[prep.args.indexOf("--append-system-prompt") + 1] ?? "",
+      input: prep.input ?? "",
+    };
+  };
+
+  const start = await turn("start", [rule, said("user", "hi")]);
+  assert.match(start.system, /use tabs/);
+  assert.doesNotMatch(start.input, /use tabs/, "the first turn does not repeat it");
+  assert.equal(start.spec.instructionEnv, CLAUDE_MDS_OFF);
+
+  const talk = [said("user", "hi"), answer, said("user", "next")];
+  const seeded = await turn("seeded", [rule, ...talk]);
+  assert.match(seeded.system, /use tabs/);
+  assert.doesNotMatch(readFileSync(transcript("seeded"), "utf8"), /use tabs/, "nor a rebuilt log");
+
+  writeFileSync(transcript("late"), "{}\n");
+  const late = await turn("late", [...talk, rule]);
+  assert.match(late.input, /use tabs/, "a file made since reaches the Claude already running");
+
+  // The keeper, which starts Claude on most computers, gets the variable and hides the prompt.
+  const keeper = adapter.keeperStart(
+    "k",
+    start.spec,
+    "claude",
+    ["--append-system-prompt", "x"],
+    cwd,
+  );
+
+  assert.equal(keeper.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS, "1");
+  assert.equal(keeper.args[0], "--append-system-prompt-file");
 }
 
 console.log("instruction-files ok");

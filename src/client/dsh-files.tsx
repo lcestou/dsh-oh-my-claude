@@ -11,7 +11,8 @@ import { Switch } from "./switch.js";
 
 /** What the server says about dsh's files for a session, null while the switch is off, until it
  *  answers, and for a session on an SSH box, which keeps its own files. Read again when the switch
- *  moves or another session is on screen; the files themselves are not watched. */
+ *  moves, another session is on screen, or the person comes back to the window, where they may have
+ *  just written the file the warning asks for. */
 export function useDshFiles(
   ctx: ClientCtx,
   sessionId: string | null | undefined,
@@ -30,14 +31,20 @@ export function useDshFiles(
 
     let live = true;
 
-    fetch(`${ROUTE}/claude-md?${query}`)
-      .then((r) => readJson<ClaudeMdState>(r))
-      .then((state) => live && setAnswer({ query, state }))
-      // No answer leaves the views as they are with the switch off.
-      .catch(() => {});
+    const ask = () => {
+      fetch(`${ROUTE}/claude-md?${query}`)
+        .then((r) => readJson<ClaudeMdState>(r))
+        .then((state) => live && setAnswer({ query, state }))
+        // No answer leaves the views as they are.
+        .catch(() => {});
+    };
+
+    ask();
+    window.addEventListener("focus", ask);
 
     return () => {
       live = false;
+      window.removeEventListener("focus", ask);
     };
   }, [on, cwd, query]);
 

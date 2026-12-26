@@ -370,7 +370,7 @@ export const en = {
   "main.settingsUi.dshFilesDesc":
     "Claude reads ~/.dsh/AGENTS.md and the workspace's AGENTS.md and CLAUDE.md, like the other models in dsh, and not your ~/.claude/CLAUDE.md. Starts with the next message; an open session also remembers the files it read before. SSH boxes keep Claude's own files.",
   "main.settingsUi.dshFilesNone":
-    "There is no ~/.dsh/AGENTS.md on this computer, so none of your personal instructions reach Claude. Put them in that file.",
+    "dsh has no personal AGENTS.md on this computer, so none of your personal instructions reach Claude. Put them in AGENTS.md in dsh's folder (~/.dsh unless you moved it).",
   "main.settingsUi.claudeMdOffDsh":
     "Off: \"Use dsh's instruction files\" is on, and dsh sends the workspace's own.",
   "main.settingsUi.ctxInstructionsWhy": 'Always sent while "Use dsh\'s instruction files" is on.',
@@ -1093,7 +1093,7 @@ export const zh = {
   "main.settingsUi.dshFilesDesc":
     "Claude 会像 dsh 中的其他模型一样读取 ~/.dsh/AGENTS.md 以及工作区的 AGENTS.md 和 CLAUDE.md，而不读取你的 ~/.claude/CLAUDE.md。从下一条消息开始生效；已打开的会话仍记得之前读过的文件。SSH 主机仍使用 Claude 自己的文件。",
   "main.settingsUi.dshFilesNone":
-    "这台电脑上没有 ~/.dsh/AGENTS.md，因此你的个人说明不会传给 Claude。请把它们写入该文件。",
+    "这台电脑上没有 dsh 的个人 AGENTS.md，因此你的个人说明不会传给 Claude。请把它们写入 dsh 文件夹中的 AGENTS.md（默认是 ~/.dsh）。",
   "main.settingsUi.claudeMdOffDsh":
     "已关闭：“使用 dsh 的说明文件”已开启，工作区中的文件由 dsh 发送。",
   "main.settingsUi.ctxInstructionsWhy": "“使用 dsh 的说明文件”开启时始终发送。",

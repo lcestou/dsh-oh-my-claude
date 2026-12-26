@@ -76,10 +76,12 @@ function promptFile(text: string, dir: string): string {
 }
 
 /** `args` for a spawn on this machine: a system prompt too long for the platform's arguments
- *  moves to a file under `dir`. A CLI that refused the `-file` flag (`denyCliFlag`) keeps the plain one. */
+ *  moves to a file under `dir`. So does a `personal` one, whatever its length: it carries the
+ *  person's own instructions and memory, and any user of the computer can read arguments. A CLI that refused the `-file` flag (`denyCliFlag`) keeps the plain one. */
 export function promptArgsFor(
   args: Array<string>,
   dir: string,
+  personal = false,
   platform: string = process.platform,
 ): Array<string> {
   const out = [...args];
@@ -93,7 +95,7 @@ export function promptArgsFor(
     const at = out.indexOf(flag);
     const text = at === -1 ? undefined : out[at + 1];
 
-    if (text !== undefined && tooLong(text) && !deniedOnly(`${flag}-file`)) {
+    if (text !== undefined && (personal || tooLong(text)) && !deniedOnly(`${flag}-file`)) {
       out.splice(at, 2, `${flag}-file`, promptFile(text, dir));
     }
   }

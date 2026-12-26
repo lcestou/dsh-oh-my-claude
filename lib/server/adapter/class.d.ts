@@ -1,4 +1,4 @@
-import type { Spawner, SubprocessHandle, CliModel } from "../process.js";
+import type { Spawner, SubprocessHandle, CliModel, KeeperSpec } from "../process.js";
 import type { AcceptReply } from "./accept-program.js";
 import type { CliProblem } from "../cli-problem.js";
 import type { PluginLoadError } from "../plugins.js";
@@ -1539,6 +1539,8 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     private farEnv;
     /** The child env a keeper hands Claude: dsh's environment plus the plugin's additions. */
     keeperEnv(firstParty?: boolean, window?: number, routed?: boolean, isolate?: boolean, instructionEnv?: Readonly<Record<string, string>>): Record<string, string>;
+    /** What a keeper on this machine is told to run. Writes the prompt file the arguments may name. */
+    keeperStart(sessionId: string, spec: ClaudeProcessSpec, command: string, args: Array<string>, cwd: string): KeeperSpec;
     /** Spawner for one session: keeper mode needs the session to place and name the keeper. A spec
      *  with `child` set runs as dsh's child whatever the switch says now: the spec is the decision
      *  `prepare` made for this process. */

@@ -19,15 +19,10 @@ export declare function usesDshInstructions(hints: Record<string, boolean | numb
  * dsh's instructions as prompt text, from every instruction message the conversation holds: the
  * files dsh read for the first request, then the ones it found or saw change since. They go in the
  * system prompt because dsh writes the first message once: a conversation that was already open when
- * the switch moved, or one Claude has compacted, would have no instructions at all.
- *
- * `first` is the message a turn must then leave out. Later ones stay in their turn, since a running
- * Claude keeps the prompt it started with.
+ * the switch moved, or one Claude has compacted, would have no instructions at all. Undefined when
+ * there are none.
  */
-export declare function dshRules(messages: ReadonlyArray<LooseMessage> | undefined): {
-    text: string | undefined;
-    first: LooseMessage | undefined;
-};
+export declare function dshRules(messages: ReadonlyArray<LooseMessage> | undefined): string | undefined;
 /** Whether dsh has a personal instruction file on this computer that says something: its own, or the
  *  one agents share. dsh reads both. A file that cannot be read counts as none, as it does for dsh. */
 export declare function hasPersonalFile(env?: NodeJS.ProcessEnv, home?: string): Promise<boolean>;

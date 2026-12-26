@@ -2876,7 +2876,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const rules = onDshFiles ? dshRules(options.messages) : undefined;
 
     const files = onDshFiles
-      ? [rules?.text, await this.memoryIndexFor(cwd, settingsAt, settings)]
+      ? [rules, await this.memoryIndexFor(cwd, settingsAt, settings)]
           .filter((part) => part !== undefined)
           .join("\n\n")
       : "";
@@ -2886,9 +2886,25 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // wrote it, so the prompt starts after the last of them.
     let seeded = false;
 
+    // A conversation Claude has not started yet gets every instruction message so far in its system
+    // prompt, so neither the prompt nor the rebuilt transcript repeats them. One that comes later
+    // stays in its turn: dsh may write the first of them then (a file made since, a compaction), and
+    // a running Claude keeps the system prompt it started with.
+    const running =
+      options.sessionId !== undefined &&
+      this.processes.get(registryKey(this.providerId, options.sessionId))?.alive === true;
+
+    const told: ReadonlySet<ContextSource> =
+      rules !== undefined &&
+      !running &&
+      !session?.resuming &&
+      supports(cli.flags, "--append-system-prompt")
+        ? new Set([...drops, "instructions"])
+        : drops;
+
     if (session && !session.resuming && !targetHost) {
       seeded = await this.seedTranscript(options.messages ?? [], cwd, session.id, cli.version, {
-        drops,
+        drops: told,
         copies,
         developer: dshMode,
         cap: cfg.replayToolTextLimit,
@@ -2914,10 +2930,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       ),
     );
 
-    // The first instruction message is in the system prompt already.
-    const said = rules?.first === undefined ? turns : turns.filter((m) => m !== rules.first);
-
-    let prompt = buildPrompt(said, drops, cfg.replayToolTextLimit, copies);
+    let prompt = buildPrompt(turns, told, cfg.replayToolTextLimit, copies);
 
     // A turn on a box reads that box's disk, so what was attached here follows it there.
     if (targetHost) {
@@ -7106,6 +7119,32 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     );
   }
 
+  /** What a keeper on this machine is told to run. Writes the prompt file the arguments may name. */
+  keeperStart(
+    sessionId: string,
+    spec: ClaudeProcessSpec,
+    command: string,
+    args: Array<string>,
+    cwd: string,
+  ): KeeperSpec {
+    return {
+      command,
+      args: promptArgsFor(args, PROMPT_FILES, spec.instructionEnv !== undefined),
+      cwd,
+      env: this.keeperEnv(
+        spec.firstParty === true,
+        spec.window,
+        spec.routed === true,
+        spec.isolate === true,
+        spec.instructionEnv,
+      ),
+      sessionId,
+      procSpec: spec,
+      owner: this.keeperOwner,
+      orphanMs: orphanMsFor(this.config.processIdleMs),
+    };
+  }
+
   /** Spawner for one session: keeper mode needs the session to place and name the keeper. A spec
    *  with `child` set runs as dsh's child whatever the switch says now: the spec is the decision
    *  `prepare` made for this process. */
@@ -7152,22 +7191,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       const handle = lazyHandle(
         spawnKeeper(
           dir,
-          {
-            command,
-            args,
-            cwd,
-            env: this.keeperEnv(
-              firstParty,
-              spec.window,
-              spec.routed === true,
-              spec.isolate === true,
-              spec.instructionEnv,
-            ),
-            sessionId,
-            procSpec: spec,
-            owner: this.keeperOwner,
-            orphanMs: orphanMsFor(this.config.processIdleMs),
-          },
+          this.keeperStart(sessionId, spec, command, args, cwd),
           (argv, onGone) => launchKeeper(argv, unit, slice, onGone),
           KEEPER_START_MS,
           start.signal,
@@ -8394,7 +8418,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const local: Spawner = (command, args, cwd) =>
       base(
         command,
-        promptArgsFor(args, PROMPT_FILES),
+        promptArgsFor(args, PROMPT_FILES, instructionEnv !== undefined),
         cwd,
         this.localEnvOverride(firstParty, window, routed, isolate, instructionEnv),
       );
