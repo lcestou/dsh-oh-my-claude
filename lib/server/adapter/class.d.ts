@@ -1,4 +1,4 @@
-import type { Spawner, SubprocessHandle, CliModel } from "../process.js";
+import type { Spawner, SubprocessHandle, CliModel, KeeperSpec } from "../process.js";
 import type { AcceptReply } from "./accept-program.js";
 import type { CliProblem } from "../cli-problem.js";
 import type { PluginLoadError } from "../plugins.js";
@@ -29,7 +29,7 @@ import type { Config } from "./config.js";
 import type { CustomModel } from "./config.js";
 import type { Route } from "./routing.js";
 import type { Acquired, Continuation, ControlledProcess, ControlRequestEvent } from "./types.js";
-import type { AsideEntry, AsidesReply, AwaitingRow, ControlReply, ContextUsageReply, Decision, HeldSteer, HoldReply, IdleReply, AcceptNeed, LoginNeed, LiveTurnReply, McpAuthReply, McpStatusReply, PermissionModeInfo, PermissionModeReply, PermissionModeState, PermissionReadoutReply, RewindReply, SessionOptions, SkillDoctorReply, SteerCardState, SteerEditReply, WorkspaceDiffReply } from "./types.js";
+import type { AsideEntry, AsidesReply, AwaitingRow, ControlReply, ContextUsageReply, Decision, HeldSteer, HoldReply, IdleReply, AcceptNeed, LoginNeed, LiveTurnReply, McpAuthReply, McpStatusReply, PermissionModeInfo, PermissionModeReply, PermissionModeState, PermissionReadoutReply, RewindReply, PromptOptions, SessionOptions, SkillDoctorReply, SteerCardState, SteerEditReply, WorkspaceDiffReply } from "./types.js";
 import type { MirrorQueue, StreamState, TranscriptWatch } from "./transcript-watch.js";
 import type { LoadedImage, LooseMessage, NativeCopies } from "./prompt.js";
 import { CommandRows } from "./lane.js";
@@ -104,6 +104,8 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** On the instance that mounts the bridge: settles once `mcp` is set or the mount failed. */
     mcpMounting?: Promise<unknown>;
     warnedNoSeam: boolean;
+    /** Folders whose auto-memory index was already reported unreadable, so it logs once each. */
+    memoryWarned: Set<string>;
     /** Set once a session read has thrown, so the line lands one time and not per routed message. */
     warnedNoSessionRead: boolean;
     loggedVersion: boolean;
@@ -585,8 +587,12 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * refused reply is kept as a failed attempt and never shown to a model. Never throws.
      */
     dropRefused(proc: ClaudeProcess, cwd: string, id: string): Promise<void>;
+    /** The workspace's auto-memory index as prompt text, which Claude Code stops loading together with
+     *  its instruction files. Undefined when there is none or the person turned auto memory off. A
+     *  read that fails is logged once per folder and the turn goes on without the index. */
+    private memoryIndexFor;
     /** Everything one turn needs: spawn args + spec for the long-lived process, and the stdin line for this turn. */
-    prepare(options: GenerateOptions<string>, { forceFresh }?: {
+    prepare(options: PromptOptions, { forceFresh }?: {
         forceFresh?: boolean;
     }): Promise<TurnPrep>;
     /** Claude slash commands already registered as dsh commands, name → disposer. */
@@ -718,7 +724,7 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * a skill that one had and this session's box or folder has not reached Claude as a bare `/name`.
      * Before this session's list has come, only a plain local session goes by the box-wide one.
      */
-    copiesFor(sessionId: string | undefined, cfg: Pick<Config, "isolate" | "verbatimPrompts">, onBox: boolean): NativeCopies;
+    copiesFor(sessionId: string | undefined, cfg: Pick<Config, "isolate" | "verbatimPrompts">, onBox: boolean, onDshFiles?: boolean): NativeCopies;
     /** Whether a stdin line for `sessionId` goes marked as written (`verbatimPrompts`): never for a
      *  slash line naming one of the CLI's commands, which the mark would stop it dispatching. */
     composedFor(sessionId: string | undefined, text: string): boolean;
@@ -1515,11 +1521,14 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** Where a session's keeper lives: one directory per provider id and dsh session. */
     keeperDir(sessionId: string): string;
     /**
-     * What this instance adds to a local Claude's environment: its config dir when it has one, and
-     * this box's panel login as CLAUDE_CODE_OAUTH_TOKEN for the default instance. A second instance
-     * keeps its own login, which is what a second instance is for.
+     * What this instance adds to a local Claude's environment: its config dir when it has one, this
+     * box's panel login as CLAUDE_CODE_OAUTH_TOKEN for the default instance (a second instance keeps
+     * its own login, which is what a second instance is for), isolate's set when the spec says so,
+     * and the variable that turns its own instruction files off. `instructionEnv` comes off the spec like
+     * `isolate`: the environment is fixed at spawn, so the caller reads the decision and the key off
+     * one snapshot.
      */
-    localEnvOverride(firstParty?: boolean, window?: number, routed?: boolean, isolate?: boolean): Record<string, string> | undefined;
+    localEnvOverride(firstParty?: boolean, window?: number, routed?: boolean, isolate?: boolean, instructionEnv?: Readonly<Record<string, string>>): Record<string, string> | undefined;
     /** Masks the secrets this plugin itself puts in a Claude's environment, which dsh's own does not
      *  hold. Looked up on every use: the bridge starts after the constructor, and a login can change
      *  while a session runs. Every box's token counts, since a workspace on an SSH box runs under the
@@ -1529,7 +1538,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  proven to go to a router there (as `localEnvOverride` does here), and the spec's window. */
     private farEnv;
     /** The child env a keeper hands Claude: dsh's environment plus the plugin's additions. */
-    keeperEnv(firstParty?: boolean, window?: number, routed?: boolean, isolate?: boolean): Record<string, string>;
+    keeperEnv(firstParty?: boolean, window?: number, routed?: boolean, isolate?: boolean, instructionEnv?: Readonly<Record<string, string>>): Record<string, string>;
+    /** What a keeper on this machine is told to run. Writes the prompt file the arguments may name. */
+    keeperStart(sessionId: string, spec: ClaudeProcessSpec, command: string, args: Array<string>, cwd: string): KeeperSpec;
     /** Spawner for one session: keeper mode needs the session to place and name the keeper. A spec
      *  with `child` set runs as dsh's child whatever the switch says now: the spec is the decision
      *  `prepare` made for this process. */
@@ -1677,7 +1688,7 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      * purpose one-shot (title/compaction) always runs on the local claude for the default provider. */
     hostLabelFor(sessionId: string | undefined, purpose?: string): string | undefined;
     /** The function that spawns a session's claude: over SSH for an ssh box, over SSH on the box for a remote-workspace cwd, else the local seam or node spawner with this box's login. `child` picks the seam or node; a one-shot with no session passes none and gets the seam only under `spawn: dsh` in the config, as before the switch existed. */
-    spawner(firstParty?: boolean, child?: "node" | "dsh", window?: number, routed?: boolean, isolate?: boolean): Spawner;
+    spawner(firstParty?: boolean, child?: "node" | "dsh", window?: number, routed?: boolean, isolate?: boolean, instructionEnv?: Readonly<Record<string, string>>): Spawner;
     /** Kill this instance's live processes and drop them from the shared registry: called when an SSH
      * box is removed from the panel, so its remote `claude` sessions do not outlive the mount. */
     disposeProcesses(): void;

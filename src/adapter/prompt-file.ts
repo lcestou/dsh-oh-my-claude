@@ -1,4 +1,4 @@
-// A system prompt too long for a Windows command line, handed to Claude Code in a file: the CLI
+// A system prompt too long for the command line, handed to Claude Code in a file: the CLI
 // takes `--system-prompt-file` and `--append-system-prompt-file` beside the plain flags (checked on
 // 2.1.354; `--help` does not list them).
 import { createHash, randomUUID } from "node:crypto";
@@ -19,6 +19,10 @@ import { deniedOnly } from "./cli.js";
  *  command line over 32,767 (`spawn ENAMETOOLONG`): half is left for the other arguments and for
  *  the backslash each quote in the text costs. dsh 0.3's computer use guidance alone is 16,500. */
 export const PROMPT_ARG_MAX = 16 * 1024;
+
+/** The same for Linux and macOS, in bytes: Linux refuses a single argument of 128 KiB (`E2BIG`), and
+ *  dsh's instruction files alone may take that much. */
+const PROMPT_ARG_MAX_BYTES = 100 * 1024;
 
 /** How long a prompt file no spawn used is kept. The CLI reads the file once, as it starts (checked
  *  on 2.1.357), and every start, a resume included, writes the file or renews its time first, so a
@@ -71,24 +75,40 @@ function promptFile(text: string, dir: string): string {
   return path;
 }
 
-/** `args` for a spawn on this machine: a system prompt over `PROMPT_ARG_MAX` moves to a file under
- *  `dir` on Windows. A CLI that refused the `-file` flag (`denyCliFlag`) keeps the plain one. */
+/** The flags whose value is a whole system prompt. */
+const PROMPT_FLAGS = ["--system-prompt", "--append-system-prompt"];
+
+/** `args` as one line for the log, with the size of a system prompt in place of its text: it can
+ *  hold the person's own instructions and memory. */
+export function argsForLog(args: ReadonlyArray<string>): string {
+  return args
+    .map((arg, i) =>
+      PROMPT_FLAGS.includes(args[i - 1] ?? "") ? `<${arg.length} characters>` : arg,
+    )
+    .join(" ");
+}
+
+/** `args` for a spawn on this machine: a system prompt too long for the platform's arguments
+ *  moves to a file under `dir`. So does a `personal` one, whatever its length: it carries the
+ *  person's own instructions and memory, and any user of the computer can read arguments. A CLI that refused the `-file` flag (`denyCliFlag`) keeps the plain one. */
 export function promptArgsFor(
   args: Array<string>,
   dir: string,
+  personal = false,
   platform: string = process.platform,
 ): Array<string> {
-  if (platform !== "win32") {
-    return args;
-  }
-
   const out = [...args];
 
-  for (const flag of ["--system-prompt", "--append-system-prompt"]) {
+  const tooLong = (text: string): boolean =>
+    platform === "win32"
+      ? text.length > PROMPT_ARG_MAX
+      : Buffer.byteLength(text) > PROMPT_ARG_MAX_BYTES;
+
+  for (const flag of PROMPT_FLAGS) {
     const at = out.indexOf(flag);
     const text = at === -1 ? undefined : out[at + 1];
 
-    if (text !== undefined && text.length > PROMPT_ARG_MAX && !deniedOnly(`${flag}-file`)) {
+    if (text !== undefined && (personal || tooLong(text)) && !deniedOnly(`${flag}-file`)) {
       out.splice(at, 2, `${flag}-file`, promptFile(text, dir));
     }
   }

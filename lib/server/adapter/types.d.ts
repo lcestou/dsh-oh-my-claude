@@ -5,8 +5,13 @@ import type { Agent, JsonValue, SessionId } from "../dsh.js";
 import type { ClaudeEvent, ClaudeProcess, ContextUsage, HooksListing, McpServerStatus, PermissionRules, RelayResult, RewindResult, SteerAttachment, TurnPrep, WorkspaceDiff } from "../process.js";
 import type { FallbackRecord, LiveMode, SuggestionRow } from "../translator.js";
 /** A dsh request that belongs to a session; everything on the persistent path has one. */
-export type SessionOptions = GenerateOptions<string> & {
+export type SessionOptions = PromptOptions & {
     sessionId: SessionId;
+};
+/** What a turn is prepared from: dsh's request, and dsh's instruction text (`dshRules`) read before
+ *  the messages Claude already has were taken out, so a Claude that replaces it starts with all of it. */
+export type PromptOptions = GenerateOptions<string> & {
+    rules?: string | undefined;
 };
 /** The CLI asking for a permission or a question. */
 export type ControlRequestEvent = Extract<ClaudeEvent, {

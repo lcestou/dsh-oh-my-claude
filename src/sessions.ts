@@ -129,6 +129,7 @@ import { EFFORTS_ALL } from "./adapter/catalog.js";
 import type { CustomModel } from "./adapter/config.js";
 import type { Route } from "./adapter/routing.js";
 import { saveCustomModels } from "./adapter/custom-models.js";
+import { cliTrue } from "./switches.js";
 import { projectDirName } from "./adapter/transcript-watch.js";
 import type {
   LoginNeed,
@@ -1767,6 +1768,68 @@ export async function settingsEnvAt(userPath: string, cwd: string | null): Promi
     .catch(() => []);
 
   return settingsEnvIn(texts);
+}
+
+/** The memory folder the managed or the user settings name, undefined for the default one. The first
+ *  file that sets the key decides, as in the CLI, and a value that is not an absolute path counts as
+ *  none. `texts` are those two files, highest precedence first; `home` is asked only for a `~`. */
+async function memoryDirSet(
+  texts: ReadonlyArray<{ text: string }>,
+  home: () => string | Promise<string>,
+  platform: string,
+): Promise<string | undefined> {
+  for (const { text } of texts) {
+    const set = parseSettingsText(text).value?.autoMemoryDirectory;
+
+    if (set === undefined || set === null) {
+      continue;
+    }
+
+    const dir =
+      typeof set === "string" && /^~[/\\]/.test(set) ? join(await home(), set.slice(2)) : set;
+
+    return validCwd(dir, platform) ? dir : undefined;
+  }
+
+  return undefined;
+}
+
+/**
+ * The folder Claude Code on this computer keeps a workspace's auto memory in, or undefined when the
+ * person turned auto memory off, by `autoMemoryEnabled` or `CLAUDE_CODE_DISABLE_AUTO_MEMORY`.
+ * `settingsCwd` is null where the workspace's own settings do not count (an untrusted folder);
+ * `env` is what the settings files set, which outranks dsh's own environment. Throws when the user
+ * settings cannot be read, so a "no" that nobody could read is never taken for a yes.
+ */
+export async function autoMemoryDirAt(
+  claudeHome: string,
+  cwd: string,
+  settingsCwd: string | null,
+  env: Record<string, string>,
+): Promise<string | undefined> {
+  const off = env.CLAUDE_CODE_DISABLE_AUTO_MEMORY ?? process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY;
+
+  if (cliTrue(off)) {
+    return undefined;
+  }
+
+  const texts = await settingsTexts({}, join(claudeHome, "settings.json"), settingsCwd);
+
+  const enabled = texts
+    .map(({ text }) => parseSettingsText(text).value?.autoMemoryEnabled)
+    .find((value) => typeof value === "boolean");
+
+  if (enabled === false) {
+    return undefined;
+  }
+
+  // Only the box's own files may say where: a checked-out repository must not.
+  const own = texts.filter(({ scope }) => scope === "managed" || scope === "user");
+
+  return (
+    (await memoryDirSet(own, homedir, process.platform)) ??
+    join(claudeHome, "projects", projectDirName(await repoRoot({}, cwd)), "memory")
+  );
 }
 
 /** What a stack of settings files gives the CLI's environment. */
@@ -3512,23 +3575,16 @@ export function registerSessionRoutes(
   const memoryDirAt = async (box: MountBox, cwd: string): Promise<string> => {
     const userPath = await userSettingsPathOf(box);
 
-    for (const { text } of userPath ? await settingsTexts(box, userPath, null) : []) {
-      const set = parseSettingsText(text).value?.autoMemoryDirectory;
+    const texts = userPath ? await settingsTexts(box, userPath, null) : [];
 
-      if (set === undefined || set === null) {
-        continue;
-      }
+    const set = await memoryDirSet(
+      texts,
+      () => homeAt(box),
+      box.sshHost ? "linux" : process.platform,
+    );
 
-      const dir =
-        typeof set === "string" && /^~[/\\]/.test(set)
-          ? join(await homeAt(box), set.slice(2))
-          : set;
-
-      if (validCwd(dir, box.sshHost ? "linux" : process.platform)) {
-        return dir;
-      }
-
-      break;
+    if (set !== undefined) {
+      return set;
     }
 
     return join(await projectDirAt(box, await repoRoot(box, cwd)), "memory");

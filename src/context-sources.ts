@@ -22,16 +22,21 @@ export const OFF_KEY = {
  *  the per-source keys say. Named `On` rather than `Off` so the absent key reads as the default. */
 export const MASTER_KEY = "dshContextOn";
 
-/** Which of the toggleable context sources are withheld by the given hint map. */
-export function contextDrops(hints: Record<string, boolean | number>): Set<ContextSource> {
-  if (hints[MASTER_KEY] !== true) {
-    return new Set(TOGGLEABLE);
-  }
+/** Set, Claude reads dsh's instruction files and not its own, in every session on this box. */
+export const DSH_FILES_KEY = "dshInstructionFiles";
 
+/** Which of the toggleable context sources are withheld by the given hint map. `dshFiles` is a
+ *  session that runs on dsh's instruction files: they are all the instructions it has, so no switch
+ *  withholds them. */
+export function contextDrops(
+  hints: Record<string, boolean | number>,
+  dshFiles = false,
+): Set<ContextSource> {
+  const on = hints[MASTER_KEY] === true;
   const dropped = new Set<ContextSource>();
 
   for (const t of TOGGLEABLE) {
-    if (hints[OFF_KEY[t]] === true) {
+    if ((!on || hints[OFF_KEY[t]] === true) && !(dshFiles && t === "instructions")) {
       dropped.add(t);
     }
   }

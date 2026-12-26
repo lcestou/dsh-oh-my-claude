@@ -471,6 +471,14 @@ export declare function aliasNamesIn(env: Record<string, string | undefined>, su
  * ask "do the settings route Claude Code somewhere", and no answer is "no".
  */
 export declare function settingsEnvAt(userPath: string, cwd: string | null): Promise<SettingsEnv>;
+/**
+ * The folder Claude Code on this computer keeps a workspace's auto memory in, or undefined when the
+ * person turned auto memory off, by `autoMemoryEnabled` or `CLAUDE_CODE_DISABLE_AUTO_MEMORY`.
+ * `settingsCwd` is null where the workspace's own settings do not count (an untrusted folder);
+ * `env` is what the settings files set, which outranks dsh's own environment. Throws when the user
+ * settings cannot be read, so a "no" that nobody could read is never taken for a yes.
+ */
+export declare function autoMemoryDirAt(claudeHome: string, cwd: string, settingsCwd: string | null, env: Record<string, string>): Promise<string | undefined>;
 /** What a stack of settings files gives the CLI's environment. */
 export interface SettingsEnv {
     env: Record<string, string>;

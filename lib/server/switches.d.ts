@@ -42,6 +42,9 @@ export interface FeatureSwitches {
         cli: boolean | null;
     };
 }
+/** The CLI's own boolean rule for an environment variable: `"1"` or `"true"`, nothing else. A `"0"`
+ *  does not disable anything, and neither does an empty string. */
+export declare const cliTrue: (value: string | undefined) => boolean;
 /**
  * What Claude Code loads for a workspace, and who decided it. The count and the total are the files
  * themselves, so they are reported whether or not loading is on: they are what *would* load.
@@ -52,6 +55,14 @@ export interface ClaudeMdState {
     /** The settings scope that sets `CLAUDE_CODE_DISABLE_CLAUDE_MDS`, or `"env"` for the environment
      *  dsh itself runs in. Absent means the files load. No settings scope is called `env`. */
     disabledBy?: string;
+    /** For the Settings switch that puts Claude on dsh's instruction files. Absent for a box over ssh,
+     *  where it does nothing. */
+    dshFiles?: {
+        /** The asked session runs on them: the switch is on and the session is not under `isolate`. */
+        on: boolean;
+        /** This computer has a personal instruction file for dsh. */
+        personal: boolean;
+    };
 }
 /**
  * Whether anything turns CLAUDE.md loading off, and where it came from.

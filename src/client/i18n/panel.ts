@@ -152,6 +152,8 @@ export const en = {
   "panel.skills.readingBusy": "Reading…",
 
   // Instructions tab
+  "panel.instructions.dshFiles":
+    "This session reads dsh's instruction files. Claude does not load the files below by itself.",
   "panel.instructions.none": "No instructions for this workspace.",
   "panel.instructions.kind.Managed": "Managed",
   "panel.instructions.kind.User": "User",
@@ -558,6 +560,7 @@ export const zh = {
   "panel.skills.driversRefreshLabel": "重新读取用量来源",
   "panel.skills.readingBusy": "读取中…",
 
+  "panel.instructions.dshFiles": "此会话读取 dsh 的说明文件。Claude 不会自行加载下面的文件。",
   "panel.instructions.none": "此工作区没有说明文件。",
   "panel.instructions.kind.Managed": "托管",
   "panel.instructions.kind.User": "用户",

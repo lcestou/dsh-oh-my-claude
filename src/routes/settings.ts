@@ -5,7 +5,10 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { UNHANDLED } from "./context.js";
 import type { RouteHandler } from "./context.js";
 import type { RouteCtx, SettingsScopeInfo } from "../sessions.js";
+import { hasPersonalFile, usesDshInstructions } from "../adapter/instruction-files.js";
+import { join } from "../host-path.js";
 import { listInstructions } from "../instructions.js";
+import { STATE_DIR } from "../state.js";
 import { serverText } from "../locale.js";
 import { isMarketplaceSource, isPluginId, pluginRoster } from "../plugins.js";
 import { claudeMdDisabledBy } from "../switches.js";
@@ -44,6 +47,7 @@ export function settingsRoutes(c: RouteCtx): RouteHandler {
       targetOf,
       userSettingsPathOf,
       farFolderAt,
+      readHints,
       writeWithBackup,
     } = c;
 
@@ -415,6 +419,16 @@ export function settingsRoutes(c: RouteCtx): RouteHandler {
 
       if (by !== undefined) {
         state.disabledBy = by;
+      }
+
+      if (!box.sshHost) {
+        const session = url.searchParams.get("session");
+        const isolate = Boolean(session && (await c.isolated?.(session)));
+
+        state.dshFiles = {
+          on: usesDshInstructions(await readHints(join(STATE_DIR, "hints.json")), { isolate }),
+          personal: await hasPersonalFile(),
+        };
       }
 
       return json(res, 200, state);

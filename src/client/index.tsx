@@ -48,6 +48,7 @@ import { Boxes, Card, useBoxList } from "./boxes.js";
 import { Accounts } from "./accounts.js";
 import { Sessions } from "./sessions-tab.js";
 import { CostLine, watchPlanLogin } from "./cost.js";
+import { DshFilesSwitch } from "./dsh-files.js";
 import {
   ClaudeUpdateSwitch,
   CompactNudgeSwitch,
@@ -320,6 +321,7 @@ export function apply(ctx: ClientCtx) {
             a switch's question, not a number's. Terminal mirror stays last, on its own, because it
             is the one experiment here. */}
             <ContextSwitch ctx={ctx} />
+            <DshFilesSwitch ctx={ctx} />
             <EngineModeCard />
             <SubagentLimitsBlock />
             <SubagentIdleField />

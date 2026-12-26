@@ -942,6 +942,10 @@ export interface ClaudeProcessSpec {
     /** Set when the process runs under `isolate` (the config's, or engine mode's for the session's
      *  preset): the spawner hands it isolate's environment, which is fixed at spawn like the rest. */
     isolate?: true;
+    /** Set when the session runs on dsh's instruction files: the variable that switches Claude Code's
+     *  own off (`instruction-files.ts`), fixed at spawn. Absent otherwise, so other specs key as
+     *  before; moving the switch keys a new process on the session's next turn. */
+    instructionEnv?: Readonly<Record<string, string>>;
     /** Spawned in a folder nobody trusted, with the user's settings only (`folderTrust`). Present
      *  only then, so a trusted folder's spec keys as before; a Trust click changes the key and the
      *  session's next turn starts a process that loads the project's settings. */
