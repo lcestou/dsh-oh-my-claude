@@ -457,15 +457,15 @@ export function buildArgs({
   testGate,
   mcpAllow,
   untrusted = false,
-  memoryIndex,
+  files = "",
 }: Pick<GenerateOptions<string>, "reasoningEffort" | "system" | "purpose"> & {
   /** The run's folder is not trusted (`folderTrust`): its project settings are left out. */
   untrusted?: boolean;
   /** dsh's own system prompt (`dshSystemPrompt`), passed only under `systemPrompt: dsh`. It
    *  replaces Claude Code's prompt rather than following it. */
   dshSystem?: string | undefined;
-  /** The workspace's auto-memory index block, appended in the default prompt mode only. */
-  memoryIndex?: string | undefined;
+  /** dsh's instruction files and the auto-memory index, for a session whose Claude loads neither. */
+  files?: string;
   model: string | undefined;
   config: Schemastery.TypeT<typeof Config>;
   session?: { id: string; resuming: boolean } | undefined;
@@ -583,16 +583,22 @@ export function buildArgs({
     // Claude Code's. The CLI records a conversation's prompt on its first request and replays that
     // record on every resume, so a prompt dsh changed would never arrive; the snapshot is off for
     // that reason, and the prompt is the same text for the life of the process anyway.
-    args.push("--system-prompt", [dshSystem, guidance].filter(Boolean).join("\n\n"));
+    args.push("--system-prompt", [dshSystem, files, guidance].filter(Boolean).join("\n\n"));
 
     if (supports(flags, "--system-prompt-snapshot")) {
       args.push("--system-prompt-snapshot", "off");
     }
   } else {
-    const appended = [system, memoryIndex, guidance].filter(Boolean).join("\n\n");
+    const appended = [system, files, guidance].filter(Boolean).join("\n\n");
 
     if (appended && supports(flags, "--append-system-prompt")) {
       args.push("--append-system-prompt", appended);
+    }
+
+    // The CLI replays a conversation's first prompt on every resume: a conversation that was open
+    // before would keep the one without these files.
+    if (files && supports(flags, "--system-prompt-snapshot")) {
+      args.push("--system-prompt-snapshot", "off");
     }
   }
 

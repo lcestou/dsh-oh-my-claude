@@ -39,10 +39,11 @@ import type {
 import { repairStoredTurns } from "../turn-repair.js";
 import { firstPartyKnown, firstPartyMode, wantsFirstParty } from "../first-party.js";
 import { readCompactSummary } from "../compact-summary.js";
-import { CONTEXT_SIZE_KEYS } from "../context-sources.js";
+import { CONTEXT_SIZE_KEYS, contextDrops } from "../context-sources.js";
 import type { ContextSizes, ContextSource } from "../context-sources.js";
 import {
   accountIdentity,
+  autoMemoryDirAt,
   cliEnvFor,
   forgetIdentity,
   readHints,
@@ -64,14 +65,11 @@ import type { LimitHost, LimitOutcome } from "./limit-waits.js";
 import { MCP_PATH } from "../mcp.js";
 import type { McpBridge } from "../mcp.js";
 import { KEY_ENV } from "../mcp-config.js";
-import {
-  instructionDropsFor,
-  instructionEnvFor,
-  usesDshInstructions,
-} from "./instruction-files.js";
+import { CLAUDE_MDS_OFF, dshRules, usesDshInstructions } from "./instruction-files.js";
 import { ISOLATED_ENV, engineConfigFor, engineDigest } from "./isolate.js";
 import { engineOverlay, presetOfSession } from "./engine-mode.js";
-import { memoryIndexBlock, readMemoryIndex, usesMemoryIndex } from "./memory-index.js";
+import { memoryIndexBlock, readMemoryIndex } from "./memory-index.js";
+import type { MemoryIndexRead } from "./memory-index.js";
 import { promptArgsFor } from "./prompt-file.js";
 import {
   ClaudeProcess,
@@ -228,7 +226,7 @@ import {
   sizeAt,
 } from "../remote-fs.js";
 import type { FsBox } from "../remote-fs.js";
-import { checkoutRoot, repoRoot } from "../repo.js";
+import { checkoutRoot } from "../repo.js";
 import { NEW_FILE_MAX_BYTES, opinions, requestText } from "./second-opinion.js";
 import type { TurnDeps } from "./second-opinion.js";
 import {
@@ -698,8 +696,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** On the instance that mounts the bridge: settles once `mcp` is set or the mount failed. */
   mcpMounting?: Promise<unknown>;
   warnedNoSeam = false;
-  /** Auto-memory indexes already reported unreadable, so a bad file logs once per path and not
-   *  every turn. */
+  /** Folders whose auto-memory index was already reported unreadable, so it logs once each. */
   memoryWarned = new Set<string>();
   /** Set once a session read has thrown, so the line lands one time and not per routed message. */
   warnedNoSessionRead = false;
@@ -2672,23 +2669,30 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
   }
 
-  /** The block appending the workspace's auto-memory index, or undefined when the index contributes
-   *  nothing. A missing or empty index is the normal "no memory yet" case and logs nothing; any
-   *  other read problem is logged once per path, and the turn goes on without the index. */
-  private async memoryIndexAt(dir: string): Promise<string | undefined> {
-    const path = join(dir, "MEMORY.md");
-    const read = await readMemoryIndex(dir);
+  /** The workspace's auto-memory index as prompt text, which Claude Code stops loading together with
+   *  its instruction files. Undefined when there is none or the person turned auto memory off. A
+   *  read that fails is logged once per folder and the turn goes on without the index. */
+  private async memoryIndexFor(
+    cwd: string,
+    settingsAt: string | undefined,
+    settings: SettingsEnv,
+  ): Promise<string | undefined> {
+    try {
+      const dir = await autoMemoryDirAt(this.claudeHome, cwd, settingsAt ?? null, settings.env);
+      const read: MemoryIndexRead = dir === undefined ? { ok: false } : await readMemoryIndex(dir);
 
-    if (read.ok) {
-      return memoryIndexBlock(path, read.text);
-    }
+      if (read.ok && dir !== undefined) {
+        return memoryIndexBlock(join(dir, "MEMORY.md"), read.text);
+      }
 
-    if (read.problem !== undefined && !this.memoryWarned.has(path)) {
-      this.memoryWarned.add(path);
-      this.log(
-        "warn",
-        `auto-memory index ${path} not used: ${read.problem}; continuing without it`,
-      );
+      if (!read.ok && read.problem !== undefined) {
+        throw new Error(read.problem);
+      }
+    } catch (error) {
+      if (!this.memoryWarned.has(cwd)) {
+        this.memoryWarned.add(cwd);
+        this.log("warn", `auto-memory index for ${cwd} not used: ${errorText(error)}`);
+      }
     }
 
     return undefined;
@@ -2794,46 +2798,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // dsh's copy was kept as well.
     const engineConfig = engineConfigFor(cfg, targetHost);
 
-    // Instruction source for this turn: Claude Code's own files by default, or dsh's instruction
-    // files with Claude Code's own loading switched off. Local turns only: the variable cannot be
-    // handed to a box's claude, and a side call carries no conversation to instruct.
-    const dshInstructions = usesDshInstructions(cfg, targetHost, options.purpose);
-    // Under `systemPrompt: dsh` the prompt dsh wrote replaces Claude Code's (`buildArgs`).
-    const dshMode = cfg.systemPrompt === "dsh" && !options.purpose;
-    const dshSystem = dshMode ? dshSystemPrompt(options.messages, options.system) : undefined;
-    // Claude Code's loading-off mode takes its auto-memory index with it, so with the key on dsh
-    // reads MEMORY.md itself and appends it. The directory is the repository's project dir under
-    // claudeHome; a custom `autoMemoryDirectory` is not followed (docs/configuration.md). Every
-    // problem means no block, never a failed turn.
-    let memoryText: string | undefined;
+    // Claude Code's own instruction files by default, or dsh's with the Settings switch on.
+    const onDshFiles = usesDshInstructions(hints, {
+      targetHost,
+      purpose: options.purpose,
+      isolate: engineConfig.isolate,
+    });
 
-    if (usesMemoryIndex(cfg, dshInstructions, engineConfig.isolate, dshSystem)) {
-      try {
-        const root = await repoRoot({}, cwd);
-        memoryText = await this.memoryIndexAt(
-          join(this.claudeHome, "projects", projectDirName(root), "memory"),
-        );
-      } catch (error) {
-        if (!this.memoryWarned.has(cwd)) {
-          this.memoryWarned.add(cwd);
-          this.log(
-            "warn",
-            `auto-memory index for ${cwd} not used: ${errorText(error)}; continuing without it`,
-          );
-        }
-      }
-    }
-
-    // With Claude Code loading none of its own files, dsh's copy is not a duplicate: the block is
-    // forwarded whatever the switches say. The skills block keeps following them.
-    const drops = instructionDropsFor(hints, dshInstructions);
-
-    const copies = this.copiesFor(
-      options.sessionId,
-      engineConfig,
-      targetHost !== undefined,
-      dshInstructions,
-    );
+    const drops = contextDrops(hints, onDshFiles);
 
     // An untrusted folder's spawn loads the user's settings only (`buildArgs`), so what this turn
     // runs with is read the same way: no address, key or window from the folder's own files. A
@@ -2889,6 +2861,26 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       via = farRoute.host;
     }
 
+    const dshMode = cfg.systemPrompt === "dsh" && !options.purpose;
+    // Under `systemPrompt: dsh` the prompt dsh wrote replaces Claude Code's (`buildArgs`).
+    const dshSystem = dshMode ? dshSystemPrompt(options.messages, options.system) : undefined;
+
+    // With Claude Code loading none of its own files, dsh's copy of a CLAUDE.md is not a duplicate.
+    const copies = this.copiesFor(
+      options.sessionId,
+      engineConfig,
+      targetHost !== undefined,
+      onDshFiles,
+    );
+
+    const rules = onDshFiles ? dshRules(options.messages) : undefined;
+
+    const files = onDshFiles
+      ? [rules?.text, await this.memoryIndexFor(cwd, settingsAt, settings)]
+          .filter((part) => part !== undefined)
+          .join("\n\n")
+      : "";
+
     // No transcript to resume: dsh's log becomes one, so the CLI resumes the conversation as turns
     // and only the new turn goes as the prompt. Every earlier reply then counts, whichever route
     // wrote it, so the prompt starts after the last of them.
@@ -2922,7 +2914,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       ),
     );
 
-    let prompt = buildPrompt(turns, drops, cfg.replayToolTextLimit, copies);
+    // The first instruction message is in the system prompt already.
+    const said = rules?.first === undefined ? turns : turns.filter((m) => m !== rules.first);
+
+    let prompt = buildPrompt(said, drops, cfg.replayToolTextLimit, copies);
 
     // A turn on a box reads that box's disk, so what was attached here follows it there.
     if (targetHost) {
@@ -3053,7 +3048,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       permissionMode: effectivePermissionMode,
       mcp: mcpBridge,
       dshSystem,
-      memoryIndex: memoryText,
+      files,
       testGate,
       mcpAllow,
       untrusted,
@@ -3091,12 +3086,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       spec.isolate = true;
     }
 
-    // The same for the one variable the `dsh` instruction mode adds. Absent in the default mode and
-    // under `isolate`, whose environment already carries it, so those specs key exactly as before.
-    const instructionEnv = instructionEnvFor(dshInstructions, engineConfig.isolate);
-
-    if (instructionEnv !== undefined) {
-      spec.instructionEnv = instructionEnv;
+    // The same for the variable that turns Claude Code's own files off: the switch replaces the
+    // process on the session's next turn. The files' text does not key one, so an edit or a file
+    // dsh finds later never ends a running Claude.
+    if (onDshFiles) {
+      spec.instructionEnv = CLAUDE_MDS_OFF;
     }
 
     // The hook list is fixed at spawn too: a gate switched on or off replaces the process on the
@@ -3304,12 +3298,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     sessionId: string | undefined,
     cfg: Pick<Config, "isolate" | "verbatimPrompts">,
     onBox: boolean,
-    dshInstructions = false,
+    onDshFiles = false,
   ): NativeCopies {
     const own = sessionId ? this.sessionCommands.get(sessionId) : undefined;
 
     return {
-      claudeMd: !cfg.isolate && !dshInstructions,
+      claudeMd: !cfg.isolate && !onDshFiles,
       skills: !cfg.verbatimPrompts && (own ?? (!onBox && !cfg.isolate)),
     };
   }
@@ -7005,7 +6999,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    * What this instance adds to a local Claude's environment: its config dir when it has one, this
    * box's panel login as CLAUDE_CODE_OAUTH_TOKEN for the default instance (a second instance keeps
    * its own login, which is what a second instance is for), isolate's set when the spec says so,
-   * and the `dsh` instruction mode's one variable. `instructionEnv` comes off the spec like
+   * and the variable that turns its own instruction files off. `instructionEnv` comes off the spec like
    * `isolate`: the environment is fixed at spawn, so the caller reads the decision and the key off
    * one snapshot.
    */
@@ -7014,7 +7008,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     window?: number,
     routed = false,
     isolate = this.config.isolate,
-    instructionEnv?: Record<string, string>,
+    instructionEnv?: Readonly<Record<string, string>>,
   ): Record<string, string> | undefined {
     const over: Record<string, string> = {};
 
@@ -7071,8 +7065,6 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       Object.assign(over, ISOLATED_ENV);
     }
 
-    // Under isolate this is undefined: ISOLATED_ENV already carries the variable, and merging the
-    // same value twice would say the mode changed an environment it did not.
     if (instructionEnv) {
       Object.assign(over, instructionEnv);
     }
@@ -7106,7 +7098,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     window?: number,
     routed?: boolean,
     isolate?: boolean,
-    instructionEnv?: Record<string, string>,
+    instructionEnv?: Readonly<Record<string, string>>,
   ) {
     return childEnv(
       process.env,
@@ -8378,7 +8370,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     window?: number,
     routed = false,
     isolate = this.config.isolate,
-    instructionEnv?: Record<string, string>,
+    instructionEnv?: Readonly<Record<string, string>>,
   ) {
     // A remote instance drives the far `claude` over SSH; no keeper, no seam, its own remote login.
     // A remote-workspace cwd is a local placeholder here; redirect it to the box's real path.
@@ -13292,7 +13284,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    *  session title. No tool activity is shown, and a permission or control request is refused
    *  rather than asked, since nobody is watching a side call. */
   async *oneShot(options: GenerateOptions<string>): AsyncGenerator<StreamChunk> {
-    const { cwd, args, session, input, spec: prepared } = await this.prepare(options);
+    const { cwd, args, session, input } = await this.prepare(options);
 
     const proc = new ClaudeProcess({
       args: args.filter(
@@ -13308,16 +13300,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         temporary: false,
       },
       command: this.config.command,
-      // This path builds its own spec, so the environment the prepared turn decided on (the
-      // instruction-files mode's one variable) has to reach the spawner here too.
-      spawner: this.spawner(
-        undefined,
-        undefined,
-        undefined,
-        await this.boxRouted(),
-        this.config.isolate,
-        prepared.instructionEnv,
-      ),
+      spawner: this.spawner(undefined, undefined, undefined, await this.boxRouted()),
       onExit: () => {},
     });
 

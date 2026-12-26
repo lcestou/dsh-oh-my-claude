@@ -1,37 +1,17 @@
-// Claude Code's auto-memory index, which its own instruction-file loading takes with it: the switch
-// applies only in the dsh instruction mode and only where nothing else supplies the prompt, the block
+// Claude Code's auto-memory index, which its own instruction-file loading takes with it: the block
 // names the index file, and an oversized index is cut at a line boundary with a notice.
 import { strict as assert } from "node:assert";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { buildArgs } from "./cli.js";
-import { Config } from "./config.js";
 import { tempDir } from "../test-tmp.js";
 import {
   MEMORY_INDEX_MAX_BYTES,
+  MEMORY_INDEX_MAX_LINES,
   memoryIndexBlock,
   readMemoryIndex,
-  usesMemoryIndex,
 } from "./memory-index.js";
 
 const dir = tempDir("omc-memory-index-");
-
-const valueOf = (args: Array<string>, flag: string) => {
-  const i = args.indexOf(flag);
-
-  return i === -1 ? undefined : args[i + 1];
-};
-
-// The switch needs all four: the key, the dsh instruction mode, a turn that may read memory, and a
-// prompt the block has room in. Anything else either loads the index itself or must not see it.
-{
-  const on = { memoryIndex: true };
-  assert.equal(usesMemoryIndex(on, true, false, undefined), true);
-  assert.equal(usesMemoryIndex({ memoryIndex: false }, true, false, undefined), false);
-  assert.equal(usesMemoryIndex(on, false, false, undefined), false);
-  assert.equal(usesMemoryIndex(on, true, true, undefined), false);
-  assert.equal(usesMemoryIndex(on, true, false, "dsh's prompt"), false);
-}
 
 // The block is a heading, one sentence naming the index file, then the text itself.
 {
@@ -101,8 +81,8 @@ const valueOf = (args: Array<string>, flag: string) => {
   await mkdir(big);
 
   const lines = Array.from(
-    { length: 400 },
-    (_, i) => `- [note-é-${i}](note-${i}.md) — memory ${i}`,
+    { length: 190 },
+    (_, i) => `- [note-é-${i}](note-${i}.md) — ${"é".repeat(80)}`,
   );
 
   await writeFile(join(big, "MEMORY.md"), `${lines.join("\n")}\n`, "utf8");
@@ -115,7 +95,7 @@ const valueOf = (args: Array<string>, flag: string) => {
   const parts = read.text.split("\n");
   const notice = parts.at(-1);
   assert.ok(notice !== undefined, "the notice is its own last line");
-  assert.match(notice, new RegExp(`cut at ${MEMORY_INDEX_MAX_BYTES} bytes`), "the limit is named");
+  assert.match(notice, new RegExp(`${MEMORY_INDEX_MAX_BYTES} bytes`), "the limit is named");
   assert.match(notice, /rest is in the file/, "and where the rest is");
   const body = parts.slice(0, -1);
   assert.ok(body.length > 0, "some whole lines fit");
@@ -164,6 +144,15 @@ const valueOf = (args: Array<string>, flag: string) => {
   assert.equal(read.text, lines.join("\n"), "nothing was cut, so there is no notice");
 }
 
+// Short lines meet the other limit first.
+{
+  const many = join(dir, "many");
+  await mkdir(many);
+  await writeFile(join(many, "MEMORY.md"), "- a\n".repeat(MEMORY_INDEX_MAX_LINES + 1), "utf8");
+  const read = await readMemoryIndex(many);
+  assert.equal(read.ok && read.text.split("\n").length, MEMORY_INDEX_MAX_LINES + 1, "and a notice");
+}
+
 // A first line that does not fit leaves only the notice: a line is never cut in half.
 {
   const oneLine = join(dir, "one-line");
@@ -175,31 +164,7 @@ const valueOf = (args: Array<string>, flag: string) => {
     assert.fail("an index of one oversized line still answers");
   }
 
-  assert.match(read.text, /^\[auto-memory index cut at \d+ bytes; the rest is in the file\]$/);
-}
-
-// The block reaches the CLI's append-system-prompt argument, after any one-shot system text, and
-// is left out of the argument entirely when there is no block.
-{
-  const config = new Config({ instructionFiles: "dsh", memoryIndex: true });
-  const plain = buildArgs({ model: "m", config });
-  assert.equal(valueOf(plain, "--append-system-prompt"), undefined, "no block, no flag");
-
-  const withBlock = buildArgs({ model: "m", config, memoryIndex: "# Auto-memory index\n\n- note" });
-  assert.ok(
-    valueOf(withBlock, "--append-system-prompt")?.endsWith("- note"),
-    "the block is appended",
-  );
-
-  const withSystem = buildArgs({
-    model: "m",
-    system: "sys",
-    config,
-    memoryIndex: "# Auto-memory index\n\n- note",
-  });
-
-  const both = valueOf(withSystem, "--append-system-prompt");
-  assert.ok(both?.startsWith("sys\n\n# Auto-memory index"), "after the system text");
+  assert.match(read.text, /^\[auto-memory index cut at .*; the rest is in the file\]$/);
 }
 
 console.log("memory-index: ok");

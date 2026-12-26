@@ -44,6 +44,7 @@ import { SizeSelect } from "./model-size.js";
 import { RouteLine, routeNote } from "./route-line.js";
 import type { BoxRoute } from "./route-line.js";
 import { Switch } from "./switch.js";
+import { useDshFiles } from "./dsh-files.js";
 import type { ToolMode, ToolModeInfo } from "../rows-probe.js";
 import { RECAP_AWAY_MS, RECAP_AWAY_CHOICES, recapAwayIn } from "./notices.js";
 import { SETTINGS_SCOPES, SCOPE_LABELS } from "./settings.js";
@@ -1028,13 +1029,16 @@ export function ContextSwitch({ ctx }: { ctx: ClientCtx }) {
   const off = !on;
   const sizes = useContextSizes(ctx);
   const claudeMd = useClaudeMd(ctx);
+  const onDshFiles = useDshFiles(ctx, openSessionId(ctx))?.on === true;
 
-  // The two switchable blocks and nothing else. The runtime snapshot, the tools guidance and the
+  // The switchable blocks and nothing else; on dsh's files the instructions are not one. The runtime snapshot, the tools guidance and the
   // CLAUDE.md copy are all still sent (or already dropped) whatever this switch says, so counting
   // them here would promise a saving the switch cannot deliver.
+  const instructions = onDshFiles ? undefined : sizes?.instructions;
+
   const savable =
-    sizes && (sizes.instructions !== undefined || sizes.skills !== undefined)
-      ? (sizes.instructions ?? 0) + (sizes.skills ?? 0)
+    instructions !== undefined || sizes?.skills !== undefined
+      ? (instructions ?? 0) + (sizes?.skills ?? 0)
       : undefined;
 
   return (
@@ -1075,12 +1079,21 @@ export function ContextSwitch({ ctx }: { ctx: ClientCtx }) {
             style={{ display: "flex", flexDirection: "column", gap: 6, padding: "8px 0 0 16px" }}
           >
             <div style={{ color: T.muted, fontSize: 12 }}>{t("main.settingsUi.whatDshAdds")}</div>
-            <ContextBox
-              source="instructions"
-              flag={OFF_KEY.instructions}
-              label={t("main.settingsUi.ctxInstructions")}
-              chars={sizes?.instructions}
-            />
+            {onDshFiles ? (
+              <ContextFixed
+                source="instructions"
+                label={t("main.settingsUi.ctxInstructions")}
+                why={t("main.settingsUi.ctxInstructionsWhy")}
+                chars={sizes?.instructions}
+              />
+            ) : (
+              <ContextBox
+                source="instructions"
+                flag={OFF_KEY.instructions}
+                label={t("main.settingsUi.ctxInstructions")}
+                chars={sizes?.instructions}
+              />
+            )}
             <ContextBox
               source="skills"
               flag={OFF_KEY.skills}
@@ -1105,10 +1118,10 @@ export function ContextSwitch({ ctx }: { ctx: ClientCtx }) {
             <ContextFixed
               source="claudemd"
               label={t("main.settingsUi.ctxClaudeMd")}
-              why={claudeMdWhy(claudeMd)}
+              why={onDshFiles ? t("main.settingsUi.claudeMdOffDsh") : claudeMdWhy(claudeMd)}
               chars={claudeMd?.chars}
               files={claudeMd?.files}
-              checked={claudeMd?.disabledBy === undefined}
+              checked={claudeMd?.disabledBy === undefined && !onDshFiles}
             />
             <div style={{ color: T.muted, fontSize: 12, marginTop: 6 }}>
               {t("main.settingsUi.whatDshWritesNeverSends")}
@@ -1316,6 +1329,7 @@ function ChatRowMask({
   const mine = sessionId !== undefined && isClaudeSession(ctx, sessionId);
   const provider = sessionId === undefined ? undefined : claudeProviderOf(ctx, sessionId);
   const promptSent = useSystemPromptSent(provider, sessionId, order.length > 0);
+  const onDshFiles = useDshFiles(ctx, mine ? sessionId : undefined)?.on === true;
   // The node map is a new object on every streamed chunk, and the walk below visits every row in
   // the conversation, so keying the memo on the map made a long turn quadratic in the length of
   // the transcript. What decides a row's masking is its source kind, fixed when the row is made,
@@ -1336,11 +1350,14 @@ function ChatRowMask({
       : maskedRows(
           order,
           (key) => current.get(key),
-          contextDrops({
-            [MASTER_KEY]: on,
-            [OFF_KEY.instructions]: instructionsOff,
-            [OFF_KEY.skills]: skillsOff,
-          }),
+          contextDrops(
+            {
+              [MASTER_KEY]: on,
+              [OFF_KEY.instructions]: instructionsOff,
+              [OFF_KEY.skills]: skillsOff,
+            },
+            onDshFiles,
+          ),
           promptSent,
         );
 
@@ -1369,7 +1386,7 @@ function ChatRowMask({
     return () => {
       el.textContent = "";
     };
-  }, [mine, order, on, instructionsOff, skillsOff, promptSent]);
+  }, [mine, order, on, instructionsOff, skillsOff, promptSent, onDshFiles]);
 
   return null;
 }

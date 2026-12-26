@@ -62,12 +62,6 @@ export type Config = {
     dshTools: boolean;
     refusalAsFailure: boolean;
     systemPrompt: "claude" | "dsh";
-    instructionFiles: "claude" | "dsh";
-    /** Append the workspace's auto-memory index (MEMORY.md) to Claude Code's system prompt: only with
-     *  `instructionFiles: "dsh"` and in the default prompt mode, read when the Claude process starts
-     *  so a changed index reaches a session when its process next starts. Ignored under `isolate`, under
-     *  `systemPrompt: "dsh"`, for side calls and on a remote box. */
-    memoryIndex: boolean;
     verbatimPrompts: boolean;
     isolate: boolean;
     replayToolTextLimit: number;
@@ -138,8 +132,6 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     replayToolTextLimit: z<number, number, "defined">;
     dshTools: z<boolean, boolean, "defined">;
     systemPrompt: z<"claude" | "dsh", "claude" | "dsh", "defined">;
-    instructionFiles: z<"claude" | "dsh", "claude" | "dsh", "defined">;
-    memoryIndex: z<boolean, boolean, "defined">;
     verbatimPrompts: z<boolean, boolean, "defined">;
     isolate: z<boolean, boolean, "defined">;
     fastMode: z<boolean, boolean, "defined">;
@@ -196,8 +188,6 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     replayToolTextLimit: z<number, number, "defined">;
     dshTools: z<boolean, boolean, "defined">;
     systemPrompt: z<"claude" | "dsh", "claude" | "dsh", "defined">;
-    instructionFiles: z<"claude" | "dsh", "claude" | "dsh", "defined">;
-    memoryIndex: z<boolean, boolean, "defined">;
     verbatimPrompts: z<boolean, boolean, "defined">;
     isolate: z<boolean, boolean, "defined">;
     fastMode: z<boolean, boolean, "defined">;

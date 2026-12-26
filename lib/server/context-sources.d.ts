@@ -16,8 +16,12 @@ export declare const OFF_KEY: {
  *  CLAUDE.md files and nothing else. Anything but `true` withholds every toggleable block, whatever
  *  the per-source keys say. Named `On` rather than `Off` so the absent key reads as the default. */
 export declare const MASTER_KEY = "dshContextOn";
-/** Which of the toggleable context sources are withheld by the given hint map. */
-export declare function contextDrops(hints: Record<string, boolean | number>): Set<ContextSource>;
+/** Set, Claude reads dsh's instruction files and not its own, in every session on this box. */
+export declare const DSH_FILES_KEY = "dshInstructionFiles";
+/** Which of the toggleable context sources are withheld by the given hint map. `dshFiles` is a
+ *  session that runs on dsh's instruction files: they are all the instructions it has, so no switch
+ *  withholds them. */
+export declare function contextDrops(hints: Record<string, boolean | number>, dshFiles?: boolean): Set<ContextSource>;
 /** The fields of a logged `user/message` source that decide which block it is. dsh types the source
  *  as `unknown` in its chat contract and as a loose record in the adapter's message shape, so the
  *  two callers agree on this much and nothing more. */

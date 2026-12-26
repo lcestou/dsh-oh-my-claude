@@ -10,7 +10,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 - A `resumeAfterRestart` key, on by default. Off, the plugin only reattaches Claude after a dsh restart and leaves cut turns alone, for a dsh where another plugin, such as dsh's session-auto-resume bundle, already continues cut turns. Thanks to @soffits (#455).
 - Claude's background commands and subagents now show in dsh's Session panel, under "Tasks in Claude". While one runs, the panel's button at the top of the chat shows Claude's mark and how many are running, so you see it without opening anything. Each row has Stop, and a click on a row opens the Tasks tab for its output.
-- `instructionFiles: dsh` lets Claude read dsh's instruction files (`~/.dsh/AGENTS.md` and the workspace's `AGENTS.md`) instead of Claude Code's own `CLAUDE.md` files, for local sessions. `memoryIndex` appends the workspace's auto-memory index in that mode, since the same switch hides it from Claude Code.
+- **Use dsh's instruction files**, a switch in Settings → Oh My Claude, off by default. On, Claude reads `~/.dsh/AGENTS.md` and the workspace's `AGENTS.md` and `CLAUDE.md`, like the other models in dsh, instead of loading its own `CLAUDE.md` files. Claude's saved memory keeps working. Thanks to @magalz (#456, #457).
 
 ### Changed
 

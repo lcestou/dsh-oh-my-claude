@@ -1,5 +1,6 @@
 // The instructions tab: the CLAUDE.md hierarchy the route lists, each file with the scope it came from. The
 // plugin manager block it draws is the skills tab's.
+import { useDshFiles } from "../dsh-files.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   btn,
@@ -54,6 +55,7 @@ export function InstructionsBody({ sessionId, ctx }: { sessionId: string; ctx: C
   // Every call names the session's own mount, so a session on a box lists and edits that box's
   // CLAUDE.md files rather than this PC's.
   const provider = claudeProviderOf(ctx, sessionId);
+  const onDshFiles = useDshFiles(ctx, sessionId)?.on === true;
   const onBox = provider === undefined ? "" : `provider=${encodeURIComponent(provider)}`;
 
   const q = [
@@ -189,6 +191,11 @@ export function InstructionsBody({ sessionId, ctx }: { sessionId: string; ctx: C
 
   return (
     <div style={bodyFlow}>
+      {file === null && onDshFiles && (
+        <output style={{ ...meta, padding: "4px 0", display: "block" }}>
+          {t("panel.instructions.dshFiles")}
+        </output>
+      )}
       {file === null && files.length === 0 && !error && (
         <span aria-live="polite" style={{ ...meta, padding: "4px 0" }}>
           {t(loadedFor === q ? "panel.instructions.none" : "loading")}

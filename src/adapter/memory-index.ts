@@ -1,34 +1,20 @@
 // Claude Code's auto-memory index for the dsh instruction mode, where the CLI loads none of its own
-// instruction or memory files: the switch, the block appended to its prompt, and the reader.
+// instruction files or its memory index: the block appended to its prompt, and the reader.
 import { readFile } from "node:fs/promises";
 import { join } from "../host-path.js";
 import { errorText } from "../process.js";
 import { isEnoent } from "../remote-fs.js";
 
-/** The largest auto-memory index appended, in bytes. The text rides on the command line with the
- *  tool guidance, and Windows refuses a command line over 32,767 characters; 6 KiB leaves room for
- *  the tool guidance and the other arguments. A larger index is cut at a line boundary; when not
- *  even its first line fits, only the notice is sent. */
-export const MEMORY_INDEX_MAX_BYTES = 6 * 1024;
+/** The largest auto-memory index appended, in bytes: where Claude Code cuts its own. A larger index
+ *  is cut at a line boundary; when not even its first line fits, only the notice is sent. */
+export const MEMORY_INDEX_MAX_BYTES = 25 * 1024;
+
+/** The most lines appended, also Claude Code's own cut (measured on 2.1.358). */
+export const MEMORY_INDEX_MAX_LINES = 200;
 
 /** What one memory-index read produced. A missing or empty index is `{ ok: false }` with no
  *  problem: "no memory yet" is normal, and only a real read error is worth a log line. */
 export type MemoryIndexRead = { ok: true; text: string } | { ok: false; problem?: string };
-
-/**
- * Whether this turn appends the workspace's auto-memory index: the key asks for it, the turn runs
- * in the dsh instruction mode, isolate (which switches memory off altogether) is not on, and dsh's
- * own system prompt is not in use. In every other case Claude Code either loads the index itself
- * or must not see it.
- */
-export function usesMemoryIndex(
-  config: { memoryIndex: boolean },
-  usesDsh: boolean,
-  isolated: boolean,
-  dshSystem: string | undefined,
-): boolean {
-  return config.memoryIndex && usesDsh && !isolated && dshSystem === undefined;
-}
 
 /** The block appended to Claude Code's prompt: a heading, one sentence naming the index file and
  *  where it comes from, then the index text. */
@@ -44,7 +30,7 @@ export function memoryIndexBlock(path: string, text: string): string {
 }
 
 /** The last line of a cut index: the limit it was cut at, and where the rest stays. */
-const CUT_NOTICE = `[auto-memory index cut at ${MEMORY_INDEX_MAX_BYTES} bytes; the rest is in the file]`;
+const CUT_NOTICE = `[auto-memory index cut at ${MEMORY_INDEX_MAX_LINES} lines or ${MEMORY_INDEX_MAX_BYTES} bytes; the rest is in the file]`;
 
 /**
  * The longest run of whole lines at the start of `text` whose UTF-8 bytes fit in `limit`. An empty
@@ -54,7 +40,7 @@ function fitIndexLines(text: string, limit: number): string {
   const kept: Array<string> = [];
   let bytes = 0;
 
-  for (const line of text.split("\n")) {
+  for (const line of text.split("\n").slice(0, MEMORY_INDEX_MAX_LINES)) {
     const next = bytes + (kept.length === 0 ? 0 : 1) + Buffer.byteLength(line, "utf8");
 
     if (next > limit) {
@@ -71,7 +57,7 @@ function fitIndexLines(text: string, limit: number): string {
 /**
  * Read the UTF-8 `MEMORY.md` index in `dir` and trim it. A missing file or one that is empty after
  * trimming is the normal "no memory yet" case; any other read error is reported in `problem` and
- * the turn goes on without the index. A text over `MEMORY_INDEX_MAX_BYTES` keeps the longest run of
+ * the turn goes on without the index. A text over either limit keeps the longest run of
  * whole lines that fits and ends with a line saying it was cut and where the rest is.
  */
 export async function readMemoryIndex(dir: string): Promise<MemoryIndexRead> {
@@ -94,11 +80,7 @@ export async function readMemoryIndex(dir: string): Promise<MemoryIndexRead> {
   }
 
   // Measured on the trimmed text, which is what is sent: blank space after the index is not a cut.
-  if (Buffer.byteLength(text, "utf8") <= MEMORY_INDEX_MAX_BYTES) {
-    return { ok: true, text };
-  }
-
   const kept = fitIndexLines(text, MEMORY_INDEX_MAX_BYTES);
 
-  return { ok: true, text: kept === "" ? CUT_NOTICE : `${kept}\n${CUT_NOTICE}` };
+  return { ok: true, text: kept === text ? text : [kept, CUT_NOTICE].filter(Boolean).join("\n") };
 }

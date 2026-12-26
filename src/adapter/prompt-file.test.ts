@@ -37,7 +37,17 @@ const onLinux = ["-p", "--system-prompt", long];
 assert.equal(
   promptArgsFor(onLinux, dir, "linux")[1],
   "--system-prompt",
-  "only Windows has the limit",
+  "Linux takes far longer ones than Windows",
+);
+
+assert.equal(
+  promptArgsFor(
+    ["--append-system-prompt", "é".repeat(60 * 1024)],
+    tempDir("omc-long-"),
+    "linux",
+  )[0],
+  "--append-system-prompt-file",
+  "but not one near its 128 KiB, counted in bytes",
 );
 
 // A file no spawn used for a week is dropped when a new one is written; one in use is kept.

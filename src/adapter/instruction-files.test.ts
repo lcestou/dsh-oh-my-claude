@@ -1,208 +1,134 @@
-// `instructionFiles`: the default mode is today's arrangement (Claude Code loads its own CLAUDE.md
-// files, dsh's instruction block follows the switches and loses the sections Claude already loaded),
-// while `dsh` switches only Claude Code's own loading off for a local session and forwards dsh's
-// block whole. A box and a side call keep the default, and `isolate` keeps its own environment.
+// "Use dsh's instruction files": Claude Code loads none of its own, dsh's go into its system prompt
+// whole with the memory index, and every session the switch does not cover runs as before.
 import { strict as assert } from "node:assert";
-import { contextDrops } from "../context-sources.js";
-import { childEnv } from "../process.js";
-import type { ClaudeProcessSpec } from "../process.js";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { contextDrops, DSH_FILES_KEY } from "../context-sources.js";
+import { join } from "../host-path.js";
+import { autoMemoryDirAt } from "../sessions.js";
 import { fakePluginContext } from "../test-context.js";
+import { tempDir } from "../test-tmp.js";
 import { ClaudeCodeAdapter } from "./class.js";
+import { buildArgs } from "./cli.js";
 import { Config } from "./config.js";
 import {
-  instructionDropsFor,
-  instructionEnvFor,
+  CLAUDE_MDS_OFF,
+  dshRules,
+  hasPersonalFile,
   usesDshInstructions,
 } from "./instruction-files.js";
-import { ISOLATED_ENV } from "./isolate.js";
-import { specKey } from "./turn.js";
+import type { LooseMessage } from "./prompt.js";
 
-// The default mode is today's arrangement, for every hint combination: nothing added to the
-// environment, dsh's CLAUDE.md sections left out because Claude Code loads its own, and the drops
-// the switches have always made.
-assert.equal(new Config({}).instructionFiles, "claude", "the config key defaults to Claude");
+const on = { [DSH_FILES_KEY]: true };
 
-assert.equal(new Config({ instructionFiles: "dsh" }).instructionFiles, "dsh");
+// Which turns the switch covers.
+assert.equal(usesDshInstructions({}, { isolate: false }), false, "off by default");
 
-assert.equal(usesDshInstructions({ instructionFiles: "claude" }, undefined, undefined), false);
+assert.equal(usesDshInstructions(on, { isolate: false }), true);
 
-const hintSets: Array<[string, Record<string, boolean | number>]> = [
-  ["master off", {}],
-  ["master on", { dshContextOn: true }],
-  ["instructions off", { dshContextOn: true, dshContextInstructionsOff: true }],
-];
+assert.equal(usesDshInstructions(on, { isolate: true }), false, "isolate has its own arrangement");
 
-for (const [label, hints] of hintSets) {
-  assert.equal(instructionEnvFor(false, false), undefined, `no env: ${label}`);
-  assert.deepEqual(instructionDropsFor(hints, false), contextDrops(hints), `drops: ${label}`);
-}
+assert.equal(usesDshInstructions(on, { isolate: false, targetHost: "u@box" }), false, "a box");
 
-// `dsh` on a local session: one environment variable, and none of isolate's set, so memory, skills,
-// checkpoints, telemetry and the rest stay native.
-const dshLocal = usesDshInstructions({ instructionFiles: "dsh" }, undefined, undefined);
+assert.equal(
+  usesDshInstructions(on, { isolate: false, purpose: "session-title" }),
+  false,
+  "a side call",
+);
 
-assert.equal(dshLocal, true);
-
-const env = instructionEnvFor(dshLocal, false);
-
-assert.ok(env !== undefined, "the mode adds an environment");
-
-assert.deepEqual(Object.keys(env), ["CLAUDE_CODE_DISABLE_CLAUDE_MDS"], "one variable only");
-
-assert.equal(env.CLAUDE_CODE_DISABLE_CLAUDE_MDS, "1");
-
-for (const name of Object.keys(ISOLATED_ENV)) {
-  if (name === "CLAUDE_CODE_DISABLE_CLAUDE_MDS") {
-    continue;
-  }
-
-  assert.equal(env[name], undefined, `nothing else from isolate: ${name}`);
-}
-
-const child = childEnv({ CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" }, env);
-
-assert.equal(child.CLAUDE_CODE_DISABLE_CLAUDE_MDS, "1");
-
-assert.equal(child.CLAUDE_CODE_DISABLE_AUTO_MEMORY, "1", "an inherited name is left alone");
-
-// In the same mode dsh's instruction bundle is forwarded whatever the switches say.
-const dshHintSets: Array<Record<string, boolean | number>> = [
-  {},
-  { dshContextOn: true },
-  { dshContextOn: true, dshContextInstructionsOff: true },
-  { dshContextOn: true, dshContextSkillsOff: true },
-];
-
-for (const hints of dshHintSets) {
-  const drops = instructionDropsFor(hints, dshLocal);
-  assert.ok(!drops.has("instructions"), "dsh's instruction block is always forwarded");
-  assert.equal(
-    drops.has("skills"),
-    contextDrops(hints).has("skills"),
-    "skills follow the switches",
-  );
-}
-
-// A box's Claude Code cannot be handed the variable and keeps loading its own files, and a side
-// call has no conversation to instruct: both keep exactly the default arrangement.
-for (const [label, targetHost, purpose] of [
-  ["remote box", "u@box", undefined],
-  ["side call", undefined, "session-title"],
-] as const) {
-  const applies = usesDshInstructions({ instructionFiles: "dsh" }, targetHost, purpose);
-  assert.equal(applies, false, label);
-  assert.equal(instructionEnvFor(applies, false), undefined, label);
-  assert.deepEqual(
-    instructionDropsFor({ dshContextOn: true }, applies),
-    contextDrops({ dshContextOn: true }),
-    label,
-  );
-}
-
-// Under `isolate` the variable is already in ISOLATED_ENV, so the mode adds no environment of its
-// own and the isolate environment is exactly what it was; all it adds is the forwarding above.
-assert.equal(instructionEnvFor(dshLocal, true), undefined, "isolate already carries the variable");
-
-const isolatedHints: Array<Record<string, boolean | number>> = [
+// No context switch withholds the instructions of a session that has no others; skills still follow.
+const switches: Array<Record<string, boolean>> = [
   {},
   { dshContextOn: true, dshContextInstructionsOff: true },
 ];
 
-for (const hints of isolatedHints) {
-  assert.ok(!instructionDropsFor(hints, true).has("instructions"));
+for (const hints of switches) {
+  assert.ok(contextDrops(hints).has("instructions"));
+  assert.ok(!contextDrops(hints, true).has("instructions"));
+  assert.equal(contextDrops(hints, true).has("skills"), contextDrops(hints).has("skills"));
 }
 
-const isolatedEnv = childEnv({}, ISOLATED_ENV);
+// Every instruction message of the conversation counts, CLAUDE.md sections included, and only the
+// first is taken out of its turn.
+const said = (kind: string, text: string): LooseMessage => ({
+  role: "user",
+  source: { kind },
+  content: [{ type: "text", text }],
+});
 
-assert.equal(isolatedEnv.CLAUDE_CODE_DISABLE_CLAUDE_MDS, "1");
+const first = said("agent-instructions", "Instructions from: CLAUDE.md\nuse tabs");
+const later = said("agent-instructions", "Updated instructions from: AGENTS.md\nuse spaces");
+const rules = dshRules([first, said("user", "hi"), later]);
 
-assert.equal(isolatedEnv.CLAUDE_CODE_DISABLE_AUTO_MEMORY, "1");
+assert.equal(rules.first, first);
 
-assert.equal(isolatedEnv.MCP_TOOL_TIMEOUT, "2000000000");
+assert.match(rules.text ?? "", /use tabs[^]*use spaces/);
 
-assert.equal(isolatedEnv.CLAUDE_CODE_SIMPLE, undefined);
+assert.deepEqual(dshRules([said("user", "hi")]), { text: undefined, first: undefined });
 
-// Through the adapter: the spec's environment reaches the child, alone in the `dsh` mode, and
-// isolate's whole environment is untouched when the mode rides along.
+// Both prompt modes carry the files, and a resumed conversation does not replay the prompt it had.
+{
+  const args = buildArgs({ model: "m", config: Config({}), files: "FILES", system: "sys" });
+  assert.equal(args[args.indexOf("--append-system-prompt") + 1], "sys\n\nFILES");
+  assert.equal(args[args.indexOf("--system-prompt-snapshot") + 1], "off");
+
+  const dsh = buildArgs({ model: "m", config: Config({}), files: "FILES", dshSystem: "dsh" });
+  assert.equal(dsh[dsh.indexOf("--system-prompt") + 1], "dsh\n\nFILES");
+
+  const plain = buildArgs({ model: "m", config: Config({}), system: "sys" });
+  assert.ok(!plain.includes("--system-prompt-snapshot"), "off: the prompt is kept as before");
+}
+
+// The variable reaches the child alone, without the rest of isolate's.
 {
   const adapter = new ClaudeCodeAdapter(fakePluginContext({ on() {} }), Config({}));
-  assert.equal(
-    adapter.localEnvOverride(false)?.CLAUDE_CODE_DISABLE_CLAUDE_MDS,
-    undefined,
-    "default: absent",
-  );
 
-  const over = adapter.localEnvOverride(
-    false,
-    undefined,
-    false,
-    false,
-    instructionEnvFor(dshLocal, false),
-  );
+  const env = (files?: typeof CLAUDE_MDS_OFF) =>
+    adapter.localEnvOverride(false, undefined, false, false, files);
 
-  assert.equal(over?.CLAUDE_CODE_DISABLE_CLAUDE_MDS, "1");
-  assert.equal(over?.CLAUDE_CODE_DISABLE_AUTO_MEMORY, undefined, "nothing else from isolate");
-
-  const isolatedOver = adapter.localEnvOverride(
-    false,
-    undefined,
-    false,
-    true,
-    instructionEnvFor(dshLocal, true),
-  );
-
-  assert.equal(isolatedOver?.CLAUDE_CODE_DISABLE_CLAUDE_MDS, "1", "isolate's own variable stays");
-  assert.equal(isolatedOver?.CLAUDE_CODE_DISABLE_AUTO_MEMORY, "1");
-  assert.equal(isolatedOver?.MCP_TOOL_TIMEOUT, "2000000000");
-
-  const plain = new Config({});
-  assert.deepEqual(adapter.copiesFor("s", plain, false), {
-    claudeMd: true,
-    skills: true,
-  });
-  assert.deepEqual(adapter.copiesFor("s", plain, false, true), {
-    claudeMd: false,
-    skills: true,
-  });
-  assert.deepEqual(adapter.copiesFor("s", new Config({ verbatimPrompts: true }), false, true), {
-    claudeMd: false,
-    skills: false,
-  });
-  assert.equal(
-    adapter.copiesFor("s", new Config({ isolate: true }), false, true).claudeMd,
-    false,
-    "isolate already keeps dsh's CLAUDE.md sections",
-  );
+  assert.equal(env()?.CLAUDE_CODE_DISABLE_CLAUDE_MDS, undefined);
+  assert.equal(env(CLAUDE_MDS_OFF)?.CLAUDE_CODE_DISABLE_CLAUDE_MDS, "1");
+  assert.equal(env(CLAUDE_MDS_OFF)?.CLAUDE_CODE_DISABLE_AUTO_MEMORY, undefined);
 }
 
-// The environment rides on the process spec as isolate's flag does, so switching the mode keys a new
-// process on the session's next turn; the default mode adds no field, so its key is unchanged.
-const base: ClaudeProcessSpec = {
-  cwd: "/w",
-  model: undefined,
-  effort: null,
-  mode: "default",
-  sessionId: null,
-  temporary: false,
-};
+const tmp = tempDir("omc-dsh-files-");
 
-const today = specKey(base);
-const withDsh = { ...base };
-const dshEnv = instructionEnvFor(dshLocal, false);
-
-if (dshEnv !== undefined) {
-  withDsh.instructionEnv = dshEnv;
+// A personal file with nothing in it is none.
+{
+  const home = join(tmp, "home");
+  mkdirSync(join(home, ".dsh"), { recursive: true });
+  assert.equal(await hasPersonalFile({}, home), false);
+  writeFileSync(join(home, ".dsh", "AGENTS.md"), "\n");
+  assert.equal(await hasPersonalFile({}, home), false, "an empty file");
+  writeFileSync(join(home, ".dsh", "AGENTS.md"), "be brief\n");
+  assert.equal(await hasPersonalFile({}, home), true);
+  assert.equal(await hasPersonalFile({ DSH_HOME: tmp }, home), false, "dsh's home moved");
 }
 
-assert.notEqual(specKey(withDsh), today, "the mode starts a new process");
+// Where the memory index is, and that a person who turned memory off gets none.
+{
+  const claude = join(tmp, "claude");
+  const repo = join(tmp, "repo");
+  mkdirSync(claude);
+  mkdirSync(join(repo, ".claude"), { recursive: true });
 
-const withClaude = { ...base };
-const claudeEnv = instructionEnvFor(false, false);
+  const at = (user: object, env = {}, settingsCwd: string | null = repo) => {
+    writeFileSync(join(claude, "settings.json"), JSON.stringify(user));
 
-if (claudeEnv !== undefined) {
-  withClaude.instructionEnv = claudeEnv;
+    return autoMemoryDirAt(claude, repo, settingsCwd, env);
+  };
+
+  const usual = await at({});
+  assert.ok(usual?.startsWith(join(claude, "projects")) && usual.endsWith("memory"));
+  assert.equal(await at({ autoMemoryDirectory: join(tmp, "moved") }), join(tmp, "moved"));
+  assert.equal(await at({ autoMemoryEnabled: false }), undefined, "off in the settings");
+  assert.equal(await at({}, { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" }), undefined, "off by env");
+
+  writeFileSync(
+    join(repo, ".claude", "settings.json"),
+    JSON.stringify({ autoMemoryEnabled: false, autoMemoryDirectory: "/elsewhere" }),
+  );
+  assert.equal(await at({}), undefined, "off for this workspace");
+  assert.equal(await at({}, {}, null), usual, "an untrusted workspace's files do not count");
 }
 
-assert.equal(specKey(withClaude), today, "the default mode keys exactly as before");
-
-console.log("instruction-files: ok");
+console.log("instruction-files ok");
