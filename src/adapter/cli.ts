@@ -457,12 +457,15 @@ export function buildArgs({
   testGate,
   mcpAllow,
   untrusted = false,
+  memoryIndex,
 }: Pick<GenerateOptions<string>, "reasoningEffort" | "system" | "purpose"> & {
   /** The run's folder is not trusted (`folderTrust`): its project settings are left out. */
   untrusted?: boolean;
   /** dsh's own system prompt (`dshSystemPrompt`), passed only under `systemPrompt: dsh`. It
    *  replaces Claude Code's prompt rather than following it. */
   dshSystem?: string | undefined;
+  /** The workspace's auto-memory index block, appended in the default prompt mode only. */
+  memoryIndex?: string | undefined;
   model: string | undefined;
   config: Schemastery.TypeT<typeof Config>;
   session?: { id: string; resuming: boolean } | undefined;
@@ -586,7 +589,7 @@ export function buildArgs({
       args.push("--system-prompt-snapshot", "off");
     }
   } else {
-    const appended = [system, guidance].filter(Boolean).join("\n\n");
+    const appended = [system, memoryIndex, guidance].filter(Boolean).join("\n\n");
 
     if (appended && supports(flags, "--append-system-prompt")) {
       args.push("--append-system-prompt", appended);
