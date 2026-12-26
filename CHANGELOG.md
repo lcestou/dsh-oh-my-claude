@@ -6,6 +6,10 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ## [Unreleased]
 
+### Added
+
+- `instructionFiles: dsh` lets Claude read dsh's instruction files (`~/.dsh/AGENTS.md` and the workspace's `AGENTS.md`) instead of Claude Code's own `CLAUDE.md` files, for local sessions. `memoryIndex` appends the workspace's auto-memory index in that mode, since the same switch hides it from Claude Code.
+
 ### Changed
 
 - The page does far less work while Claude writes, most of all on a phone. The browser skips the finished parts of a long conversation that are off screen, and the running line moves without redrawing the page 60 times a second. On a stand-in for a slow phone, Send in a long conversation came back in 0.7 s instead of 1.2 s.
