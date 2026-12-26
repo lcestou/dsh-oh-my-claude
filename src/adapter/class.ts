@@ -6804,6 +6804,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     if (!this.config.resumeAfterRestart) {
       await this.pickingUp;
+      await this.busyAtBoot(); // read before the file is cleared: `restoreWaitingIn` asks next
       const left = await takeInterrupted(path);
 
       // A session still running or cut keeps its mark, so a second restart finds it.
@@ -7255,9 +7256,13 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
       const key2 = registryKey(this.providerId, sessionId);
 
-      if (this.processes.has(key2)) {
+      const kept = this.processes.get(key2);
+
+      // A hot reload: the process is already ours. The reload may have turned the switch on.
+      if (kept) {
+        kept.heldForResume &&= !this.config.resumeAfterRestart;
         continue;
-      } // a hot reload: the process is already ours
+      }
 
       const run = this.runnerFor(record.host);
       const handed = promptHanded(record);
@@ -7754,6 +7759,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     await this.reattaching.get(sessionId);
     const child = await this.subagentLink(sessionId);
 
+    // Cut, and another plugin continues it. None is known to continue a subagent.
+    const continued =
+      !this.config.resumeAfterRestart && !child && (await this.busyAtBoot()).has(sessionId);
+
     for (let i = 0; i < tries; i++) {
       const agent = child
         ? this.ctx.agents.get(asSessionId(sessionId))
@@ -7780,11 +7789,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
       const last = back.at(-1)?.seq ?? 0;
 
-      // With `resumeAfterRestart` off they go back without opening a turn, so that they do not run
-      // ahead of the plugin that continues the session. Once a turn has opened, that is settled.
+      // They go back without opening a turn, so that they do not run ahead of the plugin that
+      // continues the session. Once a turn has opened, that is settled.
       const early =
-        !this.config.resumeAfterRestart &&
-        !events.some(({ type, seq }) => type === "turn/start" && seq > last);
+        continued && !events.some(({ type, seq }) => type === "turn/start" && seq > last);
 
       const parked =
         early ||

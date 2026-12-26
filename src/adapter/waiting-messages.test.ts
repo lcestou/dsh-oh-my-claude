@@ -10,6 +10,7 @@ import type { Message } from "@deepseek-ai/dsh-llm";
 import { asSessionId } from "../dsh.js";
 import type { JsonValue, SessionEvent } from "../dsh.js";
 import { fakeAgent, fakeClaudeProcess, fakePluginContext, fakeSession } from "../test-context.js";
+import { markBusy } from "../state.js";
 import { ClaudeCodeAdapter } from "./class.js";
 import { Config } from "./config.js";
 import { registryKey } from "./types.js";
@@ -386,13 +387,24 @@ assert.deepEqual([dsh.parked, dsh.delivered], [["late"], []]);
   );
 }
 
-// `resumeAfterRestart` off: they go back without a turn of their own while the plugin that continues
-// the session has yet to open one, and as usual once it has.
-for (const opened of [false, true]) {
+// `resumeAfterRestart` off: in a session whose turn was cut they go back without a turn of their own
+// while the plugin that continues it has yet to open one, and as usual once it has. One that waited
+// behind a compaction has nobody to continue it.
+for (const [cut, opened, waits] of [
+  [true, false, true],
+  [true, true, false],
+  [false, false, false],
+]) {
   log = [];
+
   dsh = boot();
+
   dsh.queue("mine");
+
   dsh.cancel("next-turn", 1, "disposed");
+
+  await markBusy("s", cut === true, join(stateDir, "busy.json"));
+
   dsh = boot({ resumeAfterRestart: false });
 
   if (opened) {
@@ -400,8 +412,10 @@ for (const opened of [false, true]) {
   }
 
   await dsh.adapter.restoreWaiting(0, 1);
-  assert.deepEqual(dsh.parked, opened ? [] : ["mine"]);
-  assert.deepEqual(dsh.delivered, opened ? ["mine"] : []);
+
+  assert.deepEqual(dsh.parked, waits ? ["mine"] : []);
+
+  assert.deepEqual(dsh.delivered, waits ? [] : ["mine"]);
 }
 
 rmSync(stateDir, { recursive: true, force: true });
