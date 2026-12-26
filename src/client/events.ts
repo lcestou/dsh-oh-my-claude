@@ -265,6 +265,8 @@ export interface EventData {
   };
   /** Every late snapshot part has been written; ends the wait for them. */
   "snapshot-done": Record<string, never>;
+  /** The session's background work, sent when a task starts, moves or ends; not on token counts. */
+  "live-tasks": { tasks: Array<LiveTask> };
   /** A session's second-opinion card; null when it has none. */
   "second-opinion": OpinionCardData;
   /** The second-opinion setting after a save from any tab; null when it is off. */
@@ -284,6 +286,7 @@ export interface EventData {
 /** The event names the stream carries; each is registered as its own EventSource listener. */
 export const KINDS = [
   "live-turn",
+  "live-tasks",
   "awaiting",
   "asides",
   "idle",
@@ -317,6 +320,7 @@ type Registry = { [K in keyof EventData]: Set<Listener<K>> };
 /** Each kind's listeners. */
 const subscribers = {
   "live-turn": new Set(),
+  "live-tasks": new Set(),
   awaiting: new Set(),
   asides: new Set(),
   idle: new Set(),

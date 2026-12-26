@@ -5110,6 +5110,23 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     if (gained > 0) {
       this.taskTokens.set(sessionId, (this.taskTokens.get(sessionId) ?? 0) + gained);
     }
+
+    // A token count alone comes with every step of a subagent; the page reads it with the next
+    // change that shows.
+    if (patch.status !== undefined || patch.waiting === true) {
+      this.publishTasks(sessionId);
+    }
+  }
+
+  /** The session's task list to the pages that have it open, for dsh's Session panel. */
+  private publishTasks(sessionId: string): void {
+    if (hub.watched(sessionId)) {
+      hub.publish({
+        kind: "live-tasks",
+        session: sessionId,
+        data: { tasks: this.liveTasksFor(sessionId) },
+      });
+    }
   }
 
   /** Tokens the session's background tasks and subagents used while this dsh ran, ended rows the
@@ -5293,6 +5310,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const now = Date.now();
     const names = stopLiveTasks(this.sessionTasks.get(sessionId), now, before);
 
+    if (names.length > 0) {
+      this.publishTasks(sessionId);
+    }
+
     if (names.length === 0 || byPerson) {
       return;
     }
@@ -5329,6 +5350,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       this.processes.delete(key);
       this.publishProcesses();
       this.sessionTasks.delete(sessionId);
+      this.publishTasks(sessionId);
       // A dead process has no waiting steers; the card clears now, not at the fallback.
       this.publishAsides(sessionId);
     }
@@ -5583,6 +5605,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     out.push(
       { kind: "live-turn", session: sessionId, data: this.liveTurnReply(sessionId) },
       { kind: "asides", session: sessionId, data: this.asidesReply(sessionId) },
+      { kind: "live-tasks", session: sessionId, data: { tasks: this.liveTasksFor(sessionId) } },
       { kind: "second-opinion", session: sessionId, data: opinions.reply(sessionId) },
       { kind: "idle", session: sessionId, data: this.idleReply(sessionId) },
       { kind: "turns", session: sessionId, data: this.turnsReply(sessionId) },
@@ -9632,6 +9655,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     this.sessionPluginErrors.delete(sessionId);
     this.sessionPluginWarnings.delete(sessionId);
     this.sessionTasks.delete(sessionId);
+    this.publishTasks(sessionId);
     this.hookRuns.delete(sessionId);
     this.sessionFallbacks.delete(sessionId);
     this.permissionAsks.delete(sessionId);

@@ -1217,6 +1217,9 @@ type DshSlots = {
           subagent: null | { address: { mode: string }; parentAvailable?: boolean };
         }) => T,
       ) => T;
+      // `conversation.chat.markdown.fence`: the block's source, and what dsh drew for it.
+      code?: string;
+      children?: ReactNode;
       /** The entry's `locale` dictionary. */
       t?: (key: string) => string;
       // The composer's published state, read through dsh's snapshot-selector hook; `draft` is the
@@ -1332,9 +1335,41 @@ export interface ShortcutsFace {
   stopSequenceMs?: number;
 }
 
+/** One row of a session's work in dsh's Session panel (dsh-client-ui-session-panel
+ *  `SessionPanelActivityItem`), as far as the plugin fills it. */
+export interface SessionActivityItem {
+  id: string;
+  status: "running" | "attention" | "waiting" | "done" | "failed" | "canceled" | "inactive";
+  text: string;
+  /** Epoch ms of the start for a running row, of the end for an ended one. */
+  time?: number;
+  weight?: number | undefined;
+  action?: { kind: "goto"; onClick: () => void };
+  onStop?: (() => Promise<boolean>) | undefined;
+  details?: {
+    description?: ReadonlyArray<string> | undefined;
+    usage?: { tokens?: number | undefined; durationMs?: number | undefined };
+  };
+}
+
+/** dsh's `sessionPanelActivities` service: plugins report a session's work through it. */
+interface SessionActivities {
+  /** Throws when an activity with the same id is registered; returns the disposer. */
+  register: (activity: {
+    id: string;
+    order?: number;
+    title: () => string;
+    observe: (sessionId: string) => {
+      getSnapshot: () => ReadonlyArray<SessionActivityItem>;
+      subscribe: (fn: () => void) => () => void;
+    };
+  }) => () => void;
+}
+
 /** The dsh services the plugin reads through `ctx.get` instead of naming them in `inject`, each
  *  typed as far as the plugin uses it. A name missing here cannot be asked for. */
 export interface OptionalServices {
+  sessionPanelActivities: SessionActivities;
   uiWorkspace: UiWorkspaceFace;
   locale: LocaleLike;
   pluginNavigation: PluginNavigation;

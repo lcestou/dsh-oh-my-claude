@@ -1142,6 +1142,8 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** One task frame into the session's live list (`applyTaskPatch` holds the rules); the map is
      *  created on the first frame so a session with no tasks owns no entry. */
     noteTask(sessionId: string, taskId: string, patch: LiveTaskPatch): void;
+    /** The session's task list to the pages that have it open, for dsh's Session panel. */
+    private publishTasks;
     /** Tokens the session's background tasks and subagents used while this dsh ran, ended rows the
      *  list already dropped included. 0 for a session whose tasks never reported a count. */
     taskTokensFor(sessionId: string): number;
