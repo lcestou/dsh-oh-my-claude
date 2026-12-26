@@ -6801,6 +6801,26 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    */
   async resumeInterrupted(path = join(this.stateDir, "busy.json")) {
     const log = join(dirname(path), "resume.log"); // beside the busy file, so tests stay in tmp
+
+    if (!this.config.resumeAfterRestart) {
+      await this.pickingUp;
+      await this.busyAtBoot(); // read before the file is cleared: `restoreWaitingIn` asks next
+      const left = await takeInterrupted(path);
+
+      // A session still running or cut keeps its mark, so a second restart finds it.
+      for (const id of left) {
+        const proc = this.processes.get(registryKey(this.providerId, id));
+
+        if (this.foreignSessions.has(id) || proc?.busy || proc?.cutTurn) {
+          await markBusy(id, true, path);
+        }
+      }
+
+      await trace(log, `boot: resumeAfterRestart off; left ${JSON.stringify(left)}`);
+
+      return [];
+    }
+
     // Backoff: a boot within a minute of the previous one is a crash loop (14 in a row on
     // 2026-09-05, from a throw in the nudged turn). Leave the busy file alone so a later healthy
     // boot still resumes, and do not nudge now.
@@ -7236,9 +7256,13 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
       const key2 = registryKey(this.providerId, sessionId);
 
-      if (this.processes.has(key2)) {
+      const kept = this.processes.get(key2);
+
+      // A hot reload: the process is already ours. The reload may have turned the switch on.
+      if (kept) {
+        kept.heldForResume &&= !this.config.resumeAfterRestart;
         continue;
-      } // a hot reload: the process is already ours
+      }
 
       const run = this.runnerFor(record.host);
       const handed = promptHanded(record);
@@ -7258,6 +7282,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       this.adoptedTrust(sessionId, record.procSpec);
       this.carryTotals(proc, sessionId);
       void this.seedSchedules(proc, { sshHost: record.host }, record.startedAt);
+      // Before the hook: the replay reaches it.
+      proc.heldForResume = !this.config.resumeAfterRestart && interrupted.has(sessionId);
       proc.onIdleResult = () => this.wake(sessionId, proc);
       this.hookProcess(proc, sessionId);
       this.processes.set(key2, proc);
@@ -7484,6 +7510,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
         if (kept) {
           kept.onIdleResult = () => this.wake(spec.sessionId, kept);
+          kept.heldForResume &&= !this.config.resumeAfterRestart; // the reload may have turned it on
           this.hookProcess(kept, spec.sessionId);
         }
 
@@ -7527,6 +7554,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
       this.carryTotals(proc, spec.sessionId);
       void this.seedSchedules(proc, {}, proc.startedAt);
+      // Before the hook: the replay reaches it.
+      proc.heldForResume = !this.config.resumeAfterRestart && interrupted.has(spec.sessionId);
       proc.onIdleResult = () => this.wake(spec.sessionId, proc);
       this.hookProcess(proc, spec.sessionId);
       this.processes.set(key2, proc);
@@ -7625,10 +7654,23 @@ export class ClaudeCodeAdapter extends LlmAdapter {
    *  also fires on the replay, but before dsh's agent is up, and does not retry. Anything else it
    *  queued is read by the next turn. `interrupted` is read before the boot resume clears the file. */
   reattachWake(proc: ClaudeProcess, sessionId: string, interrupted: ReadonlySet<string>): void {
-    if (interrupted.has(sessionId)) {
-      proc.cutTurn = true;
-      proc.turnOpen = true;
+    const cut = interrupted.has(sessionId);
 
+    if (cut) {
+      proc.cutTurn = true;
+      proc.turnOpen = true; // a quiet command in it must not read as idle to the reaper
+    }
+
+    if (cut && !this.config.resumeAfterRestart) {
+      void trace(
+        join(this.stateDir, "resume.log"),
+        `reattached ${sessionId}: resumeAfterRestart off, left waiting`,
+      );
+
+      return;
+    }
+
+    if (cut) {
       const drained = proc.unheard
         ? this.drainAdopted(proc, sessionId, undefined, undefined, RESTART_TEXT, () => true, 0)
         : this.drainAdopted(proc, sessionId, undefined, undefined, undefined, undefined, 0);
@@ -7717,6 +7759,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     await this.reattaching.get(sessionId);
     const child = await this.subagentLink(sessionId);
 
+    // Cut, and another plugin continues it. None is known to continue a subagent.
+    const continued =
+      !this.config.resumeAfterRestart && !child && (await this.busyAtBoot()).has(sessionId);
+
     for (let i = 0; i < tries; i++) {
       const agent = child
         ? this.ctx.agents.get(asSessionId(sessionId))
@@ -7741,10 +7787,18 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       const ids = new Set(entry.ids);
       const back = canceledMessages(events).filter(({ message }) => ids.has(String(message.id)));
 
+      const last = back.at(-1)?.seq ?? 0;
+
+      // They go back without opening a turn, so that they do not run ahead of the plugin that
+      // continues the session. Once a turn has opened, that is settled.
+      const early =
+        continued && !events.some(({ type, seq }) => type === "turn/start" && seq > last);
+
       const parked =
+        early ||
         entry.parked ||
         this.turnSignals.get(sessionId)?.aborted === true ||
-        stoppedSince(events, back.at(-1)?.seq ?? 0);
+        stoppedSince(events, last);
 
       // As when it was typed (`queueCompact`): dsh's check before its turn must not compact too.
       if (this.config.resume && back.some(({ message }) => isCompactLine(message))) {
@@ -7782,8 +7836,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     try {
       if (type === "job/registered") {
-        // Another provider's session is not this plugin's to write to.
-        if (this.sessionProvider(sessionId) === this.providerId) {
+        // Another provider's session is not this plugin's to write to, and with `resumeAfterRestart`
+        // off this plugin sends nothing after a restart.
+        if (this.config.resumeAfterRestart && this.sessionProvider(sessionId) === this.providerId) {
           noteJob(this.stateDir, sessionId, id, stringOf(data.label) ?? "");
         }
 
@@ -7839,7 +7894,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     const telling = (shared[TELLING_JOBS] ??= new Set<string>());
 
     // As in `wake`: a mirrored session is someone's terminal, an archived one would be opened again.
-    if (telling.has(sessionId) || this.terminalSync || this.isArchived(sessionId)) {
+    if (
+      !this.config.resumeAfterRestart ||
+      telling.has(sessionId) ||
+      this.terminalSync ||
+      this.isArchived(sessionId)
+    ) {
       return;
     }
 
@@ -11096,6 +11156,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     proc.busy = true;
+    proc.heldForResume = false;
     proc.turnsRead++;
     this.publishProcesses();
 

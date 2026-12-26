@@ -247,6 +247,7 @@ const prep = fakePrep({ input: prompt });
 // result for the interrupt, so the next reply Claude makes on its own still wakes the session.
 {
   const cli = held("late", [...opening("m1"), delta("a"), ...ending("m1", "a")]);
+  cli.proc.heldForResume = true; // reattached with `resumeAfterRestart` off: the turn lets go of it
   let woken = 0;
 
   cli.proc.onIdleResult = async () => {

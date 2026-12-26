@@ -10,6 +10,7 @@ import type { Message } from "@deepseek-ai/dsh-llm";
 import { asSessionId } from "../dsh.js";
 import type { JsonValue, SessionEvent } from "../dsh.js";
 import { fakeAgent, fakeClaudeProcess, fakePluginContext, fakeSession } from "../test-context.js";
+import { markBusy } from "../state.js";
 import { ClaudeCodeAdapter } from "./class.js";
 import { Config } from "./config.js";
 import { registryKey } from "./types.js";
@@ -27,7 +28,7 @@ const session = fakeSession({ id: asSessionId("s"), snapshotEvents: () => log })
 const noted = () => readWaiting(stateDir).s?.ids ?? [];
 
 /** One run of dsh over that log: its adapter, its session's running turn and what it delivered. */
-const boot = ({ archived = false, elsewhere = false } = {}) => {
+const boot = ({ archived = false, elsewhere = false, resumeAfterRestart = true } = {}) => {
   const listeners: Array<(...args: Array<unknown>) => void> = [];
   const loaded: Array<(...args: Array<unknown>) => void> = [];
   const delivered: Array<string> = [];
@@ -93,7 +94,7 @@ const boot = ({ archived = false, elsewhere = false } = {}) => {
       agents: { get: () => (elsewhere ? undefined : agent) },
       services: { workspaceRegistry },
     }),
-    Config({}),
+    Config({ resumeAfterRestart }),
   );
 
   adapter.stateDir = stateDir;
@@ -384,6 +385,37 @@ assert.deepEqual([dsh.parked, dsh.delivered], [["late"], []]);
     lastTurnFailed(turns(["go", "error"], ["again", "completed"], [WAKE_TEXT, "completed"])),
     false,
   );
+}
+
+// `resumeAfterRestart` off: in a session whose turn was cut they go back without a turn of their own
+// while the plugin that continues it has yet to open one, and as usual once it has. One that waited
+// behind a compaction has nobody to continue it.
+for (const [cut, opened, waits] of [
+  [true, false, true],
+  [true, true, false],
+  [false, false, false],
+]) {
+  log = [];
+
+  dsh = boot();
+
+  dsh.queue("mine");
+
+  dsh.cancel("next-turn", 1, "disposed");
+
+  await markBusy("s", cut === true, join(stateDir, "busy.json"));
+
+  dsh = boot({ resumeAfterRestart: false });
+
+  if (opened) {
+    dsh.append("turn/start", { turn: 2 });
+  }
+
+  await dsh.adapter.restoreWaiting(0, 1);
+
+  assert.deepEqual(dsh.parked, waits ? ["mine"] : []);
+
+  assert.deepEqual(dsh.delivered, waits ? [] : ["mine"]);
 }
 
 rmSync(stateDir, { recursive: true, force: true });
