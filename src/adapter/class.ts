@@ -65,6 +65,7 @@ import type { LimitHost, LimitOutcome } from "./limit-waits.js";
 import { MCP_PATH } from "../mcp.js";
 import type { McpBridge } from "../mcp.js";
 import { KEY_ENV } from "../mcp-config.js";
+import { forkSourceOf } from "./fork-source.js";
 import { CLAUDE_MDS_OFF, dshRules, usesDshInstructions } from "./instruction-files.js";
 import { ISOLATED_ENV, engineConfigFor, engineDigest } from "./isolate.js";
 import { engineOverlay, presetOfSession } from "./engine-mode.js";
@@ -2513,7 +2514,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   }
 
   /** A dsh fork of a Claude session becomes a Claude fork: the parent's transcript is copied under
-   *  the new id, cut at the forked turn. True when a copy was made. */
+   *  the new id, cut at the forked turn. True when a copy was made. A fork subagent does the same;
+   *  a fresh subagent starts its own conversation. */
   async forkTranscript(
     options: GenerateOptions<string>,
     cwd: string,
@@ -2527,9 +2529,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return false;
     }
 
-    const parentId = header?.parentSession;
+    const parentId = forkSourceOf(header);
 
-    if (!parentId || header?.origin === "subagent") {
+    if (!parentId) {
       return false;
     }
 
