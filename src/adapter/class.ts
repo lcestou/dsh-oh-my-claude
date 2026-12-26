@@ -70,7 +70,7 @@ import { ISOLATED_ENV, engineConfigFor, engineDigest } from "./isolate.js";
 import { engineOverlay, presetOfSession } from "./engine-mode.js";
 import { memoryIndexBlock, readMemoryIndex } from "./memory-index.js";
 import type { MemoryIndexRead } from "./memory-index.js";
-import { promptArgsFor } from "./prompt-file.js";
+import { argsForLog, promptArgsFor } from "./prompt-file.js";
 import {
   ClaudeProcess,
   allowResult,
@@ -8869,7 +8869,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         this.publishPermissionMode(options.sessionId);
 
         if (this.config.debug) {
-          this.log("info", `spawn cwd=${prep.cwd} claude ${prep.args.join(" ")}`);
+          this.log("info", `spawn cwd=${prep.cwd} claude ${argsForLog(prep.args)}`);
         }
 
         void this.refreshCliModels(proc);
@@ -13340,7 +13340,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     });
 
     if (this.config.debug) {
-      this.log("info", `one-shot cwd=${cwd} claude ${proc.args.join(" ")}`);
+      this.log("info", `one-shot cwd=${cwd} claude ${argsForLog(proc.args)}`);
     }
 
     if (input !== null) {

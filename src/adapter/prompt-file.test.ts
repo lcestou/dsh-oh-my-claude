@@ -8,7 +8,7 @@ import { tempDir } from "../test-tmp.js";
 import { ClaudeCodeAdapter } from "./class.js";
 import { denyCliFlag, unknownFlagIn } from "./cli.js";
 import { Config } from "./config.js";
-import { PROMPT_ARG_MAX, promptArgsFor } from "./prompt-file.js";
+import { argsForLog, PROMPT_ARG_MAX, promptArgsFor } from "./prompt-file.js";
 
 // 40,000 characters: over the 32,767 Windows takes for a whole command line.
 const long = `You are "Sakina" — ação ✓\n${"x".repeat(40_000)}\nEND`;
@@ -122,5 +122,11 @@ assert.equal(unknownFlagIn("error: unknown option '--system-prompt-file'"), "--s
 denyCliFlag("claude", undefined, "--system-prompt-file");
 
 assert.equal(promptArgsFor(["--system-prompt", long], dir, false, "win32")[0], "--system-prompt");
+
+// The debug log names the arguments without the text of either prompt flag.
+assert.equal(
+  argsForLog(["-p", "--system-prompt", "my rule", "--append-system-prompt", "a note", "--verbose"]),
+  "-p --system-prompt <7 characters> --append-system-prompt <6 characters> --verbose",
+);
 
 console.log("prompt-file ok");
