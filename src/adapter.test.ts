@@ -8786,6 +8786,7 @@ console.log("interrupt-on-abort ok");
   };
 
   const fake = fakeProc({ alive: true, busy: false });
+  fake.heldForResume = true; // what adopting it does
   fake.onIdleResult = () => adapter.wake("cut", fake);
 
   adapter.reattachWake(fake, "cut", new Set(["cut"]));

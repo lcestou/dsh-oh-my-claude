@@ -7277,6 +7277,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       this.adoptedTrust(sessionId, record.procSpec);
       this.carryTotals(proc, sessionId);
       void this.seedSchedules(proc, { sshHost: record.host }, record.startedAt);
+      proc.heldForResume = !this.config.resumeAfterRestart; // before the hook: the replay reaches it
       proc.onIdleResult = () => this.wake(sessionId, proc);
       this.hookProcess(proc, sessionId);
       this.processes.set(key2, proc);
@@ -7546,6 +7547,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
       this.carryTotals(proc, spec.sessionId);
       void this.seedSchedules(proc, {}, proc.startedAt);
+      proc.heldForResume = !this.config.resumeAfterRestart; // before the hook: the replay reaches it
       proc.onIdleResult = () => this.wake(spec.sessionId, proc);
       this.hookProcess(proc, spec.sessionId);
       this.processes.set(key2, proc);
@@ -7651,10 +7653,6 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     if (!this.config.resumeAfterRestart) {
-      // A reply Claude finishes meanwhile must not open a turn of its own: it would show the reply
-      // and end, and whatever resumes cut turns would then see a session that had moved on. It
-      // waits in the queue for the turn that one opens.
-      proc.heldForResume = true;
       void trace(
         join(this.stateDir, "resume.log"),
         `reattached ${sessionId}: resumeAfterRestart off, left waiting`,

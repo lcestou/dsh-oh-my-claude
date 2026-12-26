@@ -1165,7 +1165,9 @@ export declare class ClaudeProcess {
     child: SubprocessHandle;
     key?: string;
     resuming?: boolean;
-    /** Reattached after a restart with `resumeAfterRestart` off: no turn of its own until one opens. */
+    /** Reattached after a restart with `resumeAfterRestart` off. A reply Claude finished meanwhile must
+     *  not open a turn of its own: it would show the reply and end, and whatever resumes cut turns
+     *  would then see a session that had moved on. It waits in the queue for the turn that one opens. */
     heldForResume?: boolean;
     /** The adapter's wake for a turn Claude runs on its own with no dsh turn reading: called at that
      *  turn's first output and, when that wake queued nothing, again at its `result`. Its answer says
