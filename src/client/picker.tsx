@@ -132,12 +132,13 @@ const DIALOG_EN_BY_KEY = new Map<string, string>(Object.entries(DIALOG_EN));
  * dsh-client-ui-directory-picker-browse registers. `{name}` is filled here, whichever side the
  * string came from.
  */
-const copyOf = (ctx: ClientCtx): Translate => {
+export const copyOf = (ctx: ClientCtx): Translate => {
   const t = localeOf(ctx)?.bind("directory-browser");
 
   return (key, params) => {
-    // An unknown key reads as itself.
-    const raw = (t ? t(key) : undefined) || DIALOG_EN_BY_KEY.get(key) || key;
+    // dsh's `t` answers a missing key with the key itself; an unknown key still reads as itself.
+    const own = t?.(key);
+    const raw = (own !== key && own) || DIALOG_EN_BY_KEY.get(key) || key;
 
     return params ? raw.replaceAll(/\{(\w+)\}/g, (m, k: string) => params[k] ?? m) : raw;
   };
