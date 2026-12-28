@@ -83,6 +83,39 @@ const call = (id: string, name = "Bash"): string =>
   await check("at the end", text, anchored("toolu_2"), 9);
   await check("no anchor in the transcript", text, anchored("toolu_none"), 4);
   await check("counted", text, 2, 6);
+
+  // With no call to go by, the newest kept prompt's own text places the cut, not the number of
+  // prompts: a notice the CLI took as a prompt has a row dsh's count leaves out.
+  const said = (content: string) => JSON.stringify({ type: "user", message: { content } });
+  const talk = ["one", "Background subagent kid finished", "two", "ok", "ok", "go on"].map(said);
+  const talkText = `${talk.join("\n")}\n`;
+  const kept = (keep: number, newest?: string): ForkPoint => ({ keep, newest });
+  await check("past a notice", talkText, kept(2, "two"), 3, talk);
+  await check("the newest is the last row", talkText, kept(2, "go on"), 6, talk);
+
+  // Without one row that is surely it, the count decides, as for a history from before.
+  await check("a repeated prompt", talkText, kept(4, "ok"), 4, talk);
+  await check("an image alone", talkText, kept(4, ""), 4, talk);
+  await check("a prompt with no row", talkText, kept(4, "sent mid-turn"), 4, talk);
+
+  // A fork subagent is made inside its parent's turn, so its copy needs a certain end.
+  await check("inside a turn", talkText, { ...kept(2, "two"), midTurn: true }, 3, talk);
+
+  for (const [name, newest] of [
+    ["nothing after what it inherits", "go on"],
+    ["a repeated prompt, inside a turn", "ok"],
+    ["a prompt with no row, inside a turn", "its own task"],
+    ["an image alone, inside a turn", ""],
+    ["no prompt of its own", undefined],
+  ] satisfies Array<[string, string | undefined]>) {
+    await writeFile(src, talkText);
+    assert.equal(
+      await forkTranscriptTo(src, dest, "OLD", "NEW", { ...kept(1, newest), midTurn: true }),
+      false,
+      name,
+    );
+  }
+
   await check("everything", text, 0, 9);
   await check("more than there are", text, 99, 9);
   await check("no last newline", lines.join("\n"), 0, 9);

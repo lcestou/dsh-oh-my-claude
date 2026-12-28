@@ -65,6 +65,7 @@ import type { LimitHost, LimitOutcome } from "./limit-waits.js";
 import { MCP_PATH } from "../mcp.js";
 import type { McpBridge } from "../mcp.js";
 import { KEY_ENV } from "../mcp-config.js";
+import { forkSourceOf } from "./fork-source.js";
 import { CLAUDE_MDS_OFF, dshRules, usesDshInstructions } from "./instruction-files.js";
 import { ISOLATED_ENV, engineConfigFor, engineDigest } from "./isolate.js";
 import { engineOverlay, presetOfSession } from "./engine-mode.js";
@@ -2513,7 +2514,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   }
 
   /** A dsh fork of a Claude session becomes a Claude fork: the parent's transcript is copied under
-   *  the new id, cut at the forked turn. True when a copy was made. */
+   *  the new id, cut at the forked turn. True when a copy was made. A fork subagent does the same,
+   *  when the end of what it inherits is certain (`ForkPoint.midTurn`); without a copy it is seeded
+   *  from dsh's log. A fresh subagent starts its own conversation. */
   async forkTranscript(
     options: GenerateOptions<string>,
     cwd: string,
@@ -2527,9 +2530,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return false;
     }
 
-    const parentId = header?.parentSession;
+    const parentId = forkSourceOf(header);
 
-    if (!parentId || header?.origin === "subagent") {
+    if (!parentId) {
       return false;
     }
 
@@ -2539,13 +2542,15 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       ? parentId
       : claudeSessionId(parentId);
 
-    const at = forkPoint(options.messages);
+    // A subagent is forked from inside its parent's turn; that turn is not part of what it inherits.
+    const at = { ...forkPoint(options.messages), midTurn: header?.origin === "subagent" };
     const projects = join(this.claudeHome, "projects");
     const src = join(projects, projectDirName(parentCwd), `${parentClaude}.jsonl`);
     const dest = join(projects, projectDirName(cwd), `${id}.jsonl`);
 
     try {
-      // No transcript here (it never ran, or it is on an SSH box) is nothing to copy, not a fault.
+      // No transcript here (it never ran, or it is on an SSH box) is nothing to copy, not a fault; nor
+      // is a fork subagent whose cut is not certain.
       if (!(await forkTranscriptTo(src, dest, parentClaude, id, at))) {
         return false;
       }
