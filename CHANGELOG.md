@@ -6,6 +6,10 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ## [Unreleased]
 
+## [1.8.3] - 2026-12-28
+
+dsh: runs on 0.3.0-alpha.1 through 0.4.0-rc.1; built and tested on 0.4.0-rc.1. On dsh 0.2.3, stay on 1.7.6 (npm tag `dsh-0.2.3`).
+
 ### Added
 
 - A `resumeAfterRestart` key, on by default. Off, the plugin only reattaches Claude after a dsh restart and leaves cut turns alone, for a dsh where another plugin, such as dsh's session-auto-resume bundle, already continues cut turns. Thanks to @soffits (#455).
