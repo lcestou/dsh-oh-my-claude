@@ -379,7 +379,7 @@ export declare function nativeToolRows(config: {
  *  calls (`toolu_` ids; dsh's own tools are logged under dsh's ids, which the transcript never
  *  holds), each with the texts of the user messages that follow it there; `newest`, its
  *  last prompt, places the cut for a history with none, and `keep`, every prompt kept, is the last
- *  resort. `task` is what the fork is asked now, which tells a subagent's own call from others. */
+ *  resort. `task` is what the fork is asked now, which finds the call that made a subagent. */
 export declare function forkPoint(messages: Array<LooseMessage> | undefined): ForkPoint;
 /** Count the human prompts dsh has in a transcript (context injections and tool results excluded). */
 export declare function userPromptCount(messages: Array<LooseMessage> | undefined): number;

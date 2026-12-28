@@ -140,23 +140,26 @@ const call = (id: string, name = "Bash"): string =>
 
   const inside = (
     newest: string,
-    task = "Agent lead sent a message: \nlook at it\nIts end",
-  ): ForkPoint => ({
-    ...kept(1, newest),
-    midTurn: true,
-    task,
-  });
+    inherited = 0,
+    text = "Agent lead sent a message: \nlook at it\nIts end",
+  ): ForkPoint => ({ ...kept(1, newest), midTurn: true, task: { text, inherited } });
 
   const later = [...turn, said("three"), reply("m4", { type: "text", text: "ok" })];
   await check("in a later step", `${turn.join("\n")}\n`, inside("two"), 4, turn);
   await check("with a prompt sent since", `${later.join("\n")}\n`, inside("two"), 4, later);
   await check("in the first step", `${turn.join("\n")}\n`, inside("one"), 2, turn);
 
+  // The same task given again: the calls the fork inherits are not the one that made it.
   const again = [...turn, reply("m5", forks("look at it"))];
+  await check("given twice in a turn", `${again.join("\n")}\n`, inside("two", 1), 7, again);
+  const anew = [...turn, said("three"), reply("m5", forks("look at it"))];
+  await check("given in the turn before", `${anew.join("\n")}\n`, inside("two", 1), 7, anew);
+  await check("its row not written yet", `${later.join("\n")}\n`, inside("two", 1), 7, later);
 
   for (const [name, rows, at] of [
-    ["the same task given twice", again, inside("two")],
-    ["no call with this task", turn, inside("two", "something else")],
+    ["a call with this task dsh never logged", again, inside("two")],
+    ["the only call with this task is inherited", turn, inside("two", 1)],
+    ["no call with this task", turn, inside("two", 0, "something else")],
   ] satisfies Array<[string, Array<string>, ForkPoint]>) {
     await writeFile(src, `${rows.join("\n")}\n`);
     assert.equal(await forkTranscriptTo(src, dest, "OLD", "NEW", at), false, name);
