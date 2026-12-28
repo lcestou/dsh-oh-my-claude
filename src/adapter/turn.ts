@@ -951,6 +951,9 @@ const userTexts = (messages: Array<LooseMessage>): Array<string> =>
 /** Whether a message went to Claude as input and not as a tool's answer. */
 const isPrompt = (m: LooseMessage): boolean => m.role === "user" && m.source?.kind !== "tool";
 
+/** A message's words alone, so the same text compares equal however it is spaced. */
+const words = (m: LooseMessage): string => textOf(m.content).split(/\s+/).filter(Boolean).join(" ");
+
 /** The text of the last prompt in `messages`, when it can be told that its transcript row is the
  *  one with that text. Undefined for one that may have no row of its own (sent mid-turn, right after
  *  a tool's answer) while another row says the same, for a text said more than once, and for dsh's
@@ -967,7 +970,6 @@ function newestPrompt(messages: Array<LooseMessage>): string | undefined {
     return undefined;
   }
 
-  const words = (m: LooseMessage) => textOf(m.content).split(/\s+/).filter(Boolean).join(" ");
   const said = messages.filter((m) => isPrompt(m) && words(m) === words(prompt));
 
   return said.length === 1 ? textOf(prompt.content) : undefined;

@@ -276,19 +276,18 @@ export declare const storedHolds: (texts: ReadonlySet<string>, prompt: string) =
  *  row that made the first of `anchors` the transcript has (the kept history's Claude Code tool
  *  calls, newest first), and after each prompt row past it whose text matches the next unused one of
  *  that anchor's `after` (the kept history's user messages past the call, in order, from every
- *  source; each matches one row at most). When the transcript has none of the calls, `prompts` (the
- *  kept history's newest user messages, from every source, in order) finds the cut by text, and
- *  `keep`, the kept history's prompt count, is the last resort. */
+ *  source; each matches one row at most). When the transcript has none of the calls, the cut is after
+ *  the turn of `newest`, the kept history's last prompt, if exactly one row has its text; `keep`,
+ *  the kept history's prompt count, is the last resort. */
 export interface ForkPoint {
     keep: number;
     anchors?: Array<{
         toolUseId: string;
         after: Array<string>;
     }>;
-    prompts?: Array<string>;
+    newest?: string | undefined;
     /** The parent is in the middle of a turn, so the transcript has rows the fork must not get. Its
-     *  copy is made only when the cut is certain: the newest kept prompt has a row, and a later prompt
-     *  row ends the copy. */
+     *  copy is made only when the cut is certain: one row has `newest`, and a later prompt ends it. */
     midTurn?: boolean;
 }
 /**
@@ -300,9 +299,9 @@ export interface ForkPoint {
  * prompts, command echoes) and dsh holds prompts the transcript has no row for (messages sent
  * mid-turn). On this box's 40 newest sessions 21 of 23 forks were cut in the wrong place that way,
  * by up to 1,119 rows (2026-12-01). Past the anchor the prompt rows are matched by text (see
- * `ForkPoint`). With no such call in the transcript, the kept prompts' texts find the last kept row
- * (`lastKeptRow`), and the cut is before the next prompt row. With no text in common either, it is
- * before the (keep+1)-th prompt row; keep <= 0 keeps everything.
+ * `ForkPoint`). With no such call in the transcript, the cut is before the prompt row that follows
+ * the newest kept prompt, when one row alone has its text; else before the (keep+1)-th prompt row;
+ * keep <= 0 keeps everything.
  *
  * Read twice, a piece at a time: once to find the cut, once to copy the lines before it. Held whole,
  * a 442 MB transcript took 3.7 GB and stopped every session for 8 s (2026-12-23), and one past 512 MB

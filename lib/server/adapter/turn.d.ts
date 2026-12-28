@@ -377,8 +377,8 @@ export declare function nativeToolRows(config: {
 /** Where a fork's Claude copy is cut, from the fork's history (`forkTranscriptTo`): the kept
  *  part is everything up to the last assistant message. `anchors` are its newest Claude Code tool
  *  calls (`toolu_` ids; dsh's own tools are logged under dsh's ids, which the transcript never
- *  holds), each with the texts of the user messages that follow it there; `prompts`, its newest user
- *  messages, place the cut for a history with none, and `keep`, every prompt kept, is the last
+ *  holds), each with the texts of the user messages that follow it there; `newest`, its
+ *  last prompt, places the cut for a history with none, and `keep`, every prompt kept, is the last
  *  resort. */
 export declare function forkPoint(messages: Array<LooseMessage> | undefined): ForkPoint;
 /** Count the human prompts dsh has in a transcript (context injections and tool results excluded). */
