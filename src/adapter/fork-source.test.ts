@@ -4,6 +4,7 @@
 // seeded from dsh's log instead. The header alone decides: nothing here starts a process or reads
 // a file.
 import { strict as assert } from "node:assert";
+import { ToolCallId } from "@deepseek-ai/dsh-llm";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { asSessionId } from "../dsh.js";
@@ -13,6 +14,7 @@ import { ClaudeCodeAdapter } from "./class.js";
 import { Config } from "./config.js";
 import { forkSourceOf } from "./fork-source.js";
 import type { LooseMessage } from "./prompt.js";
+import { forkPoint } from "./turn.js";
 import { claudeSessionId, projectDirName } from "./transcript-watch.js";
 
 {
@@ -174,6 +176,53 @@ import { claudeSessionId, projectDirName } from "./transcript-watch.js";
 
   const steered = [...inherited, said("tool", "a result"), said("user", "now fork"), answer("ok")];
   assert.equal(await copied("kid-4", [...steered, said("agent-message", "a task")]), false);
+
+  // An ordinary fork may start with the words of its last kept prompt: that prompt still places the cut.
+  const plain = forkPoint([...inherited, said("user", "two")]);
+  assert.equal(plain.newest, "two");
+  assert.equal(forkPoint([...inherited, said("user", "two")], true).newest, undefined);
+
+  // Forked after another tool call, dsh hands over that step as well: the copy ends at the call that
+  // made the child, not at one it inherits that gave the same task.
+  const task = { prompt: "a task" };
+
+  const called = (id: string, name: string, input: object): LooseMessage => ({
+    role: "assistant",
+    content: [{ type: "tool-call", id: ToolCallId(id), name, arguments: JSON.stringify(input) }],
+  });
+
+  const toolUse = (id: string, name: string, input: object) =>
+    JSON.stringify({
+      type: "assistant",
+      message: { id, content: [{ type: "tool_use", id: `toolu_${id}`, name, input }] },
+    });
+
+  const open = [
+    ...rows,
+    row("user", "now fork"),
+    toolUse("m1", "Agent", task),
+    toolUse("m2", "mcp__dsh__subagent_fork", task),
+    row("user", "sent since"),
+  ];
+
+  const step = [...inherited, said("user", "now fork"), called("toolu_m1", "Agent", task)];
+  const asked = said("agent-message", "Agent lead sent a message: \na task\nIts end");
+  const file = join(projects, `${claudeSessionId("parent")}.jsonl`);
+
+  writeFileSync(file, open.join("\n"));
+  assert.equal(await copied("kid-5", [...step, asked]), true);
+  assert.equal(
+    readFileSync(join(projects, "kid-5.jsonl"), "utf8"),
+    `${open.slice(0, 8).join("\n")}\n`,
+  );
+
+  const twiceOpen = [...open.slice(0, 9), toolUse("m3", "mcp__dsh__subagent_fork", task)];
+  writeFileSync(file, twiceOpen.join("\n"));
+  assert.equal(await copied("kid-6", [...step, called("d1", "subagent_fork", task), asked]), true);
+  assert.equal(
+    readFileSync(join(projects, "kid-6.jsonl"), "utf8"),
+    `${twiceOpen.slice(0, 9).join("\n")}\n`,
+  );
 
   // A child that has talked since and lost its transcript: its parent's has none of that.
   const talked = [...inherited, said("agent-message", "a task"), answer("done"), said("user", "x")];

@@ -287,8 +287,15 @@ export interface ForkPoint {
     }>;
     newest?: string | undefined;
     /** The parent is in the middle of a turn, so the transcript has rows the fork must not get. Its
-     *  copy is made only when the cut is certain: one row has `newest`, and a later prompt ends it. */
+     *  copy is made only when the cut is certain: one row has `newest`, and what ends it is the next
+     *  prompt or, for a fork that inherits part of the turn, the call that made it (`task`). */
     midTurn?: boolean;
+    /** What the fork was asked to do, which holds the `prompt` of the call that made it, and how many
+     *  calls with such a prompt it inherits after `newest`: the one after those made it. */
+    task?: {
+        text: string;
+        inherited: number;
+    };
 }
 /**
  * A Claude Code transcript copied under a new id and cut where a dsh fork's kept history ends, so a

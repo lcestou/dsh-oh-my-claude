@@ -26,6 +26,13 @@ const fill = () => {
 /** The disk takes writes again. */
 const free = () => rmSync(file, { recursive: true, force: true });
 
+/** Waits for a save made in the background, up to 2 s: a busy machine takes longer than a fixed sleep. */
+const until = async (done: () => boolean | Promise<boolean>): Promise<void> => {
+  for (let i = 0; i < 100 && !(await done()); i++) {
+    await sleep(20);
+  }
+};
+
 /** The session's mode on file. */
 const onFile = async (id: string) => (await loadPermissionModes(adapter.stateDir)).get(id);
 
@@ -67,7 +74,7 @@ hub.publish = (e) => {
 
 free();
 
-await sleep(80);
+await until(() => told.length > 0);
 
 assert.deepEqual(told, [undefined], "the line goes away in every window once it is saved");
 
@@ -81,7 +88,7 @@ block(30);
 
 await adapter.setPermissionMode("a", "plan");
 
-await sleep(80);
+await until(async () => (await onFile("a")) === "plan");
 
 assert.equal(await onFile("a"), "plan");
 
@@ -97,7 +104,7 @@ await Promise.all([
 
 free();
 
-await sleep(80);
+await until(async () => (await onFile("b")) === "plan");
 
 assert.equal(await onFile("b"), "plan");
 
@@ -118,7 +125,7 @@ await assert.rejects(adapter.setPermissionMode("c", "auto"));
 
 free();
 
-await sleep(80);
+await until(async () => (await onFile("c")) === "plan");
 
 assert.equal(await onFile("c"), "plan");
 

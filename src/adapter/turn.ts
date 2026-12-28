@@ -1,5 +1,6 @@
 // The turn record, the ultracode state, the result and login parses, the notice texts and the live-turn shape.
 // Declarations here came out of src/adapter.ts unchanged, each with the comment above it.
+import { gaveTask, promptArgument } from "./fork-source.js";
 import type { ForkPoint } from "../transcript.js";
 import { createHash } from "node:crypto";
 import { hostname } from "node:os";
@@ -956,9 +957,13 @@ const words = (m: LooseMessage): string => textOf(m.content).split(/\s+/).filter
 
 /** The text of the last prompt in `messages`, when it can be told that its transcript row is the
  *  one with that text. Undefined for one that may have no row of its own (sent mid-turn, right after
- *  a tool's answer) while another row says the same, for a text said more than once, and for dsh's
+ *  a tool's answer) while another row says the same, for a text said more than once (`since`
+ *  is what came after them), and for dsh's
  *  context sent alone. Context sent with a prompt goes at the end of its row and is passed over. */
-function newestPrompt(messages: Array<LooseMessage>): string | undefined {
+function newestPrompt(
+  messages: Array<LooseMessage>,
+  since: Array<LooseMessage>,
+): string | undefined {
   const end = messages.findLastIndex(isPrompt);
   const before = messages.slice(0, end + 1).findLastIndex((m) => !isPrompt(m));
 
@@ -970,7 +975,7 @@ function newestPrompt(messages: Array<LooseMessage>): string | undefined {
     return undefined;
   }
 
-  const said = messages.filter((m) => isPrompt(m) && words(m) === words(prompt));
+  const said = [...messages, ...since].filter((m) => isPrompt(m) && words(m) === words(prompt));
 
   return said.length === 1 ? textOf(prompt.content) : undefined;
 }
@@ -980,8 +985,8 @@ function newestPrompt(messages: Array<LooseMessage>): string | undefined {
  *  calls (`toolu_` ids; dsh's own tools are logged under dsh's ids, which the transcript never
  *  holds), each with the texts of the user messages that follow it there; `newest`, its
  *  last prompt, places the cut for a history with none, and `keep`, every prompt kept, is the last
- *  resort. */
-export function forkPoint(messages: Array<LooseMessage> | undefined): ForkPoint {
+ *  resort. `task` is what the fork is asked now, which finds the call that made a subagent. */
+export function forkPoint(messages: Array<LooseMessage> | undefined, midTurn = false): ForkPoint {
   const list = messages ?? [];
   const kept = list.slice(0, list.length - afterLastAssistant(list).length);
   const anchors: Array<{ toolUseId: string; after: Array<string> }> = [];
@@ -999,10 +1004,23 @@ export function forkPoint(messages: Array<LooseMessage> | undefined): ForkPoint 
     }
   }
 
+  const task = userTexts(list.slice(kept.length)).join("\n");
+
+  // Claude Code's own calls have a `toolu_` id here, dsh's have dsh's.
+  const gave = (m: LooseMessage) =>
+    (m.role === "assistant" && isBlocks(m.content) ? m.content : []).filter(
+      (b) =>
+        b.type === "tool-call" &&
+        !b.id.startsWith("toolu_") &&
+        gaveTask(b.name, promptArgument(b.arguments), task),
+    );
+
   return {
     keep: userPromptCount(kept),
     anchors,
-    newest: newestPrompt(kept),
+    newest: newestPrompt(kept, midTurn ? list.slice(kept.length) : []),
+    midTurn,
+    task: { text: task, inherited: kept.slice(kept.findLastIndex(isPrompt)).flatMap(gave).length },
   };
 }
 

@@ -116,6 +116,56 @@ const call = (id: string, name = "Bash"): string =>
     );
   }
 
+  // A fork made after another tool call inherits that step too, so no later prompt ends its part of
+  // the turn: the copy stops before the message that called for it, whose rows share one id.
+  const reply = (id: string, ...content: Array<object>) =>
+    JSON.stringify({ type: "assistant", message: { id, content } });
+
+  const forks = (prompt: string) => ({
+    type: "tool_use",
+    id: `toolu_${prompt}`,
+    name: "mcp__dsh__subagent_fork",
+    input: { prompt },
+  });
+
+  const turn = [
+    said("one"),
+    reply("m1", { type: "text", text: "ok" }),
+    said("two"),
+    reply("m2", { type: "tool_use", id: "toolu_l", name: "mcp__dsh__list_agents", input: {} }),
+    reply("m3", { type: "thinking", thinking: "hm" }),
+    reply("m3", forks("look at  it")),
+    reply("m3", forks("another")),
+  ];
+
+  const inside = (
+    newest: string,
+    inherited = 0,
+    text = "Agent lead sent a message: \nlook at it\nIts end",
+  ): ForkPoint => ({ ...kept(1, newest), midTurn: true, task: { text, inherited } });
+
+  const later = [...turn, said("three"), reply("m4", { type: "text", text: "ok" })];
+  await check("in a later step", `${turn.join("\n")}\n`, inside("two"), 4, turn);
+  await check("with a prompt sent since", `${later.join("\n")}\n`, inside("two"), 4, later);
+  await check("in the first step", `${turn.join("\n")}\n`, inside("one"), 2, turn);
+
+  // The same task given again: the calls the fork inherits are not the one that made it.
+  const again = [...turn, reply("m5", forks("look at it"))];
+  await check("given twice in a turn", `${again.join("\n")}\n`, inside("two", 1), 7, again);
+  const anew = [...turn, said("three"), reply("m5", forks("look at it"))];
+  await check("given in the turn before", `${anew.join("\n")}\n`, inside("two", 1), 7, anew);
+  await check("its row not written yet", `${later.join("\n")}\n`, inside("two", 1), 7, later);
+
+  for (const [name, rows, at] of [
+    ["a call with this task dsh never logged", again, inside("two")],
+    ["one it never logged, in the turn before", anew, inside("two")],
+    ["the only call with this task is inherited", turn, inside("two", 1)],
+    ["no call with this task", turn, inside("two", 0, "something else")],
+  ] satisfies Array<[string, Array<string>, ForkPoint]>) {
+    await writeFile(src, `${rows.join("\n")}\n`);
+    assert.equal(await forkTranscriptTo(src, dest, "OLD", "NEW", at), false, name);
+  }
+
   await check("everything", text, 0, 9);
   await check("more than there are", text, 99, 9);
   await check("no last newline", lines.join("\n"), 0, 9);
