@@ -11,7 +11,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - A `resumeAfterRestart` key, on by default. Off, the plugin only reattaches Claude after a dsh restart and leaves cut turns alone, for a dsh where another plugin, such as dsh's session-auto-resume bundle, already continues cut turns. Thanks to @soffits (#455).
 - Claude's background commands and subagents now show in dsh's Session panel, under "Tasks in Claude". While one runs, the panel's button at the top of the chat shows Claude's mark and how many are running, so you see it without opening anything. Each row has Stop, and a click on a row opens the Tasks tab for its output.
 - **Use dsh's instruction files**, a switch in Settings → Oh My Claude, off by default. On, Claude reads `~/.dsh/AGENTS.md` and the workspace's `AGENTS.md` and `CLAUDE.md`, like the other models in dsh, instead of loading its own `CLAUDE.md` files. Claude's saved memory keeps working. Thanks to @magalz (#456, #457).
-- A fork subagent now copies the parent Claude transcript, so its first request resumes the parent conversation instead of starting a fresh one; a fresh subagent still starts fresh. Thanks to @magalz.
+- A subagent started with dsh's `subagent_fork` continues from a copy of its parent's Claude conversation, with Claude's own tool calls in it, instead of one rebuilt from dsh's log. Thanks to @magalz (#460).
 
 ### Changed
 
@@ -22,6 +22,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Fixed
 
+- Forking a session where a subagent or background job had reported back, and Claude had used none of its own tools, no longer loses the newest turns. The copy was cut by counting messages, and each report counted as one.
 - After a dsh restart, running sessions keep their dsh tools. Claude Code used to take dsh's answer during a slow start for a sign-in request, give up after five tries and lose the tools for a minute or more. Its calls now wait until dsh is ready.
 - A subagent on a smaller model reports back with dsh's own message tool. It could pick a tool of Claude Code's with nearly the same name, which cannot reach its parent, and the report was lost.
 - A message no longer waits for Anthropic's model list when the list is due for a refresh.

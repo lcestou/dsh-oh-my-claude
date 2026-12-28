@@ -83,6 +83,38 @@ const call = (id: string, name = "Bash"): string =>
   await check("at the end", text, anchored("toolu_2"), 9);
   await check("no anchor in the transcript", text, anchored("toolu_none"), 4);
   await check("counted", text, 2, 6);
+
+  // With no call to go by, the kept prompts' own texts place the cut, not their number: a notice
+  // the CLI took as a prompt has a row dsh's count leaves out.
+  const said = (content: string) => JSON.stringify({ type: "user", message: { content } });
+  const talk = ["one", "Background subagent kid finished", "ok", "ok", "go on"].map(said);
+  const talkText = `${talk.join("\n")}\n`;
+  const kept = (...prompts: Array<string>): ForkPoint => ({ keep: prompts.length, prompts });
+  await check("past a notice", talkText, kept("one", "ok"), 3, talk);
+  await check("a repeated prompt", talkText, kept("one", "ok", "ok"), 4, talk);
+  await check("a message with no row", talkText, kept("one", "sent mid-turn", "ok"), 3, talk);
+  await check("no text in common", talkText, kept("x", "y"), 2, talk);
+
+  // A fork subagent is made inside its parent's turn, so its copy needs a certain end.
+  await check("inside a turn", talkText, { ...kept("one", "ok", "ok"), midTurn: true }, 4, talk);
+  await check("inside, by a call", text, { ...anchored("toolu_1", "two"), midTurn: true }, 6);
+
+  for (const [name, body, at] of [
+    ["nothing after what it inherits", talkText, kept("one", "ok", "ok", "go on")],
+    ["its newest prompt has no row", talkText, kept("one", "ok", "its own task")],
+    ["no text in common, inside a turn", talkText, kept("x")],
+    ["nothing kept", talkText, kept()],
+    ["nothing after the call", text, anchored("toolu_2")],
+    ["a prompt after the call has no row", text, anchored("toolu_1", "two", "its own task")],
+  ] satisfies Array<[string, string, ForkPoint]>) {
+    await writeFile(src, body);
+    assert.equal(
+      await forkTranscriptTo(src, dest, "OLD", "NEW", { ...at, midTurn: true }),
+      false,
+      name,
+    );
+  }
+
   await check("everything", text, 0, 9);
   await check("more than there are", text, 99, 9);
   await check("no last newline", lines.join("\n"), 0, 9);

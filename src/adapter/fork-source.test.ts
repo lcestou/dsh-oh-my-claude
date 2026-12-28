@@ -4,12 +4,21 @@
 // seeded from dsh's log instead. The header alone decides: nothing here starts a process or reads
 // a file.
 import { strict as assert } from "node:assert";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { asSessionId } from "../dsh.js";
+import { fakePluginContext } from "../test-context.js";
+import { tempDir } from "../test-tmp.js";
+import { ClaudeCodeAdapter } from "./class.js";
+import { Config } from "./config.js";
 import { forkSourceOf } from "./fork-source.js";
+import type { LooseMessage } from "./prompt.js";
+import { claudeSessionId, projectDirName } from "./transcript-watch.js";
 
 {
   // An ordinary fork names the session to copy from in parentSession and has no origin.
   assert.equal(
-    forkSourceOf({ parentSession: "parent", isSeeded: false }),
+    forkSourceOf({ parentSession: "parent", isSeeded: true }),
     "parent",
     "an ordinary fork copies its parent's transcript",
   );
@@ -73,3 +82,86 @@ import { forkSourceOf } from "./fork-source.js";
   // A session dsh cannot name is not a fork of anything.
   assert.equal(forkSourceOf(undefined), undefined, "a missing header copies nothing");
 }
+
+// The adapter's copy for a fork subagent, made while its parent is in the middle of a turn. An
+// earlier subagent's notice is a prompt row of its own, and dsh's context shares a prompt's row.
+{
+  const home = tempDir("omc-fork-source-");
+  const cwd = join(home, "work");
+  const projects = join(home, "projects", projectDirName(cwd));
+  mkdirSync(projects, { recursive: true });
+
+  const row = (type: string, content: string) => JSON.stringify({ type, message: { content } });
+
+  const rows = [
+    row("user", "one\n\n<system-reminder>\nthe time\n</system-reminder>"),
+    row("assistant", "first"),
+    row("user", "Background subagent kid finished"),
+    row("assistant", "noted"),
+    row("user", "two"),
+    row("assistant", "second"),
+  ];
+
+  writeFileSync(
+    join(projects, `${claudeSessionId("parent")}.jsonl`),
+    [...rows, row("user", "now fork"), row("assistant", "the call")].join("\n"),
+  );
+
+  const adapter = new ClaudeCodeAdapter(
+    fakePluginContext({
+      on() {},
+      sessions: {
+        get: () =>
+          // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the copy reads only the header off a session
+          ({ header: { parentSession: "parent", origin: "subagent", isSeeded: true } }) as never,
+      },
+    }),
+    Config({ command: join(home, "no-claude") }),
+  );
+
+  adapter.claudeHome = home;
+  adapter.sessionCwd = () => cwd;
+
+  const said = (kind: string, text: string, form?: "snapshot"): LooseMessage => ({
+    role: "user",
+    source: { kind, ...(form && { form }) },
+    content: [{ type: "text", text }],
+  });
+
+  const answer = (text: string): LooseMessage => ({
+    role: "assistant",
+    content: [{ type: "text", text }],
+  });
+
+  const inherited = [
+    said("user", "one"),
+    said("time-context", "the time", "snapshot"),
+    answer("first"),
+    said("subagent", "Background subagent kid finished"),
+    answer("noted"),
+    said("user", "two"),
+    said("runtime-context", "the folder"),
+    answer("second"),
+  ];
+
+  const copied = async (id: string, messages: Array<LooseMessage>) =>
+    await adapter.forkTranscript(
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as above: only these two are read
+      { sessionId: asSessionId(id), messages } as never,
+      cwd,
+      id,
+    );
+
+  assert.equal(await copied("kid", [...inherited, said("agent-message", "a task")]), true);
+  assert.equal(
+    readFileSync(join(projects, "kid.jsonl"), "utf8"),
+    `${rows.join("\n")}\n`,
+    "every finished turn, and nothing of the open one",
+  );
+
+  // A child that has talked since and lost its transcript: its parent's has none of that.
+  const talked = [...inherited, said("agent-message", "a task"), answer("done"), said("user", "x")];
+  assert.equal(await copied("old-kid", talked), false, "dsh's log has the child's own turns");
+}
+
+console.log("fork-source ok");

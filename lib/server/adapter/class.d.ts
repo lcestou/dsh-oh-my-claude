@@ -563,8 +563,9 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
      *  still rides inline) rather than one naming a path that box's claude cannot read. */
     loadImages(refs: Array<ImageAttachmentRef>, signal: AbortSignal | undefined, host?: string, capMs?: number): Promise<Array<LoadedImage>>;
     /** A dsh fork of a Claude session becomes a Claude fork: the parent's transcript is copied under
-     *  the new id, cut at the forked turn. True when a copy was made. A fork subagent does the same;
-     *  a fresh subagent starts its own conversation. */
+     *  the new id, cut at the forked turn. True when a copy was made. A fork subagent does the same,
+     *  when the end of what it inherits is certain (`ForkPoint.midTurn`); without a copy it is seeded
+     *  from dsh's log. A fresh subagent starts its own conversation. */
     forkTranscript(options: GenerateOptions<string>, cwd: string, id: string): Promise<boolean>;
     /**
      * Write dsh's log as the Claude transcript `id` resumes from (`seed.ts`), for a turn that would

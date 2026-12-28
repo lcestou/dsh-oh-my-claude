@@ -276,14 +276,20 @@ export declare const storedHolds: (texts: ReadonlySet<string>, prompt: string) =
  *  row that made the first of `anchors` the transcript has (the kept history's Claude Code tool
  *  calls, newest first), and after each prompt row past it whose text matches the next unused one of
  *  that anchor's `after` (the kept history's user messages past the call, in order, from every
- *  source; each matches one row at most); `keep`, the kept
- *  history's prompt count, is the fallback when the transcript has none of the calls. */
+ *  source; each matches one row at most). When the transcript has none of the calls, `prompts` (the
+ *  kept history's newest user messages, from every source, in order) finds the cut by text, and
+ *  `keep`, the kept history's prompt count, is the last resort. */
 export interface ForkPoint {
     keep: number;
     anchors?: Array<{
         toolUseId: string;
         after: Array<string>;
     }>;
+    prompts?: Array<string>;
+    /** The parent is in the middle of a turn, so the transcript has rows the fork must not get. Its
+     *  copy is made only when the cut is certain: the newest kept prompt has a row, and a later prompt
+     *  row ends the copy. */
+    midTurn?: boolean;
 }
 /**
  * A Claude Code transcript copied under a new id and cut where a dsh fork's kept history ends, so a
@@ -294,13 +300,14 @@ export interface ForkPoint {
  * prompts, command echoes) and dsh holds prompts the transcript has no row for (messages sent
  * mid-turn). On this box's 40 newest sessions 21 of 23 forks were cut in the wrong place that way,
  * by up to 1,119 rows (2026-12-01). Past the anchor the prompt rows are matched by text (see
- * `ForkPoint`). With no such call in the transcript, it falls back to cutting before the (keep+1)-th
- * prompt row; keep <= 0 keeps everything.
+ * `ForkPoint`). With no such call in the transcript, the kept prompts' texts find the last kept row
+ * (`lastKeptRow`), and the cut is before the next prompt row. With no text in common either, it is
+ * before the (keep+1)-th prompt row; keep <= 0 keeps everything.
  *
  * Read twice, a piece at a time: once to find the cut, once to copy the lines before it. Held whole,
  * a 442 MB transcript took 3.7 GB and stopped every session for 8 s (2026-12-23), and one past 512 MB
  * could not be read at all. `dest` appears whole or not at all, readable by this user only. Answers
- * false when there is no `src`; throws when it cannot be read or `dest` cannot be written.
+ * false when there is no `src`, or no certain cut for a `midTurn` fork; throws when it cannot be read or `dest` cannot be written.
  */
 export declare function forkTranscriptTo(src: string, dest: string, fromId: string, toId: string, at: number | ForkPoint): Promise<boolean>;
 export {};

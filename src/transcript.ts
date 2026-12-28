@@ -1925,11 +1925,17 @@ export const storedHolds = (texts: ReadonlySet<string>, prompt: string): boolean
  *  row that made the first of `anchors` the transcript has (the kept history's Claude Code tool
  *  calls, newest first), and after each prompt row past it whose text matches the next unused one of
  *  that anchor's `after` (the kept history's user messages past the call, in order, from every
- *  source; each matches one row at most); `keep`, the kept
- *  history's prompt count, is the fallback when the transcript has none of the calls. */
+ *  source; each matches one row at most). When the transcript has none of the calls, `prompts` (the
+ *  kept history's newest user messages, from every source, in order) finds the cut by text, and
+ *  `keep`, the kept history's prompt count, is the last resort. */
 export interface ForkPoint {
   keep: number;
   anchors?: Array<{ toolUseId: string; after: Array<string> }>;
+  prompts?: Array<string>;
+  /** The parent is in the middle of a turn, so the transcript has rows the fork must not get. Its
+   *  copy is made only when the cut is certain: the newest kept prompt has a row, and a later prompt
+   *  row ends the copy. */
+  midTurn?: boolean;
 }
 
 /** Whether a transcript row is a prompt a person (or the plugin, for them) sent: a user row that is
@@ -1986,8 +1992,42 @@ const filledLines = (use: (line: string) => void): ((line: string) => void) => {
   };
 };
 
-/** How many of the transcript's filled lines a fork keeps, or undefined when there is no file. See
- *  `forkTranscriptTo` for where the cut falls. */
+/**
+ * The index in `rows` of the prompt row that ends `kept`, and whether kept's newest text is that row;
+ * undefined when no row has any of the texts. The two are aligned as whole sequences, so a row dsh
+ * has no message for (a notice), a message with no row (sent mid-turn) and rows older than `kept` do
+ * not shift the end. A repeated text ("ok") takes its earliest row that leaves as many pairs.
+ */
+function lastKeptRow(
+  rows: ReadonlyArray<string>,
+  kept: ReadonlyArray<string>,
+): { at: number; newest: boolean } | undefined {
+  const texts = kept.map((text) => new Set([spaced(text)]));
+  // pairs[j]: the most pairs the rows so far make with the first j texts.
+  let pairs = Array.from({ length: texts.length + 1 }, () => 0);
+  let end: { at: number; newest: boolean } | undefined;
+
+  for (const [at, row] of rows.entries()) {
+    const next = [0];
+
+    for (const [j, text] of texts.entries()) {
+      const pair = storedHolds(text, row) ? (pairs[j] ?? 0) + 1 : 0;
+      next.push(Math.max(pair, pairs[j + 1] ?? 0, next[j] ?? 0));
+    }
+
+    if ((next.at(-1) ?? 0) > (pairs.at(-1) ?? 0)) {
+      // More pairs than without the newest text: this row is the newest text's.
+      end = { at, newest: (next.at(-1) ?? 0) > (next.at(-2) ?? 0) };
+    }
+
+    pairs = next;
+  }
+
+  return end;
+}
+
+/** How many of the transcript's filled lines a fork keeps, or undefined when there is no file or a
+ *  `midTurn` fork has no certain cut. See `forkTranscriptTo` for where the cut falls. */
 async function forkEnd(src: string, point: ForkPoint): Promise<number | undefined> {
   const marks: Array<ForkMark> = [];
   let count = 0;
@@ -2026,7 +2066,18 @@ async function forkEnd(src: string, point: ForkPoint): Promise<number | undefine
   }
 
   if (anchor < 0) {
-    const cut = point.keep > 0 ? marks.filter((m) => "prompt" in m)[point.keep] : undefined;
+    const rows = marks.filter((m) => "prompt" in m);
+
+    const last = lastKeptRow(
+      rows.map((m) => m.prompt),
+      point.prompts ?? [],
+    );
+
+    const cut = last ? rows[last.at + 1] : point.keep > 0 ? rows[point.keep] : undefined;
+
+    if (point.midTurn && !(last?.newest && cut)) {
+      return undefined;
+    }
 
     return cut?.at ?? count;
   }
@@ -2047,17 +2098,17 @@ async function forkEnd(src: string, point: ForkPoint): Promise<number | undefine
       const match = after.findIndex((t, j) => j >= next && storedHolds(new Set([t]), m.prompt));
 
       if (match < 0) {
-        return m.at;
+        return point.midTurn && next < after.length ? undefined : m.at;
       }
 
       next = match + 1;
       lastPrompt = m.at;
     } else if (m.own) {
-      return lastPrompt ?? m.at;
+      return point.midTurn ? undefined : (lastPrompt ?? m.at);
     }
   }
 
-  return count;
+  return point.midTurn ? undefined : count;
 }
 
 /**
@@ -2069,13 +2120,14 @@ async function forkEnd(src: string, point: ForkPoint): Promise<number | undefine
  * prompts, command echoes) and dsh holds prompts the transcript has no row for (messages sent
  * mid-turn). On this box's 40 newest sessions 21 of 23 forks were cut in the wrong place that way,
  * by up to 1,119 rows (2026-12-01). Past the anchor the prompt rows are matched by text (see
- * `ForkPoint`). With no such call in the transcript, it falls back to cutting before the (keep+1)-th
- * prompt row; keep <= 0 keeps everything.
+ * `ForkPoint`). With no such call in the transcript, the kept prompts' texts find the last kept row
+ * (`lastKeptRow`), and the cut is before the next prompt row. With no text in common either, it is
+ * before the (keep+1)-th prompt row; keep <= 0 keeps everything.
  *
  * Read twice, a piece at a time: once to find the cut, once to copy the lines before it. Held whole,
  * a 442 MB transcript took 3.7 GB and stopped every session for 8 s (2026-12-23), and one past 512 MB
  * could not be read at all. `dest` appears whole or not at all, readable by this user only. Answers
- * false when there is no `src`; throws when it cannot be read or `dest` cannot be written.
+ * false when there is no `src`, or no certain cut for a `midTurn` fork; throws when it cannot be read or `dest` cannot be written.
  */
 export async function forkTranscriptTo(
   src: string,
