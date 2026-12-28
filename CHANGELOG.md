@@ -21,7 +21,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Fixed
 
-- The Add workspace dialog falls back to its English labels when dsh has no translations for them, instead of showing dictionary keys such as `browser.title`.
+- The Add workspace dialog shows its texts in English or Chinese when dsh has none loaded for it, as on Desktop. It showed names such as `browser.title`. Thanks to @magalz (#461).
 - After a dsh restart, running sessions keep their dsh tools. Claude Code used to take dsh's answer during a slow start for a sign-in request, give up after five tries and lose the tools for a minute or more. Its calls now wait until dsh is ready.
 - A subagent on a smaller model reports back with dsh's own message tool. It could pick a tool of Claude Code's with nearly the same name, which cannot reach its parent, and the report was lost.
 - A message no longer waits for Anthropic's model list when the list is due for a refresh.

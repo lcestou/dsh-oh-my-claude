@@ -25,6 +25,7 @@ import type {
 import { DirectoryBrowser } from "./browser.js";
 import type { Listing, Translate } from "./browser.js";
 import { t as omcT, useLocale } from "./i18n.js";
+import { en as DIALOG_COPY } from "./i18n/browser.js";
 import { isElement } from "./dom-guards.js";
 
 /** dsh's directory UI service, absent on a dsh that mounts no workspace UI. */
@@ -106,39 +107,24 @@ export const BOXES_EVENT = "omc-ssh-boxes";
  *  This tab only: a write from another tab or the CLI is not pushed. */
 export const SETTINGS_EVENT = "omc-settings-written";
 
-/** dsh's own dialog copy, and its English fallback when the locale service is not mounted. */
-const DIALOG_EN = {
-  "browser.title": "Select Workspace Directory",
-  "browser.home": "Home",
-  "browser.newFolder": "New folder",
-  "browser.folderName": "Folder name",
-  "browser.createIn": 'New folder in "{name}"',
-  "browser.untitledFolder": "Untitled folder",
-  "browser.create": "Create",
-  "browser.cancel": "Cancel",
-  "browser.open": "Open",
-  "browser.editPath": "Edit path",
-  "browser.loading": "Loading…",
-  "browser.truncated": "Too many folders to list; only the beginning is shown.",
-  "browser.showHidden": "Show hidden files",
-} satisfies Record<string, string>;
-
-/** DIALOG_EN by key, for a lookup with whatever key the browser asks for. */
-const DIALOG_EN_BY_KEY = new Map<string, string>(Object.entries(DIALOG_EN));
+/** Whether this plugin has its own wording for a key of dsh's dialog. */
+const hasOwnCopy = (key: string): key is keyof typeof DIALOG_COPY =>
+  Object.hasOwn(DIALOG_COPY, key);
 
 /**
  * Read the Add workspace dialog's copy from dsh's own dictionaries, so the takeover speaks the
  * language the dialog it replaces spoke. `directory-browser` is the namespace
- * dsh-client-ui-directory-picker-browse registers. `{name}` is filled here, whichever side the
+ * dsh-client-ui-directory-picker-browse registers; a dsh that did not load it (its native picker,
+ * as on Desktop) leaves the plugin's own wording of the same keys. `{name}` is filled here, whichever side the
  * string came from.
  */
 export const copyOf = (ctx: ClientCtx): Translate => {
-  const t = localeOf(ctx)?.bind("directory-browser");
+  const dsh = localeOf(ctx)?.bind("directory-browser");
 
   return (key, params) => {
     // dsh's `t` answers a missing key with the key itself; an unknown key still reads as itself.
-    const own = t?.(key);
-    const raw = (own !== key && own) || DIALOG_EN_BY_KEY.get(key) || key;
+    const theirs = dsh?.(key);
+    const raw = (theirs !== key && theirs) || (hasOwnCopy(key) ? omcT(key) : key);
 
     return params ? raw.replaceAll(/\{(\w+)\}/g, (m, k: string) => params[k] ?? m) : raw;
   };

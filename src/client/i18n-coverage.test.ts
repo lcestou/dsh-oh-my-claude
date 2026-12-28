@@ -259,11 +259,6 @@ function scanPhrases(file: string): Array<Hit> {
       return;
     }
 
-    // picker.tsx mirrors dsh's own directory-browser dictionary as its no-locale fallback.
-    if (basename(file) === "picker.tsx" && /^\s*"browser\.[\w]+":/.test(line)) {
-      return;
-    }
-
     if (basename(file) === "picker.tsx" && line.includes('|| "Add workspace"')) {
       return;
     }
