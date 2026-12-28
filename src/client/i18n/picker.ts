@@ -1,8 +1,8 @@
 // Strings for the model picker additions (src/client/picker.tsx).
 //
 // The Add workspace dialog's own copy (title, Home, New folder, …) is read from dsh's
-// `directory-browser` dictionary, not from here; these are only the strings this plugin adds on top:
-// the box dropdown and its errors.
+// `directory-browser` dictionary, or from `i18n/browser.ts` when dsh has none; these are only the
+// strings this plugin adds on top: the box dropdown and its errors.
 
 /** English. */
 export const en = {

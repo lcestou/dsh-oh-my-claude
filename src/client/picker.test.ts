@@ -2,7 +2,8 @@
 // No DOM, no network. The ancestry a remote level gets, the name a remote workspace takes, and the
 // ported dialog's pure helpers: crumb display, draft reading and the row filter.
 import assert from "node:assert/strict";
-import { ancestry, baseName } from "./picker.js";
+import { ancestry, baseName, copyOf } from "./picker.js";
+import type { ClientCtx } from "./shared.js";
 import { displayCrumbs, readDraft, visibleEntries } from "./browser.js";
 import type { Listing } from "./browser.js";
 
@@ -87,6 +88,23 @@ import type { Listing } from "./browser.js";
 {
   assert.equal(baseName("/srv/app"), "app");
   assert.equal(baseName("/"), "", "the root has no name to take");
+}
+
+// The dialog's copy. dsh's `t` answers a key nothing registered with the key itself, which is what
+// the native directory picker leaves this dialog with, so an echoed key takes the English fallback.
+{
+  const copyWith = (t: (key: string) => string) =>
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- copyOf reads only the locale service off the context
+    copyOf({ get: () => ({ bind: () => t }) } as unknown as ClientCtx);
+
+  const echoed = copyWith((key) => key);
+
+  assert.equal(echoed("browser.title"), "Select folder");
+  assert.equal(echoed("browser.createIn", { name: "app" }), 'New folder in "app"');
+
+  const translated = copyWith(() => 'Make one in "{name}"');
+
+  assert.equal(translated("browser.createIn", { name: "app" }), 'Make one in "app"');
 }
 
 console.log("picker ok");
