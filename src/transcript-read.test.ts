@@ -84,32 +84,33 @@ const call = (id: string, name = "Bash"): string =>
   await check("no anchor in the transcript", text, anchored("toolu_none"), 4);
   await check("counted", text, 2, 6);
 
-  // With no call to go by, the kept prompts' own texts place the cut, not their number: a notice
-  // the CLI took as a prompt has a row dsh's count leaves out.
+  // With no call to go by, the newest kept prompt's own text places the cut, not the number of
+  // prompts: a notice the CLI took as a prompt has a row dsh's count leaves out.
   const said = (content: string) => JSON.stringify({ type: "user", message: { content } });
-  const talk = ["one", "Background subagent kid finished", "ok", "ok", "go on"].map(said);
+  const talk = ["one", "Background subagent kid finished", "two", "ok", "ok", "go on"].map(said);
   const talkText = `${talk.join("\n")}\n`;
-  const kept = (...prompts: Array<string>): ForkPoint => ({ keep: prompts.length, prompts });
-  await check("past a notice", talkText, kept("one", "ok"), 3, talk);
-  await check("a repeated prompt", talkText, kept("one", "ok", "ok"), 4, talk);
-  await check("a message with no row", talkText, kept("one", "sent mid-turn", "ok"), 3, talk);
-  await check("no text in common", talkText, kept("x", "y"), 2, talk);
+  const kept = (keep: number, newest?: string): ForkPoint => ({ keep, newest });
+  await check("past a notice", talkText, kept(2, "two"), 3, talk);
+  await check("the newest is the last row", talkText, kept(2, "go on"), 6, talk);
+
+  // Without one row that is surely it, the count decides, as for a history from before.
+  await check("a repeated prompt", talkText, kept(4, "ok"), 4, talk);
+  await check("an image alone", talkText, kept(4, ""), 4, talk);
+  await check("a prompt with no row", talkText, kept(4, "sent mid-turn"), 4, talk);
 
   // A fork subagent is made inside its parent's turn, so its copy needs a certain end.
-  await check("inside a turn", talkText, { ...kept("one", "ok", "ok"), midTurn: true }, 4, talk);
-  await check("inside, by a call", text, { ...anchored("toolu_1", "two"), midTurn: true }, 6);
+  await check("inside a turn", talkText, { ...kept(2, "two"), midTurn: true }, 3, talk);
 
-  for (const [name, body, at] of [
-    ["nothing after what it inherits", talkText, kept("one", "ok", "ok", "go on")],
-    ["its newest prompt has no row", talkText, kept("one", "ok", "its own task")],
-    ["no text in common, inside a turn", talkText, kept("x")],
-    ["nothing kept", talkText, kept()],
-    ["nothing after the call", text, anchored("toolu_2")],
-    ["a prompt after the call has no row", text, anchored("toolu_1", "two", "its own task")],
-  ] satisfies Array<[string, string, ForkPoint]>) {
-    await writeFile(src, body);
+  for (const [name, newest] of [
+    ["nothing after what it inherits", "go on"],
+    ["a repeated prompt, inside a turn", "ok"],
+    ["a prompt with no row, inside a turn", "its own task"],
+    ["an image alone, inside a turn", ""],
+    ["no prompt of its own", undefined],
+  ] satisfies Array<[string, string | undefined]>) {
+    await writeFile(src, talkText);
     assert.equal(
-      await forkTranscriptTo(src, dest, "OLD", "NEW", { ...at, midTurn: true }),
+      await forkTranscriptTo(src, dest, "OLD", "NEW", { ...kept(1, newest), midTurn: true }),
       false,
       name,
     );

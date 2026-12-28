@@ -159,6 +159,10 @@ import { claudeSessionId, projectDirName } from "./transcript-watch.js";
     "every finished turn, and nothing of the open one",
   );
 
+  // dsh's context sent alone is a finished turn whose row cannot be told apart.
+  const alone = [...inherited, said("runtime-context", "moved"), answer("seen")];
+  assert.equal(await copied("kid-2", [...alone, said("agent-message", "a task")]), false);
+
   // A child that has talked since and lost its transcript: its parent's has none of that.
   const talked = [...inherited, said("agent-message", "a task"), answer("done"), said("user", "x")];
   assert.equal(await copied("old-kid", talked), false, "dsh's log has the child's own turns");

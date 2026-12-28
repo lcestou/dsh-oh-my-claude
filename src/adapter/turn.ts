@@ -943,27 +943,31 @@ export function nativeToolRows(
 /** How many of the kept history's newest Claude Code tool calls a fork offers as cut anchors. */
 const FORK_ANCHORS = 20;
 
-/** How many of the kept history's newest user messages a fork offers to find the cut by text. */
-const FORK_PROMPTS = 50;
-
-/** The text of each user message that can have a prompt row, which a fork matches the transcript's
- *  rows against. From every source (a dsh notice the CLI took as a prompt has a row too) but a tool
- *  result, and dsh's context (`pendingInput` names it): that goes at the end of another message's row, or not at all. */
+/** The text of each user message, from every source: what a fork matches the transcript's prompt
+ *  rows against (a dsh notice the CLI took as a prompt has a row too). */
 const userTexts = (messages: Array<LooseMessage>): Array<string> =>
-  messages.flatMap((m) =>
-    m.role === "user" &&
-    m.source?.kind !== "tool" &&
-    m.source?.form !== "snapshot" &&
-    contextSourceOf(m) === undefined
-      ? [textOf(m.content)]
-      : [],
-  );
+  messages.flatMap((m) => (m.role === "user" ? [textOf(m.content)] : []));
+
+/** The text of the last prompt in `messages` that has a transcript row of its own. dsh's context
+ *  goes at the end of the prompt sent with it, so it is passed over; undefined when it went alone,
+ *  since its row then ends the conversation and has no text to know it by. */
+function newestPrompt(messages: Array<LooseMessage>): string | undefined {
+  const isPrompt = (m: LooseMessage) => m.role === "user" && m.source?.kind !== "tool";
+  const end = messages.findLastIndex(isPrompt);
+  const start = messages.slice(0, end + 1).findLastIndex((m) => !isPrompt(m)) + 1;
+
+  const prompt = messages
+    .slice(start, end + 1)
+    .findLast((m) => m.source?.form !== "snapshot" && contextSourceOf(m) === undefined);
+
+  return prompt && textOf(prompt.content);
+}
 
 /** Where a fork's Claude copy is cut, from the fork's history (`forkTranscriptTo`): the kept
  *  part is everything up to the last assistant message. `anchors` are its newest Claude Code tool
  *  calls (`toolu_` ids; dsh's own tools are logged under dsh's ids, which the transcript never
- *  holds), each with the texts of the user messages that follow it there; `prompts`, its newest user
- *  messages, place the cut for a history with none, and `keep`, every prompt kept, is the last
+ *  holds), each with the texts of the user messages that follow it there; `newest`, its
+ *  last prompt, places the cut for a history with none, and `keep`, every prompt kept, is the last
  *  resort. */
 export function forkPoint(messages: Array<LooseMessage> | undefined): ForkPoint {
   const list = messages ?? [];
@@ -986,7 +990,7 @@ export function forkPoint(messages: Array<LooseMessage> | undefined): ForkPoint 
   return {
     keep: userPromptCount(kept),
     anchors,
-    prompts: userTexts(kept).slice(-FORK_PROMPTS),
+    newest: newestPrompt(kept),
   };
 }
 
