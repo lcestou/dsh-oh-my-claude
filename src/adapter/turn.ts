@@ -980,7 +980,7 @@ function newestPrompt(messages: Array<LooseMessage>): string | undefined {
  *  calls (`toolu_` ids; dsh's own tools are logged under dsh's ids, which the transcript never
  *  holds), each with the texts of the user messages that follow it there; `newest`, its
  *  last prompt, places the cut for a history with none, and `keep`, every prompt kept, is the last
- *  resort. */
+ *  resort. `task` is what the fork is asked now, which tells a subagent's own call from others. */
 export function forkPoint(messages: Array<LooseMessage> | undefined): ForkPoint {
   const list = messages ?? [];
   const kept = list.slice(0, list.length - afterLastAssistant(list).length);
@@ -1003,6 +1003,7 @@ export function forkPoint(messages: Array<LooseMessage> | undefined): ForkPoint 
     keep: userPromptCount(kept),
     anchors,
     newest: newestPrompt(kept),
+    task: userTexts(list.slice(kept.length)).join("\n"),
   };
 }
 

@@ -116,6 +116,52 @@ const call = (id: string, name = "Bash"): string =>
     );
   }
 
+  // A fork made after another tool call inherits that step too, so no later prompt ends its part of
+  // the turn: the copy stops before the message that called for it, whose rows share one id.
+  const reply = (id: string, ...content: Array<object>) =>
+    JSON.stringify({ type: "assistant", message: { id, content } });
+
+  const forks = (prompt: string) => ({
+    type: "tool_use",
+    id: `toolu_${prompt}`,
+    name: "mcp__dsh__subagent_fork",
+    input: { prompt },
+  });
+
+  const turn = [
+    said("one"),
+    reply("m1", { type: "text", text: "ok" }),
+    said("two"),
+    reply("m2", { type: "tool_use", id: "toolu_l", name: "mcp__dsh__list_agents", input: {} }),
+    reply("m3", { type: "thinking", thinking: "hm" }),
+    reply("m3", forks("look at  it")),
+    reply("m3", forks("another")),
+  ];
+
+  const inside = (
+    newest: string,
+    task = "Agent lead sent a message: \nlook at it\nIts end",
+  ): ForkPoint => ({
+    ...kept(1, newest),
+    midTurn: true,
+    task,
+  });
+
+  const later = [...turn, said("three"), reply("m4", { type: "text", text: "ok" })];
+  await check("in a later step", `${turn.join("\n")}\n`, inside("two"), 4, turn);
+  await check("with a prompt sent since", `${later.join("\n")}\n`, inside("two"), 4, later);
+  await check("in the first step", `${turn.join("\n")}\n`, inside("one"), 2, turn);
+
+  const again = [...turn, reply("m5", forks("look at it"))];
+
+  for (const [name, rows, at] of [
+    ["the same task given twice", again, inside("two")],
+    ["no call with this task", turn, inside("two", "something else")],
+  ] satisfies Array<[string, Array<string>, ForkPoint]>) {
+    await writeFile(src, `${rows.join("\n")}\n`);
+    assert.equal(await forkTranscriptTo(src, dest, "OLD", "NEW", at), false, name);
+  }
+
   await check("everything", text, 0, 9);
   await check("more than there are", text, 99, 9);
   await check("no last newline", lines.join("\n"), 0, 9);

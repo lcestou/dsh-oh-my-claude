@@ -1933,8 +1933,11 @@ export interface ForkPoint {
   anchors?: Array<{ toolUseId: string; after: Array<string> }>;
   newest?: string | undefined;
   /** The parent is in the middle of a turn, so the transcript has rows the fork must not get. Its
-   *  copy is made only when the cut is certain: one row has `newest`, and a later prompt ends it. */
+   *  copy is made only when the cut is certain: one row has `newest`, and what ends it is the next
+   *  prompt or, for a fork that inherits part of the turn, the call that made it (`task`). */
   midTurn?: boolean;
+  /** What the fork was asked to do: the call whose `prompt` it holds is the one that made it. */
+  task?: string;
 }
 
 /** Whether a transcript row is a prompt a person (or the plugin, for them) sent: a user row that is
@@ -1974,8 +1977,20 @@ const toolCallsOf = (entry: Rec | undefined): Array<Rec> => {
 };
 
 /** A row a fork's cut can depend on, by its line: a prompt's text, or the ids of an assistant row's
- *  tool calls and whether one is Claude Code's own tool rather than a dsh one (`mcp__dsh__*`). */
-type ForkMark = { at: number; prompt: string } | { at: number; ids: Array<unknown>; own: boolean };
+ *  tool calls, whether one is Claude Code's own tool rather than a dsh one (`mcp__dsh__*`), and, when
+ *  one made this fork, the line its message starts at (`forked`). */
+type ForkMark =
+  | { at: number; prompt: string }
+  | { at: number; ids: Array<unknown>; own: boolean; forked: number | undefined };
+
+/** Whether a tool call is a dsh one that gave a subagent `task`, which holds the call's prompt with
+ *  dsh's own words around it. */
+const gaveTask = (call: Rec, task: string): boolean => {
+  const given = isRec(call.input) ? call.input.prompt : undefined;
+  const prompt = typeof given === "string" ? spaced(given) : "";
+
+  return prompt !== "" && String(call.name).startsWith("mcp__dsh__") && task.includes(prompt);
+};
 
 /** Hands `use` every line that is not empty, without the byte-order mark a file can start with. */
 const filledLines = (use: (line: string) => void): ((line: string) => void) => {
@@ -1991,10 +2006,30 @@ const filledLines = (use: (line: string) => void): ((line: string) => void) => {
   };
 };
 
+/** Where the copy for a fork made inside its parent's turn ends: at the `next` prompt after the
+ *  newest one it inherits (`last`), or, when it inherits that turn's finished steps, before the
+ *  message that called for it. Undefined when two messages after `last` gave the same task. */
+function midTurnEnd(marks: Array<ForkMark>, last: number, next?: number): number | undefined {
+  const calls = new Set(
+    marks.flatMap((m) => ("ids" in m && m.at > last && m.forked !== undefined ? [m.forked] : [])),
+  );
+
+  const [call] = calls;
+
+  if (call === undefined || (next !== undefined && next < call)) {
+    return next;
+  }
+
+  return calls.size === 1 ? call : undefined;
+}
+
 /** How many of the transcript's filled lines a fork keeps, or undefined when there is no file or a
  *  `midTurn` fork has no certain cut. See `forkTranscriptTo` for where the cut falls. */
 async function forkEnd(src: string, point: ForkPoint): Promise<number | undefined> {
   const marks: Array<ForkMark> = [];
+  const task = spaced(point.task ?? "");
+  // Claude Code writes one row for each block of a message, all with the message's id.
+  let message: { id: unknown; at: number } | undefined;
   let count = 0;
 
   const found = await eachLineAt(
@@ -2004,12 +2039,18 @@ async function forkEnd(src: string, point: ForkPoint): Promise<number | undefine
       const entry = parseLine(line);
       const calls = toolCallsOf(entry);
       const at = count++;
+      const id = entry?.type === "assistant" && isRec(entry.message) ? entry.message.id : undefined;
+
+      if (id !== undefined && id !== message?.id) {
+        message = { id, at };
+      }
 
       if (isHumanRow(entry)) {
         marks.push({ at, prompt: humanRowText(entry) });
       } else if (calls.length > 0) {
         const own = calls.some((b) => !String(b.name).startsWith("mcp__dsh__"));
-        marks.push({ at, ids: calls.map((b) => b.id), own });
+        const forked = calls.some((b) => gaveTask(b, task)) ? (message?.at ?? at) : undefined;
+        marks.push({ at, ids: calls.map((b) => b.id), own, forked });
       }
     }),
   );
@@ -2026,7 +2067,7 @@ async function forkEnd(src: string, point: ForkPoint): Promise<number | undefine
   const next = last && prompts[prompts.indexOf(last) + 1];
 
   if (point.midTurn) {
-    return next?.at;
+    return last && midTurnEnd(marks, last.at, next?.at);
   }
 
   let anchor = -1;
