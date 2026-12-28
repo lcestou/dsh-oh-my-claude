@@ -16,6 +16,8 @@ import type { RowsSupport } from "../rows-probe.js";
 import type { Config } from "./config.js";
 import { textOf } from "./prompt.js";
 import type { LooseMessage } from "./prompt.js";
+import { shellEnv, shellGuidance, shellRefused } from "../shell-choice.js";
+import type { ShellChoice } from "../shell-choice.js";
 
 const MODE_FOR_ACCESS = {
   "read-only": "plan",
@@ -305,10 +307,14 @@ const listed = (items: Array<string>): string =>
  * `builtins` is the CLI's `--tools` list. Once it is narrower than `default`, dsh's own tools stand
  * in for the missing ones, and the text says so: dsh's instructions name its tools bare (`bash`,
  * `read`), and the bridge can only offer them as `mcp__dsh__bash`, `mcp__dsh__read`.
+ *
+ * `shellChoice` is Settings → Shell as it applies to the session (`shellFor`): short commands stay
+ * on the shell it names.
  */
 export function dshToolsGuidance(
   tools: ReadonlyArray<ToolSchema> = [],
   builtins: ReadonlyArray<string> = ["default"],
+  shellChoice?: ShellChoice,
 ): string {
   const byName = new Map(tools.map((t) => [t.name, t]));
   const out = ["dsh tools are available as mcp__dsh__* over MCP."];
@@ -400,7 +406,12 @@ export function dshToolsGuidance(
       byName.has("job_kill") ? `stop with \`${bridgedName("job_kill")}\`` : "",
     ].filter(Boolean);
 
-    const native = shell.name === "bash" ? "native `Bash`" : "the native shell tool";
+    const native = shellChoice?.startsWith("powershell")
+      ? "native `PowerShell`"
+      : shellChoice || shell.name === "bash"
+        ? "native `Bash`"
+        : "the native shell tool";
+
     out.push(
       "Long-running or background commands (test suites, builds, code reviews, watchers, anything",
       `you would run with \`run_in_background\`) go through \`${bridgedName(shell.name)}\` with`,
@@ -458,6 +469,7 @@ export function buildArgs({
   mcpAllow,
   untrusted = false,
   files = "",
+  shell: chosenShell,
 }: Pick<GenerateOptions<string>, "reasoningEffort" | "system" | "purpose"> & {
   /** The run's folder is not trusted (`folderTrust`): its project settings are left out. */
   untrusted?: boolean;
@@ -466,6 +478,8 @@ export function buildArgs({
   dshSystem?: string | undefined;
   /** dsh's instruction files and the auto-memory index, for a session whose Claude loads neither. */
   files?: string;
+  /** Settings → Shell as it applies to this process (`shellFor`); a side call never gets it. */
+  shell?: ShellChoice | undefined;
   model: string | undefined;
   config: Schemastery.TypeT<typeof Config>;
   session?: { id: string; resuming: boolean } | undefined;
@@ -486,6 +500,11 @@ export function buildArgs({
   mcpAllow?: McpAllowSettings | undefined;
 }) {
   const args = ["-p"];
+  const powershell = shellEnv(chosenShell);
+
+  // A side call runs no command. A PowerShell choice rides on --settings: without that flag,
+  // refusing Bash would take both shells away.
+  const shell = purpose || (powershell && !supports(flags, "--settings")) ? undefined : chosenShell;
 
   if (usesStdin(flags)) {
     args.push("--input-format", "stream-json");
@@ -539,6 +558,10 @@ export function buildArgs({
     Object.assign(settings, mcpAllow);
   }
 
+  if (shell && powershell) {
+    settings.env = { ...(isRec(settings.env) ? settings.env : null), ...powershell };
+  }
+
   // Under the plugin's own entrypoint the CLI asks the model for a session title on the first turn
   // (an extra request with source=generate_session_title, probed on 2.1.339). A side call keeps no
   // session, so that title is never shown. The variable is read from a --settings `env` too, and
@@ -576,7 +599,12 @@ export function buildArgs({
     args.push("--setting-sources", "user");
   }
 
-  const guidance = mcp ? dshToolsGuidance(mcp.tools, config.builtinTools) : "";
+  const guidance = [
+    mcp ? dshToolsGuidance(mcp.tools, config.builtinTools, shell) : "",
+    shellGuidance(shell),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 
   if (dshSystem !== undefined && supports(flags, "--system-prompt")) {
     // dsh's prompt stands in for Claude Code's, the tool guidance after it as it would follow
@@ -596,8 +624,8 @@ export function buildArgs({
     }
 
     // The CLI replays a conversation's first prompt on every resume: a conversation that was open
-    // before would keep the one without these files.
-    if (files && supports(flags, "--system-prompt-snapshot")) {
+    // before would keep the one without these files, or one that names a shell it no longer has.
+    if ((files || shell) && supports(flags, "--system-prompt-snapshot")) {
       args.push("--system-prompt-snapshot", "off");
     }
   }
@@ -637,8 +665,11 @@ export function buildArgs({
     args.push("--allowedTools", ...config.allowedTools);
   }
 
-  if (config.disallowedTools.length > 0) {
-    args.push("--disallowedTools", ...config.disallowedTools);
+  const refused = shellRefused(shell);
+  const disallowed = refused ? [...config.disallowedTools, refused] : config.disallowedTools;
+
+  if (disallowed.length > 0) {
+    args.push("--disallowedTools", ...disallowed);
   }
 
   for (const d of config.addDirs) {

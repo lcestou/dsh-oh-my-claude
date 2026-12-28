@@ -2,6 +2,7 @@ import { Writable } from "node:stream";
 import type { Readable } from "node:stream";
 import type { AskUserQuestionItem, ImageAttachmentRef, JsonValue, SubprocessRuntime } from "./dsh.js";
 import type { ContextSizes, ContextSource } from "./context-sources.js";
+import type { ShellChoice } from "./shell-choice.js";
 import { ScheduleHolds } from "./schedule-hold.js";
 export type { JsonValue } from "./dsh.js";
 /** Errors reach us as `unknown`; this is the one place they become text. */
@@ -950,6 +951,10 @@ export interface ClaudeProcessSpec {
      *  only then, so a trusted folder's spec keys as before; a Trust click changes the key and the
      *  session's next turn starts a process that loads the project's settings. */
     untrusted?: true;
+    /** The Settings → Shell choice the process was started with. Present only when one applies, so
+     *  every other spec keys as before; another choice changes the key and the session's next turn
+     *  starts a process with those tools. */
+    shell?: ShellChoice;
 }
 /**
  * A process spec read back from one of the plugin's own files (holds.json), where it was written

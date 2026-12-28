@@ -157,6 +157,8 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** Holds local spawns while the box is short of memory. Shared by every adapter in this dsh
      *  (each account is one), since they all spawn into the same memory. */
     memoryGate: MemoryGate;
+    /** The OS dsh runs on; a test sets it. */
+    platform: NodeJS.Platform;
     /** The model last written to workspace-models.json per cwd, so a turn on the same model writes
      *  nothing. Shared by every mount, as the file is: one that knew only its own writes took another
      *  mount's for its own. The same for the sizes below. */

@@ -548,6 +548,7 @@ import type {
 import { CONTINUATIONS, startQueuedNotice, subagentLinkOf } from "./wake-subagent.js";
 import type { SubagentLink } from "./wake-subagent.js";
 import { mcpAllowSettings, mcpPluginIds, withPluginsOff } from "./mcp-allow.js";
+import { shellChoiceFrom, shellFor } from "../shell-choice.js";
 import { subagentIdleMs, subagentLimitsFrom } from "../subagent-hints.js";
 import { loadState } from "./load.js";
 import type { LoadSource } from "./load.js";
@@ -751,6 +752,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** Holds local spawns while the box is short of memory. Shared by every adapter in this dsh
    *  (each account is one), since they all spawn into the same memory. */
   memoryGate: MemoryGate = localSpawnGate;
+  /** The OS dsh runs on; a test sets it. */
+  platform: NodeJS.Platform = process.platform;
   /** The model last written to workspace-models.json per cwd, so a turn on the same model writes
    *  nothing. Shared by every mount, as the file is: one that knew only its own writes took another
    *  mount's for its own. The same for the sizes below. */
@@ -2991,10 +2994,18 @@ export class ClaudeCodeAdapter extends LlmAdapter {
           }
         : undefined;
 
+    // Settings → Shell: local Windows runs only, where Claude Code has both shell tools. A box may
+    // have no PowerShell, and "PowerShell only" would leave its Claude with no shell.
+    const shell =
+      options.purpose || targetHost || this.platform !== "win32"
+        ? undefined
+        : shellFor(shellChoiceFrom(hints), engineConfig);
+
     // Side calls (title, compaction) carry no card and no workspace of their own, so they measure
     // nothing; leaving `sizes` undefined is what keeps them out of the store. The guidance also
     // rides on `--append-system-prompt`, so a CLI without that flag sends none of it and the row
-    // has to read zero rather than the length of text that stayed home.
+    // has to read zero rather than the length of text that stayed home. The one line of a Shell
+    // preference is not a dsh tool and is left out.
     const toolsSent =
       mcpBridge !== undefined &&
       supports(cli.flags, dshSystem === undefined ? "--append-system-prompt" : "--system-prompt");
@@ -3003,7 +3014,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       ? undefined
       : {
           ...contextSizes(turns, copies),
-          tools: toolsSent ? dshToolsGuidance(mcpBridge.tools, cfg.builtinTools).length : 0,
+          tools: toolsSent ? dshToolsGuidance(mcpBridge.tools, cfg.builtinTools, shell).length : 0,
         };
 
     // The test gate: a local workspace with the gate on in Settings, on a session's own turn. The
@@ -3071,6 +3082,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       testGate,
       mcpAllow,
       untrusted,
+      shell,
     });
 
     // Spec = what a running process was spawned with. `resuming` is deliberately left out: it flips
@@ -3121,6 +3133,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // Trust is fixed at spawn as well: a Trust click replaces the process on the next turn.
     if (untrusted) {
       spec.untrusted = true;
+    }
+
+    // So are its tools and its prompt: another choice replaces the process on the next turn.
+    if (shell) {
+      spec.shell = shell;
     }
 
     // The servers and plugins a process loads are fixed at spawn too: a changed list replaces it.
@@ -6772,7 +6789,9 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** What the Settings switch shows beside its hint: the `spawn` key from the plugin config, which
    *  wins over the switch, and whether this platform runs a keeper. Fixed until dsh restarts. */
   spawnModeInfo(): SpawnModeInfo {
-    return { configured: configuredSpawn(this.spawnSetting), keeper: process.platform !== "win32" };
+    const windows = this.platform === "win32";
+
+    return { configured: configuredSpawn(this.spawnSetting), keeper: !windows, windows };
   }
 
   /** Turn terminal sync on or off for every mount. Off stops each mount's watchers and drops any

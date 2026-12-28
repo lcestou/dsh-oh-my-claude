@@ -76,6 +76,7 @@ import {
 } from "./settings-card.js";
 import { EngineModeCard } from "./engine-card.js";
 import { ShortcutSwitches } from "./shortcut-switches.js";
+import { ShellRow } from "./shell-row.js";
 import { SubagentIdleField, SubagentLimitsBlock } from "./subagent-limits.js";
 import { KeeperSwitch } from "./keeper-switch.js";
 import { mountShortcutRows } from "./shortcut-rows.js";
@@ -315,6 +316,7 @@ export function apply(ctx: ClientCtx) {
             <ClaudeSkillsSwitch />
             <CompactNudgeSwitch />
             <KeeperSwitch />
+            <ShellRow />
             {/* The switches that start off sit together after the ones that start on, so the card reads
             as what the plugin does by default first, then what you can add to it. The proxy control
             keeps company with them rather than with the spend field it used to precede: it answers

@@ -123,6 +123,22 @@ Earlier subagents: `GET /dsh-oh-my-claude/subagent-runs?session=<id>` returns `{
 
 The Native tool rows switch in Settings → Oh My Claude is the plugin's own, not a `settings.json` key. It chooses between dsh's own tool cards and inline text for Claude's tool calls. The plugin saves it under its state directory and reads it at the start of every turn, so a flip takes effect on the next message with no restart. The switch is locked, with dsh's own refusal in the hint, on a dsh that will not load a session holding them. Claude runs its tools inside one dsh step, before the settled `assistant/message` exists, so a row is a `tool/call` that message never advertised. dsh 0.1.5's format migration refuses those, which is what broke rows-mode logs at the v0 to v3 bump, while its plain load of a current-format log does not check them. The plugin settles which at startup by feeding a synthetic v3 log through dsh's session-format catalog with the options dsh's own load passes, so the switch follows the running dsh with nothing to update. With rows on, the answer bubble moves below the tool cards when the turn ends, and the next format migration may refuse the rows again. `tools/dsh-session-repair.ts` mends such logs.
 
+## Shell
+
+On Windows, Claude Code has two shell tools, Bash and PowerShell. **Shell**, in Settings → Oh My Claude, says which one Claude uses. The row shows only when dsh runs on Windows.
+
+| Choice                | What it does                                                                                                                                     |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Automatic (default)   | Nothing: Claude Code offers the tools it would anyway, usually both, and Claude picks.                                                           |
+| Bash only             | Starts Claude without the PowerShell tool (`--disallowedTools PowerShell`).                                                                      |
+| Bash as primary       | Keeps both tools and adds an instruction to prefer Bash. Claude can depart from it.                                                              |
+| PowerShell as primary | The same, preferring PowerShell, with `CLAUDE_CODE_USE_POWERSHELL_TOOL=1` so the tool is there.                                                  |
+| PowerShell only       | Starts Claude without the Bash tool (`--disallowedTools Bash`), with the same variable: without it Claude Code drops PowerShell along with Bash. |
+
+Bash needs Git for Windows; without it, Bash only leaves Claude no shell. Only takes a tool away, not a program: with Bash only, Claude can still start `powershell.exe` from Bash. Claude Code asks for approval before some harmless PowerShell commands, and a session with approvals off, such as a headless run, denies them.
+
+The choice is `claudeShell` (1 to 4, in the table's order after Automatic) in `hints.json`, so it holds for every dsh profile on the computer. It is read at the start of each turn, and a session whose choice changed gets a new Claude process that resumes the conversation. It applies to sessions that run on this computer, not on an SSH box, and does nothing where the config or engine mode already leaves out one of the two shells (`builtinTools`, `disallowedTools`). It does not read the permission rules in your own `settings.json`: a rule there that denies all of Bash, with Bash only picked, leaves no shell.
+
 ## Tune
 
 The Tune tab holds the `settings.json` keys that change how Claude answers, on the panel that already shows the answer:
