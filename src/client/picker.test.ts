@@ -99,7 +99,7 @@ import type { Listing } from "./browser.js";
 
   const echoed = copyWith((key) => key);
 
-  assert.equal(echoed("browser.title"), "Select Workspace Directory");
+  assert.equal(echoed("browser.title"), "Select folder");
   assert.equal(echoed("browser.createIn", { name: "app" }), 'New folder in "app"');
 
   const translated = copyWith(() => 'Make one in "{name}"');

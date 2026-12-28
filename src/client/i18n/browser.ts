@@ -8,7 +8,7 @@
 /** English. */
 export const en = {
   "browser.folderPath": "Folder path",
-  "browser.title": "Select Workspace Directory",
+  "browser.title": "Select folder",
   "browser.home": "Home",
   "browser.newFolder": "New folder",
   "browser.folderName": "Folder name",
