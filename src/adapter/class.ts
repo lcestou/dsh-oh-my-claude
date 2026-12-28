@@ -1011,6 +1011,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       proc.onIdleResult = () => this.wake(sessionId, proc);
     }
 
+    // A headless dsh ends by itself once nothing holds it open, and an idle Claude did until the
+    // reaper came. A reload ends this scope too, so its processes are let go of rather than killed,
+    // and the next instance holds them again.
+    this.holdProcesses(true);
+    ctx.effect?.(() => () => this.holdProcesses(false), "oh-my-claude processes");
+
     // dsh loaded a session: from here it can say what the shield is, for a Claude that was kept.
     ctx.on?.("session/created", (session) => {
       setImmediate(() => void this.followShield(idOf(session) ?? ""));
@@ -7413,6 +7419,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         continue;
       }
 
+      // The scope ended during the pass: the instance mounted next adopts it, or the next dsh.
+      if (!this.scopeActive()) {
+        return;
+      }
+
       const run = this.runnerFor(record.host);
       const handed = promptHanded(record);
 
@@ -7708,6 +7719,13 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       proc.onIdleResult = () => this.wake(spec.sessionId, proc);
       this.hookProcess(proc, spec.sessionId);
       this.processes.set(key2, proc);
+
+      // The pass goes on after its scope ended: a turn may wait on it for this very process, and
+      // would start a second Claude without it.
+      if (this.leftAlone()) {
+        proc.holdOpen(false);
+      }
+
       this.publishProcesses();
       adoptedNow.add(spec.sessionId);
       void this.sendInitialize(proc);
@@ -8447,6 +8465,27 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     };
   }
 
+  /** Let this instance's live processes keep dsh running, or not. Has no effect on a hold on an SSH
+   *  box, which reconnects on its own. */
+  private holdProcesses(on: boolean) {
+    for (const [key, proc] of this.processes) {
+      if (key.startsWith(`${this.providerId}:`)) {
+        // After a code update the registry still holds processes of the version before, whose class
+        // may not have the method.
+        const kept: Partial<Pick<ClaudeProcess, "holdOpen">> = proc;
+        kept.holdOpen?.(on);
+      }
+    }
+  }
+
+  /** Whether this instance's scope is gone and no other one took its place, so nothing would let go
+   *  of a process registered now. */
+  private leftAlone(): boolean {
+    const now = mountedInstance(this.providerId);
+
+    return !contextActive(this.mountedCtx) && (!now || now === this || !now.scopeActive());
+  }
+
   /** Kill this instance's live processes and drop them from the shared registry: called when an SSH
    * box is removed from the panel, so its remote `claude` sessions do not outlive the mount. */
   disposeProcesses() {
@@ -8864,6 +8903,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
         proc.claimed = true;
         proc.claimedAt = Date.now();
         this.processes.set(key2, proc);
+
+        // A turn can outlive its scope and spawn after the scope let go of its processes.
+        if (this.leftAlone()) {
+          proc.holdOpen(false);
+        }
+
         this.thinkingBudgets.delete(options.sessionId); // a new process starts on its default
         this.publishProcesses();
         // Awaited: the write must precede the first prompt's (see sendInitialize).
