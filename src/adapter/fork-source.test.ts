@@ -104,7 +104,12 @@ import { claudeSessionId, projectDirName } from "./transcript-watch.js";
 
   writeFileSync(
     join(projects, `${claudeSessionId("parent")}.jsonl`),
-    [...rows, row("user", "now fork"), row("assistant", "the call")].join("\n"),
+    [
+      ...rows,
+      row("user", "now fork"),
+      row("assistant", "the call"),
+      row("user", "sent since"),
+    ].join("\n"),
   );
 
   const adapter = new ClaudeCodeAdapter(
@@ -162,6 +167,13 @@ import { claudeSessionId, projectDirName } from "./transcript-watch.js";
   // dsh's context sent alone is a finished turn whose row cannot be told apart.
   const alone = [...inherited, said("runtime-context", "moved"), answer("seen")];
   assert.equal(await copied("kid-2", [...alone, said("agent-message", "a task")]), false);
+
+  // Prompts whose own row cannot be told: said twice, or sent mid-turn, after a tool's answer.
+  const twice = [...inherited, said("user", "one"), answer("third")];
+  assert.equal(await copied("kid-3", [...twice, said("agent-message", "a task")]), false);
+
+  const steered = [...inherited, said("tool", "a result"), said("user", "now fork"), answer("ok")];
+  assert.equal(await copied("kid-4", [...steered, said("agent-message", "a task")]), false);
 
   // A child that has talked since and lost its transcript: its parent's has none of that.
   const talked = [...inherited, said("agent-message", "a task"), answer("done"), said("user", "x")];

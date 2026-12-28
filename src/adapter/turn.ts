@@ -948,19 +948,29 @@ const FORK_ANCHORS = 20;
 const userTexts = (messages: Array<LooseMessage>): Array<string> =>
   messages.flatMap((m) => (m.role === "user" ? [textOf(m.content)] : []));
 
-/** The text of the last prompt in `messages` that has a transcript row of its own. dsh's context
- *  goes at the end of the prompt sent with it, so it is passed over; undefined when it went alone,
- *  since its row then ends the conversation and has no text to know it by. */
+/** Whether a message went to Claude as input and not as a tool's answer. */
+const isPrompt = (m: LooseMessage): boolean => m.role === "user" && m.source?.kind !== "tool";
+
+/** The text of the last prompt in `messages`, when it can be told that its transcript row is the
+ *  one with that text. Undefined for one that may have no row of its own (sent mid-turn, right after
+ *  a tool's answer) while another row says the same, for a text said more than once, and for dsh's
+ *  context sent alone. Context sent with a prompt goes at the end of its row and is passed over. */
 function newestPrompt(messages: Array<LooseMessage>): string | undefined {
-  const isPrompt = (m: LooseMessage) => m.role === "user" && m.source?.kind !== "tool";
   const end = messages.findLastIndex(isPrompt);
-  const start = messages.slice(0, end + 1).findLastIndex((m) => !isPrompt(m)) + 1;
+  const before = messages.slice(0, end + 1).findLastIndex((m) => !isPrompt(m));
 
   const prompt = messages
-    .slice(start, end + 1)
+    .slice(before + 1, end + 1)
     .findLast((m) => m.source?.form !== "snapshot" && contextSourceOf(m) === undefined);
 
-  return prompt && textOf(prompt.content);
+  if (!prompt || messages[before]?.source?.kind === "tool" || messages[before]?.role === "tool") {
+    return undefined;
+  }
+
+  const words = (m: LooseMessage) => textOf(m.content).split(/\s+/).filter(Boolean).join(" ");
+  const said = messages.filter((m) => isPrompt(m) && words(m) === words(prompt));
+
+  return said.length === 1 ? textOf(prompt.content) : undefined;
 }
 
 /** Where a fork's Claude copy is cut, from the fork's history (`forkTranscriptTo`): the kept
