@@ -14,6 +14,7 @@ import { ClaudeCodeAdapter } from "./class.js";
 import { Config } from "./config.js";
 import { forkSourceOf } from "./fork-source.js";
 import type { LooseMessage } from "./prompt.js";
+import { forkPoint } from "./turn.js";
 import { claudeSessionId, projectDirName } from "./transcript-watch.js";
 
 {
@@ -175,6 +176,11 @@ import { claudeSessionId, projectDirName } from "./transcript-watch.js";
 
   const steered = [...inherited, said("tool", "a result"), said("user", "now fork"), answer("ok")];
   assert.equal(await copied("kid-4", [...steered, said("agent-message", "a task")]), false);
+
+  // An ordinary fork may start with the words of its last kept prompt: that prompt still places the cut.
+  const plain = forkPoint([...inherited, said("user", "two")]);
+  assert.equal(plain.newest, "two");
+  assert.equal(forkPoint([...inherited, said("user", "two")], true).newest, undefined);
 
   // Forked after another tool call, dsh hands over that step as well: the copy ends at the call that
   // made the child, not at one it inherits that gave the same task.

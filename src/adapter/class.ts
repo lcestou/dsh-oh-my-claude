@@ -2543,7 +2543,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       : claudeSessionId(parentId);
 
     // A subagent is forked from inside its parent's turn, which goes on after the call that made it.
-    const at = { ...forkPoint(options.messages), midTurn: header?.origin === "subagent" };
+    const at = forkPoint(options.messages, header?.origin === "subagent");
     const projects = join(this.claudeHome, "projects");
     const src = join(projects, projectDirName(parentCwd), `${parentClaude}.jsonl`);
     const dest = join(projects, projectDirName(cwd), `${id}.jsonl`);

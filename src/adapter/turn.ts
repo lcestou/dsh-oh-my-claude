@@ -986,7 +986,7 @@ function newestPrompt(
  *  holds), each with the texts of the user messages that follow it there; `newest`, its
  *  last prompt, places the cut for a history with none, and `keep`, every prompt kept, is the last
  *  resort. `task` is what the fork is asked now, which finds the call that made a subagent. */
-export function forkPoint(messages: Array<LooseMessage> | undefined): ForkPoint {
+export function forkPoint(messages: Array<LooseMessage> | undefined, midTurn = false): ForkPoint {
   const list = messages ?? [];
   const kept = list.slice(0, list.length - afterLastAssistant(list).length);
   const anchors: Array<{ toolUseId: string; after: Array<string> }> = [];
@@ -1018,7 +1018,8 @@ export function forkPoint(messages: Array<LooseMessage> | undefined): ForkPoint 
   return {
     keep: userPromptCount(kept),
     anchors,
-    newest: newestPrompt(kept, list.slice(kept.length)),
+    newest: newestPrompt(kept, midTurn ? list.slice(kept.length) : []),
+    midTurn,
     task: { text: task, inherited: kept.slice(kept.findLastIndex(isPrompt)).flatMap(gave).length },
   };
 }

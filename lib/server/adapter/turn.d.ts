@@ -380,7 +380,7 @@ export declare function nativeToolRows(config: {
  *  holds), each with the texts of the user messages that follow it there; `newest`, its
  *  last prompt, places the cut for a history with none, and `keep`, every prompt kept, is the last
  *  resort. `task` is what the fork is asked now, which finds the call that made a subagent. */
-export declare function forkPoint(messages: Array<LooseMessage> | undefined): ForkPoint;
+export declare function forkPoint(messages: Array<LooseMessage> | undefined, midTurn?: boolean): ForkPoint;
 /** Count the human prompts dsh has in a transcript (context injections and tool results excluded). */
 export declare function userPromptCount(messages: Array<LooseMessage> | undefined): number;
 /** The stream chunks that make one relayed dsh tool call a native tool-call block. */

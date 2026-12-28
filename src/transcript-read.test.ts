@@ -158,6 +158,7 @@ const call = (id: string, name = "Bash"): string =>
 
   for (const [name, rows, at] of [
     ["a call with this task dsh never logged", again, inside("two")],
+    ["one it never logged, in the turn before", anew, inside("two")],
     ["the only call with this task is inherited", turn, inside("two", 1)],
     ["no call with this task", turn, inside("two", 0, "something else")],
   ] satisfies Array<[string, Array<string>, ForkPoint]>) {

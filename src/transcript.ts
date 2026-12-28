@@ -2011,10 +2011,10 @@ function midTurnEnd(
   inherited = 0,
 ): number | undefined {
   const calls = marks.flatMap((m) =>
-    "ids" in m && m.at > last && m.at < next && m.forked !== undefined ? [m.forked] : [],
+    "ids" in m && m.at > last && m.forked !== undefined ? [m.forked] : [],
   );
 
-  const call = calls[inherited];
+  const call = calls.filter((at) => at < next)[inherited];
 
   if (call === undefined) {
     return next === Infinity ? undefined : next;
