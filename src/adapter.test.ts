@@ -9395,15 +9395,47 @@ console.log("interrupt-on-abort ok");
   assert.deepEqual(
     merged.slice(0, 5).map((m) => [m.id, m.name, m.contextWindow, m.efforts]),
     [
-      ["default", "Default", 1_000_000, ["low", "high"]],
+      ["default", "Default (Opus 5 1M)", 1_000_000, ["low", "high"]],
       ["claude-sonnet-5", "Claude Sonnet 5", 1_000_000, []],
       ["claude-haiku-4-5", "Claude Haiku 4.5", 200_000, []],
       ["opus[1m]", "Claude Opus 5 (1M context)", 1_000_000, []],
       ["custom", "Claude Next 9", 200_000, []],
     ],
     "an alias landing on a known model takes that model's id and name, so the lineup is one set " +
-      "and one spelling whether or not the CLI has answered yet; Default keeps the CLI's own " +
-      "label, and a model nothing names is named from its id",
+      "and one spelling whether or not the CLI has answered yet; Default names the model it " +
+      "resolves to, and a model nothing names is named from its id",
+  );
+  assert.equal(
+    mergeCatalog(
+      [
+        {
+          value: "default",
+          resolvedModel: "claude-opus-5-6",
+          displayName: "Default (recommended)",
+          efforts: [],
+        },
+      ],
+      KNOWN_MODELS,
+    )[0]?.name,
+    "Default (Opus 5.6)",
+    "Default (recommended) shows the resolved model instead of the generic recommended tag",
+  );
+  assert.equal(
+    mergeCatalog(
+      [
+        {
+          value: "default",
+          resolvedModel: "claude-opus-5-6",
+          displayName: "Default (recommended)",
+          efforts: [],
+        },
+      ],
+      KNOWN_MODELS,
+      undefined,
+      { state: "routed", claudeToo: false },
+    )[0]?.name,
+    "Default (recommended)",
+    "behind a router that sets Claude rows aside, Default keeps the CLI label",
   );
   assert.equal(
     merged[1]?.description,

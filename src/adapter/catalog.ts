@@ -716,7 +716,10 @@ export function mergeCatalog(
     // The CLI names its rows for a terminal picker that shows nothing else ("Opus (1M context)",
     // "Fable", "Sonnet"), and the known rows that follow here read "Claude Opus 5"; two spellings
     // in one menu read as two lineups (owner, 2026-09-16). A row landing on a known model takes
-    // that model's name, with the window named the way the CLI names it; Default keeps its own.
+    // that model's name, with the window named the way the CLI names it. For `default`, the CLI
+    // sends a generic "Default (recommended)" and hides the resolved model in the description;
+    // naming it "Default (<model>)" shows which model it resolves to unless a router owns the
+    // lineup or named the alias itself.
     const name = known?.name ?? nameFromId(c.resolvedModel);
     // The exception is a name someone gave the alias on purpose (`aliasNames`): a router that
     // sends `sonnet` to another model says so there, the CLI's row carries that name, and
@@ -734,10 +737,16 @@ export function mergeCatalog(
     const remapped =
       target !== undefined && !/claude/i.test(target) && strip(c.resolvedModel) === target;
 
+    const routedOnly = route?.state === "routed" && !route.claudeToo;
+
     const label =
-      c.value === "default" || name === undefined || named
+      name === undefined || named || remapped
         ? c.displayName
-        : `${name}${c.resolvedModel.endsWith("[1m]") ? " (1M context)" : ""}`;
+        : c.value === "default"
+          ? routedOnly
+            ? c.displayName
+            : `Default (${name.replace(/^Claude\s+/, "")}${c.resolvedModel.endsWith("[1m]") ? " 1M" : ""})`
+          : `${name}${c.resolvedModel.endsWith("[1m]") ? " (1M context)" : ""}`;
 
     // Only where the mount hands sizes over, which it does when its requests do not go straight
     // to Anthropic. Someone who names an alias on a direct box (a pinned version, say) still
