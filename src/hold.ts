@@ -306,6 +306,8 @@ export function holdHandle(
   let ready = false;
   let ended = false;
   let killed = false;
+  /** Whether the attached ssh keeps dsh running; each new attach starts with the last word on it. */
+  let held = true;
   let attempt = 0;
   let used: HoldPosition = { offset: from.offset, ahead: from.ahead };
   // Kept apart from `used`, which can pass a stretch before its lines arrive here.
@@ -354,6 +356,11 @@ export function holdHandle(
     ready = false;
     const ssh = run(holdAttachScript(name, offset));
     current = ssh;
+
+    if (!held) {
+      ssh.holdOpen?.(false);
+    }
+
     ssh.stdin.on("error", () => {});
     // Anything else here is ssh's own noise (a host key note, "Connection closed").
     readLines(ssh.stderr, (line) => {
@@ -542,6 +549,10 @@ export function holdHandle(
       mail.ending ??= Date.now();
       mail.unsent = [];
       sendKill(0);
+    },
+    holdOpen: (on) => {
+      held = on;
+      current?.holdOpen?.(on);
     },
   };
 }

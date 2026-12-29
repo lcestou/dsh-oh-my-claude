@@ -662,6 +662,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** The config's `spawn` before `localConfig`, which turns a Windows `keeper` into `node`: the
    *  switch has to tell the pasted default from a real choice. */
   spawnSetting?: SpawnSetting;
+  /** Whether this dsh is a headless one, which answers one task and ends. */
+  private headless = false;
   /** Sessions whose live keeper or hold belongs to the other dsh on this box, found at adoption;
    *  the boot nudge leaves them to that dsh. */
   foreignSessions = new Set<string>();
@@ -3179,11 +3181,15 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // running process on its session's next turn, never during one. The switch lives in the
     // default instance's hints file, which the Settings route writes, so a second instance (an SSH
     // box, a second login) reads that file too; `readHints` caches by mtime.
+    // Remembered once seen: the service goes away while a headless dsh shuts down, and a turn still
+    // preparing then would start a keeper.
+    this.headless ||= this.ctx.get?.("headlessStartup") !== undefined;
+
     const spawnMode = spawnModeFor(
       this.spawnSetting,
       hints[KEEPER_OFF] === true,
       process.platform,
-      this.ctx.get?.("headlessStartup") !== undefined,
+      this.headless,
     );
 
     if (spawnMode !== "keeper") {
@@ -8470,8 +8476,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     };
   }
 
-  /** Let this instance's live processes keep dsh running, or not. Has no effect on a hold on an SSH
-   *  box, which reconnects on its own; a headless dsh starts none (`spawnModeFor`). */
+  /** Let this instance's live processes keep dsh running, or not. */
   private holdProcesses(on: boolean) {
     for (const [key, proc] of this.processes) {
       if (key.startsWith(`${this.providerId}:`)) {

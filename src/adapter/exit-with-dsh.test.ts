@@ -243,13 +243,15 @@ for (const over of [false, true]) {
 // A headless dsh answers one task and never restarts: its Claude is a child that ends with it, not a
 // keeper each run would leave behind.
 for (const headless of [false, true]) {
+  const services: { headlessStartup?: object } = headless ? { headlessStartup: {} } : {};
+
   const adapter = new ClaudeCodeAdapter(
     fakePluginContext({
       on() {},
       logger: { info() {}, warn() {} },
       agents: { get: () => undefined },
       sessions: { get: () => fakeSession({ header: { cwd: tmpdir() } }) },
-      services: headless ? { headlessStartup: {} } : {},
+      services,
     }),
     Config({}),
   );
@@ -257,6 +259,11 @@ for (const headless of [false, true]) {
   const { spec } = await adapter.prepare(userTurn("s1", "hi", { model: "sonnet" }));
   const kept = process.platform === "win32" ? "node" : undefined;
   assert.equal(spec.child, headless ? "node" : kept, `headless ${headless}`);
+
+  // The service goes first when a headless dsh shuts down.
+  delete services.headlessStartup;
+  const late = await adapter.prepare(userTurn("s1", "hi", { model: "sonnet" }));
+  assert.equal(late.spec.child, spec.child, "a turn still preparing then starts no keeper");
 }
 
 /** Whether a process running `script` with `mode` ends by itself within `ms` of saying it is ready. */
