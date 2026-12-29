@@ -6,6 +6,10 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ## [Unreleased]
 
+### Fixed
+
+- `dsh --profile headless` ends right after its answer, and Claude ends with it. An idle Claude process kept it open until the idle limit ended Claude, 30 minutes by default, so a script waiting for dsh hung. A headless run now starts Claude as its own child whatever the "Keep Claude running across dsh restarts" switch says, on SSH boxes too. Thanks to @magalz (#464).
+
 ## [1.8.3] - 2026-12-28
 
 dsh: runs on 0.3.0-alpha.1 through 0.4.0-rc.1; built and tested on 0.4.0-rc.1. On dsh 0.2.3, stay on 1.7.6 (npm tag `dsh-0.2.3`).

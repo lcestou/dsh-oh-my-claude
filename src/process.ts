@@ -304,6 +304,9 @@ export interface SubprocessHandle {
   /** True while the child is still being started: it has read nothing, and `terminate` calls the
    *  start off. Absent on a handle that is there at once. */
   starting?(): boolean;
+  /** Whether this child, while it runs, keeps dsh's own process from ending. It does until told
+   *  otherwise. Absent on a handle whose child is dsh's to end. */
+  holdOpen?(on: boolean): void;
 }
 
 /** One line of the CLI's stream-json stdout, in the shapes this plugin reads. */
@@ -651,6 +654,22 @@ export interface ClaudeStreamPartial {
   };
 }
 
+/** Whether `handle` can stop keeping this process running. Node types a child's pipes as plain
+ *  streams, though they are sockets; a stream without the pair holds nothing open. */
+const canHold = (handle: object): handle is { ref(): void; unref(): void } =>
+  "ref" in handle && "unref" in handle;
+
+/** Let `handles` keep this process running, or not. */
+function setHold(handles: Array<object>, on: boolean): void {
+  for (const handle of handles.filter(canHold)) {
+    if (on) {
+      handle.ref();
+    } else {
+      handle.unref();
+    }
+  }
+}
+
 /**
  * Node's own spawn, shaped like a dsh `SubprocessHandle` so the process code has one shape to
  * talk to: `stdin`/`stdout`/`stderr` streams, `done` resolving with the exit code, `terminate()`.
@@ -693,6 +712,7 @@ export function nodeSpawner(
         }
       }, 5000).unref();
     },
+    holdOpen: (on) => setHold([child, child.stdin, child.stdout, child.stderr], on),
   };
 }
 
@@ -2612,6 +2632,7 @@ export function attachKeeper(
               sock.write(`${JSON.stringify({ t: "ack", n })}\n`);
             }
           },
+          holdOpen: (on) => setHold([sock], on),
         });
       });
     };
@@ -2635,6 +2656,7 @@ export function lazyHandle(
   const queued: Array<string> = [];
   let real: SubprocessHandle | undefined;
   let killed = false;
+  let held = true;
   let starting = cancel !== undefined;
   let callOff: (() => void) | undefined;
 
@@ -2651,6 +2673,10 @@ export function lazyHandle(
     (h) => {
       real = h;
       starting = false;
+
+      if (!held) {
+        h.holdOpen?.(false);
+      }
 
       if (killed) {
         h.terminate();
@@ -2717,6 +2743,10 @@ export function lazyHandle(
     starting: () => starting,
     // stdout is the real handle's piped through, so its line indexes are the real one's.
     ack: (index) => real?.ack?.(index),
+    holdOpen: (on) => {
+      held = on;
+      real?.holdOpen?.(on);
+    },
   };
 }
 
@@ -3406,6 +3436,13 @@ export class ClaudeProcess {
   /** Whether the child is still being started: Claude has read nothing yet. */
   get starting(): boolean {
     return this.alive && this.child.starting?.() === true;
+  }
+
+  /** Let the child keep dsh's own process running, or not; the child itself goes on either way. */
+  holdOpen(on: boolean) {
+    if (this.alive) {
+      this.child.holdOpen?.(on);
+    }
   }
 
   /** Terminate the child while it is alive, so killing an already-dead process is a no-op. */

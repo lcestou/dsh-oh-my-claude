@@ -114,6 +114,8 @@ interface FakeSsh {
   script: string;
   out: PassThrough;
   written: Array<string>;
+  /** Every `holdOpen` this ssh got, in order. */
+  held: Array<boolean>;
   end: (code: number) => void;
 }
 
@@ -124,6 +126,7 @@ const fakeRunner = (): { run: RunOnBox; sshes: Array<FakeSsh> } => {
     const out = new PassThrough();
     const err = new PassThrough();
     const written: Array<string> = [];
+    const held: Array<boolean> = [];
     let finish: ((v: { exitCode: number | null; signal: string | null }) => void) | undefined;
 
     const done = new Promise<{ exitCode: number | null; signal: string | null }>((r) => {
@@ -134,6 +137,7 @@ const fakeRunner = (): { run: RunOnBox; sshes: Array<FakeSsh> } => {
       script,
       out,
       written,
+      held,
       end: (code) => {
         out.end();
         finish?.({ exitCode: code, signal: null });
@@ -143,6 +147,7 @@ const fakeRunner = (): { run: RunOnBox; sshes: Array<FakeSsh> } => {
     sshes.push(fake);
 
     return {
+      holdOpen: (on) => void held.push(on),
       stdin: new Writable({
         write(chunk, _e, cb) {
           written.push(String(chunk));
@@ -255,8 +260,12 @@ const until = async (cond: () => boolean) => {
   assert.deepEqual(lines, ['{"a":1}\n'], "the fragment is not a line");
   h.ack?.(0);
   assert.deepEqual(offsets, [8]);
+  h.holdOpen?.(false);
   sshes[0]!.end(255);
   await until(() => sshes.length > 1);
+  assert.deepEqual([sshes[0]!.held, sshes[1]!.held], [[false], [false]], "a reattach stays let go");
+  h.holdOpen?.(true);
+  assert.deepEqual(sshes[1]!.held, [false, true]);
   assert.match(sshes[1]!.script, /tail -c \+9 /, "reattached from the last full line");
   sshes[1]!.out.write(`${READY}\n{"part":2}\n${EXIT}0\n`);
   await tick();
