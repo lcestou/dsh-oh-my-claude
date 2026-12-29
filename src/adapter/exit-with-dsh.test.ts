@@ -12,7 +12,14 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { ClaudeProcess, lazyHandle } from "../process.js";
 import type { SubprocessHandle } from "../process.js";
-import { fakePluginContext, fakePrep, fakeSpec, fakeSubprocessHandle } from "../test-context.js";
+import {
+  fakePluginContext,
+  fakePrep,
+  fakeSession,
+  fakeSpec,
+  fakeSubprocessHandle,
+  userTurn,
+} from "../test-context.js";
 import { asSessionId } from "../dsh.js";
 import { ClaudeCodeAdapter } from "./class.js";
 import { Config } from "./config.js";
@@ -233,16 +240,93 @@ for (const over of [false, true]) {
   assert.deepEqual(real.calls, [false, true], "and passed straight through afterwards");
 }
 
+// A headless dsh answers one task and never restarts: its Claude is a child that ends with it, not a
+// keeper each run would leave behind.
+for (const headless of [false, true]) {
+  const adapter = new ClaudeCodeAdapter(
+    fakePluginContext({
+      on() {},
+      logger: { info() {}, warn() {} },
+      agents: { get: () => undefined },
+      sessions: { get: () => fakeSession({ header: { cwd: tmpdir() } }) },
+      services: headless ? { headlessStartup: {} } : {},
+    }),
+    Config({}),
+  );
+
+  const { spec } = await adapter.prepare(userTurn("s1", "hi", { model: "sonnet" }));
+  const kept = process.platform === "win32" ? "node" : undefined;
+  assert.equal(spec.child, headless ? "node" : kept, `headless ${headless}`);
+}
+
+/** Whether a process running `script` with `mode` ends by itself within `ms` of saying it is ready. */
+const endsItself = async (script: string, mode: string, ms: number) => {
+  const parent = spawn(process.execPath, [script, mode], {
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+
+  const exited = once(parent, "exit");
+  await once(parent.stdout, "data");
+  const ended = await Promise.race([exited.then(() => true), sleep(ms, false)]);
+
+  if (!ended) {
+    parent.kill();
+    await exited;
+  }
+
+  return ended;
+};
+
+/** The import specifier of a source file, for a script written to a temporary folder. */
+const sourceUrl = (...path: Array<string>) =>
+  JSON.stringify(pathToFileURL(join(import.meta.dirname, "..", ...path)).href);
+
+// The waits that follow an adoption or a reload go on for a minute or more. None may keep a headless
+// dsh open after its answer.
+{
+  const dir = mkdtempSync(join(tmpdir(), "omc-waits-"));
+  const script = join(dir, "waits.ts");
+  writeFileSync(
+    script,
+    `import { ClaudeCodeAdapter } from ${sourceUrl("adapter", "class.ts")};
+import { Config } from ${sourceUrl("adapter", "config.ts")};
+import { fakeClaudeProcess, fakePluginContext } from ${sourceUrl("test-context.ts")};
+const ctx = fakePluginContext({ on() {}, sessions: { get: () => undefined }, agents: { get: () => undefined } });
+const adapter = new ClaudeCodeAdapter(ctx, Config({}));
+adapter.mcp = { base: "http://127.0.0.1:1", key: "k", via: "loopback", toolsFor: () => undefined, openCalls: () => 0 };
+const proc = fakeClaudeProcess({ alive: true, busy: false, hasTurnOutput: () => false });
+const HOUR = 3_600_000;
+const waits = {
+  reconnect: () => adapter.reconnectBridge(proc, "s1", HOUR),
+  drain: () => adapter.drainAdopted(proc, "s1", HOUR),
+  reload: () => adapter.resumeAfterReload("s1", HOUR),
+  control: () => new Promise((done) => setTimeout(done, HOUR)),
+};
+void waits[process.argv[2]]();
+console.log("ready");
+`,
+  );
+
+  const ended = await Promise.all([
+    endsItself(script, "reconnect", 10_000),
+    endsItself(script, "drain", 10_000),
+    endsItself(script, "reload", 10_000),
+    endsItself(script, "control", 2000),
+  ]);
+
+  assert.deepEqual(ended, [true, true, true, false], "reconnect, drain, reload, and a held timer");
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+}
+
 // A real child: the process that let go of it ends by itself, and one that did not stays.
 {
   const dir = mkdtempSync(join(tmpdir(), "omc-exit-"));
   const script = join(dir, "parent.ts");
-  const processModule = pathToFileURL(join(import.meta.dirname, "..", "process.ts")).href;
   // The child ends at the end of its stdin, as Claude Code does, so nothing outlives the test.
   const child = `process.stdin.resume(); process.stdin.on("end", () => process.exit(0));`;
   writeFileSync(
     script,
-    `import { nodeSpawner } from ${JSON.stringify(processModule)};
+    `import { nodeSpawner } from ${sourceUrl("process.ts")};
 const h = nodeSpawner(process.execPath, ["-e", ${JSON.stringify(child)}], ${JSON.stringify(dir)});
 h.stdout.on("data", () => {});
 h.stderr.on("data", () => {});
@@ -251,25 +335,11 @@ console.log("ready");
 `,
   );
 
-  /** Whether the parent ended by itself within `ms` of saying it was ready. */
-  const endsItself = async (mode: string, ms: number) => {
-    const parent = spawn(process.execPath, [script, mode], {
-      stdio: ["ignore", "pipe", "inherit"],
-    });
+  const [letGo, held] = await Promise.all([
+    endsItself(script, "let-go", 10_000),
+    endsItself(script, "hold", 2000),
+  ]);
 
-    const exited = once(parent, "exit");
-    await once(parent.stdout, "data");
-    const ended = await Promise.race([exited.then(() => true), sleep(ms, false)]);
-
-    if (!ended) {
-      parent.kill();
-      await exited;
-    }
-
-    return ended;
-  };
-
-  const [letGo, held] = await Promise.all([endsItself("let-go", 10_000), endsItself("hold", 2000)]);
   assert.equal(held, false, "a child it still holds keeps the process open");
   assert.equal(letGo, true, "one it let go of does not");
   rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });

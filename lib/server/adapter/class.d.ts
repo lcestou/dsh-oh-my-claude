@@ -1692,7 +1692,7 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** The function that spawns a session's claude: over SSH for an ssh box, over SSH on the box for a remote-workspace cwd, else the local seam or node spawner with this box's login. `child` picks the seam or node; a one-shot with no session passes none and gets the seam only under `spawn: dsh` in the config, as before the switch existed. */
     spawner(firstParty?: boolean, child?: "node" | "dsh", window?: number, routed?: boolean, isolate?: boolean, instructionEnv?: Readonly<Record<string, string>>): Spawner;
     /** Let this instance's live processes keep dsh running, or not. Has no effect on a hold on an SSH
-     *  box, which reconnects on its own. */
+     *  box, which reconnects on its own; a headless dsh starts none (`spawnModeFor`). */
     private holdProcesses;
     /** Whether this instance's scope is gone and no other one took its place, so nothing would let go
      *  of a process registered now. */

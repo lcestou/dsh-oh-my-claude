@@ -8,7 +8,7 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Fixed
 
-- `dsh --profile headless` ends right after its answer. An idle Claude process kept it open until the idle limit ended Claude, 30 minutes by default, so a script waiting for dsh hung. A Claude on an SSH box in keeper mode still keeps it open.
+- `dsh --profile headless` ends right after its answer, and Claude ends with it. An idle Claude process kept it open until the idle limit ended Claude, 30 minutes by default, so a script waiting for dsh hung. A headless run now starts Claude as its own child whatever the "Keep Claude running across dsh restarts" switch says, on SSH boxes too. Thanks to @magalz (#464).
 
 ## [1.8.3] - 2026-12-28
 

@@ -3179,7 +3179,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // running process on its session's next turn, never during one. The switch lives in the
     // default instance's hints file, which the Settings route writes, so a second instance (an SSH
     // box, a second login) reads that file too; `readHints` caches by mtime.
-    const spawnMode = spawnModeFor(this.spawnSetting, hints[KEEPER_OFF] === true, process.platform);
+    const spawnMode = spawnModeFor(
+      this.spawnSetting,
+      hints[KEEPER_OFF] === true,
+      process.platform,
+      this.ctx.get?.("headlessStartup") !== undefined,
+    );
 
     if (spawnMode !== "keeper") {
       spec.child = spawnMode;
@@ -8163,7 +8168,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     let early = 0;
 
     for (let i = 0; i < tries && proc.alive; i++) {
-      await sleep(everyMs);
+      await sleep(everyMs, undefined, { ref: false });
 
       if (!this.sessionController && early < tries * 4) {
         early++;
@@ -8210,7 +8215,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     tries = RELOAD_RESUME_TRIES,
   ): Promise<void> {
     for (let i = 0; i < tries; i++) {
-      await sleep(everyMs);
+      await sleep(everyMs, undefined, { ref: false });
       const next = mountedInstance(this.providerId);
 
       if (!next || next === this || !next.scopeActive()) {
@@ -8329,7 +8334,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
 
     for (let i = 0; i < attempts && proc.alive && proc.bridgeStale; i++) {
       if (i > 0) {
-        await sleep(retryMs);
+        await sleep(retryMs, undefined, { ref: false });
       }
 
       if (!proc.alive || !proc.bridgeStale) {
@@ -8466,7 +8471,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   }
 
   /** Let this instance's live processes keep dsh running, or not. Has no effect on a hold on an SSH
-   *  box, which reconnects on its own. */
+   *  box, which reconnects on its own; a headless dsh starts none (`spawnModeFor`). */
   private holdProcesses(on: boolean) {
     for (const [key, proc] of this.processes) {
       if (key.startsWith(`${this.providerId}:`)) {
