@@ -662,8 +662,6 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** The config's `spawn` before `localConfig`, which turns a Windows `keeper` into `node`: the
    *  switch has to tell the pasted default from a real choice. */
   spawnSetting?: SpawnSetting;
-  /** Whether this dsh is a headless one, which answers one task and ends. */
-  private headless = false;
   /** Sessions whose live keeper or hold belongs to the other dsh on this box, found at adoption;
    *  the boot nudge leaves them to that dsh. */
   foreignSessions = new Set<string>();
@@ -2718,6 +2716,10 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     options: PromptOptions,
     { forceFresh = false }: { forceFresh?: boolean } = {},
   ): Promise<TurnPrep> {
+    // Read before the first wait: the service goes away while a headless dsh shuts down, and a turn
+    // still preparing then would start a keeper.
+    const headless = this.ctx.get?.("headlessStartup") !== undefined;
+
     // Title/compaction one-shots run from a scratch dir so their transcripts never show up in a
     // workspace's Claude Code session list.
     const cwd = options.purpose
@@ -3181,15 +3183,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // running process on its session's next turn, never during one. The switch lives in the
     // default instance's hints file, which the Settings route writes, so a second instance (an SSH
     // box, a second login) reads that file too; `readHints` caches by mtime.
-    // Remembered once seen: the service goes away while a headless dsh shuts down, and a turn still
-    // preparing then would start a keeper.
-    this.headless ||= this.ctx.get?.("headlessStartup") !== undefined;
-
     const spawnMode = spawnModeFor(
       this.spawnSetting,
       hints[KEEPER_OFF] === true,
       process.platform,
-      this.headless,
+      headless,
     );
 
     if (spawnMode !== "keeper") {

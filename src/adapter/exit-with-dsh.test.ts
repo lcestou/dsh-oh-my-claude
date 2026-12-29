@@ -256,14 +256,12 @@ for (const headless of [false, true]) {
     Config({}),
   );
 
-  const { spec } = await adapter.prepare(userTurn("s1", "hi", { model: "sonnet" }));
+  const preparing = adapter.prepare(userTurn("s1", "hi", { model: "sonnet" }));
+  // The service goes first when a headless dsh shuts down; a turn still preparing starts no keeper.
+  delete services.headlessStartup;
+  const { spec } = await preparing;
   const kept = process.platform === "win32" ? "node" : undefined;
   assert.equal(spec.child, headless ? "node" : kept, `headless ${headless}`);
-
-  // The service goes first when a headless dsh shuts down.
-  delete services.headlessStartup;
-  const late = await adapter.prepare(userTurn("s1", "hi", { model: "sonnet" }));
-  assert.equal(late.spec.child, spec.child, "a turn still preparing then starts no keeper");
 }
 
 /** Whether a process running `script` with `mode` ends by itself within `ms` of saying it is ready. */

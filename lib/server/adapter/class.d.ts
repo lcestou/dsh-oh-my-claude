@@ -62,8 +62,6 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     /** The config's `spawn` before `localConfig`, which turns a Windows `keeper` into `node`: the
      *  switch has to tell the pasted default from a real choice. */
     spawnSetting?: SpawnSetting;
-    /** Whether this dsh is a headless one, which answers one task and ends. */
-    private headless;
     /** Sessions whose live keeper or hold belongs to the other dsh on this box, found at adoption;
      *  the boot nudge leaves them to that dsh. */
     foreignSessions: Set<string>;
