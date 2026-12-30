@@ -34,9 +34,10 @@ export declare function configuredSpawn(configured: SpawnSetting | undefined): "
  * a node child when no seam is mounted). Windows has no unix socket or systemd-run, so on becomes a
  * node child there. Wrong for someone who wrote `spawn: keeper` to pin the keeper against the
  * switch: the switch still turns it off, since that line is indistinguishable from the pasted
- * default.
+ * default. A headless dsh (`oneShot`) answers one task and never restarts, so on is a node child
+ * there too: each run would leave a keeper, and the next run's adoption restarts its orphan wait.
  */
-export declare function spawnModeFor(configured: SpawnSetting | undefined, keeperOff: boolean, platform: NodeJS.Platform): SpawnSetting;
+export declare function spawnModeFor(configured: SpawnSetting | undefined, keeperOff: boolean, platform: NodeJS.Platform, oneShot?: boolean): SpawnSetting;
 /**
  * True when a live process's spec key differs from the next turn's only in spawn mode (the switch
  * flipped since it started). Such a process is kept for a turn that drains output it already holds

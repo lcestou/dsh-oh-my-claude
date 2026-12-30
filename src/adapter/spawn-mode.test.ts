@@ -36,6 +36,10 @@ assert.equal(spawnModeFor("keeper", false, "win32"), "node", "not even when conf
 
 assert.equal(spawnModeFor(undefined, true, "win32"), "dsh", "off is the seam on Windows too");
 
+assert.equal(spawnModeFor("keeper", false, "linux", true), "node", "no keeper in a headless dsh");
+
+assert.equal(spawnModeFor(undefined, true, "linux", true), "dsh", "where off stays the seam");
+
 assert.equal(configuredSpawn("keeper"), null, "keeper is the default, not a lock");
 
 assert.equal(configuredSpawn(undefined), null);

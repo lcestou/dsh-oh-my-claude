@@ -101,6 +101,9 @@ export interface SubprocessHandle {
     /** True while the child is still being started: it has read nothing, and `terminate` calls the
      *  start off. Absent on a handle that is there at once. */
     starting?(): boolean;
+    /** Whether this child, while it runs, keeps dsh's own process from ending. It does until told
+     *  otherwise. Absent on a handle whose child is dsh's to end. */
+    holdOpen?(on: boolean): void;
 }
 /** One line of the CLI's stream-json stdout, in the shapes this plugin reads. */
 export type ClaudeEvent = {
@@ -1366,6 +1369,8 @@ export declare class ClaudeProcess {
     private release;
     /** Whether the child is still being started: Claude has read nothing yet. */
     get starting(): boolean;
+    /** Let the child keep dsh's own process running, or not; the child itself goes on either way. */
+    holdOpen(on: boolean): void;
     /** Terminate the child while it is alive, so killing an already-dead process is a no-op. */
     kill(): void;
     /** Resolves once the CLI says it has the line `uuid`, which it does within milliseconds, or after

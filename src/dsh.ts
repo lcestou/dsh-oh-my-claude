@@ -555,6 +555,9 @@ export interface OptionalServices {
   /** Mirrors: @deepseek-ai/dsh-app-boot `ProfileContext`, narrowed to its directory. dsh provides it
    *  on the host before any plugin loads (profile-boot, 0.2.2-rc.1), so it is there at `apply`. */
   profileContext: { readonly dir: string };
+  /** Mirrors: @deepseek-ai/dsh-headless/startup `HeadlessStartupValues`. Present only in a dsh that
+   *  answers one task and ends. The plugin reads presence only. */
+  headlessStartup: object;
   /** Mirrors: the launcher's readiness signal (`dsh/profile-boot`), which commits once every plugin
    *  has mounted. dsh-api-gateway admits no page's WebSocket before it. A listener added after the
    *  commit runs inside the call. Absent under a launcher that provides none. */
