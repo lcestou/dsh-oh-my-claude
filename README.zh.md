@@ -61,7 +61,7 @@
 
 ## 安装
 
-需要 Claude Code CLI 在 `PATH` 上并已登录（`claude --version` 能运行，打开 `claude` 不会要求登录），以及 dsh 0.3（0.3.0-alpha.1 或更新版本）。dsh 0.2.3 请安装 1.7.6（`dsh-oh-my-claude@dsh-0.2.3`）；dsh 0.2.2-alpha.2 至 0.2.3-alpha.2 请安装 1.7.1（`dsh-oh-my-claude@1.7.1`）；dsh 0.2.0 或 0.2.1 请安装 1.5.14（`dsh-oh-my-claude@dsh-0.2.1`）；dsh 0.1.x 请按下方兼容性表格安装对应的 npm 标签。使用 `dsh web` 时，`PATH` 上还需要 `pnpm`（`npm install -g pnpm`），dsh 用它安装插件；DSH Desktop 自带 pnpm。别的都不需要：没有 API key，没有 Node 构建步骤。
+需要 Claude Code CLI 在 `PATH` 上并已登录（`claude --version` 能运行，打开 `claude` 不会要求登录），以及 dsh 0.3 或 0.4（0.3.0-alpha.1 或更新版本）。dsh 0.2.3 请安装 1.7.6（`dsh-oh-my-claude@dsh-0.2.3`）；dsh 0.2.2-alpha.2 至 0.2.3-alpha.2 请安装 1.7.1（`dsh-oh-my-claude@1.7.1`）；dsh 0.2.0 或 0.2.1 请安装 1.5.14（`dsh-oh-my-claude@dsh-0.2.1`）；dsh 0.1.x 请按下方兼容性表格安装对应的 npm 标签。使用 `dsh web` 时，`PATH` 上还需要 `pnpm`（`npm install -g pnpm`），dsh 用它安装插件；DSH Desktop 自带 pnpm。别的都不需要：没有 API key，没有 Node 构建步骤。
 
 新装的 dsh 会先请你登录 DeepSeek 或添加 API key。关掉那个窗口即可：Claude 两样都不需要。
 
@@ -102,7 +102,8 @@ dsh 只发布预发行版，客户端 API 也会在版本之间变动，所以�
 
 | 插件 | 可运行于 dsh | 测试于 dsh | npm 标签 |
 | --- | --- | --- | --- |
-| 1.8.3 | 0.3.0-alpha.1 至 0.4.0-rc.1 | 0.4.0-rc.1 | `latest` |
+| 1.9.0 | 0.3.0-alpha.1 至 0.4.1-alpha.1 | 0.4.1-alpha.1 | `latest` |
+| 1.8.3 | 0.3.0-alpha.1 至 0.4.0-rc.1 | 0.4.0-rc.1 | `dsh-0.4.0` |
 | 1.7.6 | 0.2.3-alpha.3 至 0.2.3-alpha.4 | 0.2.3-alpha.4 | `dsh-0.2.3` |
 | 1.7.1 | 0.2.2-alpha.2 至 0.2.3-alpha.2 | 0.2.3-alpha.2 | 无，请安装 `dsh-oh-my-claude@1.7.1` |
 | 1.6.10 | 0.2.2-alpha.2 至 0.2.2-rc.5 | 0.2.2-rc.5 | `dsh-0.2.2` |
