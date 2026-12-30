@@ -11,6 +11,8 @@ import { useViewRead } from "./view-read.js";
 import { ConfirmButton } from "./tune.js";
 import { boxProviderId } from "../accounts.js";
 import { BoxFolders } from "./box-folders.js";
+import { GIT_BASH_COMMAND } from "../box-platform.js";
+import { BoxShellNote, BoxShellSelect } from "./box-shell.js";
 import type { FolderChange } from "./box-folders.js";
 import type { FolderRule } from "../box-folders.js";
 import { BoxColourSwatch, useBoxColours } from "./box-colour-swatch.js";
@@ -265,7 +267,7 @@ interface RuntimeStatus {
   host?: string;
   configDir?: string;
   error?: string;
-  /** This box's OS (`process.platform`), for the install command it needs. */
+  /** The computer's OS as `process.platform` names it; an SSH box says it only when it is Windows. */
   platform?: string;
   /** The CLI is missing or cannot start (an npm install with no `node` on dsh's PATH). */
   problem?: { kind: string; detail?: string };
@@ -1618,13 +1620,15 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
               : []),
           ]}
           note={
-            (!me.binary || me.problem?.kind === "broken") && (
+            !me.binary || me.problem?.kind === "broken" ? (
               <>
                 {me.problem?.kind === "broken"
                   ? t("main.boxes.brokenNote", { detail: me.problem.detail ?? "" })
                   : t("main.boxes.installNote")}{" "}
                 <CopyCommand command={installCommand(me.platform)} id="omc-install-command" />
               </>
+            ) : (
+              me.platform === "win32" && <BoxShellNote />
             )
           }
           actions={
@@ -1651,6 +1655,7 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
                   onAct={() => signOut("ssh-boxes", { host: "" }, t("main.sessions.thisBox"))}
                 />
               )}
+              <BoxShellSelect name={t("main.sessions.thisBox")} windows={me.platform === "win32"} />
               {me.binary && (
                 <BoxUpdateButton
                   host=""
@@ -1727,7 +1732,21 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
             kind={`${b.via ?? "ssh"} · ${b.host}`}
             tone={!st ? "faint" : up && st.loggedIn ? "ok" : "err"}
             facts={facts}
-            note={down ? st.reach?.hint.replaceAll("<host>", b.host) : undefined}
+            note={
+              down ? (
+                <>
+                  {st.reach?.hint.replaceAll("<host>", b.host)}{" "}
+                  {st.reach?.stage === "git-bash" && (
+                    <CopyCommand
+                      command={GIT_BASH_COMMAND}
+                      id={`omc-git-bash-${boxProviderId(b.name)}`}
+                    />
+                  )}
+                </>
+              ) : (
+                st?.platform === "win32" && <BoxShellNote host={b.host} />
+              )
+            }
             below={
               foldersOpen && (
                 <BoxFolders
@@ -1774,6 +1793,7 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
                 >
                   {t("boxFolders.button")}
                 </button>
+                <BoxShellSelect host={b.host} name={b.name} windows={st?.platform === "win32"} />
                 {up && st.binary && (
                   <BoxUpdateButton host={b.host} label={b.name} disabled={busy} onDone={refresh} />
                 )}
@@ -2304,6 +2324,8 @@ const reachLabel = (stage: string): string => {
       return t("main.boxes.reachPolicy");
     case "shell":
       return t("main.boxes.reachShell");
+    case "git-bash":
+      return t("main.boxes.reachGitBash");
     case "no-cli":
       return t("main.boxes.noClaude");
     default:
@@ -2319,6 +2341,8 @@ interface SshProbeEntry {
     binary?: string;
     version?: string;
     reach?: { stage: string; hint: string; detail: string };
+    /** Present only when the box is a Windows PC. */
+    platform?: string;
     loggedIn?: boolean;
     /** Claude processes still running for the box on a login they loaded at start. */
     running?: number;

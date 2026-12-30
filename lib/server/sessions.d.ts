@@ -256,7 +256,8 @@ export interface RuntimeStatus {
     reach?: Reach;
     /** This box's CLI is not installed or cannot start (`cliProblem`). */
     problem?: CliProblem;
-    /** This box's OS, so the Boxes row offers the install command it needs. This box only. */
+    /** This box's OS, so the Boxes row offers the install command it needs and the Shell choice. An
+     *  SSH box has it only when it is a Windows PC. */
     platform?: NodeJS.Platform;
     /** A newer plugin release on npm, and the command that installs it, or the dsh it needs when
      *  this box's dsh is older (then no `update`). DSH Desktop gets `latest` alone: its CLI has no
@@ -471,6 +472,12 @@ export declare function aliasNamesIn(env: Record<string, string | undefined>, su
  * ask "do the settings route Claude Code somewhere", and no answer is "no".
  */
 export declare function settingsEnvAt(userPath: string, cwd: string | null): Promise<SettingsEnv>;
+/** The same for an SSH box, whose user settings are the file `userPath`. A Windows box may name a
+ *  drive path (`C:\\notes`); it comes back with forward slashes, which Git Bash there takes and this
+ *  computer's path functions split on. */
+export declare function boxMemoryDirSet(texts: ReadonlyArray<{
+    text: string;
+}>, home: () => string | Promise<string>, userPath: string): Promise<string | undefined>;
 /**
  * The folder Claude Code on this computer keeps a workspace's auto memory in, or undefined when the
  * person turned auto memory off, by `autoMemoryEnabled` or `CLAUDE_CODE_DISABLE_AUTO_MEMORY`.
@@ -530,6 +537,9 @@ export declare const withoutSubagents: <T extends {
 export interface OwnedSession {
     id: string;
     archived: boolean;
+    /** The folder dsh keeps the session under. A box session's is on this computer, while its
+     *  transcript names the folder on the box. */
+    cwd?: string;
     /** A dsh subagent run: it lives inside its parent conversation and cannot be opened standalone. */
     subagent?: boolean;
 }

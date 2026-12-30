@@ -579,8 +579,8 @@ try {
   ];
 
   const map = dshSessionsFor(headers, "/w", (id) => `c-${id}`, new Set(["d2"]));
-  assert.deepEqual(map.get("c-d1"), { id: "d1", archived: false });
-  assert.deepEqual(map.get("d2"), { id: "d2", archived: true });
+  assert.deepEqual(map.get("c-d1"), { id: "d1", archived: false, cwd: "/w" });
+  assert.deepEqual(map.get("d2"), { id: "d2", archived: true, cwd: "/w" });
   assert.equal(map.get("c-d2"), map.get("d2"));
   assert.equal(map.has("c-d3"), false);
   assert.equal(dshSessionsFor(headers, null, (id) => `c-${id}`).has("c-d3"), true, "null = all");

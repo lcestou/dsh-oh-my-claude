@@ -18,7 +18,7 @@ export type BoxRunner = (host: string, script: string) => Promise<string | undef
  * variables, the user's settings.json, the managed file. Each part ends with a mark, so a
  * missing file is an empty part and a cut-off answer has too few marks to be read.
  */
-export declare const boxEnvScript: (host: string) => string;
+export declare const boxEnvScript: () => string;
 /** The script that asks `baseUrl` the first-party question from the box: no key, headers kept. */
 export declare const boxProbeScript: (baseUrl: string) => string;
 /**

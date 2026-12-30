@@ -211,6 +211,7 @@ export const en = {
   "main.boxes.reachAuth": "key refused",
   "main.boxes.reachPolicy": "tailnet policy",
   "main.boxes.reachShell": "shell error",
+  "main.boxes.reachGitBash": "needs Git Bash",
   // Usage + context meter (imperative DOM builders)
   "main.usage.resetsNow": "resets now",
   "main.usage.resetsInH": "resets in {h} h {m} min",
@@ -949,6 +950,7 @@ export const zh = {
   "main.boxes.reachAuth": "密钥被拒绝",
   "main.boxes.reachPolicy": "tailnet 策略",
   "main.boxes.reachShell": "shell 错误",
+  "main.boxes.reachGitBash": "需要 Git Bash",
   "main.usage.resetsNow": "立即重置",
   "main.usage.resetsInH": "{h} 小时 {m} 分钟后重置",
   "main.usage.resetsInM": "{m} 分钟后重置",

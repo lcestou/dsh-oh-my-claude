@@ -32,6 +32,10 @@ import { tempDir } from "./test-tmp.js";
   assert.equal(managedDir({}, "darwin"), "/Library/Application Support/ClaudeCode");
   assert.equal(managedDir({}, "linux"), "/etc/claude-code");
   assert.equal(managedDir({ sshHost: "box" }, "win32"), "/etc/claude-code");
+  assert.equal(
+    managedDir({ sshHost: "box" }, "linux", "/c/Users/me/.claude"),
+    "/c/Program Files/ClaudeCode",
+  );
 }
 
 // What counts as an `@` import, and what the CLI would leave alone.

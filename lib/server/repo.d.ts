@@ -40,7 +40,7 @@ export declare function projectLevels(box: FsBox, cwd: string, home?: string): P
 export declare function localSettingsRoot(box: FsBox, cwd: string, platform?: string, home?: string): Promise<string>;
 /**
  * A directory as the CLI spells it for a key in `.claude.json`'s `projects`: forward slashes on a
- * Windows host, where the CLI rewrites the backslashes, and unchanged everywhere else, including
- * for a path on an SSH box.
+ * Windows host, where the CLI rewrites the backslashes, with the drive letter on a Windows box
+ * (`cliPath`), and unchanged everywhere else. `claudeJson` is that `.claude.json`'s path.
  */
-export declare const projectKey: (box: FsBox, dir: string, platform?: string) => string;
+export declare function projectKey(box: FsBox, dir: string, platform?: string, claudeJson?: string): string;

@@ -19,6 +19,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { FetchLike, RouteHost } from "./sessions.js";
 import {
+  boxMemoryDirSet,
   dshSessionsFor,
   failureText,
   openTranscriptOnce,
@@ -1684,8 +1685,32 @@ const responder = async (handler: () => RouteHandler | undefined) => {
     new Set(["s-new"]),
   );
 
-  assert.deepEqual(owned.get("s-new"), { id: "s-new", archived: true }, "snapshot shape is read");
-  assert.deepEqual(owned.get("s-old"), { id: "s-old", archived: false }, "bare header still read");
+  assert.deepEqual(
+    owned.get("s-new"),
+    { id: "s-new", archived: true, cwd: "/w" },
+    "snapshot shape is read",
+  );
+  assert.deepEqual(
+    owned.get("s-old"),
+    { id: "s-old", archived: false, cwd: "/w" },
+    "bare header still read",
+  );
+}
+
+// `autoMemoryDirectory` on an SSH box: a drive path counts on a Windows box only, where refusing it
+// would show and edit the default folder instead of the one Claude reads there.
+{
+  const on = (dir: string, home: string) =>
+    boxMemoryDirSet(
+      [{ text: JSON.stringify({ autoMemoryDirectory: dir }) }],
+      () => home,
+      `${home}/.claude/settings.json`,
+    );
+
+  assert.equal(await on(String.raw`C:\notes\mem`, "/c/Users/me"), "C:/notes/mem");
+  assert.equal(await on(String.raw`~\notes\mem`, "/c/Users/me"), "/c/Users/me/notes/mem");
+  assert.equal(await on("~/notes", "/home/me"), "/home/me/notes");
+  assert.equal(await on(String.raw`C:\notes`, "/home/me"), undefined);
 }
 
 // dshSessionsFor flags a subagent-origin session so the archive can drop it: dsh cannot open one
@@ -1713,7 +1738,7 @@ const responder = async (handler: () => RouteHandler | undefined) => {
       { id: "b", dsh: owned.get("sub") },
       { id: "c" },
     ]),
-    [{ id: "a", dsh: { id: "top", archived: false } }, { id: "c" }],
+    [{ id: "a", dsh: { id: "top", archived: false, cwd: "/w" } }, { id: "c" }],
   );
 }
 
@@ -2057,7 +2082,8 @@ const responder = async (handler: () => RouteHandler | undefined) => {
 
   // Run by whatever runtime runs this suite; a box runs it under node. The script sticks to the
   // CommonJS subset both accept, which is the point of checking it here rather than over ssh.
-  const out = execFileSync(process.execPath, ["-e", SSH_TRANSCRIPT_LISTER], {
+  const out = execFileSync(process.execPath, ["-"], {
+    input: SSH_TRANSCRIPT_LISTER,
     env: { ...process.env, HOME: home },
     maxBuffer: 1 << 24,
   }).toString();
@@ -2282,11 +2308,20 @@ const responder = async (handler: () => RouteHandler | undefined) => {
   const idsOnDisk = async () =>
     (await readRemoteWorkspaces(remoteWorkspacesPath)).map((w) => w.workspaceId);
 
+  const hintsPath = join(tmp, "hints.json");
+  await writeFile(hintsPath, JSON.stringify({ "claudeShell:hosta": 1, "claudeShell:hostb": 2 }));
+
   // Box B goes: wb1 leaves with it, wb2's delete throws so wb2 stays whole, wa is another box's.
   let r = await respond("PUT", "/dsh-oh-my-claude/ssh-boxes", JSON.stringify({ boxes: [boxA] }));
   assert.equal(r.status, 200, "the box list is saved even when one workspace would not go");
   assert.deepEqual(r.body.boxes, [boxA]);
   assert.deepEqual(deleted, ["wb1", "wb2"], "only the removed box's workspaces are deleted in dsh");
+  assert.deepEqual(
+    JSON.parse(await readFile(hintsPath, "utf8")),
+    { "claudeShell:hosta": 1 },
+    "a box added later at that host starts on Automatic",
+  );
+  await rm(hintsPath);
   assert.deepEqual(await idsOnDisk(), ["wa", "wb2"], "a row whose delete failed stays in the file");
   await assert.rejects(access(dirOf("wb1")), "the removed workspace's placeholder is gone");
   await access(dirOf("wb2"));

@@ -548,6 +548,8 @@ import type {
 import { CONTINUATIONS, startQueuedNotice, subagentLinkOf } from "./wake-subagent.js";
 import type { SubagentLink } from "./wake-subagent.js";
 import { mcpAllowSettings, mcpPluginIds, withPluginsOff } from "./mcp-allow.js";
+import { cliPath } from "../box-platform.js";
+import { shellChoiceOf, shellFor, shellKey } from "../shell-choice.js";
 import { subagentIdleMs, subagentLimitsFrom } from "../subagent-hints.js";
 import { loadState } from "./load.js";
 import type { LoadSource } from "./load.js";
@@ -751,6 +753,8 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** Holds local spawns while the box is short of memory. Shared by every adapter in this dsh
    *  (each account is one), since they all spawn into the same memory. */
   memoryGate: MemoryGate = localSpawnGate;
+  /** The OS dsh runs on; a test sets it. */
+  platform: NodeJS.Platform = process.platform;
   /** The model last written to workspace-models.json per cwd, so a turn on the same model writes
    *  nothing. Shared by every mount, as the file is: one that knew only its own writes took another
    *  mount's for its own. The same for the sizes below. */
@@ -3001,6 +3005,15 @@ export class ClaudeCodeAdapter extends LlmAdapter {
           }
         : undefined;
 
+    // The Shell choice of the computer this turn runs on, Windows only: elsewhere "PowerShell only"
+    // would leave Claude with no shell.
+    const onWindows = targetHost ? cli.windows : this.platform === "win32";
+
+    const shell =
+      options.purpose || !onWindows
+        ? undefined
+        : shellFor(shellChoiceOf(hints[shellKey(targetHost)]), engineConfig);
+
     // Side calls (title, compaction) carry no card and no workspace of their own, so they measure
     // nothing; leaving `sizes` undefined is what keeps them out of the store. The guidance also
     // rides on `--append-system-prompt`, so a CLI without that flag sends none of it and the row
@@ -3013,7 +3026,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       ? undefined
       : {
           ...contextSizes(turns, copies),
-          tools: toolsSent ? dshToolsGuidance(mcpBridge.tools, cfg.builtinTools).length : 0,
+          tools: toolsSent ? dshToolsGuidance(mcpBridge.tools, cfg.builtinTools, shell).length : 0,
         };
 
     // The test gate: a local workspace with the gate on in Settings, on a session's own turn. The
@@ -3081,6 +3094,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       testGate,
       mcpAllow,
       untrusted,
+      shell,
     });
 
     // Spec = what a running process was spawned with. `resuming` is deliberately left out: it flips
@@ -3133,6 +3147,11 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       spec.untrusted = true;
     }
 
+    // So are its tools and its prompt: another choice replaces the process on the next turn.
+    if (shell) {
+      spec.shell = shell;
+    }
+
     // The servers and plugins a process loads are fixed at spawn too: a changed list replaces it.
     if (mcpAllow) {
       spec.mcpAllow = createHash("sha256")
@@ -3182,11 +3201,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // Keeper or child joins the spec the same way: a flip of the Settings switch replaces each
     // running process on its session's next turn, never during one. The switch lives in the
     // default instance's hints file, which the Settings route writes, so a second instance (an SSH
-    // box, a second login) reads that file too; `readHints` caches by mtime.
+    // box, a second login) reads that file too; `readHints` caches by mtime. A Windows box gets the
+    // plain child Windows gets here: its Git Bash has no `setsid` or `flock` for a hold.
     const spawnMode = spawnModeFor(
       this.spawnSetting,
       hints[KEEPER_OFF] === true,
-      process.platform,
+      cli.windows ? "win32" : this.platform,
       headless,
     );
 
@@ -6787,7 +6807,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** What the Settings switch shows beside its hint: the `spawn` key from the plugin config, which
    *  wins over the switch, and whether this platform runs a keeper. Fixed until dsh restarts. */
   spawnModeInfo(): SpawnModeInfo {
-    return { configured: configuredSpawn(this.spawnSetting), keeper: process.platform !== "win32" };
+    return { configured: configuredSpawn(this.spawnSetting), keeper: this.platform !== "win32" };
   }
 
   /** Turn terminal sync on or off for every mount. Off stops each mount's watchers and drops any
@@ -9037,7 +9057,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       const home = box.sshHost ? `${await homeAt(box)}/.claude` : this.claudeHome;
       const cwd = await farCwd(box, remoteCwdFor(box.sshHost ?? "", proc.cwd));
       const projects = `${home}/projects`;
-      const dir = await transcriptDirName(box, projects, projectDirName(cwd), [id]);
+      const dir = await transcriptDirName(box, projects, projectDirName(cliPath(home, cwd)), [id]);
       const path = `${projects}/${dir}/${id}.jsonl`;
       // One at a time: a dsh start asks for every session whose Claude still runs, at once.
       folded = await this.scheduleReads(() => foldScheduleCalls(box, path));
@@ -9132,7 +9152,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     const projects = `${home}/.claude/projects`;
-    const own = projectDirName(await farCwd(box, remoteCwdFor(host, cwd)));
+    const own = projectDirName(cliPath(projects, await farCwd(box, remoteCwdFor(host, cwd))));
     const dir = await transcriptDirName(box, projects, own, [id]);
 
     return { box, path: `${projects}/${dir}/${id}.jsonl` };

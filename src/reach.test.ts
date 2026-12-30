@@ -64,6 +64,19 @@ assert.equal(
   "the detail is ssh's last line",
 );
 
+// cmd and PowerShell fail the POSIX command, or print nothing for it: the hint names Git Bash.
+for (const code of [0, 1]) {
+  const r = classifyReach(code, "The system cannot find the path specified.", "", true);
+  assert.equal(r.stage, "git-bash");
+  assert.ok(r.hint.includes("Git for Windows"));
+}
+
+assert.equal(
+  classifyReach(255, "nobody@pc: Permission denied (publickey).", "", true).stage,
+  "auth",
+  "a login that failed comes first",
+);
+
 assert.equal(reachScript("claude"), "command -v 'claude' 2>/dev/null; true");
 
 assert.equal(reachScript("/opt/bin/claude"), "command -v '/opt/bin/claude' 2>/dev/null; true");
