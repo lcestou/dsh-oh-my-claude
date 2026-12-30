@@ -2057,7 +2057,8 @@ const responder = async (handler: () => RouteHandler | undefined) => {
 
   // Run by whatever runtime runs this suite; a box runs it under node. The script sticks to the
   // CommonJS subset both accept, which is the point of checking it here rather than over ssh.
-  const out = execFileSync(process.execPath, ["-e", SSH_TRANSCRIPT_LISTER], {
+  const out = execFileSync(process.execPath, ["-"], {
+    input: SSH_TRANSCRIPT_LISTER,
     env: { ...process.env, HOME: home },
     maxBuffer: 1 << 24,
   }).toString();

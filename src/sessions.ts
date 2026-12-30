@@ -1480,12 +1480,11 @@ async function listAllTranscripts(
   return lists.flat();
 }
 
-// A self-contained lister that runs on an SSH box over `node -e`: walk `~/.claude/projects`, peek the
-// head of each transcript (bounded to 256 KB so only metadata crosses the wire, never a whole pasted
-// image) and emit `TranscriptListItem[]` as JSON. That matches the shape `listTranscripts`
-// builds locally, so a box's rows read like this box's.
-// a box's rows read like this box's. Double quotes only, so `shq` wraps it in single quotes without
-// escaping. Node is present wherever `claude` runs, so no extra install; a box without it just errors.
+// A self-contained lister that runs on an SSH box, sent to `node -` on stdin: walk
+// `~/.claude/projects`, peek the head of each transcript (bounded to 256 KB so only metadata crosses
+// the wire, never a whole pasted image) and emit `TranscriptListItem[]` as JSON. That matches the
+// shape `listTranscripts` builds locally, so a box's rows read like this box's. Node is present
+// wherever `claude` runs, so no extra install; a box without it just errors.
 export const SSH_TRANSCRIPT_LISTER = `(function(){
 const fs=require("fs"),os=require("os"),p=require("path");
 const root=p.join(os.homedir(),".claude","projects");
@@ -1553,10 +1552,12 @@ async function sshTranscripts(
 ): Promise<{ ok: true; sessions: Array<TranscriptListItem> } | { ok: false; error: string }> {
   const r = await run(
     "ssh",
-    sshArgs(host, `node -e ${shq(SSH_TRANSCRIPT_LISTER)}`),
+    // On stdin, not `-e`: Windows halves a script's double backslashes on the way to node.
+    sshArgs(host, "node -"),
     undefined,
     undefined,
     15_000,
+    SSH_TRANSCRIPT_LISTER,
   );
 
   if (r.error) {
