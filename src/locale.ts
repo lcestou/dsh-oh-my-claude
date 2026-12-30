@@ -177,6 +177,7 @@ const EN = {
   apiKeyBilling:
     "⚠ Claude Code is using the ANTHROPIC_API_KEY from dsh's environment, so this session bills that key, not your Claude subscription. Unset it where dsh starts (its .env or service file) to use the login.",
   taskCompleted: "completed",
+  modelDefault: "Default ({model})",
   modelNeedsCliUpdate: "Newer than the installed Claude Code; update the CLI to unlock it.",
   keyRefused:
     "{host} refused the key Claude Code sent ({detail}). That key is set in a settings file's env, as a router or gateway does, and is not your Claude login, so logging in again will not help. Check that the router or gateway is running and is the one this address belongs to.",
@@ -512,6 +513,7 @@ const ZH = {
   apiKeyBilling:
     "⚠ Claude Code 正在使用 dsh 环境里的 ANTHROPIC_API_KEY，此会话按该密钥计费，而不是你的 Claude 订阅。在 dsh 启动处（.env 或服务文件）去掉该变量即可改用登录账号。",
   taskCompleted: "已完成",
+  modelDefault: "默认（{model}）",
   modelNeedsCliUpdate: "比已安装的 Claude Code 更新；更新 CLI 后即可使用。",
   keyRefused:
     "{host} 拒绝了 Claude Code 发送的密钥（{detail}）。该密钥来自某个设置文件的 env（由路由或网关写入），不是你的 Claude 登录，重新登录没有用。请确认路由或网关正在运行，并且这个地址确实属于它。",

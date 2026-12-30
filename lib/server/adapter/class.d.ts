@@ -1103,7 +1103,8 @@ export declare class ClaudeCodeAdapter extends LlmAdapter {
     relistCliModels(): Promise<void>;
     /** Seed from the last answer, unless a process has already answered this boot. */
     seedCliModels(): Promise<void>;
-    /** Get the current model catalog for advisor selection. */
+    /** The models the advisor and fallback lists offer: Claude's own, without the rows someone added
+     *  or the allowlist, but under the names a router gave the aliases, as the picker shows them. */
     getAdvisorModels(): Promise<Array<{
         id: string;
         name: string;

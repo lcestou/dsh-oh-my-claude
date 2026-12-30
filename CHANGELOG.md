@@ -11,6 +11,10 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 - Settings → Oh My Claude → Boxes has a Shell dropdown on each computer's row: Automatic, Bash only or PowerShell only. It picks the shell tool Claude keeps on that Windows PC, this one or an SSH box, and is greyed out on any other system. The default, Automatic, changes nothing. Thanks to @magalz (#465, #466).
 - A Windows PC works as an SSH box once its ssh starts Git Bash, with "Keep Claude running across dsh restarts" left on. A box that still answers with cmd or PowerShell now says so on its row, with the command that changes it.
 
+### Changed
+
+- The model picker names the model behind Default: "Default (Opus 5.6)" where it read "Default (recommended)", and "默认（Opus 5.6）" in Chinese. Behind a router that takes over one of Claude's model names, the old label stays. Thanks to @Ronnoc (#467).
+
 ### Fixed
 
 - The help under an SSH box that did not answer is in Chinese when dsh is.
