@@ -14,7 +14,8 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 ### Changed
 
 - Runs on dsh 0.4.1. The package's `engines.dsh` range is now `>=0.3.0-alpha.1 <0.5.0`; it stopped below 0.4.0, so dsh 0.4.1-alpha.1 skipped the plugin at start.
-- Settings → Oh My Claude names dsh's built-in session modes the way dsh 0.4.1 does: "Agent Mode" where it read "PTC mode" and "Legacy mode" where it read "Standard mode", in Chinese too.
+- Settings → Oh My Claude names dsh's built-in session modes the way dsh 0.4.1 does: "Agent Mode" where it read "PTC mode" and "Legacy mode" where it read "Standard mode", in Chinese too. dsh's Chat mode has its name there instead of `chat`.
+- On dsh 0.4.1, check which modes are ticked under "Claude as dsh's engine": dsh starts new sessions in Agent Mode where Standard or Creator was the default, and runs old Creator sessions as Legacy mode, so they follow those ticks.
 - The model picker names the model behind Default: "Default (Opus 5.6)" where it read "Default (recommended)", and "默认（Opus 5.6）" in Chinese. Behind a router that takes over one of Claude's model names, the old label stays. Thanks to @Ronnoc (#467).
 
 ### Fixed
