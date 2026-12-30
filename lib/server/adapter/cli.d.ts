@@ -5,6 +5,7 @@ import type { stopHookSettings } from "../test-gate.js";
 import type { RowsSupport } from "../rows-probe.js";
 import type { Config } from "./config.js";
 import type { LooseMessage } from "./prompt.js";
+import type { ShellChoice } from "../shell-choice.js";
 /** Claude permission mode for a dsh access mode, or undefined for one this table does not know. */
 export declare const modeForAccess: (accessMode: string) => string | undefined;
 /** dsh's access-mode switch arrives as text in the runtime-context injection; the last snapshot wins. */
@@ -40,10 +41,12 @@ export declare function denyCliFlag(command: string, host: string | undefined, f
 export type ExecLike = (cmd: string, args: Array<string>, opts: {
     timeout: number;
 }, cb: (err: Error | null, stdout: string | Buffer) => void) => void;
-/** The target binary's version and the flags its `--help` lists, probed once per binary. */
+/** The target binary's version, the flags its `--help` lists, and whether a box is a Windows PC (never
+ *  true without a host), probed once per binary. */
 export declare function probeCli(exec?: ExecLike, command?: string, host?: string): Promise<{
     flags: Set<string> | null;
     version: string;
+    windows: boolean;
 }>;
 /**
  * Checks if a CLI flag is supported. Returns true if flags are unknown
@@ -72,8 +75,11 @@ export declare const usesStdin: (flags: Set<string> | null | undefined) => boole
  * `builtins` is the CLI's `--tools` list. Once it is narrower than `default`, dsh's own tools stand
  * in for the missing ones, and the text says so: dsh's instructions name its tools bare (`bash`,
  * `read`), and the bridge can only offer them as `mcp__dsh__bash`, `mcp__dsh__read`.
+ *
+ * `shellChoice` is the computer's Shell choice as it applies to the session (`shellFor`): short
+ * commands stay on the shell it names.
  */
-export declare function dshToolsGuidance(tools?: ReadonlyArray<ToolSchema>, builtins?: ReadonlyArray<string>): string;
+export declare function dshToolsGuidance(tools?: ReadonlyArray<ToolSchema>, builtins?: ReadonlyArray<string>, shellChoice?: ShellChoice): string;
 /**
  * The argument list for one `claude -p` spawn: every flag this plugin sends, in one place.
  *
@@ -87,7 +93,7 @@ export declare function dshToolsGuidance(tools?: ReadonlyArray<ToolSchema>, buil
  * of its own, and never carries a permission mode, allowed tools, budget or resume. Everything
  * after that early return applies only to a real conversation turn.
  */
-export declare function buildArgs({ model, reasoningEffort, system, purpose, config, session, accessMode, flags, promptText, mcp, temporary, permissionMode, dshSystem, testGate, mcpAllow, untrusted, files, }: Pick<GenerateOptions<string>, "reasoningEffort" | "system" | "purpose"> & {
+export declare function buildArgs({ model, reasoningEffort, system, purpose, config, session, accessMode, flags, promptText, mcp, temporary, permissionMode, dshSystem, testGate, mcpAllow, untrusted, files, shell: chosenShell, }: Pick<GenerateOptions<string>, "reasoningEffort" | "system" | "purpose"> & {
     /** The run's folder is not trusted (`folderTrust`): its project settings are left out. */
     untrusted?: boolean;
     /** dsh's own system prompt (`dshSystemPrompt`), passed only under `systemPrompt: dsh`. It
@@ -95,6 +101,8 @@ export declare function buildArgs({ model, reasoningEffort, system, purpose, con
     dshSystem?: string | undefined;
     /** dsh's instruction files and the auto-memory index, for a session whose Claude loads neither. */
     files?: string;
+    /** The computer's Shell choice as it applies to this process (`shellFor`); a side call never gets it. */
+    shell?: ShellChoice | undefined;
     model: string | undefined;
     config: Schemastery.TypeT<typeof Config>;
     session?: {

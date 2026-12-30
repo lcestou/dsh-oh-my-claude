@@ -42,6 +42,11 @@ const sshRun: BoxRunner = (host, script) =>
 
 const MARK = "<<omc-box-route>>";
 
+/** Where the managed file is on a box of either kind; a box has one of the two at most. */
+const LINUX_MANAGED = managedDir({ sshHost: "box" });
+
+const WINDOWS_MANAGED = managedDir({ sshHost: "box" }, "", "/c/Users/me");
+
 /** The variables read out of the far shell's environment: the ones that route the CLI or size its
  *  window. By name, so a key exported there never crosses the wire. */
 const SHELL_VARS =
@@ -52,10 +57,10 @@ const SHELL_VARS =
  * variables, the user's settings.json, the managed file. Each part ends with a mark, so a
  * missing file is an empty part and a cut-off answer has too few marks to be read.
  */
-export const boxEnvScript = (host: string): string =>
+export const boxEnvScript = (): string =>
   `env | grep -E ${shq(SHELL_VARS)}; printf '\\n%s\\n' ${shq(MARK)}; ` +
   `cat "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" 2>/dev/null; printf '\\n%s\\n' ${shq(MARK)}; ` +
-  `cat ${shq(`${managedDir({ sshHost: host })}/managed-settings.json`)} 2>/dev/null; printf '\\n%s\\n' ${shq(MARK)}`;
+  `cat ${shq(`${LINUX_MANAGED}/managed-settings.json`)} ${shq(`${WINDOWS_MANAGED}/managed-settings.json`)} 2>/dev/null; printf '\\n%s\\n' ${shq(MARK)}`;
 
 /** The script that asks `baseUrl` the first-party question from the box: no key, headers kept. */
 export const boxProbeScript = (baseUrl: string): string =>
@@ -140,7 +145,7 @@ export async function askBoxRoute(
   host: string,
   run: BoxRunner = sshRun,
 ): Promise<BoxRoute | undefined> {
-  const read = parseBoxEnv((await run(host, boxEnvScript(host))) ?? "");
+  const read = parseBoxEnv((await run(host, boxEnvScript())) ?? "");
 
   if (!read) {
     return undefined;

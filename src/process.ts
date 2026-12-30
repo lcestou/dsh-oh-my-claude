@@ -31,6 +31,7 @@ import { STATE_DIR } from "./state.js";
 import { SOCKET_PATH_MAX, keeperSocketPath } from "./keeper-socket.js";
 import { isWebUrl } from "./web-url.js";
 import { isJsonValue, isRec, isResultLine, stringOf } from "./decode.js";
+import type { ShellChoice } from "./shell-choice.js";
 import { SLICE_NAME } from "./subagent-hints.js";
 import { ScheduleHolds } from "./schedule-hold.js";
 
@@ -2273,6 +2274,10 @@ export interface ClaudeProcessSpec {
    *  only then, so a trusted folder's spec keys as before; a Trust click changes the key and the
    *  session's next turn starts a process that loads the project's settings. */
   untrusted?: true;
+  /** The Shell choice the process was started with. Present only when one applies, so
+   *  every other spec keys as before; another choice changes the key and the session's next turn
+   *  starts a process with those tools. */
+  shell?: ShellChoice;
 }
 
 /**

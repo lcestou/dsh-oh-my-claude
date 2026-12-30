@@ -16,6 +16,9 @@ import type { RowsSupport } from "../rows-probe.js";
 import type { Config } from "./config.js";
 import { textOf } from "./prompt.js";
 import type { LooseMessage } from "./prompt.js";
+import { shellEnv, shellRefused } from "../shell-choice.js";
+import type { ShellChoice } from "../shell-choice.js";
+import { SYSTEM_SCRIPT, unameIsWindows } from "../box-platform.js";
 
 const MODE_FOR_ACCESS = {
   "read-only": "plan",
@@ -105,7 +108,10 @@ export function defaultModesFor(config: Schemastery.TypeT<typeof Config>): Recor
 // CLI probe: Claude Code auto-updates itself, so flags are checked against `claude --help` once per
 // process and anything missing is left out. Unknown = assume supported (probe failed, older CLI).
 
-const cliProbes = new Map<string, Promise<{ flags: Set<string> | null; version: string }>>();
+const cliProbes = new Map<
+  string,
+  Promise<{ flags: Set<string> | null; version: string; windows: boolean }>
+>();
 
 /**
  * Whether the running dsh loads a log holding raw tool rows: one probe per process, on first ask.
@@ -207,7 +213,8 @@ export type ExecLike = (
   cb: (err: Error | null, stdout: string | Buffer) => void,
 ) => void;
 
-/** The target binary's version and the flags its `--help` lists, probed once per binary. */
+/** The target binary's version, the flags its `--help` lists, and whether a box is a Windows PC (never
+ *  true without a host), probed once per binary. */
 // SAFETY: execFile's overloads include exactly this call shape; the alias only narrows them
 export function probeCli(exec: ExecLike = execFile, command = "claude", host?: string) {
   // One probe per target binary: the local `claude`, or a box's `claude` reached over ssh. A single
@@ -216,20 +223,26 @@ export function probeCli(exec: ExecLike = execFile, command = "claude", host?: s
   const key = `${host ?? ""}::${command}`;
   let probe = cliProbes.get(key);
 
-  /** Run the CLI here or over ssh with `args`; its stdout, or "" when it failed. */
-  const run = (args: Array<string>) =>
-    new Promise<string>((resolve) => {
+  /** Run the CLI here or over ssh with `args`, a box's after `first`. `said` is all it printed;
+   *  `out` is the same, or "" when the call failed. */
+  const run = (args: Array<string>, first = "") =>
+    new Promise<{ out: string; said: string }>((resolve) => {
       const cmd = host ? "ssh" : command;
-      const cmdArgs = host ? sshArgs(host, [command, ...args].map(shq).join(" ")) : args;
+      const cmdArgs = host ? sshArgs(host, first + [command, ...args].map(shq).join(" ")) : args;
       exec(cmd, cmdArgs, { timeout: host ? 15_000 : 8000 }, (err, stdout) =>
-        resolve(err ? "" : String(stdout)),
+        resolve({ out: err ? "" : String(stdout), said: String(stdout) }),
       );
     });
 
   if (!probe) {
     probe = (async () => {
-      const [help, version] = await Promise.all([run(["--help"]), run(["--version"])]);
-      const flags = new Set(help.match(/--[a-zA-Z-]+/g) ?? []);
+      // One call names the box's system and lists the flags, so a kept answer always has both.
+      const [help, version] = await Promise.all([
+        run(["--help"], `${SYSTEM_SCRIPT}; `),
+        run(["--version"]),
+      ]);
+
+      const flags = new Set(help.out.match(/--[a-zA-Z-]+/g) ?? []);
 
       // A probe that answered nothing is not an answer. Dropping it from the cache costs one more
       // `--help` next turn and keeps a single stalled ssh from deciding this box's flags for the
@@ -238,23 +251,29 @@ export function probeCli(exec: ExecLike = execFile, command = "claude", host?: s
         cliProbes.delete(key);
       }
 
-      return { flags: flags.size > 0 ? flags : null, version: version.trim() || "unknown" };
+      return {
+        flags: flags.size > 0 ? flags : null,
+        version: version.out.trim() || "unknown",
+        // From all it printed: the system comes first, so a `--help` that then failed or ran out of
+        // time still tells a Windows box, whose turn must not be held.
+        windows: host !== undefined && unameIsWindows(help.said),
+      };
     })();
     cliProbes.set(key, probe);
   }
 
-  return probe.then(({ flags, version }) => {
+  return probe.then(({ flags, version, windows }) => {
     const bad = deniedFlags.get(key);
 
     if (!bad?.size) {
-      return { flags, version };
+      return { flags, version, windows };
     }
 
     // Unknown flags mean "assume everything", so a denial has to be subtracted from the full list
     // rather than from nothing.
     const base = flags ?? new Set(GUARDED_FLAGS);
 
-    return { flags: new Set([...base].filter((f) => !bad.has(f))), version };
+    return { flags: new Set([...base].filter((f) => !bad.has(f))), version, windows };
   });
 }
 
@@ -305,10 +324,14 @@ const listed = (items: Array<string>): string =>
  * `builtins` is the CLI's `--tools` list. Once it is narrower than `default`, dsh's own tools stand
  * in for the missing ones, and the text says so: dsh's instructions name its tools bare (`bash`,
  * `read`), and the bridge can only offer them as `mcp__dsh__bash`, `mcp__dsh__read`.
+ *
+ * `shellChoice` is the computer's Shell choice as it applies to the session (`shellFor`): short
+ * commands stay on the shell it names.
  */
 export function dshToolsGuidance(
   tools: ReadonlyArray<ToolSchema> = [],
   builtins: ReadonlyArray<string> = ["default"],
+  shellChoice?: ShellChoice,
 ): string {
   const byName = new Map(tools.map((t) => [t.name, t]));
   const out = ["dsh tools are available as mcp__dsh__* over MCP."];
@@ -400,7 +423,13 @@ export function dshToolsGuidance(
       byName.has("job_kill") ? `stop with \`${bridgedName("job_kill")}\`` : "",
     ].filter(Boolean);
 
-    const native = shell.name === "bash" ? "native `Bash`" : "the native shell tool";
+    const native =
+      shellChoice === "powershell-only"
+        ? "native `PowerShell`"
+        : shellChoice || shell.name === "bash"
+          ? "native `Bash`"
+          : "the native shell tool";
+
     out.push(
       "Long-running or background commands (test suites, builds, code reviews, watchers, anything",
       `you would run with \`run_in_background\`) go through \`${bridgedName(shell.name)}\` with`,
@@ -458,6 +487,7 @@ export function buildArgs({
   mcpAllow,
   untrusted = false,
   files = "",
+  shell: chosenShell,
 }: Pick<GenerateOptions<string>, "reasoningEffort" | "system" | "purpose"> & {
   /** The run's folder is not trusted (`folderTrust`): its project settings are left out. */
   untrusted?: boolean;
@@ -466,6 +496,8 @@ export function buildArgs({
   dshSystem?: string | undefined;
   /** dsh's instruction files and the auto-memory index, for a session whose Claude loads neither. */
   files?: string;
+  /** The computer's Shell choice as it applies to this process (`shellFor`); a side call never gets it. */
+  shell?: ShellChoice | undefined;
   model: string | undefined;
   config: Schemastery.TypeT<typeof Config>;
   session?: { id: string; resuming: boolean } | undefined;
@@ -486,6 +518,11 @@ export function buildArgs({
   mcpAllow?: McpAllowSettings | undefined;
 }) {
   const args = ["-p"];
+  const powershell = shellEnv(chosenShell);
+
+  // A side call runs no command. "PowerShell only" rides on --settings: without that flag,
+  // refusing Bash would take both shells away.
+  const shell = purpose || (powershell && !supports(flags, "--settings")) ? undefined : chosenShell;
 
   if (usesStdin(flags)) {
     args.push("--input-format", "stream-json");
@@ -539,6 +576,10 @@ export function buildArgs({
     Object.assign(settings, mcpAllow);
   }
 
+  if (shell && powershell) {
+    settings.env = { ...(isRec(settings.env) ? settings.env : null), ...powershell };
+  }
+
   // Under the plugin's own entrypoint the CLI asks the model for a session title on the first turn
   // (an extra request with source=generate_session_title, probed on 2.1.339). A side call keeps no
   // session, so that title is never shown. The variable is read from a --settings `env` too, and
@@ -576,7 +617,7 @@ export function buildArgs({
     args.push("--setting-sources", "user");
   }
 
-  const guidance = mcp ? dshToolsGuidance(mcp.tools, config.builtinTools) : "";
+  const guidance = mcp ? dshToolsGuidance(mcp.tools, config.builtinTools, shell) : "";
 
   if (dshSystem !== undefined && supports(flags, "--system-prompt")) {
     // dsh's prompt stands in for Claude Code's, the tool guidance after it as it would follow
@@ -596,8 +637,8 @@ export function buildArgs({
     }
 
     // The CLI replays a conversation's first prompt on every resume: a conversation that was open
-    // before would keep the one without these files.
-    if (files && supports(flags, "--system-prompt-snapshot")) {
+    // before would keep the one without these files, or one that names a shell it no longer has.
+    if ((files || shell) && supports(flags, "--system-prompt-snapshot")) {
       args.push("--system-prompt-snapshot", "off");
     }
   }
@@ -637,8 +678,11 @@ export function buildArgs({
     args.push("--allowedTools", ...config.allowedTools);
   }
 
-  if (config.disallowedTools.length > 0) {
-    args.push("--disallowedTools", ...config.disallowedTools);
+  const refused = shellRefused(shell);
+  const disallowed = refused ? [...config.disallowedTools, refused] : config.disallowedTools;
+
+  if (disallowed.length > 0) {
+    args.push("--disallowedTools", ...disallowed);
   }
 
   for (const d of config.addDirs) {

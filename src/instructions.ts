@@ -1,6 +1,7 @@
 // The CLAUDE.md files a session loads, in the order Claude Code loads them, plus the files those
 // pull in with `@`. Read-only: the routes in sessions.ts use this list as their allowlist. The
 // walk and the import rules were read off the 2.1.263 binary; tested in instructions.test.ts.
+import { inWindowsHome } from "./box-platform.js";
 import { dirname, join, resolve } from "./host-path.js";
 import { homeAt, listMarkdownAt, readAt } from "./remote-fs.js";
 import type { FileRead, FsBox } from "./remote-fs.js";
@@ -20,9 +21,18 @@ export interface InstructionFile {
 /**
  * The CLI's managed directory on the box the files are read from, which is also where the managed
  * settings file sits. This PC's depends on its OS (the three paths are the CLI's own, read off the
- * 2.1.287 binary). An SSH box is taken to be Linux: nothing asks it what it runs.
+ * 2.1.287 binary). An SSH box is Windows when `farPath`, a path in its home, says so, and is taken
+ * to be Linux otherwise.
  */
-export const managedDir = (box: FsBox = {}, platform: string = process.platform): string => {
+export const managedDir = (
+  box: FsBox = {},
+  platform: string = process.platform,
+  farPath = "",
+): string => {
+  if (box.sshHost && inWindowsHome(farPath)) {
+    return "/c/Program Files/ClaudeCode";
+  }
+
   if (!box.sshHost && platform === "win32") {
     return String.raw`C:\Program Files\ClaudeCode`;
   }
@@ -223,7 +233,7 @@ export async function listInstructions(
   // no handler attached yet that reaches the host as an unhandled rejection. The await further down
   // is what reports it, as before; this only says someone is coming for it.
   void homeJob.catch(() => {});
-  const managed = managedDir(box);
+  const managed = managedDir(box, process.platform, claudeHome);
   const warm = inFlight(instructionCandidates(cwd, claudeHome, managed), READ_FANOUT, readOnce);
   await inFlight(ruleDirs(cwd, claudeHome, managed), READ_FANOUT, listOnce);
   await warm;

@@ -125,5 +125,9 @@ export async function listConfiguredMcp(
     }
   }
 
-  return configuredFrom(claudeJson, mcpJsons, projectKey(box, root));
+  return configuredFrom(
+    claudeJson,
+    mcpJsons,
+    projectKey(box, root, process.platform, claudeJsonPath),
+  );
 }

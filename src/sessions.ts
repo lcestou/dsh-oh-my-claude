@@ -57,6 +57,15 @@ import {
   wireguardPeers,
 } from "./reach.js";
 import type { Reach } from "./reach.js";
+import { shellKey } from "./shell-choice.js";
+import {
+  NATIVE_SHELL_SCRIPT,
+  SYSTEM_SCRIPT,
+  cliPath,
+  inWindowsHome,
+  isNativeWindowsShell,
+  unameIsWindows,
+} from "./box-platform.js";
 import { spawn } from "node:child_process";
 import {
   childPath,
@@ -937,7 +946,8 @@ export interface RuntimeStatus {
   reach?: Reach;
   /** This box's CLI is not installed or cannot start (`cliProblem`). */
   problem?: CliProblem;
-  /** This box's OS, so the Boxes row offers the install command it needs. This box only. */
+  /** This box's OS, so the Boxes row offers the install command it needs and the Shell choice. An
+   *  SSH box has it only when it is a Windows PC. */
   platform?: NodeJS.Platform;
   /** A newer plugin release on npm, and the command that installs it, or the dsh it needs when
    *  this box's dsh is older (then no `update`). DSH Desktop gets `latest` alone: its CLI has no
@@ -956,6 +966,32 @@ export interface RuntimeStatus {
   dshFloor?: string | null;
 }
 
+/** `classifyReach`, after asking a box that let ssh in but could not follow a POSIX command whether it
+ *  runs cmd or PowerShell. */
+async function settleReach(
+  host: string,
+  code: number | null,
+  err: string,
+  out: string,
+): Promise<Reach> {
+  const reach = classifyReach(code, err, out);
+
+  if (reach.stage !== "shell" && reach.stage !== "no-cli") {
+    return reach;
+  }
+
+  const said = await run("ssh", sshArgs(host, NATIVE_SHELL_SCRIPT));
+  const native = isNativeWindowsShell(said.out);
+
+  if (native) {
+    // The shared connection keeps the shell it started with: left open, a Refresh after the user
+    // followed the hint would still find the old one.
+    await run("ssh", ["-O", "exit", ...sshArgs(host, "true")]);
+  }
+
+  return classifyReach(code, err, out, native);
+}
+
 /**
  * One ssh to the box, kept apart from `run` because the stage needs the exit code as well as the
  * text: 255 is ssh's own failure, anything else is the far shell's.
@@ -968,8 +1004,8 @@ const probeReach = (host: string, command: string, timeout = 12_000): Promise<Re
       { timeout, windowsHide: true },
       (e, out, err) => {
         // execFile's error carries the child's exit code as `code` when it exited.
-        const code = e ? e.code : 0;
-        resolve(classifyReach(typeof code === "number" ? code : null, err, out));
+        const code = e && typeof e.code !== "number" ? null : Number(e?.code ?? 0);
+        resolve(settleReach(host, code, err, out));
       },
     );
   });
@@ -1344,13 +1380,16 @@ export async function probeRuntime(
   let which: ProbeOutput;
   let version: ProbeOutput;
   let status: ProbeOutput;
+  let windowsBox = false;
 
   if (sshHost) {
-    // One ssh connection for the three answers, split on a marker the CLI never prints: three
+    // One ssh connection for the four answers, split on a marker the CLI never prints: three
     // connections per box, per refresh, was the cost that grew with every box added.
     const sep = "__OMC_SPLIT__";
 
     const script = [
+      SYSTEM_SCRIPT,
+      `printf '\\n${sep}\\n'`,
       `command -v ${shqCommand(command)}`,
       `printf '\\n${sep}\\n'`,
       `${shqCommand(command)} --version`,
@@ -1359,7 +1398,8 @@ export async function probeRuntime(
     ].join("; ");
 
     const all = await run("ssh", sshArgs(sshHost, script));
-    const [w = "", v = "", st = ""] = all.out.split(sep);
+    const [system = "", w = "", v = "", st = ""] = all.out.split(sep);
+    windowsBox = unameIsWindows(system);
     which = { out: w };
     version = { out: v };
 
@@ -1401,6 +1441,7 @@ export async function probeRuntime(
   // Only when something is wrong, and only over ssh: the stage names the fix the row shows.
   if (sshHost && (version.error || !out.binary)) {
     out.reach = await probeReach(sshHost, command);
+    windowsBox ||= out.reach.stage === "git-bash";
   }
 
   // Here, the version call's own exit says whether the CLI is missing or cannot start. Over ssh
@@ -1409,6 +1450,8 @@ export async function probeRuntime(
 
   if (!sshHost) {
     out.platform = process.platform;
+  } else if (windowsBox) {
+    out.platform = "win32";
   }
 
   if (problem) {
@@ -1438,12 +1481,11 @@ async function listAllTranscripts(
   return lists.flat();
 }
 
-// A self-contained lister that runs on an SSH box over `node -e`: walk `~/.claude/projects`, peek the
-// head of each transcript (bounded to 256 KB so only metadata crosses the wire, never a whole pasted
-// image) and emit `TranscriptListItem[]` as JSON. That matches the shape `listTranscripts`
-// builds locally, so a box's rows read like this box's.
-// a box's rows read like this box's. Double quotes only, so `shq` wraps it in single quotes without
-// escaping. Node is present wherever `claude` runs, so no extra install; a box without it just errors.
+// A self-contained lister that runs on an SSH box, sent to `node -` on stdin: walk
+// `~/.claude/projects`, peek the head of each transcript (bounded to 256 KB so only metadata crosses
+// the wire, never a whole pasted image) and emit `TranscriptListItem[]` as JSON. That matches the
+// shape `listTranscripts` builds locally, so a box's rows read like this box's. Node is present
+// wherever `claude` runs, so no extra install; a box without it just errors.
 export const SSH_TRANSCRIPT_LISTER = `(function(){
 const fs=require("fs"),os=require("os"),p=require("path");
 const root=p.join(os.homedir(),".claude","projects");
@@ -1511,10 +1553,12 @@ async function sshTranscripts(
 ): Promise<{ ok: true; sessions: Array<TranscriptListItem> } | { ok: false; error: string }> {
   const r = await run(
     "ssh",
-    sshArgs(host, `node -e ${shq(SSH_TRANSCRIPT_LISTER)}`),
+    // On stdin, not `-e`: Windows halves a script's double backslashes on the way to node.
+    sshArgs(host, "node -"),
     undefined,
     undefined,
     15_000,
+    SSH_TRANSCRIPT_LISTER,
   );
 
   if (r.error) {
@@ -1610,7 +1654,13 @@ async function scopePathAt(
 ): Promise<string | undefined> {
   const localDir = scope === "local" && cwd !== null ? await localSettingsRoot(box, cwd) : cwd;
 
-  return settingsScopePath(scope, userPath, cwd, managedDir(box), localDir);
+  return settingsScopePath(
+    scope,
+    userPath,
+    cwd,
+    managedDir(box, process.platform, userPath),
+    localDir,
+  );
 }
 
 /**
@@ -1792,6 +1842,21 @@ async function memoryDirSet(
   }
 
   return undefined;
+}
+
+/** The same for an SSH box, whose user settings are the file `userPath`. A Windows box may name a
+ *  drive path (`C:\\notes`); it comes back with forward slashes, which Git Bash there takes and this
+ *  computer's path functions split on. */
+export async function boxMemoryDirSet(
+  texts: ReadonlyArray<{ text: string }>,
+  home: () => string | Promise<string>,
+  userPath: string,
+): Promise<string | undefined> {
+  if (!inWindowsHome(userPath)) {
+    return memoryDirSet(texts, home, "linux");
+  }
+
+  return (await memoryDirSet(texts, home, "win32"))?.replaceAll("\\", "/");
 }
 
 /**
@@ -2042,6 +2107,9 @@ export const withoutSubagents = <T extends { id: string; dsh?: { subagent?: bool
 export interface OwnedSession {
   id: string;
   archived: boolean;
+  /** The folder dsh keeps the session under. A box session's is on this computer, while its
+   *  transcript names the folder on the box. */
+  cwd?: string;
   /** A dsh subagent run: it lives inside its parent conversation and cannot be opened standalone. */
   subagent?: boolean;
 }
@@ -2089,6 +2157,10 @@ export function dshSessionsFor(
 
     const id = h.id;
     const entry: OwnedSession = { id, archived: archived.has(id) };
+
+    if (h.cwd !== undefined) {
+      entry.cwd = h.cwd;
+    }
 
     if (h.origin === "subagent") {
       entry.subagent = true;
@@ -2783,9 +2855,11 @@ const projectDirAt = async (
   cwd: string,
   ids: ReadonlyArray<string> = [],
 ): Promise<string> => {
-  const projects = join(await claudeHomeOf(box), "projects");
+  const home = await claudeHomeOf(box);
+  const projects = join(home, "projects");
+  const own = projectDirName(box.sshHost ? cliPath(home, cwd) : cwd);
 
-  return join(projects, await transcriptDirName(box, projects, projectDirName(cwd), ids));
+  return join(projects, await transcriptDirName(box, projects, own, ids));
 };
 
 /** What the event stream needs from the adapter; see `SessionRouteOptions.events`. */
@@ -3476,7 +3550,14 @@ export function registerSessionRoutes(
       return [];
     }
 
-    return r.sessions.filter((t) => t.cwd === ws.remoteCwd && !hidden.has(t.id));
+    const home = await homeAt({ sshHost: ws.host }).catch(() => "");
+    const here = cliPath(`${home}/`, ws.remoteCwd);
+
+    /** A transcript's folder, a Windows box's backslashes as forward ones. */
+    const folderOf = (t: TranscriptListItem) =>
+      here === ws.remoteCwd ? t.cwd : t.cwd?.replaceAll("\\", "/");
+
+    return r.sessions.filter((t) => folderOf(t) === here && !hidden.has(t.id));
   };
 
   /**
@@ -3576,12 +3657,12 @@ export function registerSessionRoutes(
     const userPath = await userSettingsPathOf(box);
 
     const texts = userPath ? await settingsTexts(box, userPath, null) : [];
+    const home = () => homeAt(box);
 
-    const set = await memoryDirSet(
-      texts,
-      () => homeAt(box),
-      box.sshHost ? "linux" : process.platform,
-    );
+    const set =
+      box.sshHost && userPath
+        ? await boxMemoryDirSet(texts, home, userPath)
+        : await memoryDirSet(texts, home, process.platform);
 
     if (set !== undefined) {
       return set;
@@ -4114,7 +4195,7 @@ export function registerSessionRoutes(
                 const kept = new Set(v.boxes.map((b) => b.host));
                 const gone = new Set(before.map((b) => b.host).filter((h) => !kept.has(h)));
 
-                // A box takes its Models switches with it: its `hideModel:<provider>:` hints would
+                // A box takes its Shell choice and its Models switches with it: its `hideModel:<provider>:` hints would
                 // otherwise sit in the store for good, and hide models on a box later added under
                 // the same name. Dropped by prefix; a failure is logged, the box is already gone.
                 if (gone.size > 0) {
@@ -4124,10 +4205,12 @@ export function registerSessionRoutes(
                     .filter((b) => gone.has(b.host))
                     .map((b) => `hideModel:${sshBoxProviderId(b.name)}:`);
 
+                  const shells = new Set([...gone].map((h) => shellKey(h)));
+
                   await readHints(hintsPath)
                     .then((hints) => {
-                      const drop = Object.keys(hints).filter((k) =>
-                        prefixes.some((p) => k.startsWith(p)),
+                      const drop = Object.keys(hints).filter(
+                        (k) => shells.has(k) || prefixes.some((p) => k.startsWith(p)),
                       );
 
                       return drop.length === 0

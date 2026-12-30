@@ -20,6 +20,8 @@ export type ReachStage =
   | "policy"
   | "shell"
   | "no-cli"
+  /** A Windows box whose login shell is cmd or PowerShell. */
+  | "git-bash"
   | "ok";
 
 export interface Reach {
@@ -30,27 +32,31 @@ export interface Reach {
   detail: string;
 }
 
-/** What to do about each failed stage, in the user's terms, with the command that checks it. */
+/** What to do about each failed stage, in the user's terms, with the command that checks it: the key
+ *  of its text in `serverText`. */
 const STAGE_HINTS = {
-  dns: "The name does not resolve here. On a tailnet or VPN, check the tunnel is up (tailscale status, wg show); otherwise check the spelling or use the IP.",
-  route:
-    "No route to the box, or it did not answer in time. Check it is on and reachable (ping it); a WireGuard or Tailscale box needs its tunnel up on both ends.",
-  hostkey:
-    "The box's host key changed or is unknown. Run `ssh <host>` once in a terminal to accept it, or fix ~/.ssh/known_hosts.",
-  auth: "The box refused the key. Copy one with `ssh-copy-id <host>`, or on a tailnet turn on Tailscale SSH so no key is needed.",
-  policy:
-    "Tailscale SSH is on for this box but the tailnet's policy does not let you in. Allow ssh in the tailnet ACL (Headscale: an `ssh` rule in the policy file; Tailscale: the admin console), or run `tailscale set --ssh=false` on the box to use its plain sshd.",
-  shell:
-    "ssh connected but the command failed on the box. Run `ssh <host> true` in a terminal to see what the login shell says.",
-  "no-cli":
-    "ssh works but the box has no `claude` on the login PATH. Install Claude Code there, or set the box's `command` to its full path.",
-} satisfies Record<Exclude<ReachStage, "ok">, string>;
+  dns: "reachDns",
+  route: "reachRoute",
+  hostkey: "reachHostkey",
+  auth: "reachAuth",
+  policy: "reachPolicy",
+  shell: "reachShell",
+  "no-cli": "reachNoCli",
+  "git-bash": "reachGitBash",
+} as const satisfies Record<Exclude<ReachStage, "ok">, string>;
 
 /**
  * Sort one ssh attempt's outcome. The strings are OpenSSH's; the order matters where two could
  * both match (a host key failure also says "Permission denied" further down in some versions).
+ * `nativeWindows`: the box then answered as cmd or PowerShell (src/box-platform.ts), which is why
+ * the command failed or printed nothing.
  */
-export function classifyReach(exitCode: number | null, stderr: string, stdout: string): Reach {
+export function classifyReach(
+  exitCode: number | null,
+  stderr: string,
+  stdout: string,
+  nativeWindows = false,
+): Reach {
   const err = stderr.trim();
 
   const last =
@@ -88,6 +94,10 @@ export function classifyReach(exitCode: number | null, stderr: string, stdout: s
       return "auth";
     }
 
+    if (nativeWindows) {
+      return "git-bash";
+    }
+
     if (exitCode === 255) {
       return "route";
     } // ssh's own failure with a line we do not know
@@ -99,7 +109,7 @@ export function classifyReach(exitCode: number | null, stderr: string, stdout: s
     return stdout.trim() === "" ? "no-cli" : "ok";
   })();
 
-  return { stage, hint: stage === "ok" ? "" : STAGE_HINTS[stage], detail: last };
+  return { stage, hint: stage === "ok" ? "" : serverText(STAGE_HINTS[stage]), detail: last };
 }
 
 /**

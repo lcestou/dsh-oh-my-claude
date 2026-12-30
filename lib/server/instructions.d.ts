@@ -12,9 +12,10 @@ export interface InstructionFile {
 /**
  * The CLI's managed directory on the box the files are read from, which is also where the managed
  * settings file sits. This PC's depends on its OS (the three paths are the CLI's own, read off the
- * 2.1.287 binary). An SSH box is taken to be Linux: nothing asks it what it runs.
+ * 2.1.287 binary). An SSH box is Windows when `farPath`, a path in its home, says so, and is taken
+ * to be Linux otherwise.
  */
-export declare const managedDir: (box?: FsBox, platform?: string) => string;
+export declare const managedDir: (box?: FsBox, platform?: string, farPath?: string) => string;
 /**
  * The `@` lines the CLI reads as imports. Its own regex, with its own acceptance rules: the `@`
  * has to open the line or follow whitespace (so `you@example.com` is an address, not an import),

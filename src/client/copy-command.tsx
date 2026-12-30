@@ -39,7 +39,10 @@ export function CopyCommand({ command, id }: { command: string; id: string }) {
 
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-      <code id={id} style={codeInline}>
+      <code
+        id={id}
+        style={{ ...codeInline, whiteSpace: "pre-wrap", overflowWrap: "anywhere", minWidth: 0 }}
+      >
         {command}
       </code>
       <button
