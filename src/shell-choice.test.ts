@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { ClaudeCodeAdapter } from "./adapter/class.js";
 import { boxRouteOf } from "./adapter/box-route.js";
 import { buildArgs, dshToolsGuidance, probeCli } from "./adapter/cli.js";
-import { Config } from "./adapter/config.js";
+import { Config, setRemoteWorkspaces } from "./adapter/config.js";
 import { SHELL_CHOICES, shellChoiceOf, shellFor, shellHint, shellKey } from "./shell-choice.js";
 import type { ShellChoice } from "./shell-choice.js";
 import { isRec } from "./decode.js";
@@ -163,11 +163,9 @@ const answerFor = async (host: string, system: string) => {
       const script = args.at(-1) ?? "";
       cb(
         null,
-        script === "uname -s"
-          ? `Welcome\n${system}\n`
-          : script.includes("--help")
-            ? "--input-format --settings --append-system-prompt --disallowedTools"
-            : "2.1.358 (Claude Code)",
+        script.includes("--help")
+          ? `Welcome\n${script.startsWith("uname -s; ") ? system : ""}\n--input-format --settings --append-system-prompt --disallowedTools`
+          : "2.1.358 (Claude Code)",
       );
     },
     "claude",
@@ -229,23 +227,18 @@ assert.deepEqual(
   "PowerShell only would leave a Linux box with no shell",
 );
 
-// A box that did not say what it is gets asked again, instead of counting as Linux from then on.
-{
-  let asked = 0;
+// The keep-running switch off: dsh's own way of starting a process works on a Windows box as it is.
+assert.equal((await prepared("linux", { sshHost: "winbox", spawn: "dsh" })).child, "dsh");
 
-  const silent = () =>
-    probeCli(
-      (_cmd, args, _opts, cb) => {
-        asked += Number(args.at(-1) === "uname -s");
-        cb(null, args.at(-1) === "uname -s" ? "" : "--input-format");
-      },
-      "claude",
-      "silent",
-    );
+// A workspace on the box, in a session of This box's own Claude.
+setRemoteWorkspaces([
+  { name: "app", host: "winbox", remoteCwd: "/c/Users/me/app", path: work, workspaceId: "w1" },
+]);
 
-  assert.equal((await silent()).windows, false);
+assert.deepEqual(await prepared("linux"), {
+  shell: "powershell-only",
+  refused: ["Bash"],
+  child: "node",
+});
 
-  await silent();
-
-  assert.equal(asked, 2);
-}
+setRemoteWorkspaces([]);

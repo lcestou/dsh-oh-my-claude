@@ -3,7 +3,7 @@
 import { strict as assert } from "node:assert";
 import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { isNativeWindowsShell, unameIsWindows } from "./box-platform.js";
+import { cliPath, isNativeWindowsShell, unameIsWindows } from "./box-platform.js";
 import { probeRuntime } from "./sessions.js";
 import { tempDir } from "./test-tmp.js";
 
@@ -20,6 +20,12 @@ assert.equal(isNativeWindowsShell("Windows_NT $env:OS\r\n"), true, "cmd");
 assert.equal(isNativeWindowsShell("%OS%\r\nWindows_NT\r\n"), true, "PowerShell");
 
 assert.equal(isNativeWindowsShell("%OS% :OS\n"), false, "a POSIX shell, Git Bash included");
+
+assert.equal(cliPath("/c/Users/me/.claude", "/d/work/app"), "D:/work/app");
+
+assert.equal(cliPath("/c/Users/me/.claude", "/srv/app"), "/srv/app", "no drive letter");
+
+assert.equal(cliPath("/home/me/.claude", "/c/Users/app"), "/c/Users/app", "a Linux box");
 
 if (process.platform === "win32") {
   console.log("box probe skipped: the stand-in ssh needs a POSIX shell");

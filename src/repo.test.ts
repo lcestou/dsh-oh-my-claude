@@ -84,6 +84,12 @@ assert.equal(projectKey({}, String.raw`C:\src\main`, "win32"), "C:/src/main");
 
 assert.equal(projectKey({}, "/src/main", "linux"), "/src/main");
 
+assert.equal(
+  projectKey({ sshHost: "pc" }, "/c/Users/me/app", "linux", "/c/Users/me/.claude.json"),
+  "C:/Users/me/app",
+  "a Windows box, whose Git Bash spells the drive its own way",
+);
+
 assert.equal(projectKey({ sshHost: "box" }, String.raw`/srv/a\b`, "win32"), String.raw`/srv/a\b`);
 
 console.log("repo.test: ok");

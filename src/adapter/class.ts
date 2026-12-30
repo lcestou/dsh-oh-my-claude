@@ -548,6 +548,7 @@ import type {
 import { CONTINUATIONS, startQueuedNotice, subagentLinkOf } from "./wake-subagent.js";
 import type { SubagentLink } from "./wake-subagent.js";
 import { mcpAllowSettings, mcpPluginIds, withPluginsOff } from "./mcp-allow.js";
+import { cliPath } from "../box-platform.js";
 import { shellChoiceOf, shellFor, shellKey } from "../shell-choice.js";
 import { subagentIdleMs, subagentLimitsFrom } from "../subagent-hints.js";
 import { loadState } from "./load.js";
@@ -9056,7 +9057,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       const home = box.sshHost ? `${await homeAt(box)}/.claude` : this.claudeHome;
       const cwd = await farCwd(box, remoteCwdFor(box.sshHost ?? "", proc.cwd));
       const projects = `${home}/projects`;
-      const dir = await transcriptDirName(box, projects, projectDirName(cwd), [id]);
+      const dir = await transcriptDirName(box, projects, projectDirName(cliPath(home, cwd)), [id]);
       const path = `${projects}/${dir}/${id}.jsonl`;
       // One at a time: a dsh start asks for every session whose Claude still runs, at once.
       folded = await this.scheduleReads(() => foldScheduleCalls(box, path));
@@ -9151,7 +9152,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
 
     const projects = `${home}/.claude/projects`;
-    const own = projectDirName(await farCwd(box, remoteCwdFor(host, cwd)));
+    const own = projectDirName(cliPath(projects, await farCwd(box, remoteCwdFor(host, cwd))));
     const dir = await transcriptDirName(box, projects, own, [id]);
 
     return { box, path: `${projects}/${dir}/${id}.jsonl` };

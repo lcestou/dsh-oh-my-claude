@@ -57,9 +57,11 @@ import {
   wireguardPeers,
 } from "./reach.js";
 import type { Reach } from "./reach.js";
+import { shellKey } from "./shell-choice.js";
 import {
   NATIVE_SHELL_SCRIPT,
   SYSTEM_SCRIPT,
+  cliPath,
   isNativeWindowsShell,
   unameIsWindows,
 } from "./box-platform.js";
@@ -1650,7 +1652,13 @@ async function scopePathAt(
 ): Promise<string | undefined> {
   const localDir = scope === "local" && cwd !== null ? await localSettingsRoot(box, cwd) : cwd;
 
-  return settingsScopePath(scope, userPath, cwd, managedDir(box), localDir);
+  return settingsScopePath(
+    scope,
+    userPath,
+    cwd,
+    managedDir(box, process.platform, userPath),
+    localDir,
+  );
 }
 
 /**
@@ -2823,9 +2831,11 @@ const projectDirAt = async (
   cwd: string,
   ids: ReadonlyArray<string> = [],
 ): Promise<string> => {
-  const projects = join(await claudeHomeOf(box), "projects");
+  const home = await claudeHomeOf(box);
+  const projects = join(home, "projects");
+  const own = projectDirName(box.sshHost ? cliPath(home, cwd) : cwd);
 
-  return join(projects, await transcriptDirName(box, projects, projectDirName(cwd), ids));
+  return join(projects, await transcriptDirName(box, projects, own, ids));
 };
 
 /** What the event stream needs from the adapter; see `SessionRouteOptions.events`. */
@@ -3516,7 +3526,14 @@ export function registerSessionRoutes(
       return [];
     }
 
-    return r.sessions.filter((t) => t.cwd === ws.remoteCwd && !hidden.has(t.id));
+    const home = await homeAt({ sshHost: ws.host }).catch(() => "");
+    const here = cliPath(`${home}/`, ws.remoteCwd);
+
+    /** A transcript's folder, a Windows box's backslashes as forward ones. */
+    const folderOf = (t: TranscriptListItem) =>
+      here === ws.remoteCwd ? t.cwd : t.cwd?.replaceAll("\\", "/");
+
+    return r.sessions.filter((t) => folderOf(t) === here && !hidden.has(t.id));
   };
 
   /**
@@ -4154,7 +4171,7 @@ export function registerSessionRoutes(
                 const kept = new Set(v.boxes.map((b) => b.host));
                 const gone = new Set(before.map((b) => b.host).filter((h) => !kept.has(h)));
 
-                // A box takes its Models switches with it: its `hideModel:<provider>:` hints would
+                // A box takes its Shell choice and its Models switches with it: its `hideModel:<provider>:` hints would
                 // otherwise sit in the store for good, and hide models on a box later added under
                 // the same name. Dropped by prefix; a failure is logged, the box is already gone.
                 if (gone.size > 0) {
@@ -4164,10 +4181,12 @@ export function registerSessionRoutes(
                     .filter((b) => gone.has(b.host))
                     .map((b) => `hideModel:${sshBoxProviderId(b.name)}:`);
 
+                  const shells = new Set([...gone].map((h) => shellKey(h)));
+
                   await readHints(hintsPath)
                     .then((hints) => {
-                      const drop = Object.keys(hints).filter((k) =>
-                        prefixes.some((p) => k.startsWith(p)),
+                      const drop = Object.keys(hints).filter(
+                        (k) => shells.has(k) || prefixes.some((p) => k.startsWith(p)),
                       );
 
                       return drop.length === 0

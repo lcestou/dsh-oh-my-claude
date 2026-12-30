@@ -2282,11 +2282,20 @@ const responder = async (handler: () => RouteHandler | undefined) => {
   const idsOnDisk = async () =>
     (await readRemoteWorkspaces(remoteWorkspacesPath)).map((w) => w.workspaceId);
 
+  const hintsPath = join(tmp, "hints.json");
+  await writeFile(hintsPath, JSON.stringify({ "claudeShell:hosta": 1, "claudeShell:hostb": 2 }));
+
   // Box B goes: wb1 leaves with it, wb2's delete throws so wb2 stays whole, wa is another box's.
   let r = await respond("PUT", "/dsh-oh-my-claude/ssh-boxes", JSON.stringify({ boxes: [boxA] }));
   assert.equal(r.status, 200, "the box list is saved even when one workspace would not go");
   assert.deepEqual(r.body.boxes, [boxA]);
   assert.deepEqual(deleted, ["wb1", "wb2"], "only the removed box's workspaces are deleted in dsh");
+  assert.deepEqual(
+    JSON.parse(await readFile(hintsPath, "utf8")),
+    { "claudeShell:hosta": 1 },
+    "a box added later at that host starts on Automatic",
+  );
+  await rm(hintsPath);
   assert.deepEqual(await idsOnDisk(), ["wa", "wb2"], "a row whose delete failed stays in the file");
   await assert.rejects(access(dirOf("wb1")), "the removed workspace's placeholder is gone");
   await access(dirOf("wb2"));

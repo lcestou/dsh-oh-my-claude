@@ -6,6 +6,7 @@
 // against a live CLI in a scratch repository with a subdirectory and a worktree.
 //
 // Every read goes through `remote-fs`, so a session on an SSH box is placed in that box's checkout.
+import { cliPath } from "./box-platform.js";
 import { lstat, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "./host-path.js";
@@ -228,8 +229,18 @@ export async function localSettingsRoot(
 
 /**
  * A directory as the CLI spells it for a key in `.claude.json`'s `projects`: forward slashes on a
- * Windows host, where the CLI rewrites the backslashes, and unchanged everywhere else, including
- * for a path on an SSH box.
+ * Windows host, where the CLI rewrites the backslashes, with the drive letter on a Windows box
+ * (`cliPath`), and unchanged everywhere else. `claudeJson` is that `.claude.json`'s path.
  */
-export const projectKey = (box: FsBox, dir: string, platform: string = process.platform): string =>
-  !box.sshHost && platform === "win32" ? dir.replaceAll("\\", "/") : dir;
+export function projectKey(
+  box: FsBox,
+  dir: string,
+  platform: string = process.platform,
+  claudeJson = "",
+): string {
+  if (box.sshHost) {
+    return cliPath(claudeJson, dir);
+  }
+
+  return platform === "win32" ? dir.replaceAll("\\", "/") : dir;
+}

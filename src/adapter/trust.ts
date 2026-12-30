@@ -178,7 +178,7 @@ export async function folderTrust(
   ]);
 
   const projects = text === null ? undefined : parsedWith(Projects, text)?.projects;
-  const key = (dir: string) => projectKey(box, dir);
+  const key = (dir: string) => projectKey(box, dir, process.platform, claudeJson);
 
   const trusted =
     trustedIn(projects, at, checkout, repo, key) ||
