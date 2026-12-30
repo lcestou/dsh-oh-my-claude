@@ -48,7 +48,7 @@ const ROW = { display: "flex", alignItems: "center", gap: 8, fontSize: 13 } as c
 
 /** dsh's own name for one of its built-in modes, which its registry lists by id alone; undefined
  *  for any other preset, which carries the name it was declared with. */
-function builtInName(id: string): string | undefined {
+export function builtInName(id: string): string | undefined {
   if (id === "standard") {
     return t("main.settingsUi.engineModeStandard");
   }
@@ -63,6 +63,10 @@ function builtInName(id: string): string | undefined {
 
   if (id === "cordis") {
     return t("main.settingsUi.engineModeCreator");
+  }
+
+  if (id === "chat") {
+    return t("main.settingsUi.engineModeChat");
   }
 
   return undefined;

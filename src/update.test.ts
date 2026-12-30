@@ -242,6 +242,11 @@ assert.equal(atLeast("garbage", "0.1.6"), false);
   assert.ok(pkg, "package.json names engines.dsh and both dsh peers");
   assert.equal(pkg.engines.dsh, pkg.peerDependencies["@deepseek-ai/dsh-llm"]);
   assert.equal(pkg.engines.dsh, pkg.peerDependencies["@deepseek-ai/dsh-brand"]);
+
+  // dsh skips a plugin whose range leaves out the running version. A ceiling of 0.4.0 still took the
+  // 0.4.0 prereleases, which sort below it, and dsh 0.4.1-alpha.1 was the first to refuse it.
+  const ceiling = /<0\.(\d+)\.0$/.exec(pkg.engines.dsh)?.[1];
+  assert.ok(Number(ceiling) > 4, `${pkg.engines.dsh} takes dsh 0.4.1`);
 }
 
 // A finished `claude update`: only an answer that stayed on its version has nothing to retry.
