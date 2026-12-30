@@ -8,10 +8,12 @@ Versions from 1.0.0 up are on npm. Everything below 1.0.0 was released from the 
 
 ### Added
 
-- On Windows, Settings → Oh My Claude → Shell picks the tool Claude runs commands with: Bash only, Bash as primary, PowerShell as primary or PowerShell only. Only takes the other tool away; as primary is an instruction. The default, Automatic, changes nothing.
+- Settings → Oh My Claude → Boxes has a Shell dropdown on each computer's row: Automatic, Bash only or PowerShell only. It picks the shell tool Claude keeps on that Windows PC, this one or an SSH box, and is greyed out on any other system. The default, Automatic, changes nothing. Thanks to @magalz (#465, #466).
+- A Windows PC works as an SSH box once its ssh starts Git Bash, with "Keep Claude running across dsh restarts" left on. A box that still answers with cmd or PowerShell now says so on its row, with the command that changes it.
 
 ### Fixed
 
+- The help under an SSH box that did not answer is in Chinese when dsh is.
 - `dsh --profile headless` ends right after its answer, and Claude ends with it. An idle Claude process kept it open until the idle limit ended Claude, 30 minutes by default, so a script waiting for dsh hung. A headless run now starts Claude as its own child whatever the "Keep Claude running across dsh restarts" switch says, on SSH boxes too. Thanks to @magalz (#464).
 
 ## [1.8.3] - 2026-12-28

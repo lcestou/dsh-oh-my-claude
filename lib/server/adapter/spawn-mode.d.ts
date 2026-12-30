@@ -8,9 +8,6 @@ export type SpawnSetting = "keeper" | "node" | "dsh";
 export interface SpawnModeInfo {
     configured: "node" | "dsh" | null;
     keeper: boolean;
-    /** dsh runs on Windows, where Claude Code has a second shell tool (Settings → Shell). Absent from
-     *  a server older than the client. */
-    windows?: boolean;
 }
 /** The hint behind the Settings switch. Absent means on, so a box that never touched the switch
  *  keeps the keeper it ran before the switch existed. */

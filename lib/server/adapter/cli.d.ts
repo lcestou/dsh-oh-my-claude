@@ -41,10 +41,12 @@ export declare function denyCliFlag(command: string, host: string | undefined, f
 export type ExecLike = (cmd: string, args: Array<string>, opts: {
     timeout: number;
 }, cb: (err: Error | null, stdout: string | Buffer) => void) => void;
-/** The target binary's version and the flags its `--help` lists, probed once per binary. */
+/** The target binary's version, the flags its `--help` lists, and whether a box is a Windows PC (never
+ *  true without a host), probed once per binary. */
 export declare function probeCli(exec?: ExecLike, command?: string, host?: string): Promise<{
     flags: Set<string> | null;
     version: string;
+    windows: boolean;
 }>;
 /**
  * Checks if a CLI flag is supported. Returns true if flags are unknown
@@ -74,8 +76,8 @@ export declare const usesStdin: (flags: Set<string> | null | undefined) => boole
  * in for the missing ones, and the text says so: dsh's instructions name its tools bare (`bash`,
  * `read`), and the bridge can only offer them as `mcp__dsh__bash`, `mcp__dsh__read`.
  *
- * `shellChoice` is Settings → Shell as it applies to the session (`shellFor`): short commands stay
- * on the shell it names.
+ * `shellChoice` is the computer's Shell choice as it applies to the session (`shellFor`): short
+ * commands stay on the shell it names.
  */
 export declare function dshToolsGuidance(tools?: ReadonlyArray<ToolSchema>, builtins?: ReadonlyArray<string>, shellChoice?: ShellChoice): string;
 /**
@@ -99,7 +101,7 @@ export declare function buildArgs({ model, reasoningEffort, system, purpose, con
     dshSystem?: string | undefined;
     /** dsh's instruction files and the auto-memory index, for a session whose Claude loads neither. */
     files?: string;
-    /** Settings → Shell as it applies to this process (`shellFor`); a side call never gets it. */
+    /** The computer's Shell choice as it applies to this process (`shellFor`); a side call never gets it. */
     shell?: ShellChoice | undefined;
     model: string | undefined;
     config: Schemastery.TypeT<typeof Config>;

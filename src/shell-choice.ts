@@ -1,33 +1,25 @@
-// Settings → Oh My Claude → Shell: which of Claude Code's two shell tools a session's Claude uses on
-// Windows, where it has both Bash and PowerShell. Imported by the client as well as the server, so
-// nothing here may import a Node module.
+// The Shell choice of a computer in Settings → Oh My Claude → Boxes: which of Claude Code's two shell
+// tools a session's Claude keeps on Windows, where it can have both Bash and PowerShell. Imported by
+// the client as well as the server, so nothing here may import a Node module.
 
-/** Hints-store key of the choice: 1 to 4, an index into `SHELL_CHOICES` counted from one. Absent is
- *  Automatic, which leaves Claude Code as it is. */
-export const SHELL_KEY = "claudeShell";
+/** Hints-store key of the choice for the computer dsh runs on, or for the SSH box at `host`: 1 or 2,
+ *  an index into `SHELL_CHOICES` counted from one. Absent is Automatic, which leaves Claude Code as
+ *  it is. */
+export const shellKey = (host?: string): string => (host ? `claudeShell:${host}` : "claudeShell");
 
 /** The choices in the order Settings lists them. A number in the store names one by its place, so
  *  this order never changes. */
-export const SHELL_CHOICES = [
-  "bash-only",
-  "bash-first",
-  "powershell-first",
-  "powershell-only",
-] as const;
+export const SHELL_CHOICES = ["bash-only", "powershell-only"] as const;
 
-/** One choice other than Automatic. An `-only` takes the other tool away; a `-first` is an
- *  instruction Claude can depart from. */
+/** One choice other than Automatic: the tool Claude keeps, the other one being taken away. */
 export type ShellChoice = (typeof SHELL_CHOICES)[number];
 
-/** The choice a hints store holds. Anything but a known number, a hand edit included, reads as
+/** The choice a stored value names. Anything but a known number, a hand edit included, reads as
  *  Automatic. */
-export function shellChoiceFrom(
-  hints: Readonly<Record<string, boolean | number>>,
-): ShellChoice | undefined {
-  const n = hints[SHELL_KEY];
-
-  return n === undefined || n === true || n === false ? undefined : SHELL_CHOICES[n - 1];
-}
+export const shellChoiceOf = (stored: boolean | number | undefined): ShellChoice | undefined =>
+  stored === undefined || stored === true || stored === false
+    ? undefined
+    : SHELL_CHOICES[stored - 1];
 
 /** The number to store for a select's value; null, which clears the key, for Automatic. */
 export function shellHint(value: string): number | null {
@@ -80,27 +72,12 @@ export function shellFor(
   return both ? choice : undefined;
 }
 
-/** The environment a PowerShell choice needs, passed in `--settings`. Without it the CLI turns
+/** The environment "PowerShell only" needs, passed in `--settings`. Without it the CLI turns
  *  PowerShell off along with a refused Bash, which leaves no shell, and keeps it off on Bedrock,
  *  Vertex and Foundry (tool lists read off 2.1.358). Undefined for the other choices. */
 export const shellEnv = (choice: ShellChoice | undefined): Record<string, string> | undefined =>
-  choice === "powershell-first" || choice === "powershell-only"
-    ? { CLAUDE_CODE_USE_POWERSHELL_TOOL: "1" }
-    : undefined;
+  choice === "powershell-only" ? { CLAUDE_CODE_USE_POWERSHELL_TOOL: "1" } : undefined;
 
-/** The tool an `-only` choice takes away; undefined for the others. */
+/** The tool a choice takes away; undefined for Automatic. */
 export const shellRefused = (choice: ShellChoice | undefined): string | undefined =>
   choice === "bash-only" ? "PowerShell" : choice === "powershell-only" ? "Bash" : undefined;
-
-/** The system prompt line of a `-first` choice; empty for the others, whose tool list says it. */
-export function shellGuidance(choice: ShellChoice | undefined): string {
-  if (choice === "bash-first") {
-    return "Run commands with the Bash tool. Use the PowerShell tool only for what Bash cannot do.";
-  }
-
-  if (choice === "powershell-first") {
-    return "Run commands with the PowerShell tool. Use the Bash tool only for what PowerShell cannot do.";
-  }
-
-  return "";
-}

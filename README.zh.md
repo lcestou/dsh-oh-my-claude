@@ -83,7 +83,7 @@ dsh plugin --profile web add dsh-oh-my-claude
 
 如果选择器里显示 `Oh My Claude (未登录)`，请在运行 dsh 的机器上打开终端运行 `claude auth login`，或在 设置 → Oh My Claude → 主机 中点击登录。如果显示 `Oh My Claude (未找到 Claude Code)`，请打开 设置 → Oh My Claude → 主机：本机那一行会显示安装命令和复制按钮。运行一次后点击刷新，模型就会回来，无需重启 dsh。
 
-**DSH Desktop**（macOS 和 Windows）按上面插件页面的步骤安装。从 Dock 启动的应用看不到你 shell 的 PATH，所以插件会在常见的安装目录里查找 `claude`。在 Windows 上，插件把 Claude 作为 dsh 的普通子进程运行，因此重启应用会中断正在进行的回合。SSH 主机在 Windows 上也能用，主机本身需要 Unix shell。服务端已按 Desktop 的方式在 Linux 上用 Electron 运行过，也在 Windows 11 上配合 npm 安装的 Claude Code 运行过。
+**DSH Desktop**（macOS 和 Windows）按上面插件页面的步骤安装。从 Dock 启动的应用看不到你 shell 的 PATH，所以插件会在常见的安装目录里查找 `claude`。在 Windows 上，插件把 Claude 作为 dsh 的普通子进程运行，因此重启应用会中断正在进行的回合。SSH 主机在 Windows 上也能用。Windows 电脑的 ssh 改为启动 Git Bash 后，也可以作为 SSH 主机（[设置方法](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/remote.md#windows-computers)）。服务端已按 Desktop 的方式在 Linux 上用 Electron 运行过，也在 Windows 11 上配合 npm 安装的 Claude Code 运行过。
 
 npm 上有新版本时，设置和面板的运行环境行会出现一个带版本号的橙色标签。点击它会在 dsh 的插件页面中打开 Oh My Claude，用 dsh 自己的更新按钮安装；标签旁的复制按钮会复制在终端里用的更新命令。DSH Desktop 也会显示这个标签，但没有复制按钮，因为它的命令行没有可复制的命令。详情以及插件在 dsh 升级后自行完成的修复，见 [Plugin updates](https://github.com/lcestou/dsh-oh-my-claude/blob/main/docs/how-it-works.md#plugin-updates)。
 
@@ -229,7 +229,7 @@ dsh 只发布预发行版，客户端 API 也会在版本之间变动，所以�
 | dsh 重启时正在进行的回合 | 继续运行；新的 dsh 重新接上并显示它做了什么 | 结束；重启约十秒后，会话会收到一条英文提示（“dsh restarted while this turn was in progress”）并继续 | 同关闭 |
 | dsh 退出后仍在运行的进程 | Claude，直到它在没有 dsh 连接且没有输出的情况下经过 `processIdleMs`（30 分钟，最少 5 分钟） | 正常退出后没有：dsh 会结束 Claude 及它启动的一切 | dsh 结束时 Claude 也结束；它启动的进程不受追踪 |
 | dsh 的环境变量 | 全部传递 | 除 `DSH_*` 外全部传递：dsh 的 subprocess 接口会过滤含 KEY、TOKEN、SECRET、PASSWORD 的变量名，插件会把它们传回 | 全部传递 |
-| SSH 主机和远程工作区 | 远端的 `claude` 托管在该主机上，同样不受重启影响；上面的空闲时限对它无效，它会一直运行，直到有 dsh 重新接上或主机重启 | 远端的 `claude` 随 ssh 连接一起结束 | 同关闭 |
+| SSH 主机和远程工作区 | 远端的 `claude` 托管在该主机上，同样不受重启影响；上面的空闲时限对它无效，它会一直运行，直到有 dsh 重新接上或主机重启。在 Windows 主机上，它随 ssh 连接一起结束 | 远端的 `claude` 随 ssh 连接一起结束 | 同关闭 |
 | 平台 | Linux 和 macOS；Windows 上为 `node`，headless 模式的 dsh（`dsh --profile headless`）也是 | 全部；dsh 未挂载 subprocess 接口时为 `node` | 全部 |
 
 DSH Web 和 DSH Desktop 使用各自的 dsh profile，因此只会重新接上各自启动的 Claude 进程。在同一个 profile 目录上启动的两个 dsh 仍会共用它们。

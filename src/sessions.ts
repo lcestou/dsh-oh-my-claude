@@ -57,6 +57,12 @@ import {
   wireguardPeers,
 } from "./reach.js";
 import type { Reach } from "./reach.js";
+import {
+  NATIVE_SHELL_SCRIPT,
+  SYSTEM_SCRIPT,
+  isNativeWindowsShell,
+  unameIsWindows,
+} from "./box-platform.js";
 import { spawn } from "node:child_process";
 import {
   childPath,
@@ -937,7 +943,8 @@ export interface RuntimeStatus {
   reach?: Reach;
   /** This box's CLI is not installed or cannot start (`cliProblem`). */
   problem?: CliProblem;
-  /** This box's OS, so the Boxes row offers the install command it needs. This box only. */
+  /** This box's OS, so the Boxes row offers the install command it needs and the Shell choice. An
+   *  SSH box has it only when it is a Windows PC. */
   platform?: NodeJS.Platform;
   /** A newer plugin release on npm, and the command that installs it, or the dsh it needs when
    *  this box's dsh is older (then no `update`). DSH Desktop gets `latest` alone: its CLI has no
@@ -968,8 +975,19 @@ const probeReach = (host: string, command: string, timeout = 12_000): Promise<Re
       { timeout, windowsHide: true },
       (e, out, err) => {
         // execFile's error carries the child's exit code as `code` when it exited.
-        const code = e ? e.code : 0;
-        resolve(classifyReach(typeof code === "number" ? code : null, err, out));
+        const code = e && typeof e.code !== "number" ? null : Number(e?.code ?? 0);
+        const reach = classifyReach(code, err, out);
+
+        if (reach.stage !== "shell" && reach.stage !== "no-cli") {
+          resolve(reach);
+
+          return;
+        }
+
+        // ssh got in and the box could not follow a POSIX command: Windows' own shells say who they are.
+        void run("ssh", sshArgs(host, NATIVE_SHELL_SCRIPT)).then((said) =>
+          resolve(classifyReach(code, err, out, isNativeWindowsShell(said.out))),
+        );
       },
     );
   });
@@ -1344,13 +1362,16 @@ export async function probeRuntime(
   let which: ProbeOutput;
   let version: ProbeOutput;
   let status: ProbeOutput;
+  let windowsBox = false;
 
   if (sshHost) {
-    // One ssh connection for the three answers, split on a marker the CLI never prints: three
+    // One ssh connection for the four answers, split on a marker the CLI never prints: three
     // connections per box, per refresh, was the cost that grew with every box added.
     const sep = "__OMC_SPLIT__";
 
     const script = [
+      SYSTEM_SCRIPT,
+      `printf '\\n${sep}\\n'`,
       `command -v ${shqCommand(command)}`,
       `printf '\\n${sep}\\n'`,
       `${shqCommand(command)} --version`,
@@ -1359,7 +1380,8 @@ export async function probeRuntime(
     ].join("; ");
 
     const all = await run("ssh", sshArgs(sshHost, script));
-    const [w = "", v = "", st = ""] = all.out.split(sep);
+    const [system = "", w = "", v = "", st = ""] = all.out.split(sep);
+    windowsBox = unameIsWindows(system);
     which = { out: w };
     version = { out: v };
 
@@ -1401,6 +1423,7 @@ export async function probeRuntime(
   // Only when something is wrong, and only over ssh: the stage names the fix the row shows.
   if (sshHost && (version.error || !out.binary)) {
     out.reach = await probeReach(sshHost, command);
+    windowsBox ||= out.reach.stage === "git-bash";
   }
 
   // Here, the version call's own exit says whether the CLI is missing or cannot start. Over ssh
@@ -1409,6 +1432,8 @@ export async function probeRuntime(
 
   if (!sshHost) {
     out.platform = process.platform;
+  } else if (windowsBox) {
+    out.platform = "win32";
   }
 
   if (problem) {

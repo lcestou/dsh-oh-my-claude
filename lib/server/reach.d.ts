@@ -1,5 +1,7 @@
 import type { SshBox } from "./sessions.js";
-export type ReachStage = "dns" | "route" | "hostkey" | "auth" | "policy" | "shell" | "no-cli" | "ok";
+export type ReachStage = "dns" | "route" | "hostkey" | "auth" | "policy" | "shell" | "no-cli"
+/** A Windows box whose login shell is cmd or PowerShell. */
+ | "git-bash" | "ok";
 export interface Reach {
     stage: ReachStage;
     /** What to do about it, in the user's terms; empty when `ok`. */
@@ -10,8 +12,10 @@ export interface Reach {
 /**
  * Sort one ssh attempt's outcome. The strings are OpenSSH's; the order matters where two could
  * both match (a host key failure also says "Permission denied" further down in some versions).
+ * `nativeWindows`: the box then answered as cmd or PowerShell (src/box-platform.ts), which is why
+ * the command failed or printed nothing.
  */
-export declare function classifyReach(exitCode: number | null, stderr: string, stdout: string): Reach;
+export declare function classifyReach(exitCode: number | null, stderr: string, stdout: string, nativeWindows?: boolean): Reach;
 /**
  * One shell script over ssh: the cli's path on stdout when all is well, nothing when it is not
  * there. `; true` keeps a missing cli at exit 0, so a non-zero exit means the login shell itself

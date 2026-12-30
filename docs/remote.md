@@ -103,3 +103,29 @@ A box's settings files are read and written over the same ssh (`src/remote-fs.ts
 A router belongs to the box it runs on. Each box is asked where its own Claude Code sends its requests (`src/adapter/box-route.ts`), so a router such as CC Switch on this PC changes this PC's model menu and leaves a box's alone, and one on a box changes only that box's. A turn that ran through a box's router is recorded with the router's address and kept out of the Claude cost totals, the box's panel login is not handed to that turn, and the window set for a router's model in Settings rides to the box unless the box's own settings state one. A session in a remote workspace opened under this PC's provider still shows this PC's menu, because a model menu belongs to a provider and not to a folder; pick the box's own rows there to see its names.
 
 What does not cross yet: the dsh MCP bridge (its URL is this box's port), transcript search, and the workspace and box scopes of history search. Those read this box's disk only. SSH auth is `BatchMode` only, so a working key or agent must already reach the host. `shq`, `sshArgs`, `sshInvocation` and `sshSpawner` are in `src/process.ts`, covered by `src/ssh.test.ts`.
+
+## Windows computers
+
+A Windows PC works as an SSH box when its OpenSSH server starts Git Bash. Windows starts cmd or PowerShell by default, and the plugin's commands need a POSIX shell. On the PC:
+
+1. Install [Git for Windows](https://git-scm.com/download/win) and Claude Code.
+2. In PowerShell as administrator, make Git Bash the shell ssh starts: `New-ItemProperty -Path HKLM:\SOFTWARE\OpenSSH -Name DefaultShell -Value 'C:\Program Files\Git\bin\bash.exe' -Force`.
+3. Put the folder that holds `claude.exe` on the machine's `PATH` and restart the `sshd` service, or give the box's `command` the full path.
+
+A box that still answers with cmd or PowerShell says "needs Git Bash" on its row, with the command from step 2.
+
+Claude runs there as a child of the ssh connection, whatever "Keep Claude running across dsh restarts" says: Git Bash has no `setsid` or `flock`, which holding it on the box needs. A dsh restart ends an answer that is being written there, and the next message continues the conversation.
+
+### Shell
+
+On Windows, Claude Code has two shell tools, Bash and PowerShell. The **Shell** dropdown on a computer's row in Settings → Oh My Claude → Boxes says which one Claude keeps there. Each computer has its own. It is greyed out on a computer that is not Windows, and on a box that has not answered yet. A second account on this computer follows the row of This box.
+
+| Choice              | What it does                                                                                                                                                                                      |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Automatic (default) | Nothing: Claude Code decides which of the two it offers.                                                                                                                                          |
+| Bash only           | Starts Claude without the PowerShell tool (`--disallowedTools PowerShell`).                                                                                                                       |
+| PowerShell only     | Starts Claude without the Bash tool (`--disallowedTools Bash`) and with `CLAUDE_CODE_USE_POWERSHELL_TOOL=1`: without that variable Claude Code drops PowerShell along with Bash. |
+
+Bash needs Git for Windows; without it, Bash only leaves Claude no shell. A choice takes a tool away, not a program: with Bash only, Claude can still start `powershell.exe` from Bash. Claude Code asks for approval before some harmless PowerShell commands, and a session with approvals off, such as a headless run, denies them.
+
+The choice is `claudeShell` in `hints.json` for this computer and `claudeShell:<host>` for a box (1 Bash only, 2 PowerShell only), so it holds for every dsh profile here. It is read at the start of each turn, and a session whose choice changed gets a new Claude process that resumes the conversation. It does nothing where the config or engine mode already leaves out one of the two shells (`builtinTools`, `disallowedTools`). It does not read the permission rules in the computer's own `settings.json`: a rule there that denies all of Bash, with Bash only picked, leaves no shell.

@@ -211,6 +211,7 @@ export const en = {
   "main.boxes.reachAuth": "key refused",
   "main.boxes.reachPolicy": "tailnet policy",
   "main.boxes.reachShell": "shell error",
+  "main.boxes.reachGitBash": "needs Git Bash",
   // Usage + context meter (imperative DOM builders)
   "main.usage.resetsNow": "resets now",
   "main.usage.resetsInH": "resets in {h} h {m} min",
@@ -434,18 +435,6 @@ export const en = {
   "main.settingsUi.details": "Details",
   "main.settingsUi.proxyDetails":
     "When ANTHROPIC_BASE_URL names any host but api.anthropic.com, Claude Code assumes 200k for models that hold 1M: Opus 5, Opus 4.8 and Sonnet 5 compact early, and Fable stops compacting. On, sessions start with Claude Code's own flag for a proxy that forwards to Anthropic, run at 1M and compact against it; a session already running follows on its next message. Auto asks the base URL at most once a minute, with no key attached: a proxy that forwards hands back Anthropic's own authentication error and request id, which a gateway routing elsewhere (Bedrock, Vertex) does not, and a proxy that cannot be reached is left alone rather than assumed. Choose Off for such a gateway, or to hold a session at the window the CLI guesses. Without a base URL none of it changes anything.",
-  "main.settingsUi.shellTitle": "Shell",
-  "main.settingsUi.shellDesc":
-    "The tool Claude runs commands with on this computer. Only takes the other tool away. As primary is an instruction, which Claude can depart from. A session follows on its next message.",
-  "main.settingsUi.shellAuto": "Automatic",
-  "main.settingsUi.shellBashOnly": "Bash only",
-  "main.settingsUi.shellBashFirst": "Bash as primary",
-  "main.settingsUi.shellPowershellFirst": "PowerShell as primary",
-  "main.settingsUi.shellPowershellOnly": "PowerShell only",
-  "main.settingsUi.shellBashNote":
-    "Bash needs Git for Windows. Without it, Bash only leaves Claude no shell.",
-  "main.settingsUi.shellPowershellNote":
-    "Claude Code asks before some harmless PowerShell commands. A session with approvals off denies them.",
   "main.settingsUi.toolRowsTitle": "Native tool rows",
   "main.settingsUi.toolRowsDesc":
     "Show Claude's tool calls as dsh's own tool cards, with the text streaming between them, instead of as text inside its message. Box-wide, from your next message. Off is inline text, which never depends on dsh's log format.",
@@ -961,6 +950,7 @@ export const zh = {
   "main.boxes.reachAuth": "密钥被拒绝",
   "main.boxes.reachPolicy": "tailnet 策略",
   "main.boxes.reachShell": "shell 错误",
+  "main.boxes.reachGitBash": "需要 Git Bash",
   "main.usage.resetsNow": "立即重置",
   "main.usage.resetsInH": "{h} 小时 {m} 分钟后重置",
   "main.usage.resetsInM": "{m} 分钟后重置",
@@ -1164,18 +1154,6 @@ export const zh = {
   "main.settingsUi.details": "详情",
   "main.settingsUi.proxyDetails":
     "当 ANTHROPIC_BASE_URL 指向 api.anthropic.com 以外的任何主机时，Claude Code 会对拥有 1M 窗口的模型假定为 200k：Opus 5、Opus 4.8 和 Sonnet 5 会过早压缩，而 Fable 会停止压缩。开启后，会话会带上 Claude Code 自己用于“转发到 Anthropic 的代理”的标志启动，以 1M 运行并据此压缩；已在运行的会话会在下一条消息时跟进。“自动”每分钟最多询问一次 base URL，且不附带任何密钥：转发型代理会回传 Anthropic 自己的认证错误和请求 id，而路由到别处的网关（Bedrock、Vertex）不会，无法连接的代理则保持原样而非假定。对于这类网关，或想把会话保持在 CLI 猜测的窗口，请选择“关”。没有 base URL 时，这些设置都不起作用。",
-  "main.settingsUi.shellTitle": "Shell",
-  "main.settingsUi.shellDesc":
-    "Claude 在这台电脑上运行命令所用的工具。“仅”会移除另一个工具。“为主”只是一条指令，Claude 可以不遵循。会话从下一条消息起生效。",
-  "main.settingsUi.shellAuto": "自动",
-  "main.settingsUi.shellBashOnly": "仅 Bash",
-  "main.settingsUi.shellBashFirst": "以 Bash 为主",
-  "main.settingsUi.shellPowershellFirst": "以 PowerShell 为主",
-  "main.settingsUi.shellPowershellOnly": "仅 PowerShell",
-  "main.settingsUi.shellBashNote":
-    "Bash 需要 Git for Windows。没有它时，“仅 Bash”会让 Claude 没有可用的 shell。",
-  "main.settingsUi.shellPowershellNote":
-    "有些无害的 PowerShell 命令，Claude Code 也会先请求批准。关闭了批准的会话会直接拒绝它们。",
   "main.settingsUi.toolRowsTitle": "原生工具卡片",
   "main.settingsUi.toolRowsDesc":
     "把 Claude 的工具调用显示为 dsh 自己的工具卡片，文本在卡片之间流式显示，而不是作为消息内的文本。整机生效，从你的下一条消息起。关闭则为内联文本，它从不依赖 dsh 的日志格式。",

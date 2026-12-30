@@ -256,7 +256,8 @@ export interface RuntimeStatus {
     reach?: Reach;
     /** This box's CLI is not installed or cannot start (`cliProblem`). */
     problem?: CliProblem;
-    /** This box's OS, so the Boxes row offers the install command it needs. This box only. */
+    /** This box's OS, so the Boxes row offers the install command it needs and the Shell choice. An
+     *  SSH box has it only when it is a Windows PC. */
     platform?: NodeJS.Platform;
     /** A newer plugin release on npm, and the command that installs it, or the dsh it needs when
      *  this box's dsh is older (then no `update`). DSH Desktop gets `latest` alone: its CLI has no

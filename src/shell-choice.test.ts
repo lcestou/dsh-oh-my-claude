@@ -1,12 +1,13 @@
-// Settings → Shell: the stored number, when the choice applies, and what each one puts on the
-// command line of a session's Claude.
+// The Shell choice of a computer: the stored number, when the choice applies, and what each one puts
+// on the command line of a session's Claude, here and on an SSH box.
 import { strict as assert } from "node:assert";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ClaudeCodeAdapter } from "./adapter/class.js";
-import { buildArgs, dshToolsGuidance } from "./adapter/cli.js";
+import { boxRouteOf } from "./adapter/box-route.js";
+import { buildArgs, dshToolsGuidance, probeCli } from "./adapter/cli.js";
 import { Config } from "./adapter/config.js";
-import { SHELL_CHOICES, SHELL_KEY, shellChoiceFrom, shellFor, shellHint } from "./shell-choice.js";
+import { SHELL_CHOICES, shellChoiceOf, shellFor, shellHint, shellKey } from "./shell-choice.js";
 import type { ShellChoice } from "./shell-choice.js";
 import { isRec } from "./decode.js";
 import { STATE_DIR } from "./state.js";
@@ -28,16 +29,18 @@ const argsFor = (shell: ShellChoice | undefined, config = {}, purpose?: "session
 
 // The store.
 for (const choice of SHELL_CHOICES) {
-  assert.equal(shellChoiceFrom({ [SHELL_KEY]: shellHint(choice) ?? 0 }), choice);
+  assert.equal(shellChoiceOf(shellHint(choice) ?? 0), choice);
 }
 
 assert.equal(shellHint("auto"), null, "Automatic clears the key");
 
-for (const odd of [true, 0, 5, 1.5]) {
-  assert.equal(shellChoiceFrom({ [SHELL_KEY]: odd }), undefined, `${odd} reads as Automatic`);
+for (const odd of [undefined, true, 0, 3, 1.5]) {
+  assert.equal(shellChoiceOf(odd), undefined, `${odd} reads as Automatic`);
 }
 
-assert.equal(shellChoiceFrom({}), undefined);
+assert.equal(shellKey(), "claudeShell");
+
+assert.equal(shellKey("me@pc"), "claudeShell:me@pc", "each box has its own");
 
 // When it applies.
 const plain = { builtinTools: ["default"], disallowedTools: [] };
@@ -48,7 +51,7 @@ assert.equal(shellFor("bash-only", { ...plain, builtinTools: ["Bash,PowerShell"]
 
 assert.equal(shellFor("powershell-only", { ...plain, builtinTools: ["Bash"] }), undefined);
 
-assert.equal(shellFor("bash-first", { ...plain, builtinTools: ["ToolSearch"] }), undefined);
+assert.equal(shellFor("bash-only", { ...plain, builtinTools: ["ToolSearch"] }), undefined);
 
 for (const rule of [
   "Bash",
@@ -96,8 +99,6 @@ const POWERSHELL_ON = { CLAUDE_CODE_USE_POWERSHELL_TOOL: "1" };
 
 assert.deepEqual(envOf(argsFor("powershell-only")), POWERSHELL_ON);
 
-assert.deepEqual(envOf(argsFor("powershell-first")), POWERSHELL_ON);
-
 assert.equal(envOf(argsFor("bash-only")), undefined);
 
 const isolated = { isolate: true };
@@ -117,22 +118,8 @@ const noSettings = buildArgs({
 
 assert.equal(noSettings.includes("--disallowedTools"), false, "no --settings: Bash stays");
 
-for (const [choice, start] of [
-  ["bash-first", "Run commands with the Bash tool."],
-  ["powershell-first", "Run commands with the PowerShell tool."],
-] as const) {
-  const args = argsFor(choice);
-  assert.ok(valuesOf(args, "--append-system-prompt")[0]?.startsWith(start), choice);
-  assert.equal(args.includes("--disallowedTools"), false, "both tools stay");
-  assert.deepEqual(
-    valuesOf(args, "--system-prompt-snapshot"),
-    ["off"],
-    "a conversation that was open before gets the line too",
-  );
-}
-
 assert.deepEqual(
-  argsFor("bash-first", {}, "session-title"),
+  argsFor("bash-only", {}, "session-title"),
   argsFor(undefined, {}, "session-title"),
   "a side call runs no command",
 );
@@ -152,17 +139,48 @@ assert.ok(noted().includes("stay on the native shell tool;"));
 
 assert.ok(noted("bash-only").includes("stay on native `Bash`;"));
 
-assert.ok(noted("powershell-first").includes("stay on native `PowerShell`;"));
+assert.ok(noted("powershell-only").includes("stay on native `PowerShell`;"));
 
-// A session's own turn: read from the box's hints each time, on Windows only.
+// A session's own turn: the choice of the computer it runs on, read each time, on Windows only.
 const work = tempDir("omc-shell-choice-");
 
 mkdirSync(STATE_DIR, { recursive: true });
 
 writeFileSync(
   join(STATE_DIR, "hints.json"),
-  JSON.stringify({ [SHELL_KEY]: shellHint("bash-only") }),
+  JSON.stringify({
+    [shellKey()]: shellHint("bash-only"),
+    [shellKey("winbox")]: shellHint("powershell-only"),
+    [shellKey("linbox")]: shellHint("powershell-only"),
+  }),
 );
+
+/** Answers the two questions a turn asks a box, as that box would, so no ssh runs: both answers are
+ *  kept by host. */
+const answerFor = async (host: string, system: string) => {
+  await probeCli(
+    (_cmd, args, _opts, cb) => {
+      const script = args.at(-1) ?? "";
+      cb(
+        null,
+        script === "uname -s"
+          ? `Welcome\n${system}\n`
+          : script.includes("--help")
+            ? "--input-format --settings --append-system-prompt --disallowedTools"
+            : "2.1.358 (Claude Code)",
+      );
+    },
+    "claude",
+    host,
+  );
+  await boxRouteOf(host, () => Promise.resolve(undefined));
+};
+
+await answerFor("winbox", "MINGW64_NT-10.0-26100");
+
+await answerFor("newbox", "MINGW64_NT-10.0-26100");
+
+await answerFor("linbox", "Linux");
 
 const prepared = async (platform: NodeJS.Platform, config = {}) => {
   const adapter = new ClaudeCodeAdapter(
@@ -178,15 +196,56 @@ const prepared = async (platform: NodeJS.Platform, config = {}) => {
   adapter.platform = platform;
   const turn = await adapter.prepare(userTurn("s1", "hi", { model: "sonnet" }));
 
-  return { shell: turn.spec.shell, refused: valuesOf(turn.args, "--disallowedTools") };
+  return {
+    shell: turn.spec.shell,
+    refused: valuesOf(turn.args, "--disallowedTools"),
+    child: turn.spec.child,
+  };
 };
 
-assert.deepEqual(await prepared("win32"), { shell: "bash-only", refused: ["PowerShell"] });
+assert.deepEqual(await prepared("win32"), {
+  shell: "bash-only",
+  refused: ["PowerShell"],
+  child: "node",
+});
 
-assert.deepEqual(await prepared("linux"), { shell: undefined, refused: [] });
+assert.deepEqual(await prepared("linux"), { shell: undefined, refused: [], child: undefined });
 
 assert.deepEqual(
-  await prepared("win32", { sshHost: "box" }),
-  { shell: undefined, refused: [] },
-  "an SSH box may have no PowerShell at all",
+  await prepared("linux", { sshHost: "winbox" }),
+  { shell: "powershell-only", refused: ["Bash"], child: "node" },
+  "a Windows box: its own choice, and a plain child, since Git Bash cannot run a hold",
 );
+
+assert.deepEqual(
+  await prepared("linux", { sshHost: "newbox" }),
+  { shell: undefined, refused: [], child: "node" },
+  "this computer's choice is not the box's",
+);
+
+assert.deepEqual(
+  await prepared("linux", { sshHost: "linbox" }),
+  { shell: undefined, refused: [], child: undefined },
+  "PowerShell only would leave a Linux box with no shell",
+);
+
+// A box that did not say what it is gets asked again, instead of counting as Linux from then on.
+{
+  let asked = 0;
+
+  const silent = () =>
+    probeCli(
+      (_cmd, args, _opts, cb) => {
+        asked += Number(args.at(-1) === "uname -s");
+        cb(null, args.at(-1) === "uname -s" ? "" : "--input-format");
+      },
+      "claude",
+      "silent",
+    );
+
+  assert.equal((await silent()).windows, false);
+
+  await silent();
+
+  assert.equal(asked, 2);
+}

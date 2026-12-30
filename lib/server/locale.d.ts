@@ -266,6 +266,14 @@ declare const EN: {
     readonly workspaceNotCreated: "The workspace could not be created: {error}";
     readonly workspaceStuck: "dsh refused to delete {name}, so it is still in the sidebar. Try again.";
     readonly tailscaleServer: "login server must be an http(s) URL";
+    readonly reachDns: "The name does not resolve here. On a tailnet or VPN, check the tunnel is up (tailscale status, wg show); otherwise check the spelling or use the IP.";
+    readonly reachRoute: "No route to the box, or it did not answer in time. Check it is on and reachable (ping it); a WireGuard or Tailscale box needs its tunnel up on both ends.";
+    readonly reachHostkey: "The box's host key changed or is unknown. Run `ssh <host>` once in a terminal to accept it, or fix ~/.ssh/known_hosts.";
+    readonly reachAuth: "The box refused the key. Copy one with `ssh-copy-id <host>`, or on a tailnet turn on Tailscale SSH so no key is needed.";
+    readonly reachPolicy: "Tailscale SSH is on for this box but the tailnet's policy does not let you in. Allow ssh in the tailnet ACL (Headscale: an `ssh` rule in the policy file; Tailscale: the admin console), or run `tailscale set --ssh=false` on the box to use its plain sshd.";
+    readonly reachShell: "ssh connected but the command failed on the box. Run `ssh <host> true` in a terminal to see what the login shell says.";
+    readonly reachNoCli: "ssh works but the box has no `claude` on the login PATH. Install Claude Code there, or set the box's `command` to its full path.";
+    readonly reachGitBash: string;
     readonly tailscaleKey: "that does not look like a pre-auth key";
     readonly tailscaleNoLink: "no approval link within 15 s";
     readonly tailscaleEnded: "tailscale login ended";

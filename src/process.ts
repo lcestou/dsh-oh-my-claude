@@ -2274,7 +2274,7 @@ export interface ClaudeProcessSpec {
    *  only then, so a trusted folder's spec keys as before; a Trust click changes the key and the
    *  session's next turn starts a process that loads the project's settings. */
   untrusted?: true;
-  /** The Settings → Shell choice the process was started with. Present only when one applies, so
+  /** The Shell choice the process was started with. Present only when one applies, so
    *  every other spec keys as before; another choice changes the key and the session's next turn
    *  starts a process with those tools. */
   shell?: ShellChoice;

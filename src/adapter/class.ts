@@ -548,7 +548,7 @@ import type {
 import { CONTINUATIONS, startQueuedNotice, subagentLinkOf } from "./wake-subagent.js";
 import type { SubagentLink } from "./wake-subagent.js";
 import { mcpAllowSettings, mcpPluginIds, withPluginsOff } from "./mcp-allow.js";
-import { shellChoiceFrom, shellFor } from "../shell-choice.js";
+import { shellChoiceOf, shellFor, shellKey } from "../shell-choice.js";
 import { subagentIdleMs, subagentLimitsFrom } from "../subagent-hints.js";
 import { loadState } from "./load.js";
 import type { LoadSource } from "./load.js";
@@ -3004,18 +3004,19 @@ export class ClaudeCodeAdapter extends LlmAdapter {
           }
         : undefined;
 
-    // Settings → Shell: local Windows runs only, where Claude Code has both shell tools. A box may
-    // have no PowerShell, and "PowerShell only" would leave its Claude with no shell.
+    // The Shell choice of the computer this turn runs on, Windows only: elsewhere "PowerShell only"
+    // would leave Claude with no shell.
+    const onWindows = targetHost ? cli.windows : this.platform === "win32";
+
     const shell =
-      options.purpose || targetHost || this.platform !== "win32"
+      options.purpose || !onWindows
         ? undefined
-        : shellFor(shellChoiceFrom(hints), engineConfig);
+        : shellFor(shellChoiceOf(hints[shellKey(targetHost)]), engineConfig);
 
     // Side calls (title, compaction) carry no card and no workspace of their own, so they measure
     // nothing; leaving `sizes` undefined is what keeps them out of the store. The guidance also
     // rides on `--append-system-prompt`, so a CLI without that flag sends none of it and the row
-    // has to read zero rather than the length of text that stayed home. The one line of a Shell
-    // preference is not a dsh tool and is left out.
+    // has to read zero rather than the length of text that stayed home.
     const toolsSent =
       mcpBridge !== undefined &&
       supports(cli.flags, dshSystem === undefined ? "--append-system-prompt" : "--system-prompt");
@@ -3199,11 +3200,12 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     // Keeper or child joins the spec the same way: a flip of the Settings switch replaces each
     // running process on its session's next turn, never during one. The switch lives in the
     // default instance's hints file, which the Settings route writes, so a second instance (an SSH
-    // box, a second login) reads that file too; `readHints` caches by mtime.
+    // box, a second login) reads that file too; `readHints` caches by mtime. A Windows box gets the
+    // plain child Windows gets here: its Git Bash has no `setsid` or `flock` for a hold.
     const spawnMode = spawnModeFor(
       this.spawnSetting,
       hints[KEEPER_OFF] === true,
-      process.platform,
+      cli.windows ? "win32" : this.platform,
       headless,
     );
 
@@ -6804,9 +6806,7 @@ export class ClaudeCodeAdapter extends LlmAdapter {
   /** What the Settings switch shows beside its hint: the `spawn` key from the plugin config, which
    *  wins over the switch, and whether this platform runs a keeper. Fixed until dsh restarts. */
   spawnModeInfo(): SpawnModeInfo {
-    const windows = this.platform === "win32";
-
-    return { configured: configuredSpawn(this.spawnSetting), keeper: !windows, windows };
+    return { configured: configuredSpawn(this.spawnSetting), keeper: this.platform !== "win32" };
   }
 
   /** Turn terminal sync on or off for every mount. Off stops each mount's watchers and drops any
