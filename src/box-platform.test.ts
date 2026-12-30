@@ -1,7 +1,7 @@
 // Which SSH boxes count as Windows: the answers of a real Windows 11, of Linux and of macOS, then the
 // Boxes row's probe through a stand-in ssh.
 import { strict as assert } from "node:assert";
-import { chmodSync, writeFileSync } from "node:fs";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isNativeWindowsShell, unameIsWindows } from "./box-platform.js";
 import { probeRuntime } from "./sessions.js";
@@ -61,11 +61,15 @@ if (process.platform === "win32") {
 
     // cmd or PowerShell: every POSIX line fails, and only the question they understand is answered.
     standIn(
-      `case "$script" in "echo %OS%"*) echo Windows_NT;; *) echo "not recognized" >&2; exit 1;; esac`,
+      `echo "$1 $2" >> "${dir}/calls"; case "$script" in "echo %OS%"*) echo Windows_NT;; *) echo "not recognized" >&2; exit 1;; esac`,
     );
     const native = await probeRuntime("", "claude", "cmdbox");
     assert.equal(native.platform, "win32");
     assert.equal(native.reach?.stage, "git-bash");
+    assert.ok(
+      readFileSync(join(dir, "calls"), "utf8").includes("-O exit"),
+      "the connection holding the old shell is closed",
+    );
   } finally {
     process.env.PATH = path;
   }

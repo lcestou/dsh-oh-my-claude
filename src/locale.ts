@@ -350,7 +350,8 @@ const EN = {
     "ssh connected but the command failed on the box. Run `ssh <host> true` in a terminal to see what the login shell says.",
   reachNoCli:
     "ssh works but the box has no `claude` on the login PATH. Install Claude Code there, or set the box's `command` to its full path.",
-  reachGitBash: String.raw`This Windows box answers ssh with cmd or PowerShell, and Oh My Claude needs Git Bash there. Install Git for Windows on it, then run this in PowerShell as administrator: New-ItemProperty -Path HKLM:\SOFTWARE\OpenSSH -Name DefaultShell -Value 'C:\Program Files\Git\bin\bash.exe' -Force`,
+  reachGitBash:
+    "This Windows box answers ssh with cmd or PowerShell, and Oh My Claude needs Git Bash there. Install Git for Windows on it, then run this in PowerShell as administrator:",
   tailscaleKey: "that does not look like a pre-auth key",
   tailscaleNoLink: "no approval link within 15 s",
   tailscaleEnded: "tailscale login ended",
@@ -675,7 +676,8 @@ const ZH = {
     "ssh 已连接，但命令在那台机器上失败了。请在终端里运行 `ssh <host> true`，看看登录 shell 的提示。",
   reachNoCli:
     "ssh 可用，但那台机器的登录 PATH 里没有 `claude`。请在那里安装 Claude Code，或把该机器的 `command` 设为完整路径。",
-  reachGitBash: String.raw`这台 Windows 机器用 cmd 或 PowerShell 响应 ssh，而 Oh My Claude 需要那边是 Git Bash。请在上面安装 Git for Windows，然后以管理员身份在 PowerShell 中运行：New-ItemProperty -Path HKLM:\SOFTWARE\OpenSSH -Name DefaultShell -Value 'C:\Program Files\Git\bin\bash.exe' -Force`,
+  reachGitBash:
+    "这台 Windows 机器用 cmd 或 PowerShell 响应 ssh，而 Oh My Claude 需要那边是 Git Bash。请在上面安装 Git for Windows，然后以管理员身份在 PowerShell 中运行：",
   tailscaleKey: "这看起来不是预授权密钥",
   tailscaleNoLink: "15 秒内没有出现批准链接",
   tailscaleEnded: "tailscale 登录已结束",

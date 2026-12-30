@@ -1,4 +1,5 @@
-// Whether an SSH box is a Windows PC, told by what its login shell answers.
+// Whether an SSH box is a Windows PC, told by what its login shell answers. The client imports it for
+// the command below, so nothing here may import a Node module.
 
 /** The command that names a box's system in a POSIX shell. */
 export const SYSTEM_SCRIPT = "uname -s";
@@ -14,3 +15,7 @@ export const NATIVE_SHELL_SCRIPT = "echo %OS% $env:OS";
 
 /** Whether `NATIVE_SHELL_SCRIPT` was answered by cmd or PowerShell. */
 export const isNativeWindowsShell = (out: string): boolean => out.includes("Windows_NT");
+
+/** Makes Git Bash the shell Windows' ssh server starts, at Git for Windows' default folder. For
+ *  PowerShell as administrator; the next connection gets it, with no restart. */
+export const GIT_BASH_COMMAND = String.raw`New-ItemProperty -Path HKLM:\SOFTWARE\OpenSSH -Name DefaultShell -Value 'C:\Program Files\Git\bin\bash.exe' -Force`;

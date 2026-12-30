@@ -985,9 +985,17 @@ const probeReach = (host: string, command: string, timeout = 12_000): Promise<Re
         }
 
         // ssh got in and the box could not follow a POSIX command: Windows' own shells say who they are.
-        void run("ssh", sshArgs(host, NATIVE_SHELL_SCRIPT)).then((said) =>
-          resolve(classifyReach(code, err, out, isNativeWindowsShell(said.out))),
-        );
+        void run("ssh", sshArgs(host, NATIVE_SHELL_SCRIPT)).then(async (said) => {
+          const native = isNativeWindowsShell(said.out);
+
+          if (native) {
+            // The shared connection keeps the shell it started with: left open, a Refresh after the
+            // user followed the hint would still find the old one.
+            await run("ssh", ["-O", "exit", ...sshArgs(host, "true")]);
+          }
+
+          resolve(classifyReach(code, err, out, native));
+        });
       },
     );
   });

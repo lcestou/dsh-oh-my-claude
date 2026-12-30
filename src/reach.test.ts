@@ -68,7 +68,7 @@ assert.equal(
 for (const code of [0, 1]) {
   const r = classifyReach(code, "The system cannot find the path specified.", "", true);
   assert.equal(r.stage, "git-bash");
-  assert.ok(r.hint.includes("DefaultShell"));
+  assert.ok(r.hint.includes("Git for Windows"));
 }
 
 assert.equal(

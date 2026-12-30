@@ -11,6 +11,7 @@ import { useViewRead } from "./view-read.js";
 import { ConfirmButton } from "./tune.js";
 import { boxProviderId } from "../accounts.js";
 import { BoxFolders } from "./box-folders.js";
+import { GIT_BASH_COMMAND } from "../box-platform.js";
 import { BoxShellNote, BoxShellSelect } from "./box-shell.js";
 import type { FolderChange } from "./box-folders.js";
 import type { FolderRule } from "../box-folders.js";
@@ -1732,9 +1733,19 @@ export function Boxes({ ctx, boxes, setBoxes, loaded, open, onToggle, accounts }
             tone={!st ? "faint" : up && st.loggedIn ? "ok" : "err"}
             facts={facts}
             note={
-              down
-                ? st.reach?.hint.replaceAll("<host>", b.host)
-                : st?.platform === "win32" && <BoxShellNote host={b.host} />
+              down ? (
+                <>
+                  {st.reach?.hint.replaceAll("<host>", b.host)}{" "}
+                  {st.reach?.stage === "git-bash" && (
+                    <CopyCommand
+                      command={GIT_BASH_COMMAND}
+                      id={`omc-git-bash-${boxProviderId(b.name)}`}
+                    />
+                  )}
+                </>
+              ) : (
+                st?.platform === "win32" && <BoxShellNote host={b.host} />
+              )
             }
             below={
               foldersOpen && (
