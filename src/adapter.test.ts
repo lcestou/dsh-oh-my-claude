@@ -9421,23 +9421,6 @@ console.log("interrupt-on-abort ok");
     "Default (recommended) shows the resolved model instead of the generic recommended tag",
   );
   assert.equal(
-    mergeCatalog(
-      [
-        {
-          value: "default",
-          resolvedModel: "claude-opus-5-6",
-          displayName: "Default (recommended)",
-          efforts: [],
-        },
-      ],
-      KNOWN_MODELS,
-      undefined,
-      { state: "routed", claudeToo: false },
-    )[0]?.name,
-    "Default (recommended)",
-    "behind a router that sets Claude rows aside, Default keeps the CLI label",
-  );
-  assert.equal(
     merged[1]?.description,
     "Sonnet 5 · Efficient for routine tasks",
     "the CLI's blurb rides along for dsh's picker to draw under the name",

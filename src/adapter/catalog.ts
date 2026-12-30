@@ -673,6 +673,25 @@ interface MergedRow {
 /** A full id some session asked for, which the CLI echoes back without knowing the model. */
 const isCustomRow = (c: CliModel) => c.description === "Custom model";
 
+/** What the settings say about one alias of the CLI's lineup. Both are false while the lineup
+ *  disagrees with the file, as one asked before a router was switched on does. */
+function aliasTaken(c: CliModel, picker: PickerSettings | undefined) {
+  // The exception to the catalog's names is one someone gave the alias on purpose (`aliasNames`):
+  // a router that sends `sonnet` to another model says so there, the CLI's row carries that name,
+  // and replacing it with "Claude Sonnet 5" named a model the turn never reaches.
+  const given = picker?.aliasNames?.[c.value];
+  // An alias pointed at a model that is not Claude's is the router's too, named or not: CC
+  // Switch connected straight to a provider points every alias at the provider's model and
+  // names only some. A Claude id there is a version pin or a cloud provider's spelling of the
+  // same model, which is no remap.
+  const target = picker?.aliasModels?.[c.value];
+
+  return {
+    named: given !== undefined && given === c.displayName,
+    remapped: target !== undefined && !/claude/i.test(target) && strip(c.resolvedModel) === target,
+  };
+}
+
 /** Merges the CLI's model rows into the catalog, giving each known model a single stable id and
  *  name so the picker offers the same lineup whether or not the CLI has yet learned the model's
  *  short spelling. */
@@ -700,6 +719,14 @@ export function mergeCatalog(
   const newestCli = dated.length > 0 ? Math.max(...dated) : Number.POSITIVE_INFINITY;
   const newer = (b: CatalogModel) => b.createdAt !== undefined && b.createdAt > newestCli;
 
+  // With an alias in a router's hands, a Claude name on Default could be a model the turn never
+  // reaches, so Default keeps the CLI's label. A gateway that takes no alias over serves Claude.
+  const takenOver = cli.some((c) => {
+    const { named, remapped } = aliasTaken(c, picker);
+
+    return named || remapped;
+  });
+
   // A CLI row is keyed by an alias (`opus`, `default`), so each row carries the id the allowlist reads.
   const fromCli = cli.map((c) => {
     const known = knownRow(base, c.resolvedModel);
@@ -716,37 +743,21 @@ export function mergeCatalog(
     // The CLI names its rows for a terminal picker that shows nothing else ("Opus (1M context)",
     // "Fable", "Sonnet"), and the known rows that follow here read "Claude Opus 5"; two spellings
     // in one menu read as two lineups (owner, 2026-09-16). A row landing on a known model takes
-    // that model's name, with the window named the way the CLI names it. For `default`, the CLI
-    // sends a generic "Default (recommended)" and hides the resolved model in the description;
-    // naming it "Default (<model>)" shows which model it resolves to unless a router owns the
-    // lineup or named the alias itself.
+    // that model's name, with the window named the way the CLI names it. The CLI calls its default
+    // row "Default (recommended)" and says which model that is only in the description, so the row
+    // is named after the model it starts.
     const name = known?.name ?? nameFromId(c.resolvedModel);
-    // The exception is a name someone gave the alias on purpose (`aliasNames`): a router that
-    // sends `sonnet` to another model says so there, the CLI's row carries that name, and
-    // replacing it with "Claude Sonnet 5" named a model the turn never reaches.
-    const given = picker?.aliasNames?.[c.value];
-    // Only when the lineup agrees with the file: a lineup asked before the router was switched
-    // on still says "Sonnet" for an alias the file now names, and that row is not the router's.
-    const named = given !== undefined && given === c.displayName;
-    // An alias pointed at a model that is not Claude's is the router's too, named or not: CC
-    // Switch connected straight to a provider points every alias at the provider's model and
-    // names only some. A Claude id there is a version pin or a cloud provider's spelling of the
-    // same model, which is no remap. The lineup has to agree here as well.
-    const target = picker?.aliasModels?.[c.value];
-
-    const remapped =
-      target !== undefined && !/claude/i.test(target) && strip(c.resolvedModel) === target;
-
-    const routedOnly = route?.state === "routed" && !route.claudeToo;
+    const { named, remapped } = aliasTaken(c, picker);
+    const long = c.resolvedModel.endsWith("[1m]");
 
     const label =
-      name === undefined || named || remapped
+      name === undefined || named || (c.value === "default" && takenOver)
         ? c.displayName
         : c.value === "default"
-          ? routedOnly
-            ? c.displayName
-            : `Default (${name.replace(/^Claude\s+/, "")}${c.resolvedModel.endsWith("[1m]") ? " 1M" : ""})`
-          : `${name}${c.resolvedModel.endsWith("[1m]") ? " (1M context)" : ""}`;
+          ? serverText("modelDefault", {
+              model: `${name.replace(/^Claude /, "")}${long ? " 1M" : ""}`,
+            })
+          : `${name}${long ? " (1M context)" : ""}`;
 
     // Only where the mount hands sizes over, which it does when its requests do not go straight
     // to Anthropic. Someone who names an alias on a direct box (a pinned version, say) still
