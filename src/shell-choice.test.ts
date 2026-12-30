@@ -180,6 +180,19 @@ await answerFor("newbox", "MINGW64_NT-10.0-26100");
 
 await answerFor("linbox", "Linux");
 
+// The system is printed first, so a box whose `--help` then failed or timed out still counts.
+{
+  const cut = await probeCli(
+    (_cmd, _args, _opts, cb) => cb(new Error("timed out"), "MINGW64_NT-10.0-26100\n--partial"),
+    "claude",
+    "slowbox",
+  );
+
+  assert.equal(cut.windows, true);
+  assert.equal(cut.flags, null, "what a failed --help printed is no flag list");
+  assert.equal(cut.version, "unknown");
+}
+
 const prepared = async (platform: NodeJS.Platform, config = {}) => {
   const adapter = new ClaudeCodeAdapter(
     fakePluginContext({

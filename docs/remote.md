@@ -46,7 +46,7 @@ Caveats: the seam's environment is dsh's scrubbed one (credentials come from the
 
 ## A box over SSH
 
-When there is no dsh on the far box and no remote subprocess provider, `sshHost` drives its `claude` from here directly. With the Settings switch "Keep Claude running across dsh restarts" on, the default, the far `claude` is held in a session of its own on the box, its stdin a FIFO and its stdout a file under `~/.local/state/dsh-oh-my-claude/hold/` there. A dsh restart here reattaches from the byte the last one read, and a dropped ssh reconnects without the session noticing. Nothing runs on the box but the CLI. With the switch off, the far `claude` runs on the ssh connection and ends with it, as a local one ends with dsh.
+When there is no dsh on the far box and no remote subprocess provider, `sshHost` drives its `claude` from here directly. With the Settings switch "Keep Claude running across dsh restarts" on, the default, the far `claude` is held in a session of its own on the box, its stdin a FIFO and its stdout a file under `~/.local/state/dsh-oh-my-claude/hold/` there. A dsh restart here reattaches from the byte the last one read, and a dropped ssh reconnects without the session noticing. Nothing runs on the box but the CLI. With the switch off, or on a Windows box, the far `claude` runs on the ssh connection and ends with it, as a local one ends with dsh.
 
 ### Adding a box
 

@@ -19,6 +19,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { FetchLike, RouteHost } from "./sessions.js";
 import {
+  boxMemoryDirSet,
   dshSessionsFor,
   failureText,
   openTranscriptOnce,
@@ -1684,8 +1685,32 @@ const responder = async (handler: () => RouteHandler | undefined) => {
     new Set(["s-new"]),
   );
 
-  assert.deepEqual(owned.get("s-new"), { id: "s-new", archived: true }, "snapshot shape is read");
-  assert.deepEqual(owned.get("s-old"), { id: "s-old", archived: false }, "bare header still read");
+  assert.deepEqual(
+    owned.get("s-new"),
+    { id: "s-new", archived: true, cwd: "/w" },
+    "snapshot shape is read",
+  );
+  assert.deepEqual(
+    owned.get("s-old"),
+    { id: "s-old", archived: false, cwd: "/w" },
+    "bare header still read",
+  );
+}
+
+// `autoMemoryDirectory` on an SSH box: a drive path counts on a Windows box only, where refusing it
+// would show and edit the default folder instead of the one Claude reads there.
+{
+  const on = (dir: string, home: string) =>
+    boxMemoryDirSet(
+      [{ text: JSON.stringify({ autoMemoryDirectory: dir }) }],
+      () => home,
+      `${home}/.claude/settings.json`,
+    );
+
+  assert.equal(await on(String.raw`C:\notes\mem`, "/c/Users/me"), "C:/notes/mem");
+  assert.equal(await on(String.raw`~\notes\mem`, "/c/Users/me"), "/c/Users/me/notes/mem");
+  assert.equal(await on("~/notes", "/home/me"), "/home/me/notes");
+  assert.equal(await on(String.raw`C:\notes`, "/home/me"), undefined);
 }
 
 // dshSessionsFor flags a subagent-origin session so the archive can drop it: dsh cannot open one
@@ -1713,7 +1738,7 @@ const responder = async (handler: () => RouteHandler | undefined) => {
       { id: "b", dsh: owned.get("sub") },
       { id: "c" },
     ]),
-    [{ id: "a", dsh: { id: "top", archived: false } }, { id: "c" }],
+    [{ id: "a", dsh: { id: "top", archived: false, cwd: "/w" } }, { id: "c" }],
   );
 }
 

@@ -62,6 +62,7 @@ import {
   NATIVE_SHELL_SCRIPT,
   SYSTEM_SCRIPT,
   cliPath,
+  inWindowsHome,
   isNativeWindowsShell,
   unameIsWindows,
 } from "./box-platform.js";
@@ -1843,6 +1844,21 @@ async function memoryDirSet(
   return undefined;
 }
 
+/** The same for an SSH box, whose user settings are the file `userPath`. A Windows box may name a
+ *  drive path (`C:\\notes`); it comes back with forward slashes, which Git Bash there takes and this
+ *  computer's path functions split on. */
+export async function boxMemoryDirSet(
+  texts: ReadonlyArray<{ text: string }>,
+  home: () => string | Promise<string>,
+  userPath: string,
+): Promise<string | undefined> {
+  if (!inWindowsHome(userPath)) {
+    return memoryDirSet(texts, home, "linux");
+  }
+
+  return (await memoryDirSet(texts, home, "win32"))?.replaceAll("\\", "/");
+}
+
 /**
  * The folder Claude Code on this computer keeps a workspace's auto memory in, or undefined when the
  * person turned auto memory off, by `autoMemoryEnabled` or `CLAUDE_CODE_DISABLE_AUTO_MEMORY`.
@@ -2091,6 +2107,9 @@ export const withoutSubagents = <T extends { id: string; dsh?: { subagent?: bool
 export interface OwnedSession {
   id: string;
   archived: boolean;
+  /** The folder dsh keeps the session under. A box session's is on this computer, while its
+   *  transcript names the folder on the box. */
+  cwd?: string;
   /** A dsh subagent run: it lives inside its parent conversation and cannot be opened standalone. */
   subagent?: boolean;
 }
@@ -2138,6 +2157,10 @@ export function dshSessionsFor(
 
     const id = h.id;
     const entry: OwnedSession = { id, archived: archived.has(id) };
+
+    if (h.cwd !== undefined) {
+      entry.cwd = h.cwd;
+    }
 
     if (h.origin === "subagent") {
       entry.subagent = true;
@@ -3634,12 +3657,12 @@ export function registerSessionRoutes(
     const userPath = await userSettingsPathOf(box);
 
     const texts = userPath ? await settingsTexts(box, userPath, null) : [];
+    const home = () => homeAt(box);
 
-    const set = await memoryDirSet(
-      texts,
-      () => homeAt(box),
-      box.sshHost ? "linux" : process.platform,
-    );
+    const set =
+      box.sshHost && userPath
+        ? await boxMemoryDirSet(texts, home, userPath)
+        : await memoryDirSet(texts, home, process.platform);
 
     if (set !== undefined) {
       return set;

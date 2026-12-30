@@ -636,7 +636,7 @@ export interface SessionData {
   turns: number;
   turnsPartial?: boolean;
   bytes: number;
-  dsh?: { archived?: boolean; id?: string };
+  dsh?: { archived?: boolean; id?: string; cwd?: string };
   /** Brought in through Import: it lives in the plugin's state dir, not Claude's `projects/`. */
   imported?: boolean;
 }
@@ -664,10 +664,11 @@ export const matchesQuery = (
 export const isOwnedActive = (s: { dsh?: { id?: string; archived?: boolean } }): boolean =>
   !!s.dsh?.id && !s.dsh.archived;
 
-/** Open a transcript row on this box: unarchive/open a dsh session, or import a terminal one. */
+/** Open a transcript row on this box: unarchive/open a dsh session, or import a terminal one. A
+ *  session dsh has is asked for under dsh's own folder, since `cwd` may be the one on its box. */
 async function openHere(
   ctx: ClientCtx,
-  s: { dsh?: { id?: string; archived?: boolean }; id: string; cwd?: string },
+  s: { dsh?: { id?: string; archived?: boolean; cwd?: string }; id: string; cwd?: string },
   cwd: string,
 ) {
   const known = () => ctx.sessions.list.getSnapshot()?.byId ?? {};
@@ -680,7 +681,7 @@ async function openHere(
     await fetch(`${ROUTE}/open`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ cwd, id: s.id }),
+      body: JSON.stringify({ cwd: s.dsh?.cwd ?? cwd, id: s.id }),
     }),
   );
 

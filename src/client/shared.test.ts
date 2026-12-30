@@ -339,6 +339,28 @@ assert.equal(openSessionId(listCtx({ byId: {} })), undefined);
   assert.deepEqual(opened, ["uiWorkspace:s1"]);
 }
 
+// A session that ran on a box is asked for under the folder dsh keeps it in: its transcript names the
+// folder on the box, and the route refuses a Windows one (`C:\Users\me\app`).
+{
+  const asked: Array<unknown> = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    asked.push(JSON.parse(typeof init?.body === "string" ? init.body : "null"));
+
+    return new Response("{}");
+  };
+
+  const ctx = fakeClientCtx({
+    sessions: { list: { getSnapshot: () => ({ byId: { s1: { id: "s1" } } }) } },
+    services: { uiWorkspace: workspaceFace(() => {}) },
+  });
+
+  const there = String.raw`C:\Users\me\app`;
+  await openHere(ctx, { id: "t1", cwd: there, dsh: { id: "s1", cwd: "/state/pc__app" } }, there);
+  globalThis.fetch = realFetch;
+  assert.deepEqual(asked, [{ cwd: "/state/pc__app", id: "t1" }]);
+}
+
 // Restoring an archived session waits for the workspace list to unarchive it before opening:
 // dsh clears a main view whose session that list still calls archived.
 {

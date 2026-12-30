@@ -223,14 +223,14 @@ export function probeCli(exec: ExecLike = execFile, command = "claude", host?: s
   const key = `${host ?? ""}::${command}`;
   let probe = cliProbes.get(key);
 
-  /** Run the CLI here or over ssh with `args`, a box's after `first`; its stdout, or "" when it
-   *  failed. */
+  /** Run the CLI here or over ssh with `args`, a box's after `first`. `said` is all it printed;
+   *  `out` is the same, or "" when the call failed. */
   const run = (args: Array<string>, first = "") =>
-    new Promise<string>((resolve) => {
+    new Promise<{ out: string; said: string }>((resolve) => {
       const cmd = host ? "ssh" : command;
       const cmdArgs = host ? sshArgs(host, first + [command, ...args].map(shq).join(" ")) : args;
       exec(cmd, cmdArgs, { timeout: host ? 15_000 : 8000 }, (err, stdout) =>
-        resolve(err ? "" : String(stdout)),
+        resolve({ out: err ? "" : String(stdout), said: String(stdout) }),
       );
     });
 
@@ -242,7 +242,7 @@ export function probeCli(exec: ExecLike = execFile, command = "claude", host?: s
         run(["--version"]),
       ]);
 
-      const flags = new Set(help.match(/--[a-zA-Z-]+/g) ?? []);
+      const flags = new Set(help.out.match(/--[a-zA-Z-]+/g) ?? []);
 
       // A probe that answered nothing is not an answer. Dropping it from the cache costs one more
       // `--help` next turn and keeps a single stalled ssh from deciding this box's flags for the
@@ -253,8 +253,10 @@ export function probeCli(exec: ExecLike = execFile, command = "claude", host?: s
 
       return {
         flags: flags.size > 0 ? flags : null,
-        version: version.trim() || "unknown",
-        windows: host !== undefined && unameIsWindows(help),
+        version: version.out.trim() || "unknown",
+        // From all it printed: the system comes first, so a `--help` that then failed or ran out of
+        // time still tells a Windows box, whose turn must not be held.
+        windows: host !== undefined && unameIsWindows(help.said),
       };
     })();
     cliProbes.set(key, probe);
