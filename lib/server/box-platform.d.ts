@@ -9,3 +9,6 @@ export declare const unameIsWindows: (out: string) => boolean;
 export declare const NATIVE_SHELL_SCRIPT = "echo %OS% $env:OS";
 /** Whether `NATIVE_SHELL_SCRIPT` was answered by cmd or PowerShell. */
 export declare const isNativeWindowsShell: (out: string) => boolean;
+/** Makes Git Bash the shell Windows' ssh server starts, at Git for Windows' default folder. For
+ *  PowerShell as administrator; the next connection gets it, with no restart. */
+export declare const GIT_BASH_COMMAND: string;

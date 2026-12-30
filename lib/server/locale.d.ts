@@ -273,7 +273,7 @@ declare const EN: {
     readonly reachPolicy: "Tailscale SSH is on for this box but the tailnet's policy does not let you in. Allow ssh in the tailnet ACL (Headscale: an `ssh` rule in the policy file; Tailscale: the admin console), or run `tailscale set --ssh=false` on the box to use its plain sshd.";
     readonly reachShell: "ssh connected but the command failed on the box. Run `ssh <host> true` in a terminal to see what the login shell says.";
     readonly reachNoCli: "ssh works but the box has no `claude` on the login PATH. Install Claude Code there, or set the box's `command` to its full path.";
-    readonly reachGitBash: string;
+    readonly reachGitBash: "This Windows box answers ssh with cmd or PowerShell, and Oh My Claude needs Git Bash there. Install Git for Windows on it, then run this in PowerShell as administrator:";
     readonly tailscaleKey: "that does not look like a pre-auth key";
     readonly tailscaleNoLink: "no approval link within 15 s";
     readonly tailscaleEnded: "tailscale login ended";
