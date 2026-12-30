@@ -9776,6 +9776,25 @@ console.log("interrupt-on-abort ok");
   assert.equal((await rebooted.listModels("claude-code-probe"))[0]?.id, "default");
   assert.equal(nextBoot.spawned.length, 0, "the disk seed stands in for the probe");
 
+  // Another default model in a later answer: an open picker is told, and only then.
+  const told: Array<string> = [];
+  const heard = { on() {}, emit: (...args: Array<unknown>) => told.push(String(args[0])) };
+
+  const relisted = new ClaudeCodeAdapter(
+    fakePluginContext(heard),
+    Config({ providerId: "claude-code-relist" }),
+  );
+
+  relisted.cliModels = probing.cliModels;
+  relisted.spawner = () => fakeCli(lineup).spawner;
+  await relisted.relistCliModels();
+  assert.equal(told.length, 0, "the same lineup again moves nothing");
+  relisted.spawner = () =>
+    fakeCli(lineup.map((row) => ({ ...row, resolvedModel: "claude-sonnet-5-5" }))).spawner;
+  await relisted.relistCliModels();
+  assert.ok(told.includes("llm/models-updated"), "a new lineup reloads the open picker");
+  assert.equal((await relisted.listModels("claude-code-relist"))[0]?.name, "Default (Sonnet 5.5)");
+
   const missing = fakeCli(null);
 
   const bare = new ClaudeCodeAdapter(bareCtx(), Config({ providerId: "claude-code-missing" }));
@@ -9902,6 +9921,11 @@ console.log("interrupt-on-abort ok");
     assert.ok(
       (await routed.pickerModels()).some((m) => m.off && m.name.includes("Opus")),
       "Settings still shows what is set aside",
+    );
+    assert.deepEqual(
+      (await routed.getAdvisorModels()).map((m) => m.name).filter((n) => /Default|Qwen/.test(n)),
+      ["Default (recommended)", "Local Qwen"],
+      "the advisor list names no Claude model on Default either",
     );
     // The switch that keeps Claude's own rows listed names this mount in the one hints file.
     await writeFile(

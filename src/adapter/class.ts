@@ -4911,8 +4911,14 @@ export class ClaudeCodeAdapter extends LlmAdapter {
       return false;
     }
 
+    // Default's row is named after its model, so an open picker has to hear of a new lineup.
+    const moved = JSON.stringify(models) !== JSON.stringify(this.cliModels);
     this.cliModels = models;
     void this.persistCliModels(models);
+
+    if (moved) {
+      this.modelsUpdated();
+    }
 
     return true;
   }
@@ -5047,9 +5053,17 @@ export class ClaudeCodeAdapter extends LlmAdapter {
     }
   }
 
-  /** Get the current model catalog for advisor selection. */
+  /** The models the advisor and fallback lists offer: Claude's own, without the rows someone added
+   *  or the allowlist, but under the names a router gave the aliases, as the picker shows them. */
   async getAdvisorModels(): Promise<Array<{ id: string; name: string }>> {
-    const models = await getCatalog(fetch, this.cliModels);
+    const { aliasNames = {}, aliasModels = {} } = (await this.pickerSettings()) ?? {};
+
+    const models = await getCatalog(fetch, this.cliModels, {
+      options: [],
+      replaceBuiltInOptions: false,
+      aliasNames,
+      aliasModels,
+    });
 
     return models.map((m) => ({ id: m.id, name: m.name }));
   }

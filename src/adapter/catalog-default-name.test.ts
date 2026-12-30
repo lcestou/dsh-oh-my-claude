@@ -61,14 +61,20 @@ for (const route of [routed, { ...routed, claudeToo: true }, undefined]) {
   );
 }
 
+const sonnetNamed = picker({ aliasNames: { sonnet: "Local Qwen" } });
+
 assert.equal(
-  names(
-    lineup("claude-opus-5-6"),
-    KNOWN_MODELS,
-    picker({ aliasNames: { sonnet: "Local Qwen" } }),
-  )[0],
-  "Default (Opus 5.6)",
-  "a lineup asked before the router was switched on is not the router's",
+  names(lineup("claude-opus-5-6"), KNOWN_MODELS, sonnetNamed)[0],
+  "Default (recommended)",
+  "a lineup asked before the router was switched on: the turn goes to the router already",
+);
+
+const pinned = picker({ aliasModels: { opus: "claude-opus-4-8" } });
+
+assert.equal(
+  names(lineup("claude-opus-4-8"), KNOWN_MODELS, pinned)[0],
+  "Default (Opus 4.8)",
+  "a Claude id on an alias is a version pin, not a router",
 );
 
 // Default's rule stays on Default: a pointed alias still takes the name the catalog has for it.
